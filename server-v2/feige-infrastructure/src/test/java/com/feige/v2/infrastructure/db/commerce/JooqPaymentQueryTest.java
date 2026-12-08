@@ -49,6 +49,19 @@ class JooqPaymentQueryTest {
     private final JooqPaymentQuery query = new JooqPaymentQuery(db.dsl());
 
     @Test
+    void liveSecondhandPaymentQueryScopesTenantBusinessAndNonFinalStates() {
+        PublicId orderId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {field(name("exists"), Boolean.class)}, new Object[] {true});
+
+        assertThat(query.hasLiveSecondhandPayment(1001L, orderId)).isTrue();
+        assertThat(db.lastSql()).contains("payment_order", "biz_type", "biz_id", "state");
+        assertThat(Arrays.asList(db.lastBindings())).contains(1001L, "SECONDHAND", "CREATED",
+                "AUTHORIZED", "PAID", "REFUNDED_PARTIAL");
+        assertThat(Arrays.asList(db.lastBindings())).anyMatch(value -> value instanceof byte[] bytes
+                && Arrays.equals(bytes, UuidBytes.toBytes(orderId.uuid())));
+    }
+
+    @Test
     @DisplayName("findPayment：PAID 行 + 两个账户查询拼出完整事实（金额/双方账户/到账时刻/渠道流水）")
     void findPaymentAssemblesFactsFromThreeStatements() {
         PublicId paymentId = PublicId.random();

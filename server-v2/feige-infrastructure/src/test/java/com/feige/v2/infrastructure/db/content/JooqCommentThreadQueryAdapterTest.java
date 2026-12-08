@@ -88,6 +88,7 @@ class JooqCommentThreadQueryAdapterTest {
         CursorPage<RawComment> page = adapter.topLevelOf(contentId, null, 5);
 
         assertThat(db.wherePartAt(0)).contains("`content_id` = ?").contains("`parent_id` is null");
+        assertThat(db.wherePartAt(0)).contains("`anonymous` = false");
         assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), contentId)).isTrue();
         assertThat(db.sqlAt(0)).containsIgnoringCase("order by").containsIgnoringCase("limit");
         assertThat(page.items()).hasSize(1);
@@ -108,6 +109,7 @@ class JooqCommentThreadQueryAdapterTest {
         RawComment comment = adapter.topLevelOf(contentId, null, 5).items().get(0);
 
         assertThat(comment.reportedHidden()).isTrue();
+        assertThat(comment.body()).isEqualTo(com.feige.v2.social.domain.Comment.FOLDED_PLACEHOLDER);
         assertThat(comment.anonymous()).isTrue();
         assertThat(comment.authorHandle()).as("匿名行原始素材里也不留真实昵称").isNull();
         assertThat(comment.pseudonymId()).isEqualTo(pseudonymId);
@@ -122,7 +124,8 @@ class JooqCommentThreadQueryAdapterTest {
 
         CursorPage<RawComment> page = adapter.repliesOf(rootId, null, 5);
 
-        assertThat(db.wherePartAt(0)).contains("`root_id` = ?").contains("`parent_id` is not null");
+        assertThat(db.sqlAt(0)).contains("`root_id` = ?").contains("`parent_id` is not null")
+                .contains("`root_comment`.`anonymous` = false");
         assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), rootId)).isTrue();
         assertThat(page.items()).hasSize(1);
         assertThat(page.items().get(0).parent()).contains(rootId);
@@ -156,7 +159,9 @@ class JooqCommentThreadQueryAdapterTest {
 
         assertThat(adapter.countOf(contentId)).isEqualTo(9L);
 
-        assertThat(db.wherePart()).contains("`content_id` = ?").contains("`state` <> ?");
+        assertThat(db.sqlAt(0)).contains("`content_id` = ?").contains("`state` <> ?");
+        assertThat(db.sqlAt(0)).contains("`anonymous` = false")
+                .contains("`public_root`.`anonymous` = false");
         assertThat(db.lastBindings()).contains("DELETED");
         assertThat(ContentRows.bindingsContainId(db.lastBindings(), contentId)).isTrue();
     }

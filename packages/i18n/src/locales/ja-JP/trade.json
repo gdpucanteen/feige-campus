@@ -1,5 +1,6 @@
 {
   "trade": {
+    "@review": "needs-native-review",
     "publish": "商品を出品",
     "buy": "購入",
     "sold": "売り切れ",

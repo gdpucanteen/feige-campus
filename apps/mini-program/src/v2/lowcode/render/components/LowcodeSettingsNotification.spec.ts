@@ -6,6 +6,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { computed } from 'vue'
+import { LOWCODE_PREVIEW_MODE } from '../preview-mode'
 
 const mocks = vi.hoisted(() => ({
   navigateTo: vi.fn(() => Promise.resolve()),
@@ -37,6 +39,16 @@ async function mountCard() {
   return wrapper
 }
 
+/** 编辑器画布子树：由 LowcodeNode provide 预览标记，组件不应再打业务接口。 */
+async function mountPreviewCard() {
+  const mod = await import('./LowcodeSettingsNotification.vue')
+  const wrapper = mount(mod.default, {
+    global: { provide: { [LOWCODE_PREVIEW_MODE]: computed(() => true) } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.getNotificationPreferences.mockResolvedValue({ mutedKinds: [] })
@@ -59,6 +71,16 @@ describe('LowcodeSettingsNotification', () => {
     expect(tracks[0]!.classes()).not.toContain('is-on')
     // 第二行（REPLY）未被静音 → 开
     expect(tracks[1]!.classes()).toContain('is-on')
+  })
+
+  it('编辑器预览态：不请求账号偏好，直接渲染全开启构件（无 401 红字）', async () => {
+    const wrapper = await mountPreviewCard()
+    expect(mocks.getNotificationPreferences).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.lowcode-settings-card__row')).toHaveLength(7)
+    expect(wrapper.findAll('.lowcode-settings-card__error')).toHaveLength(0)
+    wrapper.findAll('.lowcode-settings-card__track').forEach((track) => {
+      expect(track.classes()).toContain('is-on')
+    })
   })
 
   it('点击类别：乐观翻转并把全量静音集合写回服务端', async () => {

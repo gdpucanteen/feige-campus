@@ -41,6 +41,13 @@ public interface ReactionRepository {
     /** 由事实表推导，Redis 只做加速。 */
     long tally(PublicId targetId, ReactionTargetType targetType, ReactionKind kind);
 
+    /** 所有公开档位一次租户限定聚合；不得靠多个 tally 读请求循环构造计数。 */
+    default long publicCount(long tenantId, PublicId targetId, ReactionTargetType targetType) {
+        long total = 0;
+        for (ReactionKind kind : ReactionKind.values()) if (kind.publicCountable()) total += tally(targetId, targetType, kind);
+        return total;
+    }
+
     /** 撤销：把生效事实标记为失效并追加一条 revoked 事实；返回 false 表示本来就没有生效记录。 */
     boolean revoke(PublicId targetId, ReactionTargetType targetType, PublicId actorId, ReactionKind kind,
                    Reaction revoked);

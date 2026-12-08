@@ -1,6 +1,7 @@
 package com.feige.v2.commerce;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,9 @@ import com.feige.v2.commerce.port.ErrandHandoffRepository;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyAudit;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyRow;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -58,7 +62,35 @@ class ErrandHandoffServiceTest {
             new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
             30, 48, 5, 180, 7, false);
 
+    @Test
+    void deniedHandoffCreatesNoNewFactsAndDoesNotReassignTheOrder() {
+        var order = acceptedOrder(RIDER_A);
+        var deniedAction = new java.util.concurrent.atomic.AtomicReference<>(
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_HANDOFF_OFFER);
+        service.setActionDecisions(request -> {
+            boolean deny = request.action() == deniedAction.get();
+            assertThat(request.objectId()).isEqualTo(order.orderId());
+            assertThat(request.actor().actorId()).isEqualTo(
+                    request.action() == com.feige.v2.contracts.access.BusinessAction.ERRAND_HANDOFF_OFFER
+                            ? RIDER_A : RIDER_B);
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key, deny
+                    ? com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED
+                    : com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE, request.action().unverified, 1);
+        });
+        assertThatThrownBy(() -> service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t"))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(store).isEmpty();
+        deniedAction.set(com.feige.v2.contracts.access.BusinessAction.ERRAND_HANDOFF_ACCEPT);
+        var open = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(service.openFor(TENANT, order.orderId())).contains(open);
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(locationFacts).isEmpty();
+    }
+
     private final Map<String, HandoffRow> store = new LinkedHashMap<>();
+    private final Map<String, ErrandHandoffRepository.HandoffLocationFact> locationFacts = new LinkedHashMap<>();
     /** CAS 失败注入点：并发确认/撤回用例里让下一次 compareAndSet 返回 0 行。 */
     private boolean failNextCas;
 
@@ -70,6 +102,35 @@ class ErrandHandoffServiceTest {
             }
             store.put(row.id().value(), row);
             return true;
+        }
+
+        @Override
+        public boolean insertLocationFact(ErrandHandoffRepository.HandoffLocationFact fact) {
+            return locationFacts.putIfAbsent(fact.handoffId().value(), fact) == null;
+        }
+
+        @Override
+        public List<ErrandHandoffRepository.HandoffLocationFact> findLocationFacts(long tenantId,
+                                                                                    PublicId orderId) {
+            return locationFacts.values().stream()
+                    .filter(fact -> fact.tenantId() == tenantId && fact.orderId().equals(orderId))
+                    .sorted(java.util.Comparator.comparing(ErrandHandoffRepository.HandoffLocationFact::handoffAt))
+                    .toList();
+        }
+
+        @Override
+        public int eraseExpiredLocationCoordinates(Instant now, int limit) {
+            List<ErrandHandoffRepository.HandoffLocationFact> expired = locationFacts.values().stream()
+                    .filter(fact -> !fact.coordinatesExpiresAt().isAfter(now))
+                    .limit(limit)
+                    .toList();
+            expired.forEach(fact -> locationFacts.put(fact.handoffId().value(),
+                    new ErrandHandoffRepository.HandoffLocationFact(fact.tenantId(), fact.handoffId(),
+                            fact.orderId(), fact.stage(), fact.fromRider(), fact.toRider(), fact.handoffAt(),
+                            fact.fromConsentVersion(), fact.fromConsentTextVersion(), fact.fromConsentedAt(),
+                            null, null, fact.toConsentVersion(), fact.toConsentTextVersion(),
+                            fact.toConsentedAt(), null, fact.coordinatesExpiresAt())));
+            return expired.size();
         }
 
         @Override
@@ -156,6 +217,7 @@ class ErrandHandoffServiceTest {
     private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
     private final CommerceFakes.ErrandLocations locations = new CommerceFakes.ErrandLocations();
     private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
+    private final CommerceFakes.Notifications notifications = new CommerceFakes.Notifications();
 
     /** 承接资质评估替身：按请求回显资质事实；置位后返回不合格决策（测 confirm 资质闸门）。 */
     private final AtomicReference<String> ineligibleReason = new AtomicReference<>(null);
@@ -170,7 +232,25 @@ class ErrandHandoffServiceTest {
             ErrandLocationService.LocationThresholds.defaults());
 
     private final ErrandHandoffService service = new ErrandHandoffService(handoffs, orders, audit, SYSTEM,
-            TimeProvider.fixed(T0), UnitOfWork.passthrough(), echoEligibility(), locationService);
+            TimeProvider.fixed(T0), UnitOfWork.passthrough(), echoEligibility(), locationService, null,
+            notifications);
+
+    @Test
+    void offerRejectsEvidenceMediaWhenOwnershipValidationFails() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        PublicId evidence = PublicId.random();
+        service.setEvidenceMedia((tenantId, uploaderId, mediaId) -> {
+            throw ErrorCode.MEDIA_REJECTED.of("媒体不属于当前骑手");
+        });
+
+        assertThatThrownBy(() -> service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A),
+                order.orderId(), RIDER_B, evidence, "handoff-media-rejected"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.MEDIA_REJECTED));
+
+        assertThat(store).isEmpty();
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+    }
 
     private RiderEligibilityPort echoEligibility() {
         return new RiderEligibilityPort() {
@@ -222,10 +302,10 @@ class ErrandHandoffServiceTest {
         // 即使被指定为 to_rider 并点击确认，也必须在评估器处被拒，而不是换人后靠
         // 结算复核兜底（那道防线拦不住"等级不足但账号正常"的承接人拿收益）。
         ErrandOrder order = acceptedOrder(RIDER_A);
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
         ineligibleReason.set("等级 2 低于订单要求 3");
 
-        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE));
 
@@ -235,9 +315,51 @@ class ErrandHandoffServiceTest {
 
         // 资质恢复后同一行可正常确认换人。
         ineligibleReason.set(null);
-        var confirmation = service.confirm(TENANT, order.orderId(), RIDER_B, "t");
+        var confirmation = service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t");
         assertThat(confirmation.order().riderId()).isEqualTo(RIDER_B);
         assertThat(confirmation.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
+    }
+
+    @Test
+    void handoffConfirmationRespectsThePlatformAndSchoolAcceptSwitches() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        service.setAcceptEnabled(() -> false);
+
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(store.values().iterator().next().status()).isEqualTo(HandoffStatus.OFFERED);
+    }
+
+    @Test
+    void handoffConfirmationRespectsTheSchoolAcceptSwitch() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        ErrandCampusPolicyRepository pausedPolicy = new ErrandCampusPolicyRepository() {
+            @Override
+            public Optional<PolicyRow> find(long tenantId) {
+                return Optional.of(new PolicyRow(tenantId, true, false, ZoneId.of("UTC"), 1,
+                        SYSTEM, T0, "本校暂停接单"));
+            }
+
+            @Override
+            public boolean save(PolicyRow next, long expectedVersion, PolicyAudit audit) {
+                throw new UnsupportedOperationException("该用例只读取学校接单开关");
+            }
+        };
+        var pausedZones = new com.feige.v2.commerce.application.ErrandCampusZoneService(
+                new CommerceFakes.ErrandCampusZones(), pausedPolicy, TimeProvider.fixed(T0),
+                UnitOfWork.passthrough());
+        var paused = new ErrandHandoffService(handoffs, orders, audit, SYSTEM, TimeProvider.fixed(T0),
+                UnitOfWork.passthrough(), echoEligibility(), locationService, pausedZones, notifications);
+
+        assertThatThrownBy(() -> paused.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(store.values().iterator().next().status()).isEqualTo(HandoffStatus.OFFERED);
     }
 
     @Test
@@ -248,8 +370,8 @@ class ErrandHandoffServiceTest {
         acceptedOrder(RIDER_B);                       // B 当日已接 1 单（事实行）
         ErrandOrder order = acceptedOrder(RIDER_A);   // A 手上待交接的单
 
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
-        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE));
 
@@ -261,27 +383,122 @@ class ErrandHandoffServiceTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    void confirmUsesClockTimeAfterEligibilityEvaluation() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        TimeProvider.MutableTimeProvider clock = TimeProvider.mutable(T0);
+        ErrandLocationService clockLocations = new ErrandLocationService(orders, locations, idempotency,
+                clock, UnitOfWork.passthrough(), ErrandLocationService.LocationThresholds.defaults());
+        RiderEligibilityPort tickingEligibility = new RiderEligibilityPort() {
+            @Override
+            public void lockForAccept(PublicId riderId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public RiderEligibility evaluate(Request request) {
+                clock.advance(java.time.Duration.ofSeconds(1));
+                return new RiderEligibility(request.riderId(), request.orderId(), request.tenantId(),
+                        request.campusId(), 3, request.requiredTier(), request.distanceMeters(), 5_000,
+                        request.serviceWindowStart(), request.serviceWindowEnd(), request.serviceAt(),
+                        clock.now(), RiderEligibility.Decision.ELIGIBLE, null);
+            }
+
+            @Override
+            public RiderStanding evaluateStanding(StandingRequest request) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        ErrandHandoffService clockService = new ErrandHandoffService(handoffs, orders, audit, SYSTEM,
+                clock, UnitOfWork.passthrough(), tickingEligibility, clockLocations, null, notifications);
+
+        var confirmation = clockService.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t");
+
+        assertThat(confirmation.handoff().toConfirmedAt()).isEqualTo(T0.plusSeconds(1));
+        assertThat(confirmation.order().riderId()).isEqualTo(RIDER_B);
+    }
+
     // ------------------------------------------------------------------ 发起
 
     @Test
     void offerIsIdempotentPerOrderAndRider() {
         ErrandOrder order = acceptedOrder(RIDER_A);
-        HandoffRow first = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        HandoffRow first = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
         assertThat(first.status()).isEqualTo(HandoffStatus.OFFERED);
         assertThat(first.stage()).isEqualTo("ACCEPTED");
         assertThat(first.fromConfirmedAt()).isEqualTo(T0);
         assertThat(first.toConfirmedAt()).isNull();
 
         // 同单同 from 同目标：幂等返回既有行，不建第二条 OPEN
-        HandoffRow replay = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        HandoffRow replay = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
         assertThat(replay.id()).isEqualTo(first.id());
         assertThat(store).hasSize(1);
 
         // 同单同 from 改目标：409（改派必须先撤回，不是覆盖）
-        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t"))
+        assertThatThrownBy(() -> service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_C, null, "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
         assertThat(store).hasSize(1);
+    }
+
+    @Test
+    void offerNotifiesOnlyTargetAndReplayDoesNotAddAnotherNotice() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        HandoffRow first = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A),
+                order.orderId(), RIDER_B, null, "t");
+
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.handoff.offered"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(RIDER_B);
+                    assertThat(notice.relatedId()).isEqualTo(order.orderId());
+                    assertThat(notice.params().get("_dedupeDiscriminator")).isEqualTo(first.id().value());
+                });
+
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A),
+                order.orderId(), RIDER_B, null, "t");
+        assertThat(notifications.all()).filteredOn(n -> n.templateKey().equals("errand.handoff.offered"))
+                .hasSize(1);
+    }
+
+    @Test
+    void confirmationNotifiesPublisherAndNewRiderOnly() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        HandoffRow offered = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A),
+                order.orderId(), RIDER_B, null, "t");
+
+        service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(),
+                handoffConsent(), "t");
+
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.handoff.confirmed"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(PUBLISHER, RIDER_B);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.handoff.confirmed"))
+                .allSatisfy(notice -> {
+                    assertThat(notice.relatedId()).isEqualTo(order.orderId());
+                    assertThat(notice.params().get("_dedupeDiscriminator")).isEqualTo(offered.id().value());
+                });
+    }
+
+    @Test
+    void withdrawalNotifiesDesignatedRiderOnly() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B,
+                null, "t");
+
+        service.cancel(TENANT, order.orderId(), RIDER_A, "t");
+
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.handoff.withdrawn"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(RIDER_B);
+                    assertThat(notice.relatedId()).isEqualTo(order.orderId());
+                });
     }
 
     @Test
@@ -289,23 +506,45 @@ class ErrandHandoffServiceTest {
         ErrandOrder order = acceptedOrder(RIDER_A);
 
         // 交接给自己 400
-        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_A, RIDER_A, null, "t"))
+        assertThatThrownBy(() -> service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_A, null, "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
         // 交接给发布者 403（反作弊不变量）
-        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_A, PUBLISHER, null, "t"))
+        assertThatThrownBy(() -> service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), PUBLISHER, null, "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("ERRAND_RIDER_NOT_ELIGIBLE"));
         // 非当前骑手（路人/原骑手已被换掉）403
-        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_B, RIDER_C, null, "t"))
+        assertThatThrownBy(() -> service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), RIDER_C, null, "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("ACCESS_DENIED"));
         assertThat(store).isEmpty();
 
         // PICKED_UP 阶段同样可发起；DELIVERED 之后不可
         ErrandOrder picked = pickedUp(acceptedOrder(RIDER_A));
-        assertThat(service.offer(TENANT, picked.orderId(), RIDER_A, RIDER_B, null, "t").stage())
+        assertThat(service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), picked.orderId(), RIDER_B, null, "t").stage())
                 .isEqualTo("PICKED_UP");
+    }
+
+    @Test
+    void confirmRejectsSourceTradeCounterpartyAsRider() {
+        ErrandOrder accepted = acceptedOrder(RIDER_A);
+        ErrandOrder sourceBound = new ErrandOrder(accepted.orderId(), accepted.tenantId(), accepted.orderNo(),
+                accepted.publisherId(), accepted.riderId(), accepted.campusId(), accepted.requiredRiderTier(),
+                accepted.distanceMeters(), accepted.serviceWindowStart(), accepted.serviceWindowEnd(),
+                accepted.pickUpPoint(), accepted.deliverToPoint(), accepted.itemType(), accepted.itemDescription(),
+                accepted.itemValueMinor(), accepted.funds(), accepted.status(), accepted.fulfillment(),
+                accepted.timeline(), accepted.version(), accepted.pendingRefundTicket(),
+                new ErrandOrder.ErrandSource(ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                        PublicId.random(), RIDER_C), accepted.sellerAdvance());
+        orders.put(sourceBound);
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), sourceBound.orderId(), RIDER_C, null, "t");
+
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_C), sourceBound.orderId(), handoffConsent(), "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE));
+        assertThat(orders.findById(sourceBound.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(service.openFor(TENANT, sourceBound.orderId()).orElseThrow().status())
+                .isEqualTo(HandoffStatus.OFFERED);
     }
 
     // ------------------------------------------------------------------ 确认
@@ -313,14 +552,14 @@ class ErrandHandoffServiceTest {
     @Test
     void confirmTransfersRiderAndStripsOldRiderAuthority() {
         ErrandOrder order = acceptedOrder(RIDER_A);
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
 
         // 非 to_rider（路人）确认 403
-        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_C, "t"))
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_C), order.orderId(), handoffConsent(), "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("ACCESS_DENIED"));
 
-        var confirmation = service.confirm(TENANT, order.orderId(), RIDER_B, "t");
+        var confirmation = service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t");
         assertThat(confirmation.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
         assertThat(confirmation.handoff().toConfirmedAt()).isEqualTo(T0);
         ErrandOrder transferred = confirmation.order();
@@ -352,21 +591,23 @@ class ErrandHandoffServiceTest {
         // 回归：交接确认只换 order.riderId 会让 errand_location_track.rider_id 留在旧骑手名下——
         // 新骑手上报被"订单骑手校验"放行后，轨迹行却对不上人（403/空轨迹）。confirm 必须同事务改挂轨迹。
         ErrandOrder order = acceptedOrder(RIDER_A);
-        locationService.persistConsent(TENANT, order.orderId(), RIDER_A, consent(T0));
+        locationService.persistConsent(TENANT, order.orderId(), RIDER_A, consent(T0.minusSeconds(300)));
         assertThat(locations.find(TENANT, order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
 
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
-        service.confirm(TENANT, order.orderId(), RIDER_B, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t");
 
-        // 轨迹行已改挂：rider_id = B，同意事实与首点保留（不重登同意）
+        // 承接骑手独立同意后开启自己的轨迹段，首点不继承 A 的首点事实。
         ErrandLocationTrack transferred = locations.find(TENANT, order.orderId()).orElseThrow();
         assertThat(transferred.riderId()).isEqualTo(RIDER_B);
-        assertThat(transferred.consentedAt()).isEqualTo(T0);
+        assertThat(transferred.consentedAt()).isEqualTo(T0.plusSeconds(1));
+        assertThat(transferred.firstPoint().latitude()).isEqualTo(30.6586D);
+        assertThat(transferred.firstPoint().capturedAt()).isEqualTo(T0.plusSeconds(1));
         assertThat(transferred.firstPoint()).isNotNull();
 
         // 新骑手上报成功（首点同坐标，不触发跳点）；旧骑手对换人后的订单上报被订单骑手校验拒绝
         ErrandLocationTrack reported = locationService.recordLocation(TENANT, order.orderId(), RIDER_B,
-                30.6586D, 104.0634D, 20, T0, "loc-b-1", false);
+                30.6586D, 104.0634D, 20, T0.plusSeconds(1), "loc-b-1", false);
         assertThat(reported.riderId()).isEqualTo(RIDER_B);
         assertThatThrownBy(() -> locationService.recordLocation(TENANT, order.orderId(), RIDER_A,
                 30.6586D, 104.0634D, 20, T0, "loc-a-1", false))
@@ -377,28 +618,30 @@ class ErrandHandoffServiceTest {
     @Test
     void concurrentConfirmAndCancelHaveSingleWinner() {
         ErrandOrder order = acceptedOrder(RIDER_A);
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
 
         // 并发撤回赢下 CAS：确认输家拿到 CONFLICT，订单不变
         failNextCas = true;
-        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
         assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
         assertThat(store.values().iterator().next().status()).isEqualTo(HandoffStatus.OFFERED);
+        assertThat(notifications.all()).noneMatch(notice ->
+                notice.templateKey().equals("errand.handoff.confirmed"));
 
         // 撤回成功后行是终态：再确认找不到 OPEN 行 404
         service.cancel(TENANT, order.orderId(), RIDER_A, "t");
-        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+        assertThatThrownBy(() -> service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t"))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("RESOURCE_NOT_FOUND"));
 
         // PICKED_UP 阶段的交接同样成立：发起后订单继续推进取货，确认以订单当前态换人
         // （行上 stage 快照仍是发起时的 ACCEPTED，订单态以当前为准）。
         ErrandOrder fresh = acceptedOrder(RIDER_A);
-        service.offer(TENANT, fresh.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), fresh.orderId(), RIDER_B, null, "t");
         ErrandOrder picked = pickedUp(fresh);
-        var lateConfirmation = service.confirm(TENANT, fresh.orderId(), RIDER_B, "t");
+        var lateConfirmation = service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), fresh.orderId(), handoffConsent(), "t");
         assertThat(lateConfirmation.order().orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
         assertThat(lateConfirmation.order().riderId()).isEqualTo(RIDER_B);
         assertThat(lateConfirmation.handoff().stage()).isEqualTo("ACCEPTED");
@@ -409,7 +652,7 @@ class ErrandHandoffServiceTest {
     @Test
     void cancelIsOnlyForTheInitiator() {
         ErrandOrder order = acceptedOrder(RIDER_A);
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
 
         // 别的骑手撤不到这条行（幂等键查询按 from_rider 收口）→ 404
         assertThatThrownBy(() -> service.cancel(TENANT, order.orderId(), RIDER_B, "t"))
@@ -423,7 +666,7 @@ class ErrandHandoffServiceTest {
         assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
 
         // 撤回后可重新发起（新 OPEN 行），改派目标也允许
-        HandoffRow again = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t");
+        HandoffRow again = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_C, null, "t");
         assertThat(again.status()).isEqualTo(HandoffStatus.OFFERED);
         assertThat(again.id()).isNotEqualTo(cancelled.id());
         assertThat(store).hasSize(2);
@@ -438,10 +681,10 @@ class ErrandHandoffServiceTest {
         // V87 以生成列 open_token（终态 NULL）把终态行排除出唯一键；本用例锁住该语义
         // （假仓储的 hasOpenConflict 已镜像真实唯一键）。
         ErrandOrder order = acceptedOrder(RIDER_A);
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
         service.cancel(TENANT, order.orderId(), RIDER_A, "t");
 
-        HandoffRow second = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t");
+        HandoffRow second = service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_C, null, "t");
         assertThat(second.status()).isEqualTo(HandoffStatus.OFFERED);
 
         // 第二次撤回：旧索引下这里会撞 row1 的 (order, CANCELLED, A) → 500；现在必须成功
@@ -451,7 +694,7 @@ class ErrandHandoffServiceTest {
         // 两条终态行并存；且在同一发起人名下第三次发起仍成立（第三条 OPEN 行）
         assertThat(store.values().stream().filter(row -> row.status() == HandoffStatus.CANCELLED))
                 .hasSize(2);
-        assertThat(service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t").status())
+        assertThat(service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t").status())
                 .isEqualTo(HandoffStatus.OFFERED);
     }
 
@@ -462,18 +705,18 @@ class ErrandHandoffServiceTest {
         // （订单骑手仍是 A，而 A 恰是想脱手的人）。
         ErrandOrder order = acceptedOrder(RIDER_A);
 
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
-        service.confirm(TENANT, order.orderId(), RIDER_B, "t");   // row1 CONFIRMED / from=A
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
+        service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), handoffConsent(), "t");   // row1 CONFIRMED / from=A
         assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_B);
 
         // 当前骑手 B → A 交接并确认
-        service.offer(TENANT, order.orderId(), RIDER_B, RIDER_A, null, "t");
-        service.confirm(TENANT, order.orderId(), RIDER_A, "t");   // row2 CONFIRMED / from=B
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_B), order.orderId(), RIDER_A, null, "t");
+        service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), consent(T0.plusSeconds(2)), "t");   // row2 CONFIRMED / from=B
         assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
 
         // 当前骑手 A → C 交接并确认：这是第二条 (order, CONFIRMED, A) 行，旧索引下触发 500
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t");
-        var third = service.confirm(TENANT, order.orderId(), RIDER_C, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_C, null, "t");
+        var third = service.confirm(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_C), order.orderId(), consent(T0.plusSeconds(3)), "t");
         assertThat(third.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
         assertThat(third.order().riderId()).isEqualTo(RIDER_C);
         assertThat(store.values().stream().filter(row -> row.status() == HandoffStatus.CONFIRMED))
@@ -486,7 +729,7 @@ class ErrandHandoffServiceTest {
     void openForAndListNarrowByTenant() {
         ErrandOrder order = acceptedOrder(RIDER_A);
         assertThat(service.openFor(TENANT, order.orderId())).isEmpty();
-        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        service.offer(com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, RIDER_A), order.orderId(), RIDER_B, null, "t");
         assertThat(service.openFor(TENANT, order.orderId())).isPresent();
         assertThat(service.openFor(202L, order.orderId())).isEmpty();
 
@@ -528,6 +771,10 @@ class ErrandHandoffServiceTest {
 
     private static ErrandOrder.LocationConsent consent(Instant at) {
         return new ErrandOrder.LocationConsent(1, "rider-terms-2026-09", at, 30.6586D, 104.0634D, 20, at);
+    }
+
+    private static ErrandOrder.LocationConsent handoffConsent() {
+        return consent(T0.plusSeconds(1));
     }
 
     private static Supervision riderSupervision(PublicId rider) {

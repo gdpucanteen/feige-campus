@@ -44,6 +44,13 @@ import org.jooq.Table;
 public final class JooqSecondhandListingCommentRepository implements SecondhandListingCommentRepository {
 
     private static final Table<?> COMMENTS = table(name("secondhand_listing_comment"));
+    private static final Table<?> AUTHOR_LOCKS = table(name("secondhand_listing_comment_author_lock"));
+    private static final Table<?> NOTIFICATIONS = table(name("notification"));
+
+    private static final Field<Long> LOCK_TENANT_ID =
+            field(name("secondhand_listing_comment_author_lock", "tenant_id"), Long.class);
+    private static final Field<byte[]> LOCK_AUTHOR_ID =
+            field(name("secondhand_listing_comment_author_lock", "author_id"), byte[].class);
 
     private static final Field<byte[]> ID = field(name("secondhand_listing_comment", "id"), byte[].class);
     private static final Field<Long> TENANT_ID =
@@ -65,6 +72,8 @@ public final class JooqSecondhandListingCommentRepository implements SecondhandL
             field(name("secondhand_listing_comment", "deleted_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("secondhand_listing_comment", "created_at"), LocalDateTime.class);
+    private static final Field<byte[]> NOTIFICATION_RECIPIENT = field(name("notification", "recipient_id"), byte[].class);
+    private static final Field<String> NOTIFICATION_DEDUPE = field(name("notification", "dedupe_key"), String.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, LISTING_ID, AUTHOR_ID, BODY_CIPHERTEXT,
             AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, ANONYMOUS, STATE, CREATED_AT};
@@ -107,10 +116,65 @@ public final class JooqSecondhandListingCommentRepository implements SecondhandL
     @Override
     public CursorPage<SecondhandListingComment> findPageByListing(long tenantId, PublicId listingId, String cursor,
                                                                   int pageSize) {
+        return findPageByListing(tenantId, listingId, cursor, pageSize, false);
+    }
+
+    @Override
+    public CursorPage<SecondhandListingComment> findPublicPageByListing(long tenantId, PublicId listingId,
+                                                                        String cursor, int pageSize) {
+        return findPageByListing(tenantId, listingId, cursor, pageSize, true);
+    }
+
+    @Override
+    public CursorPage<SecondhandListingComment> findLegacyAnonymousPageByAuthor(long tenantId, PublicId authorId,
+                                                                                String cursor, int pageSize) {
+        Objects.requireNonNull(authorId, "authorId");
+        Condition predicate = TENANT_ID.eq(tenantId)
+                .and(AUTHOR_ID.eq(UuidBytes.toBytes(authorId.uuid())))
+                .and(ANONYMOUS.isTrue())
+                .and(STATE.in(SecondhandListingComment.State.PUBLISHED.name(),
+                        SecondhandListingComment.State.POLICY_HIDDEN.name()));
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<SecondhandListingComment> fetched = dsl.select(COLUMNS)
+                .from(COMMENTS)
+                .where(condition)
+                .orderBy(ID)
+                .limit(pageSize + 1)
+                .fetch(this::map);
+        return pageOf(fetched, pageSize, comment -> comment.id().value());
+    }
+
+    @Override
+    public CursorPage<SecondhandListingCommentRepository.LegacyCommentNotice> findLegacyAnonymousNoticePage(
+            String cursor, int pageSize) {
+        Condition condition = ANONYMOUS.isTrue()
+                .and(STATE.in(SecondhandListingComment.State.PUBLISHED.name(), "POLICY_HIDDEN"));
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<SecondhandListingCommentRepository.LegacyCommentNotice> fetched =
+                dsl.select(TENANT_ID, AUTHOR_ID, LISTING_ID, ID)
+                        .from(COMMENTS)
+                        .where(condition)
+                        .orderBy(ID)
+                        .limit(pageSize + 1)
+                        .fetch(row -> new SecondhandListingCommentRepository.LegacyCommentNotice(
+                                requireColumn(row.get(TENANT_ID), "tenant_id", "LegacyCommentNotice", null),
+                                id(row.get(AUTHOR_ID)), id(row.get(LISTING_ID)), id(row.get(ID))));
+        return pageOf(fetched, pageSize, item -> item.commentId().value());
+    }
+
+    private CursorPage<SecondhandListingComment> findPageByListing(long tenantId, PublicId listingId, String cursor,
+                                                                   int pageSize, boolean publicOnly) {
         Objects.requireNonNull(listingId, "listingId");
         Condition predicate = TENANT_ID.eq(tenantId)
                 .and(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
                 .and(STATE.eq(SecondhandListingComment.State.PUBLISHED.name()));
+        if (publicOnly) {
+            predicate = predicate.and(ANONYMOUS.isFalse());
+        }
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate
                 : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
@@ -156,6 +220,32 @@ public final class JooqSecondhandListingCommentRepository implements SecondhandL
                 .findFirst();
     }
 
+    /**
+     * 作者频控行锁（V186）：先幂等创建锁行，再以当前读锁定同一事务连接。
+     * 重复键分支只把 tenant_id 赋回自身，既获取行锁又不吞掉非重复键错误。
+     * 锁行随事务提交/回滚，动作与频控查询、留言插入共用调用方的工作单元。
+     */
+    @Override
+    public <T> T withAuthorCadenceLock(long tenantId, PublicId authorId, java.util.function.Supplier<T> action) {
+        Objects.requireNonNull(authorId, "authorId");
+        Objects.requireNonNull(action, "action");
+        dsl.insertInto(AUTHOR_LOCKS)
+                .set(LOCK_TENANT_ID, tenantId)
+                .set(LOCK_AUTHOR_ID, UuidBytes.toBytes(authorId.uuid()))
+                .onDuplicateKeyUpdate().set(LOCK_TENANT_ID, LOCK_TENANT_ID)
+                .execute();
+        Long lockedTenant = dsl.select(LOCK_TENANT_ID)
+                .from(AUTHOR_LOCKS)
+                .where(LOCK_TENANT_ID.eq(tenantId))
+                .and(LOCK_AUTHOR_ID.eq(UuidBytes.toBytes(authorId.uuid())))
+                .forUpdate()
+                .fetchOne(LOCK_TENANT_ID);
+        if (lockedTenant == null || lockedTenant.longValue() != tenantId) {
+            throw ErrorCode.INTERNAL_ERROR.of("商品留言作者频控行锁缺失: " + authorId);
+        }
+        return action.get();
+    }
+
     @Override
     public java.util.Optional<java.time.Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
         java.util.Objects.requireNonNull(authorId, "authorId");
@@ -191,7 +281,8 @@ public final class JooqSecondhandListingCommentRepository implements SecondhandL
                 .set(DELETED_AT, utc(at))
                 .where(ID.eq(UuidBytes.toBytes(commentId.uuid())))
                 .and(TENANT_ID.eq(tenantId))
-                .and(STATE.eq(SecondhandListingComment.State.PUBLISHED.name()))
+                .and(STATE.in(SecondhandListingComment.State.PUBLISHED.name(),
+                        SecondhandListingComment.State.POLICY_HIDDEN.name()))
                 .execute();
         return affected > 0;
     }

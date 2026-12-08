@@ -1,16 +1,17 @@
-<view class="tabbar {{theme === 'dark' ? 'tabbar--dark' : ''}}" style="background:{{barBg}};height:{{barHeight}}rpx;border-top:{{borderTop}};">
+<view class="tabbar {{theme === 'dark' ? 'tabbar--dark' : ''}}" style="{{barStyle}}">
   <view
     wx:for="{{items}}"
     wx:key="key"
-    class="tabbar__item {{item.raised ? 'tabbar__item--raised' : ''}} {{item.raised && item.customIcon ? 'tabbar__item--raised-custom' : ''}}"
+    class="tabbar__item {{item.raised ? 'tabbar__item--raised' : ''}} {{item.raised && item.customIcon ? 'tabbar__item--raised-custom' : ''}} {{item.key === active ? 'tabbar__item--active tabbar__item--active-' + item.activeStyle : ''}}"
+    style="{{item.itemStyle}}"
     data-key="{{item.key}}"
     data-path="{{item.path}}"
     bindtap="onTap"
   >
     <view class="tabbar__icon" style="{{item.iconStyle}}"></view>
-    <view wx:if="{{item.label}}" class="tabbar__label" style="{{item.labelStyle}}">{{item.label}}</view>
-    <view wx:if="{{item.badge === 'unread' && notifDot}}" class="tabbar__dot"></view>
+    <view wx:if="{{item.showLabel}}" class="tabbar__label" style="{{item.labelStyle}}">{{item.label}}</view>
+    <view wx:if="{{item.badge === 'unread' && notifDot}}" class="tabbar__dot" style="{{item.badgeStyle}}"></view>
     <!-- 消息槽未读红点（R-3）：totalUnread/pendingRequests 任一非零即亮，60s 轮询 + 回页对齐 -->
-    <view wx:if="{{item.key === 'dm' && dmDot}}" class="tabbar__dot"></view>
+    <view wx:if="{{item.key === 'dm' && dmDot}}" class="tabbar__dot" style="{{item.badgeStyle}}"></view>
   </view>
 </view>

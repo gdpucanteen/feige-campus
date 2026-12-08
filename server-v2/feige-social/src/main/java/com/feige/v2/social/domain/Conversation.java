@@ -33,6 +33,7 @@ public final class Conversation {
     private final long tenantId;
     private final PublicId firstParticipant;
     private final PublicId secondParticipant;
+    private final PublicId listingId;
     private final Instant createdAt;
 
     private final Map<PublicId, RealtimeRouteToken> routes = new LinkedHashMap<>();
@@ -48,7 +49,7 @@ public final class Conversation {
 
     private Conversation(PublicId id, long tenantId, PublicId firstParticipant, PublicId secondParticipant,
                          Instant createdAt, Instant lastMessageAt, Instant updatedAt, long lockVersion,
-                         boolean pendingRequest, boolean requestHidden, PublicId openerId) {
+                         boolean pendingRequest, boolean requestHidden, PublicId openerId, PublicId listingId) {
         this.id = Objects.requireNonNull(id, "id");
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
         if (tenantId < 0) {
@@ -63,6 +64,7 @@ public final class Conversation {
         this.tenantId = tenantId;
         this.firstParticipant = firstParticipant;
         this.secondParticipant = secondParticipant;
+        this.listingId = listingId;
         this.lastMessageAt = lastMessageAt;
         this.updatedAt = updatedAt == null ? createdAt : updatedAt;
         this.lockVersion = lockVersion;
@@ -78,14 +80,20 @@ public final class Conversation {
     /** @param pendingRequest 请求态（发起方未被对方关注）；发起方即 first 参与者。 */
     public static Conversation open(PublicId id, long tenantId, PublicId opener, PublicId other, Instant now,
                                     boolean pendingRequest) {
-        return new Conversation(id, tenantId, opener, other, now, null, now, 1L, pendingRequest, false, opener);
+        return open(id, tenantId, opener, other, now, pendingRequest, null);
+    }
+
+    public static Conversation open(PublicId id, long tenantId, PublicId opener, PublicId other, Instant now,
+                                    boolean pendingRequest, PublicId listingId) {
+        return new Conversation(id, tenantId, opener, other, now, null, now, 1L, pendingRequest, false, opener,
+                listingId);
     }
 
     public static Conversation restore(PublicId id, long tenantId, PublicId first, PublicId second,
                                        Instant createdAt, Instant lastMessageAt, Instant updatedAt,
                                        long lockVersion) {
         return new Conversation(id, tenantId, first, second, createdAt, lastMessageAt, updatedAt, lockVersion,
-                false, false, null);
+                false, false, null, null);
     }
 
     /** 全字段还原（V65 起含请求态三事实）。 */
@@ -94,7 +102,15 @@ public final class Conversation {
                                        long lockVersion, boolean pendingRequest, boolean requestHidden,
                                        PublicId openerId) {
         return new Conversation(id, tenantId, first, second, createdAt, lastMessageAt, updatedAt, lockVersion,
-                pendingRequest, requestHidden, openerId);
+                pendingRequest, requestHidden, openerId, null);
+    }
+
+    public static Conversation restore(PublicId id, long tenantId, PublicId first, PublicId second,
+                                       Instant createdAt, Instant lastMessageAt, Instant updatedAt,
+                                       long lockVersion, boolean pendingRequest, boolean requestHidden,
+                                       PublicId openerId, PublicId listingId) {
+        return new Conversation(id, tenantId, first, second, createdAt, lastMessageAt, updatedAt, lockVersion,
+                pendingRequest, requestHidden, openerId, listingId);
     }
 
     public boolean hasParticipant(PublicId actorId) {
@@ -235,6 +251,10 @@ public final class Conversation {
 
     public PublicId secondParticipant() {
         return secondParticipant;
+    }
+
+    public PublicId listingId() {
+        return listingId;
     }
 
     public Instant createdAt() {

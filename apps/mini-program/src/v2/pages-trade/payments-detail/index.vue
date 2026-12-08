@@ -43,11 +43,11 @@
         <text class="v2-pay-detail__hint">{{ t('mini.payments.applyHint') }}</text>
         <view class="v2-pay-detail__field">
           <text class="v2-pay-detail__label">{{ t('mini.payments.amountLabel') }}</text>
-          <input v-model="amountYuan" class="v2-pay-detail__input" type="digit" :placeholder="t('mini.payments.amountPlaceholder')" :disabled="refundBusy" />
+          <input v-model="amountYuan" placeholder-class="feige-ph" cursor-spacing="20" class="v2-pay-detail__input" type="digit" :placeholder="t('mini.payments.amountPlaceholder')" :disabled="refundBusy" />
         </view>
         <view class="v2-pay-detail__field">
           <text class="v2-pay-detail__label">{{ t('mini.payments.reasonLabel') }}</text>
-          <input v-model="reason" class="v2-pay-detail__input" maxlength="500" :placeholder="t('mini.payments.reasonPlaceholder')" :disabled="refundBusy" />
+          <input v-model="reason" placeholder-class="feige-ph" cursor-spacing="20" class="v2-pay-detail__input" maxlength="500" :placeholder="t('mini.payments.reasonPlaceholder')" :disabled="refundBusy" />
         </view>
         <text v-if="refundError" class="v2-pay-detail__error">{{ refundError }}</text>
         <button class="v2-pay-detail__primary feige-press" :disabled="refundBusy" @tap="submitRefund">
@@ -56,6 +56,7 @@
       </view>
 
       <text v-if="!refund && !canRefund" class="v2-pay-detail__hint">{{ t('mini.payments.notRefundable') }}</text>
+      <text v-if="refundError && !refund && !canRefund" class="v2-pay-detail__error">{{ refundError }}</text>
     </template>
   </view>
 </template>
@@ -64,7 +65,7 @@
 import { computed, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
-import { getPayment, getRefund, refundPayment, type PaymentOrder, type RefundOrder } from '../../services/api/money'
+import { getLatestRefund, getPayment, getRefund, refundPayment, type PaymentOrder, type RefundOrder } from '../../services/api/money'
 import { describePageError, errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
@@ -148,6 +149,8 @@ const canRefund = computed(() => {
 async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
+  refundError.value = ''
+  refund.value = null
   if (!paymentId) {
     state.value = 'error'
     errorKind.value = 'missing'
@@ -158,6 +161,11 @@ async function load(): Promise<void> {
     payment.value = await getPayment(paymentId)
     amountYuan.value = (remainingMinor.value / 100).toFixed(2)
     state.value = 'success'
+    try {
+      refund.value = await getLatestRefund(paymentId)
+    } catch (cause) {
+      refundError.value = errorTextOf(cause, t('mini.payments.refundLoadFailed'))
+    }
   } catch (cause) {
     state.value = 'error'
     // 走 describePageError 而不是手写 'error'：否则单号不存在（404）会掉进通用错误页，
@@ -219,6 +227,7 @@ void load()
 <style lang="scss">
 .v2-pay-detail {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx 80rpx;

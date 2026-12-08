@@ -63,6 +63,7 @@ class V2AdminModerationControllerTest {
     private static final PublicId RATING_ID = PublicId.random();
 
     private ContentApplicationService contents;
+    private com.feige.v2.social.application.CommentApplicationService comments;
     private IdentityApplicationService identity;
     private RatingApplicationService ratings;
     private StudentVerificationApplicationService profiles;
@@ -75,6 +76,7 @@ class V2AdminModerationControllerTest {
     @BeforeEach
     void setUp() {
         contents = mock(ContentApplicationService.class);
+        comments = mock(com.feige.v2.social.application.CommentApplicationService.class);
         identity = mock(IdentityApplicationService.class);
         ratings = mock(RatingApplicationService.class);
         profiles = mock(StudentVerificationApplicationService.class);
@@ -96,7 +98,7 @@ class V2AdminModerationControllerTest {
                         V2AdminEndpointHarness.adminAudit(audit),
                         mock(com.feige.v2.commerce.application.ErrandApplicationService.class),
                         mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class),
-                        mock(com.feige.v2.social.application.CommentApplicationService.class),
+                        comments,
                         mock(com.feige.v2.social.application.ReportApplicationService.class),
                         mock(com.feige.v2.identity.application.GrowthApplicationService.class)),
                 V2AdminEndpointHarness.tenants());
@@ -168,6 +170,27 @@ class V2AdminModerationControllerTest {
                 .andExpect(jsonPath("$.body").value("流星雨正文"))
                 .andExpect(jsonPath("$.author.authorId").value(EXPOSED_AUTHOR.value()))
                 .andExpect(jsonPath("$.author.masked").value(false));
+    }
+
+    @Test
+    @DisplayName("GET /admin/contents/{id}/comments 下发真实/展示表态数及两个独立置顶状态")
+    void adminCommentRowsExposeEngagementAndBothPinSlots() throws Exception {
+        PublicId commentId = PublicId.random();
+        var row = new com.feige.v2.social.application.CommentApplicationService.AdminCommentView(
+                commentId, CONTENT_ID, null, commentId, "评论正文", EXPOSED_AUTHOR, false, "VISIBLE", 2,
+                Instant.parse("2026-03-01T00:00:00Z"), 5L, 3L, 8L, true, true);
+        when(comments.adminThread(eq(V2AdminEndpointHarness.TENANT_A), eq(CONTENT_ID),
+                org.mockito.ArgumentMatchers.isNull(), eq(50)))
+                .thenReturn(new com.feige.v2.kernel.pagination.CursorPage<>(List.of(row), null, false));
+
+        mvc.perform(get("/api/v2/admin/contents/{id}/comments", CONTENT_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].actualReactionCount").value(5))
+                .andExpect(jsonPath("$.items[0].adjustment").value(3))
+                .andExpect(jsonPath("$.items[0].reactionCount").value(8))
+                .andExpect(jsonPath("$.items[0].authorPinned").value(true))
+                .andExpect(jsonPath("$.items[0].adminPinned").value(true));
     }
 
     @Test
@@ -307,9 +330,9 @@ class V2AdminModerationControllerTest {
 
     @ParameterizedTest(name = "{0} → 审计动作码 {1}")
     @CsvSource({"APPROVE,CONTENT_APPROVE", "REJECT,CONTENT_REJECT", "TOP,CONTENT_TOP", "UNTOP,CONTENT_UNTOP",
-            "FOLD,CONTENT_FOLD", "UNFOLD,CONTENT_UNFOLD", "DELETE,CONTENT_FORCE_DELETE",
+            "FOLD,CONTENT_FOLD", "UNFOLD,CONTENT_UNFOLD", "DELETE,CONTENT_HIDE",
             "RESTORE,CONTENT_RESTORE"})
-    @DisplayName("八种内容动作各自的审计动作码：映射错位=审计查询把删除读成置顶")
+    @DisplayName("八种内容动作各自的审计动作码：映射错位=审计查询把删除读成置顶（A6：单条 DELETE 实为可恢复隐藏，CONTENT_FORCE_DELETE 只归批量真删）")
     void everyContentActionHasItsOwnAuditCode(String action, String auditCode) throws Exception {
         when(contents.moderate(any(), any(), any(), any())).thenReturn(result());
         when(contents.review(any(), any(), any())).thenReturn(result());

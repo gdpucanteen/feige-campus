@@ -1,0 +1,45 @@
+{
+    "admin": {
+        "v2": {
+            "common": {
+                "cancel": "取消"
+            },
+            "forumSettings": {
+                "reasonTooShort": "變更理由至少 2 個字元",
+                "profileLayout": "功能入口版式",
+                "profileMenuDesignerConflict": "設定已被其他管理員修改。你的變更仍保留，但需要先載入最新設定才能繼續儲存。",
+                "profileMenuDesignerConflictHint": "目前變更還在視窗裡；重新載入會以伺服器最新設定覆蓋本輪變更。",
+                "profileMenuDesignerConflictReload": "重新載入最新設定",
+                "profileMenuDesignerCount": "共 {n} 個入口",
+                "profileMenuDesignerDiscard": "放棄變更",
+                "profileMenuDesignerDiscardMessage": "關閉後，本次排序、文案與目標頁變更不會儲存。",
+                "profileMenuDesignerDiscardTitle": "放棄未儲存的編排？",
+                "profileMenuDesignerDrag": "拖曳排序",
+                "profileMenuDesignerEmpty": "把其他分組的入口拖到這裡",
+                "profileMenuDesignerHint": "拖曳卡片可調整順序或跨分組移動；名稱留空時使用小程式內建文案，建議不超過 12 個字（最多顯示兩行，過長會省略）。儲存後小程式下一次進頁生效。",
+                "profileMenuDesignerMoveDown": "下移",
+                "profileMenuDesignerMoveUp": "上移",
+                "profileMenuDesignerNoChanges": "入口順序、文案、目標頁與版式都沒有變化",
+                "profileMenuDesignerReason": "變更理由（2~200 字，進入變更記錄）",
+                "profileMenuDesignerReset": "恢復預設選單",
+                "profileMenuDesignerSave": "儲存入口編排",
+                "profileMenuDesignerSaveFailed": "儲存失敗：{text}",
+                "profileMenuDesignerSaved": "入口編排已儲存，小程式下一次進頁生效",
+                "profileMenuDesignerTarget": "選擇目標頁面，或輸入 /v2/ 站內路徑",
+                "profileMenuDesignerTitle": "編排「我的」頁功能入口",
+                "profileMenuDesignerUnsavedBadge": "有未儲存變更",
+                "profileLayoutClassic": "單列列表（舊版）",
+                "profileLayoutGrid": "分組 4 欄圖示宮格（推薦）",
+                "profileLayoutBento": "分組 2 欄橫向卡片",
+                "profileLayoutDock": "分組 5 欄圖示 Dock",
+                "profileLayoutTiles": "分組 3 欄彩色圖示卡",
+                "profileLayoutMosaic": "分組 2 欄拼圖 Bento",
+                "profileLayoutGlass": "分組玻璃面板",
+                "profileMenuGroupTrade": "交易與收藏",
+                "profileMenuGroupErrand": "跑腿與騎手",
+                "profileMenuGroupContent": "內容與通知",
+                "profileMenuGroupAccount": "帳號與幫助"
+            }
+        }
+    }
+}

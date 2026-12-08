@@ -17,7 +17,7 @@
  */
 import Taro from '@tarojs/taro'
 import { LruCache } from '@feige/api-core'
-import { FORBIDDEN_TENANT_FIELDS } from '../../../../../../packages/api-contract/src/index'
+import { FORBIDDEN_TENANT_FIELDS, FORBIDDEN_PAGINATION_FIELDS } from '../../../../../../packages/api-contract/src/guards'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
 import {
   acquireRefreshLease,
@@ -76,6 +76,8 @@ const DEFAULT_BASE_BACKOFF_MS = 400
 const MAX_BACKOFF_MS = 8_000
 /** T2.12：距过期不足该窗口时，请求前先主动刷新（避免撞 401 才换新）。 */
 const PROACTIVE_REFRESH_WINDOW_MS = 30_000
+// 权限可以在同一 token 有效期内改变。每次独立读取都由服务端重判，包括上一请求尚未完成的时候。
+const CURRENT_ACCESS_PATH = /^\/api\/v2\/(?:contents|feed|topics|boards|search|users|media|dm|comments|favorites|notifications|auth\/me\/effective-actions)(?:[/?]|$)/
 const NO_CACHE_FRAGMENTS = ['/notifications', '/dm/', '/comments', '/replies', '/wallet/ledger', '/verifications/me']
 
 // MP-001 同源规则：weapp 生产必须显式注入 API 地址（缺配置当场拒绝启动）；
@@ -204,7 +206,7 @@ export function isErrorEnvelope(value: unknown): value is V2ErrorEnvelope {
 export interface TokenStore {
   getAccessToken(): string | null
   getRefreshToken(): string | null
-  saveTokens(tokens: AuthTokens): void
+  saveTokens(tokens: AuthTokens, reason?: 'refresh'): void
   clear(): void
   /** 可选：access 令牌的过期时刻（epoch ms）。提供后客户端可在临期时主动刷新（T2.12）。 */
   getAccessExpiresAt?(): number | null
@@ -260,6 +262,8 @@ export interface V2ClientOptions {
 }
 
 export interface RequestOptions {
+  /** 检查发起者仍拥有编辑会话。每一次 transport（含续期后的重放）发送前执行。 */
+  assertCurrent?: () => void
   idempotencyKey?: string
   skipCache?: boolean
   skipRetry?: boolean
@@ -284,7 +288,7 @@ export interface V2Client {
   get<T>(path: string, query?: QueryParams, options?: RequestOptions): Promise<T>
   post<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
   /** POST 原始字节（上传）：不 JSON 序列化，Content-Type 由 options.headers 指定，仍复用鉴权/刷新/幂等管线。 */
-  postBytes<T>(path: string, bytes: ArrayBuffer, options?: RequestOptions): Promise<T>
+  postBytes<T>(path: string, bytes: ArrayBuffer, options?: RequestOptions, query?: QueryParams): Promise<T>
   put<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
   patch<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
   del<T>(path: string, options?: RequestOptions, query?: QueryParams): Promise<T>
@@ -394,10 +398,14 @@ function buildQuery(query?: QueryParams): string {
 // 租户禁用字段的唯一来源是契约常量（含 school_id/targetSchoolId 等变体），
 // 不再客户端手抄只拦 schoolid 的弱化版。
 const FORBIDDEN_TENANT_KEYS: readonly string[] = FORBIDDEN_TENANT_FIELDS.map((field) => field.toLowerCase())
+// V2 只支持游标分页（cursor/limit）：契约禁用的页码分页字段出现在请求面里同样直接失败，
+// 与管理端 client 双拦口径对齐。
+const FORBIDDEN_PAGINATION_KEYS: readonly string[] = FORBIDDEN_PAGINATION_FIELDS.map((field) => field.toLowerCase())
 
 export function assertNoTenantField(query: QueryParams | undefined, body: unknown): void {
   for (const key of Object.keys(query ?? {})) {
     if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求不得携带租户字段查询参数（${key}）：租户上下文由 access token 决定`)
+    if (FORBIDDEN_PAGINATION_KEYS.includes(key.toLowerCase())) throw new Error(`V2 查询参数不得携带页码分页字段（${key}）：V2 只支持游标分页（cursor/limit）`)
   }
   const walk = (node: unknown, seen: Set<unknown>, trail: string): void => {
     if (Array.isArray(node)) {
@@ -408,6 +416,7 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
     seen.add(node)
     for (const [key, value] of Object.entries(node)) {
       if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求体不得携带租户字段（${trail}.${key}）：租户上下文由 access token 决定`)
+      if (FORBIDDEN_PAGINATION_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求体不得携带页码分页字段（${trail}.${key}）：V2 只支持游标分页（cursor/limit）`)
       walk(value, seen, `${trail}.${key}`)
     }
   }
@@ -456,6 +465,9 @@ function emitTokensLifecycle(event: TokensLifecycleEvent): void {
   }
 }
 
+let identityGeneration = 0
+export function currentIdentityGeneration(): number { return identityGeneration }
+
 export function createTaroTokenStore(): TokenStore {
   return {
     getAccessToken() {
@@ -466,7 +478,8 @@ export function createTaroTokenStore(): TokenStore {
       const value = Taro.getStorageSync(REFRESH_KEY)
       return typeof value === 'string' && value.length > 0 ? value : null
     },
-    saveTokens(tokens: AuthTokens) {
+    saveTokens(tokens: AuthTokens, reason?: 'refresh') {
+      if (reason !== 'refresh') identityGeneration++
       Taro.setStorageSync(ACCESS_KEY, tokens.accessToken)
       Taro.setStorageSync(REFRESH_KEY, tokens.refreshToken)
       // 记录过期时刻供临期主动刷新（T2.12）；服务端没给有效期就不写（无提前刷新，401 兜底仍在）
@@ -482,6 +495,7 @@ export function createTaroTokenStore(): TokenStore {
       return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
     },
     clear() {
+      identityGeneration++
       Taro.removeStorageSync(ACCESS_KEY)
       Taro.removeStorageSync(REFRESH_KEY)
       Taro.removeStorageSync(EXPIRY_KEY)
@@ -798,13 +812,24 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         idempotencyKey: idGenerator(),
         timeoutMs: resolved.timeoutMs,
       })
+      if (tokens.getRefreshToken() !== refreshToken) {
+        const current = tokens.getAccessToken()
+        return current ? { kind: 'ok', accessToken: current } : { kind: 'dead' }
+      }
+      // 只有服务端明确判定会话已死才清令牌。429/5xx、裸 401、其它 401 信封都只表示
+      // “这一轮没刷成”，保留原会话并把真实错误上抛。
+      if (result.error) {
+        if (result.status === 401 && classifyUnauthorized(result.error) === 'clear') {
+          tokens.clear()
+          return { kind: 'dead' }
+        }
+        throw result.error
+      }
       const json = result.json
-      // tokenType 在契约里必填且取值固定为 Bearer：出现别的方案说明服务端换了鉴权口径，
-      // 兜底成 'Bearer' 只会让后续每个请求都 401，不如当场判定刷新失败并清干净令牌。
+      // 2xx 但令牌形状不符是契约违约，不能据此推断会话已死。
       if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string'
         || json.tokenType !== 'Bearer') {
-        tokens.clear()
-        return { kind: 'dead' }
+        throw new NetworkError('刷新响应缺少有效令牌')
       }
       const rotated: AuthTokens = {
         accessToken: json.accessToken,
@@ -814,14 +839,15 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         tenantId: readStringField(json, 'tenantId'),
         tenantVersion: readNumberField(json, 'tenantVersion'),
       }
-      tokens.saveTokens(rotated)
+      tokens.saveTokens(rotated, 'refresh')
       return { kind: 'ok', accessToken: rotated.accessToken }
     } catch (cause) {
       // 走到这里只剩传输层失败（弱网/超时/响应不是 JSON）：这是"这一次没刷成"，
       // 不是"会话已死"。保留令牌把 NetworkError 浮出让用户重试；清会话只发生在
-      // 服务端明确裁决的分支（上方 tokenType/字段校验与 401 分类），否则地铁里
+      // 服务端明确裁决的分支（上方 401 分类）；令牌形状校验失败也只上抛，否则地铁里
       // 一次刷新超时就会把用户静默登出。
-      throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
+      if (cause instanceof NetworkError || cause instanceof V2ApiError) throw cause
+      throw new NetworkError('刷新请求失败', cause)
     }
   }
 
@@ -862,6 +888,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     options?: RequestOptions
   }): Promise<T> {
     // async 边界内校验，违约以 rejected Promise 呈现
+    spec.options?.assertCurrent?.()
     assertNoTenantField(spec.query, spec.body)
     const isWrite = spec.method !== 'GET'
     const idempotencyKey = isWrite ? (spec.options?.idempotencyKey ?? idGenerator()) : undefined
@@ -875,7 +902,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       await refreshIfExpiringSoon()
       initialAccess = tokens.getAccessToken() ?? initialAccess
     }
-    const cacheable = spec.method === 'GET' && !spec.options?.skipCache
+    const cacheable = spec.method === 'GET' && !spec.options?.skipCache && !CURRENT_ACCESS_PATH.test(spec.path)
     const currentScope = scope()
     const cacheKey = `${currentScope}|${spec.method}|${resolvePath(spec.path)}${buildQuery(spec.query)}`
     const ttl = NO_CACHE_FRAGMENTS.some((fragment) => spec.path.includes(fragment)) ? 0 : resolved.cacheTtlMs
@@ -891,6 +918,38 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
     const timeoutMs = spec.options?.longRunning ? UPLOAD_TIMEOUT_MS : resolved.timeoutMs
 
+    // HTML 解析阶段预取的只读接口：首屏文案/设置值在 app 执行前已到达，避免等到 2.3s
+    // 才发 GET。预取缺 token 或失败时不写缓存，正常请求兜底（含 401 刷新）。
+    const prefetchKey = `${spec.path}${buildQuery(spec.query)}`
+    const prefetched =
+      spec.method === 'GET' && typeof window !== 'undefined'
+        ? (window as unknown as Record<string, Record<string, Promise<unknown>> | undefined>).__feigeApiPrefetch?.[
+            prefetchKey
+          ]
+        : undefined
+    if (prefetched) {
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          const map = (window as unknown as Record<string, Record<string, Promise<unknown> | undefined>>)
+            .__feigeApiPrefetch
+          if (map?.[prefetchKey] === prefetched) delete map[prefetchKey]
+        }, 10_000)
+      }
+      try {
+        const data = (await prefetched) as T | null
+        // eslint-disable-next-line eqeqeq -- 同时排除 null/undefined，保留服务端合法 0/false
+        if (data != null) {
+          if (cacheable && ttl > 0) {
+            cache.set(cacheKey, { data, timestamp: Date.now() })
+            remember(currentScope, cacheKey)
+          }
+          return data
+        }
+      } catch {
+        // 预取失败不阻断：继续走带重试/刷新的正常链路
+      }
+    }
+
     const run = async (): Promise<T> => {
       let refreshedOnce = false
       // 登录优化批次：本 run 是否已尝试过死会话原地恢复（只试一次，防止循环）
@@ -899,6 +958,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       const maxAttempts = resolved.maxRetries + 1
       let lastError: V2ApiError | NetworkError | undefined
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        spec.options?.assertCurrent?.()
         let response: { status: number; json: unknown | undefined; error?: V2ApiError; raw: string }
         try {
           response = await rawCall({
@@ -920,6 +980,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
           continue
         }
 
+        spec.options?.assertCurrent?.()
         if (response.status === 426) {
           const upgrade = new ClientUpgradeRequiredError(response.error ?? toError(426, response.raw))
           clientUpgradeHandler?.(upgrade)
@@ -937,6 +998,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             if (!recoveredOnce && spec.path !== REFRESH_PATH && !spec.options?.anonymous) {
               recoveredOnce = true
               const recovered = await recoverDeadSession()
+              spec.options?.assertCurrent?.()
               if (recovered) {
                 access = tokens.getAccessToken()
                 attempt -= 1
@@ -948,6 +1010,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             throw error
           }
           const outcome = await refreshOnce()
+          spec.options?.assertCurrent?.()
           // 拿不到新令牌时**先分清**是"会话已死"与"这一轮没刷成"：
           // 后者（跨标签等不到租约、持有者不产出）绝不能把用户踢回登录页——原实现
           // 一律走 unauthorizedHandler，导致"另一个标签卡住 → 这个标签被登出"（P2-2）。
@@ -955,6 +1018,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             if (!recoveredOnce && !spec.options?.anonymous) {
               recoveredOnce = true
               const recovered = await recoverDeadSession()
+              spec.options?.assertCurrent?.()
               if (recovered) {
                 access = tokens.getAccessToken()
                 attempt -= 1
@@ -1045,8 +1109,8 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     post<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
       return execute<T>({ method: 'POST', path, query, body, options })
     },
-    postBytes<T>(path: string, bytes: ArrayBuffer, options?: RequestOptions) {
-      return execute<T>({ method: 'POST', path, binaryBody: bytes, options })
+    postBytes<T>(path: string, bytes: ArrayBuffer, options?: RequestOptions, query?: QueryParams) {
+      return execute<T>({ method: 'POST', path, query, binaryBody: bytes, options })
     },
     put<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
       return execute<T>({ method: 'PUT', path, query, body, options })

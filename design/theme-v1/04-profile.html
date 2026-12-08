@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>我的</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .me-top {
+    position: relative; padding: 8px 16px 58px;
+    background:
+      radial-gradient(120% 80% at 88% 0%, rgba(15, 163, 107, .16), transparent 60%),
+      linear-gradient(180deg, #eaf6f0 0%, rgba(234, 246, 240, 0) 100%);
+  }
+  .me-row { display: flex; align-items: center; gap: 14px; padding-top: 14px; }
+  .me-av {
+    width: 64px; height: 64px; border-radius: 22px; display: grid; place-items: center;
+    background: linear-gradient(150deg, #1a8f63, #0b6a48); color: #fff; font-size: 22px; font-weight: 700;
+    box-shadow: 0 10px 24px rgba(15, 163, 107, .3);
+  }
+  .me-name { font-size: 20px; font-weight: 700; }
+  .me-badge {
+    display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 8px;
+    border-radius: var(--r-pill); background: #fff; color: var(--brand-deep); font-size: 10px; font-weight: 600;
+    border: 1px solid #d6efe3;
+  }
+  .me-sub { font-size: 12px; color: var(--ink-3); margin-top: 5px; }
+  .stats {
+    position: relative; margin: -44px 16px 0; display: flex; padding: 16px 4px;
+  }
+  .stat { flex: 1; text-align: center; position: relative; }
+  .stat + .stat::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: var(--line-soft); }
+  .stat b { display: block; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 11px; color: var(--ink-3); }
+  .orders { margin: 14px 16px 0; padding: 16px 8px 14px; }
+  .orders__h { display: flex; justify-content: space-between; align-items: center; padding: 0 8px 14px; }
+  .orders__h b { font-size: 15px; }
+  .orders__h a { font-size: 11px; color: var(--ink-3); text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
+  .orders__g { display: flex; }
+  .o { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--ink-2); font-size: 11px; position: relative; }
+  .o .ic { width: 25px; height: 25px; color: var(--ink); }
+  .o i { position: absolute; top: -4px; right: 50%; transform: translateX(16px); min-width: 15px; height: 15px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 9px; line-height: 15px; text-align: center; font-style: normal; }
+  .listcard { margin: 14px 16px 0; overflow: hidden; }
+  .li { display: flex; align-items: center; gap: 12px; padding: 15px 16px; font-size: 14.5px; }
+  .li + .li { border-top: 1px solid var(--line-soft); }
+  .li .ico { width: 34px; height: 34px; border-radius: 12px; background: var(--surface-2); display: grid; place-items: center; color: var(--ink-2); }
+  .li .ic { width: 18px; height: 18px; }
+  .li .chev { color: var(--ink-4); }
+  .invite {
+    margin: 14px 16px 110px; padding: 16px 18px; display: flex; align-items: center; gap: 12px;
+    background: linear-gradient(120deg, #10362a 0%, #16543f 60%, #1c7a58 100%); color: #fff; border-radius: var(--r-lg);
+    box-shadow: 0 16px 34px rgba(16, 54, 42, .25);
+  }
+  .invite b { font-size: 14px; }
+  .invite p { margin: 4px 0 0; font-size: 11px; color: rgba(255,255,255,.6); }
+  .invite .go { margin-left: auto; height: 30px; padding: 0 12px; border-radius: 999px; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.2); font-size: 11px; display: inline-flex; align-items: center; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="me-top">
+    <div class="me-row">
+      <div class="me-av">林</div>
+      <div class="grow">
+        <div class="row" style="gap:8px">
+          <div class="me-name">林一</div>
+          <span class="me-badge">
+            <svg viewBox="0 0 24 24" style="width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.4"><path d="M20 6L9 17l-5-5"/></svg>
+            已认证
+          </span>
+        </div>
+        <div class="me-sub">示范大学 · 计算机学院 · 大二</div>
+      </div>
+      <div class="iconbtn" style="box-shadow:none;background:rgba(255,255,255,.7)">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 13.6H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.7 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.7V4a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 16.5 5l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card stats">
+    <div class="stat"><b>12</b><span>关注</span></div>
+    <div class="stat"><b>86</b><span>粉丝</span></div>
+    <div class="stat"><b>4</b><span>发布</span></div>
+    <div class="stat"><b>98</b><span>信用分</span></div>
+  </div>
+
+  <div class="card orders">
+    <div class="orders__h">
+      <b>我的订单</b>
+      <a>全部订单
+        <svg class="ic" style="width:12px;height:12px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </a>
+    </div>
+    <div class="orders__g">
+      <div class="o">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>
+        待发货<i>1</i>
+      </div>
+      <div class="o">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M1 19V7h13v12"/><path d="M14 10h4l3 3v6h-3"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/></svg>
+        待收货
+      </div>
+      <div class="o">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0l-7-7A2 2 0 0 1 3 12.2V5a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6l7 7a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>
+        待评价
+      </div>
+      <div class="o">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M20 12V8a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h16v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6"/><circle cx="17" cy="14" r="1"/></svg>
+        退款
+      </div>
+    </div>
+  </div>
+
+  <div class="card listcard">
+    <div class="li">
+      <div class="ico"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div>
+      <div class="grow">我的发布</div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+    <div class="li">
+      <div class="ico"><svg class="ic" viewBox="0 0 24 24"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 21.5l8.8-8.8a5 5 0 0 0 0-7.1z"/></svg></div>
+      <div class="grow">我的收藏</div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+    <div class="li">
+      <div class="ico"><svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg></div>
+      <div class="grow">跑腿订单</div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+    <div class="li">
+      <div class="ico"><svg class="ic" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg></div>
+      <div class="grow">地址与自提点</div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+  </div>
+
+  <div class="invite">
+    <div>
+      <b>邀请同班同学</b>
+      <p>双方各得 5 元跑腿券</p>
+    </div>
+    <div class="go">去邀请</div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+    </div>
+    <div class="tab tab--create">
+      <div class="create">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab tab--on">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

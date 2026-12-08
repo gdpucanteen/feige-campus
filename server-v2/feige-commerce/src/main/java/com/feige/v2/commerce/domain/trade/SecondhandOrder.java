@@ -83,7 +83,11 @@ public record SecondhandOrder(
          * NULL = 从未被拒绝/已发起新的退款申请（新申请清除旧否决事实）。
          */
         Instant refundRejectedAt,
-        String refundRejectReason) implements StateAxes {
+        String refundRejectReason,
+        /** 商品本身是否为免费赠送，必须与订单买家实付分开冻结。 */
+        boolean freeGift,
+        /** 免费赠送单在创建时冻结的领取截止时刻；运营后续调参不追溯改变在途订单承诺。 */
+        Instant giftClaimDeadlineAt) implements StateAxes {
 
     public static final String AGGREGATE_TYPE = "secondhand_order";
 
@@ -108,18 +112,62 @@ public record SecondhandOrder(
         remark = trimmedOrNull(remark);
         shipNote = trimmedOrNull(shipNote);
         refundRejectReason = trimmedOrNull(refundRejectReason);
+        Invariant.check(freeGift == (giftClaimDeadlineAt != null), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "免费赠送订单必须且只能携带领取截止时刻");
         Invariant.check(refundRejectReason == null || refundRejectedAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "退款否决理由必须伴随否决时刻");
-        checkInvariants(orderId, tenantId, price, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
+        checkInvariants(orderId, tenantId, price, freeGift, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
                 orderState, paymentState, shippingState, escrowState, settlementState, paidAt, shippedAt, receivedAt,
                 completedAt, cancelledAt, closedAt, version, arbitrations, pendingRefundTicket, pendingRefundAmount);
+    }
+
+    /** 保留原完整构造形态；历史调用按既有领取截止快照恢复免费赠送语义。 */
+    public SecondhandOrder(PublicId orderId, long tenantId, String orderNo, PublicId listingId, PublicId sellerId,
+            PublicId buyerId, String itemTitle, Money price, Money paidAmount, Money refundedAmount,
+            PublicId payerAccountId, PublicId holdingAccountId, TradeOrderState orderState, PaymentState paymentState,
+            TradeShippingState shippingState, TradeEscrowState escrowState, SettlementState settlementState,
+            Instant createdAt, Instant paidAt, Instant shippedAt, Instant receivedAt, Instant completedAt,
+            Instant cancelledAt, Instant closedAt, long version, List<ArbitrationCase> arbitrations,
+            PublicId pendingRefundTicket, Money pendingRefundAmount, String pickupAddress, String remark,
+            String carrierCode, String trackingNo, String shipNote, Instant refundRejectedAt,
+            String refundRejectReason, Instant giftClaimDeadlineAt) {
+        this(orderId, tenantId, orderNo, listingId, sellerId, buyerId, itemTitle, price, paidAmount, refundedAmount,
+                payerAccountId, holdingAccountId, orderState, paymentState, shippingState, escrowState, settlementState,
+                createdAt, paidAt, shippedAt, receivedAt, completedAt, cancelledAt, closedAt, version, arbitrations,
+                pendingRefundTicket, pendingRefundAmount, pickupAddress, remark, carrierCode, trackingNo, shipNote,
+                refundRejectedAt, refundRejectReason, giftClaimDeadlineAt != null, giftClaimDeadlineAt);
+    }
+
+    /** 兼容既有直接构造调用；新下单路径必须显式传入学校当前策略生成的截止时刻。 */
+    public SecondhandOrder(PublicId orderId, long tenantId, String orderNo, PublicId listingId, PublicId sellerId,
+            PublicId buyerId, String itemTitle, Money price, Money paidAmount, Money refundedAmount,
+            PublicId payerAccountId, PublicId holdingAccountId, TradeOrderState orderState, PaymentState paymentState,
+            TradeShippingState shippingState, TradeEscrowState escrowState, SettlementState settlementState,
+            Instant createdAt, Instant paidAt, Instant shippedAt, Instant receivedAt, Instant completedAt,
+            Instant cancelledAt, Instant closedAt, long version, List<ArbitrationCase> arbitrations,
+            PublicId pendingRefundTicket, Money pendingRefundAmount, String pickupAddress, String remark,
+            String carrierCode, String trackingNo, String shipNote, Instant refundRejectedAt,
+            String refundRejectReason) {
+        this(orderId, tenantId, orderNo, listingId, sellerId, buyerId, itemTitle, price, paidAmount, refundedAmount,
+                payerAccountId, holdingAccountId, orderState, paymentState, shippingState, escrowState, settlementState,
+                createdAt, paidAt, shippedAt, receivedAt, completedAt, cancelledAt, closedAt, version, arbitrations,
+                pendingRefundTicket, pendingRefundAmount, pickupAddress, remark, carrierCode, trackingNo, shipNote,
+                refundRejectedAt, refundRejectReason, price.isZero(), defaultGiftDeadline(price, createdAt));
+    }
+
+    private static Instant defaultGiftDeadline(Money price, Instant createdAt) {
+        return price != null && price.isZero()
+                ? createdAt.plus(com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings.DEFAULTS
+                        .giftClaimWindow())
+                : null;
     }
 
     /**
      * 状态组合不变量。必须在构造期完成，所以只能读参数：记录的紧凑构造器执行完才给字段赋值，
      * 若在构造器里调用实例方法读字段，看到的永远是 0/null。
      */
-    private static void checkInvariants(PublicId orderId, long tenantId, Money price, Money paidAmount,
+    private static void checkInvariants(PublicId orderId, long tenantId, Money price, boolean freeGift,
+                                        Money paidAmount,
                                         Money refundedAmount, PublicId payerAccountId, PublicId holdingAccountId,
                                         TradeOrderState orderState, PaymentState paymentState,
                                         TradeShippingState shippingState, TradeEscrowState escrowState,
@@ -145,8 +193,11 @@ public record SecondhandOrder(
                     "0 元订单不存在付款进度");
             Invariant.check(escrowState == TradeEscrowState.NONE, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "0 元订单不存在担保持有资金");
-            Invariant.check(settlementState == SettlementState.NOT_SETTLED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
-                    "0 元订单不得进入放款流程");
+            boolean internalSubsidySettlement = !freeGift && orderState == TradeOrderState.COMPLETED
+                    && escrowState == TradeEscrowState.NONE;
+            Invariant.check(settlementState == SettlementState.NOT_SETTLED || internalSubsidySettlement,
+                    ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                    "零实付订单只允许已完成交付的非赠送补贴单记录内部结算");
         }
         if (paymentState == PaymentState.UNPAID) {
             Invariant.check(paidAmount.isZero() && payerAccountId == null,
@@ -225,8 +276,11 @@ public record SecondhandOrder(
                     "放款后订单必须是完成态");
         }
         if (settlementState == SettlementState.SETTLED) {
-            Invariant.check(escrowState == TradeEscrowState.RELEASED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
-                    "已放款但担保态未落到 RELEASED 属于不一致状态");
+            boolean subsidyOnlySettlement = !price.isPositive() && !freeGift
+                    && orderState == TradeOrderState.COMPLETED && escrowState == TradeEscrowState.NONE;
+            Invariant.check(escrowState == TradeEscrowState.RELEASED || subsidyOnlySettlement,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "已结算订单必须已释放担保资金，或属于已完成的零实付补贴订单");
         }
         if (escrowState == TradeEscrowState.REFUNDED) {
             Invariant.check(paymentState == PaymentState.REFUNDED_FULL, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
@@ -256,7 +310,8 @@ public record SecondhandOrder(
                 TradeOrderState.CREATED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.NONE, SettlementState.NOT_SETTLED,
                 spec.createdAt(), null, null, null, null, null, null, 1L, List.of(), null, null,
-                trimmedOrNull(spec.pickupAddress()), spec.remark(), null, null, null, null, null);
+                trimmedOrNull(spec.pickupAddress()), spec.remark(), null, null, null, null, null,
+                spec.freeGift(), spec.giftClaimDeadlineAt());
     }
 
     public record NewOrder(
@@ -270,7 +325,23 @@ public record SecondhandOrder(
             Money price,
             Instant createdAt,
             String pickupAddress,
-            String remark) {
+            String remark,
+            boolean freeGift,
+            Instant giftClaimDeadlineAt) {
+
+        public NewOrder(PublicId orderId, long tenantId, String orderNo, PublicId listingId, PublicId sellerId,
+                PublicId buyerId, String itemTitle, Money price, Instant createdAt, String pickupAddress,
+                String remark, Instant giftClaimDeadlineAt) {
+            this(orderId, tenantId, orderNo, listingId, sellerId, buyerId, itemTitle, price, createdAt,
+                    pickupAddress, remark, price != null && price.isZero(), giftClaimDeadlineAt);
+        }
+
+        public NewOrder(PublicId orderId, long tenantId, String orderNo, PublicId listingId, PublicId sellerId,
+                PublicId buyerId, String itemTitle, Money price, Instant createdAt, String pickupAddress,
+                String remark) {
+            this(orderId, tenantId, orderNo, listingId, sellerId, buyerId, itemTitle, price, createdAt, pickupAddress,
+                    remark, price != null && price.isZero(), defaultGiftDeadline(price, createdAt));
+        }
     }
 
     /** 自取地点快照：空白折叠成 {@code null}（选填事实，空串与"没填"必须是同一种状态）。 */
@@ -335,9 +406,9 @@ public record SecondhandOrder(
         return price.isPositive();
     }
 
-    /** 免费送 / 0 元订单：没有任何资金事实，因此既不放款也不退款，但主流程仍要有终态。 */
+    /** 商品原本就是免费赠送；买家应付经补贴归零不会改变此事实。 */
     public boolean freeGift() {
-        return price.isZero();
+        return freeGift;
     }
 
     public boolean terminal() {
@@ -474,6 +545,10 @@ public record SecondhandOrder(
      */
     public SettlementCommand refundCommandFrom(PublicId fundingAccountId, PublicId ticketId, Money approvedAmount,
                                                Instant at, String traceId) {
+        Invariant.check(settlementState != SettlementState.SETTLEMENT_REQUESTED
+                        && settlementState != SettlementState.SETTLEMENT_FAILED,
+                ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "放款结算计划尚未收敛，退款必须等待两腿回执，禁止同时支出同一担保余额");
         // 出账咽喉：命令必须对应聚合里那笔已登记的在途退款（approveRefund / 裁决执行 登记的案号）。
         // 不这样要求的话，换一个工单号再审一次就能对同一笔担保资金投出第二条命令（P0-F）。
         Invariant.check(ticketId != null && ticketId.equals(pendingRefundTicket),
@@ -569,7 +644,7 @@ public record SecondhandOrder(
         return with(TradeOrderState.SHIPPED, paymentState, TradeShippingState.SHIPPED, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, proof.at(), arbitrations,
                 price, pendingRefundTicket, pendingRefundAmount, proof.carrierCode(), proof.trackingNo(),
-                proof.note(), refundRejectedAt, refundRejectReason, false);
+                proof.note(), refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     /**
@@ -630,7 +705,10 @@ public record SecondhandOrder(
         // 新申请同时清掉上一次的否决事实——买家看到的是"这一次申请在等卖家答复"。
         return with(TradeOrderState.CANCELLED, PaymentState.REFUND_REQUESTED, shippingState, escrowState,
                 settlementState, paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(),
-                arbitrations, price, null, ticket.amount(), carrierCode, trackingNo, shipNote, null, null, false);
+                arbitrations, price, null, ticket.amount(), carrierCode, trackingNo, shipNote, null, null,
+                // 每次新申请都按申请时刻重置取消锚：同单部分退款后再申请时，卖家协商窗口重新起算，
+                // 不得沿用上一轮的取消时刻（否则窗口早已过期，超时自动审批秒级放行）。
+                CancelledAtPolicy.RESET);
     }
 
     /**
@@ -672,7 +750,7 @@ public record SecondhandOrder(
         return with(orderState, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations,
                 price, ticket.ticketId(), pendingRefundAmount, carrierCode, trackingNo, shipNote,
-                refundRejectedAt, refundRejectReason, false);
+                refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     /**
@@ -720,7 +798,7 @@ public record SecondhandOrder(
                 rejectedBySeller ? reason : refundRejectReason,
                 // 申请被否决 = 订单不再处于"已取消"：清掉取消时刻，下一次退款申请重新起算倒计时。
                 // 历史取消事实仍在 trade_order_move 审计里，不靠这一格保留。
-                true);
+                CancelledAtPolicy.CLEAR);
     }
 
     /** 退款回执：资金上下文实际退出款项后，订单才落到部分/全额退款。金额以回执为准但仍受实付上限约束。 */
@@ -780,7 +858,7 @@ public record SecondhandOrder(
         return with(TradeOrderState.CANCELLED, nextPayment, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations, price,
                 refundBornHere ? refundTicketId : pendingRefundTicket, null, carrierCode, trackingNo, shipNote,
-                refundRejectedAt, refundRejectReason, false);
+                refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     /** 未成交关闭：只在没有捕获资金时可用，有在途资金必须走退款。 */
@@ -954,6 +1032,27 @@ public record SecondhandOrder(
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, channel.at(), arbitrations);
     }
 
+    /** 零实付的全额补贴订单完成交付后，以内部补贴拨付事实结算，不构造虚假的渠道担保回执。 */
+    public SecondhandOrder confirmSubsidySettlement(String businessEventId, Supervision accounting,
+            TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, TradeOrderState.COMPLETED, "内部补贴结算");
+        Invariant.check((orderId.value() + ":SECONDHAND_SUBSIDY_PAYOUT").equals(businessEventId),
+                ErrorCode.VALIDATION_FAILED, "内部补贴结算幂等键与订单不匹配: " + businessEventId);
+        Invariant.check(!freeGift && !paymentRequired() && escrowState == TradeEscrowState.NONE,
+                ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "内部补贴结算只适用于非赠送零实付订单");
+        Invariant.check(settlementState == SettlementState.NOT_SETTLED
+                        || settlementState == SettlementState.SETTLEMENT_FAILED,
+                ErrorCode.SETTLEMENT_ALREADY_DONE, "内部补贴订单已结算或结算仍在处理中");
+        Invariant.check(shippingState.received(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "内部补贴结算前必须完成商品交付");
+        return new SecondhandOrder(orderId, tenantId, orderNo, listingId, sellerId, buyerId, itemTitle, price,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, orderState, paymentState,
+                shippingState, escrowState, SettlementState.SETTLED, createdAt, paidAt, shippedAt, receivedAt,
+                completedAt, cancelledAt, closedAt, version + 1, arbitrations, pendingRefundTicket,
+                pendingRefundAmount, pickupAddress, remark, carrierCode, trackingNo, shipNote, refundRejectedAt,
+                refundRejectReason, freeGift, giftClaimDeadlineAt);
+    }
+
     public SecondhandOrder failSettlement(String businessEventId, Supervision channel, TradeOrderState expectedState,
                                           long expectVersion) {
         requireConditional(expectedState, expectVersion, orderState, "放款失败回执");
@@ -992,6 +1091,8 @@ public record SecondhandOrder(
                                                boolean refundFundedBySellerWallet) {
         Money amount = Invariant.requireNonNull(ruled.refundAmount(), ErrorCode.VALIDATION_FAILED,
                 "裁决退款金额为空，案号 " + ruled.caseId());
+        Invariant.check(!settlementState.inFlight(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "放款命令仍在途，担保余额不得同时用于退款：请等待放款回执后再处理售后");
         // 担保轴守卫（fullaudit-20261006 D-FA-011）：担保资金已放款（RELEASED/SETTLED）时，卖家已拿走净额，
         // 再从共享担保池退裁决金额就是"同一笔担保资金两头出账、差额由别的订单垫付"。
         // V176 起放款后的裁决退款可以执行，但**资金源必须是卖家钱包**（{@code refundFundedBySellerWallet}）：
@@ -1022,7 +1123,7 @@ public record SecondhandOrder(
         return with(nextOrder, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
                 paidAmount, refundedAmount, payerAccountId, holdingAccountId, executor.at(), cases,
                 price, ruled.caseId(), null, carrierCode, trackingNo, shipNote,
-                refundRejectedAt, refundRejectReason, false);
+                refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     private SecondhandOrder applyRefund(Money amount, Instant at, List<ArbitrationCase> cases,
@@ -1042,7 +1143,7 @@ public record SecondhandOrder(
         // 买家主张额同时清空（该笔退款已落账），避免下一笔申请沿用旧额。
         return with(targetOrder, nextPayment, shippingState, nextEscrow, settlementState, paidAmount, refunded,
                 payerAccountId, holdingAccountId, at, cases, price, null, null, carrierCode, trackingNo, shipNote,
-                refundRejectedAt, refundRejectReason, false);
+                refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     private void requireRefundable(Money amount) {
@@ -1115,7 +1216,7 @@ public record SecondhandOrder(
                                  PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases) {
         return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
                 nextPayer, nextHolding, at, cases, price, pendingRefundTicket, pendingRefundAmount,
-                carrierCode, trackingNo, shipNote, refundRejectedAt, refundRejectReason, false);
+                carrierCode, trackingNo, shipNote, refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     /** 只换价格的收敛点：在途退款工单与待审批退款额原样带过去。 */
@@ -1126,7 +1227,7 @@ public record SecondhandOrder(
                                  Money nextPrice) {
         return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
                 nextPayer, nextHolding, at, cases, nextPrice, pendingRefundTicket, pendingRefundAmount,
-                carrierCode, trackingNo, shipNote, refundRejectedAt, refundRejectReason, false);
+                carrierCode, trackingNo, shipNote, refundRejectedAt, refundRejectReason, CancelledAtPolicy.KEEP);
     }
 
     /**
@@ -1134,6 +1235,19 @@ public record SecondhandOrder(
      * 因此"完成时间"这类事实不会被后续仲裁回滚冲掉（V1 双向出账的根因）。
      * 快照列（自取地点）原样透传；交付事实（方式/运单号）只在发货迁移随凭证写入一次。
      */
+    /**
+     * 取消时刻（cancelledAt）在迁移收敛点的处置策略：
+     * <ul>
+     *   <li>{@code KEEP}——首写即粘（时间戳只在对应状态首次达成时写入且不再覆盖）；</li>
+     *   <li>{@code CLEAR}——申请被否决（拒绝/撤销）后订单回到 PAID，不再处于"已取消"，
+     *       下一次退款申请重新起算倒计时；</li>
+     *   <li>{@code RESET}——同一订单部分退款后的<b>再次申请</b>：取消时刻按本次申请重置，
+     *       卖家协商窗口重新起算。否则沿用第一次申请的时刻 ⇒ 窗口早已过期，扫描器会秒级
+     *       自动通过，卖家对第二笔退款没有任何响应窗口（2026-11-15 修复）。</li>
+     * </ul>
+     */
+    private enum CancelledAtPolicy { KEEP, CLEAR, RESET }
+
     private SecondhandOrder with(TradeOrderState nextOrder, PaymentState nextPayment,
                                  TradeShippingState nextShipping, TradeEscrowState nextEscrow,
                                  SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
@@ -1141,7 +1255,7 @@ public record SecondhandOrder(
                                  Money nextPrice, PublicId nextPendingRefundTicket, Money nextPendingRefundAmount,
                                  String nextCarrierCode, String nextTrackingNo, String nextShipNote,
                                  Instant nextRefundRejectedAt, String nextRefundRejectReason,
-                                 boolean clearCancelledAt) {
+                                 CancelledAtPolicy cancelledAtPolicy) {
         requireAxis(nextOrder == orderState || orderState.canMoveTo(nextOrder), "主流程", orderState, nextOrder);
         requireAxis(nextPayment == paymentState || paymentState.canMoveTo(nextPayment), "付款", paymentState,
                 nextPayment);
@@ -1158,13 +1272,16 @@ public record SecondhandOrder(
                 shippedAt != null ? shippedAt : (nextShipping == TradeShippingState.SHIPPED ? at : null),
                 receivedAt != null ? receivedAt : (nextShipping == TradeShippingState.RECEIVED ? at : null),
                 completedAt != null ? completedAt : (nextOrder == TradeOrderState.COMPLETED ? at : null),
-                // clearCancelledAt：退款申请被否决后订单回到 PAID，不再处于"已取消"。
+                // clearCancelledAt：退款申请被否决后订单回到 PAID，旧取消时刻不再有意义；
                 // 若不清空，下一次退款申请会沿用旧取消时刻 ⇒ 倒计时/超时自动审批立即到期（真实缺陷）。
-                clearCancelledAt ? null
+                // RESET：同单部分退款后的再次申请按本次申请时刻重置，卖家协商窗口重新起算。
+                cancelledAtPolicy == CancelledAtPolicy.CLEAR ? null
+                        : cancelledAtPolicy == CancelledAtPolicy.RESET ? at
                         : cancelledAt != null ? cancelledAt : (nextOrder == TradeOrderState.CANCELLED ? at : null),
                 closedAt != null ? closedAt : (nextOrder == TradeOrderState.CLOSED ? at : null),
                 version + 1, cases, nextPendingRefundTicket, nextPendingRefundAmount, pickupAddress, remark,
-                nextCarrierCode, nextTrackingNo, nextShipNote, nextRefundRejectedAt, nextRefundRejectReason);
+                nextCarrierCode, nextTrackingNo, nextShipNote, nextRefundRejectedAt, nextRefundRejectReason,
+                freeGift, giftClaimDeadlineAt);
     }
 
     private static void requireAxis(boolean legal, String axisName, Object from, Object to) {

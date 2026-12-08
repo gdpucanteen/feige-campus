@@ -20,8 +20,9 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li><b>全量替换</b>：PUT 提交完整退订集合（与 profile-privacy 同型），客户端不做单字段补丁；
  *       空数组 = 恢复全部接收。</li>
- *   <li><b>值域在服务内判定</b>：REPORT/DIRECT_MESSAGE/SYSTEM 不可退订（见
- *       {@link NotificationApplicationService#MUTEABLE_KIND_ORDER}），未知值 400 而不是过滤。</li>
+ *   <li><b>值域在服务内判定</b>：只允许退订论坛互动与二手可选提醒；事务订单、REPORT、DIRECT_MESSAGE、
+ *       SYSTEM 等必要通知不可退订（见 {@link NotificationApplicationService#MUTEABLE_KIND_ORDER}），
+ *       未知值 400 而不是过滤。</li>
  *   <li><b>静默闭环</b>：退订后 social 侧 {@code issue()} 经 NotificationMuteQueryPort 不再落行、
  *       不推渠道；本控制器只管偏好事实本身。</li>
  * </ul>

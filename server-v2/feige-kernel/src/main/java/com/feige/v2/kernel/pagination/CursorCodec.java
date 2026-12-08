@@ -6,8 +6,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Objects;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
+import com.feige.v2.kernel.crypto.HmacSha256;
 
 /**
  * 带签名与过期时间的游标编解码。
@@ -17,11 +16,10 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class CursorCodec {
 
-    private static final String ALGORITHM = "HmacSHA256";
     private static final String SEPARATOR = ".";
     private static final int MAX_PAYLOAD_LENGTH = 512;
 
-    private final byte[] secret;
+    private final HmacSha256 hmac;
     private final Duration ttl;
 
     public CursorCodec(byte[] secret, Duration ttl) {
@@ -30,7 +28,7 @@ public final class CursorCodec {
         if (secret.length < 16) {
             throw new IllegalArgumentException("游标签名密钥长度不得小于 16 字节");
         }
-        this.secret = secret.clone();
+        this.hmac = new HmacSha256(secret);
         this.ttl = ttl;
     }
 
@@ -88,14 +86,8 @@ public final class CursorCodec {
     }
 
     private String sign(String body) {
-        try {
-            Mac mac = Mac.getInstance(ALGORITHM);
-            mac.init(new SecretKeySpec(secret, ALGORITHM));
-            return Base64.getUrlEncoder().withoutPadding()
-                    .encodeToString(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception ex) {
-            throw new IllegalStateException("游标签名失败", ex);
-        }
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(hmac.sign(body.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static boolean constantTimeEquals(String expected, String actual) {

@@ -60,6 +60,8 @@ mvn -B -ntp spring-boot:run -pl feige-bootstrap -am
 
 应用主类为 `com.feige.v2.bootstrap.FeigeV2Application`，开发 HTTP 端口默认 `8092`。集成测试需要可用 Docker daemon；构建返回 `BUILD SUCCESS` 仍须检查 Surefire 报告和 skipped 数。CI 中 `assert-surefire-ran.mjs` 的阈值是防止空跑的护栏，不会自动解除发布清单登记的跳过项。前端联调注意：`pnpm dev:admin` 经 turbo 会过滤 `V2_ADMIN_PROXY_TARGET` 等环境变量，需要覆盖代理目标时直接在 `apps/admin` 目录用 `pnpm dev` 启动（2026-11-01 实测）。
 
+小程序包体是硬约束：主包/单分包 ≤ 2M、分包合计 ≤ 30M，超限上传被拦（`bigPackageSizeSupport` 只放宽预览与真机调试）。当前 `apps/mini-program/src/app.config.ts` 为主包 7 页 + 20 条分包（`v2/pages-trade` 多页 + 19 个单页分包 `root: 'v2/pages/<page>', pages: ['index']`），主包约 1.93MB，只剩 ~70KB 余量：新增页面默认进分包，加进主包前先复算 `dist-weapp`。`pages` 必须写字面量数组、分包逐条写开——`config-build-manifest.spec.ts`、`route-entry-matrix.spec.ts`、`action-token-matrix.spec.ts` 按静态文本解析注册表，抽成常量或用 `map` 生成会让门禁读不到。改 `app.config.ts` 后跑 `pnpm build:weapp` 并用 `dist-weapp/app.json` 复算主包（总量 − 各分包）。
+
 ## V2 门禁
 
 在仓库根目录运行：
@@ -69,6 +71,8 @@ node scripts/v2/assert-v2-only.mjs
 node scripts/v2/assert-v2-only.mjs --selftest
 node scripts/v2/check-schema-catalog.mjs
 node scripts/v2/check-contract-sync.mjs
+node scripts/v2/audit-lowcode-style-consumption.mjs --check  # 低代码组件声明了样式键、却被自带卡面盖住（covered>0）直接失败
+node scripts/v2/check-editor-budget.mjs  # 编辑器路由 chunk + manifest 静态依赖 gzip ≤500KB；需先构建 apps/admin
 node scripts/v2/check-v2-migrations.mjs
 node scripts/v2/check-baseline-table.mjs
 node scripts/v2/check-ledger-intact.mjs
@@ -80,6 +84,8 @@ node scripts/v2/check-setting-consumers.mjs   # 设置键必须有生产消费�
 node scripts/v2/check-setting-consumers.mjs --selftest
 node scripts/v2/check-deadline-honouring.mjs  # 超时 apply 分支必须与扫描同源（deadline/落库字段/热配置），不得只读静态常量；B 段守五枚窗口（支付/发货/买家确认/退款审核/二手评价）必须有业务调用点；接口层（feige-web）不得自算窗口，也不得直读 TradeDeadlinePolicy 静态值
 node scripts/v2/check-deadline-honouring.mjs --selftest
+node scripts/v2/check-i18n-keys.mjs   # 源码里写死的 t('mini.xxx')/t('admin.xxx') 必须在四种语言词典里解析到；写错命名空间会把 key 原样印到界面
+node scripts/v2/check-i18n-keys.mjs --selftest
 ```
 
 变更 API 时同步修改 OpenAPI、生成类型、前后端实现及契约测试，然后运行 `pnpm api:generate`、`pnpm type-check`、`pnpm test` 和 `node scripts/v2/check-contract-sync.mjs`。变更数据库时新增 Flyway `V*` 与对应 rollback `U*`，并运行迁移门禁及迁移集成测试。`scripts/security-gate.sh` 是旧入口并已 fail-closed；不要把它当成 V2 安全扫描，实际安全门禁见 `.github/workflows/ci-v2.yml` 和 `docs/operations/V2-RELEASE-CHECKLIST.md`。

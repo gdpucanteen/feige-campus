@@ -115,12 +115,9 @@ onUnmounted(stopBackspaceRepeat)
   background: var(--feige-bg);
   border-top: var(--feige-divider-width) solid var(--feige-divider-color);
   position: relative;
-  /* 面板入场（统一 bottom-sheet 口径）：自底部上滑 300ms */
-  animation: feige-emoji-rise 300ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-@keyframes feige-emoji-rise {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
+  /* 不做 translateY(100%) 入场：面板挂在 position:fixed 的创作栏里，入场动画一旦被
+     冻结在 currentTime=0（发布页 panel 同族问题，audit-findings §7.补.33 实测），整块面板
+     停在视口下方，用户看到的是"点表情没反应、东西弹不出来"。常显即常可点。 */
 }
 .feige-emoji__cats {
   display: flex;
@@ -168,7 +165,10 @@ onUnmounted(stopBackspaceRepeat)
 .feige-emoji__cells {
   display: flex;
   flex-wrap: wrap;
-  padding: 12rpx 16rpx calc(90rpx + env(safe-area-inset-bottom));
+  /* 底部留白只给"删除键"让位（88rpx 键 + 20rpx 边距 + 余量），不再叠 safe-area：
+     面板挂在创作栏里，Home Indicator 的安全区已由创作栏自身的 padding-bottom 承担，
+     这里再加一次会把最后一行表情整体顶高 ~34px。 */
+  padding: 12rpx 16rpx 120rpx;
 }
 .feige-emoji__cell {
   width: 12.5%; /* 每行 8 个 */
@@ -184,7 +184,8 @@ onUnmounted(stopBackspaceRepeat)
 .feige-emoji__backspace {
   position: absolute;
   right: 20rpx;
-  bottom: calc(20rpx + env(safe-area-inset-bottom));
+  /* 同上：安全区由创作栏负责，面板内不再计一次（否则删除键浮到表情网格中部） */
+  bottom: 20rpx;
   /* 72rpx=36px，浮在面板右下角的手指目标，抬到 88rpx(44px) 才算合格热区 */
   width: 88rpx;
   height: 88rpx;

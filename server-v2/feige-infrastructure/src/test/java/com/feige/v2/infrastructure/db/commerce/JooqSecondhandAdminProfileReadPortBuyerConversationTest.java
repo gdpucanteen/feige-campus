@@ -6,6 +6,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -65,12 +69,13 @@ class JooqSecondhandAdminProfileReadPortBuyerConversationTest {
                 isNull(), eq(100))).thenReturn(CursorPage.empty());
         when(errands.findPageByParty(any(), eq(TENANT), eq(userId), isNull(), eq(100)))
                 .thenReturn(CursorPage.empty());
-        when(links.conversationIdsForListing(TENANT, listingId)).thenReturn(List.of(conversationId, conversationId));
-        when(messages.pageOf(TENANT, conversationId, 200)).thenReturn(List.of(
-                new DirectMessageAdminReadPort.Message(PublicId.random(), PublicId.random(), "hello", NOW, null,
+        when(links.conversationIdsForListing(TENANT, listingId, 100))
+                .thenReturn(List.of(conversationId, conversationId));
+        when(messages.metadataPageOf(TENANT, conversationId, 200)).thenReturn(List.of(
+                new DirectMessageAdminReadPort.Metadata(PublicId.random(), NOW, null,
                         "AVAILABLE", false, null)));
-        when(credits.findEvents(TENANT, userId)).thenReturn(List.of());
-        when(ratings.findForUser(TENANT, userId)).thenReturn(List.of());
+        when(credits.findRecentEvents(TENANT, userId, 100)).thenReturn(List.of());
+        when(ratings.findRecentForUser(TENANT, userId, 100)).thenReturn(List.of());
 
         var port = new JooqSecondhandAdminProfileReadPort(listings, orders, errands, links, messages, credits, ratings);
 
@@ -79,6 +84,10 @@ class JooqSecondhandAdminProfileReadPortBuyerConversationTest {
         assertThat(snapshot.conversations()).hasSize(1);
         assertThat(snapshot.conversations().getFirst().listingId()).isEqualTo(listingId);
         assertThat(snapshot.conversations().getFirst().messages()).hasSize(1);
-        verify(links).conversationIdsForListing(TENANT, listingId);
+        verify(links).conversationIdsForListing(TENANT, listingId, 100);
+        verify(messages).metadataPageOf(TENANT, conversationId, 200);
+        // tenantId 是 long：用 any() 会在参数求值阶段拆箱 null 抛 NPE，把 Mockito 留在"未完成校验"态，
+        // 连累同批其它类的用例；必须用 anyLong()。
+        verify(messages, never()).pageOf(anyLong(), any(), anyInt());
     }
 }

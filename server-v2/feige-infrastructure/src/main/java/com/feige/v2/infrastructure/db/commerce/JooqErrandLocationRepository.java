@@ -52,8 +52,14 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
             field(name("errand_location_track", "consent_version"), Integer.class);
     private static final Field<String> CONSENT_TEXT =
             field(name("errand_location_track", "consent_text_version"), String.class);
+    // DATETIME(6) stores UTC wall time. Bind and fetch its text to avoid JDBC applying the JVM time zone.
+    private static final org.jooq.DataType<LocalDateTime> UTC_DATETIME =
+            org.jooq.impl.SQLDataType.VARCHAR.asConvertedDataType(LocalDateTime.class,
+                    value -> value == null ? null : LocalDateTime.parse(value.replace(' ', 'T')),
+                    value -> value == null ? null : value.toString().replace('T', ' '));
+
     private static final Field<LocalDateTime> CONSENTED_AT =
-            field(name("errand_location_track", "consented_at"), LocalDateTime.class);
+            field(name("errand_location_track", "consented_at"), UTC_DATETIME);
     private static final Field<java.math.BigDecimal> FIRST_LAT =
             field(name("errand_location_track", "first_lat"), java.math.BigDecimal.class);
     private static final Field<java.math.BigDecimal> FIRST_LNG =
@@ -61,7 +67,7 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
     private static final Field<Integer> FIRST_ACCURACY =
             field(name("errand_location_track", "first_accuracy_m"), Integer.class);
     private static final Field<LocalDateTime> FIRST_CAPTURED_AT =
-            field(name("errand_location_track", "first_captured_at"), LocalDateTime.class);
+            field(name("errand_location_track", "first_captured_at"), UTC_DATETIME);
     private static final Field<java.math.BigDecimal> LAST_LAT =
             field(name("errand_location_track", "last_lat"), java.math.BigDecimal.class);
     private static final Field<java.math.BigDecimal> LAST_LNG =
@@ -69,17 +75,17 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
     private static final Field<Integer> LAST_ACCURACY =
             field(name("errand_location_track", "last_accuracy_m"), Integer.class);
     private static final Field<LocalDateTime> LAST_CAPTURED_AT =
-            field(name("errand_location_track", "last_captured_at"), LocalDateTime.class);
+            field(name("errand_location_track", "last_captured_at"), UTC_DATETIME);
     private static final Field<String> STATUS = field(name("errand_location_track", "status"), String.class);
     private static final Field<String> ANOMALY_REASON =
             field(name("errand_location_track", "anomaly_reason"), String.class);
     private static final Field<LocalDateTime> LAST_REPORT_AT =
-            field(name("errand_location_track", "last_report_at"), LocalDateTime.class);
+            field(name("errand_location_track", "last_report_at"), UTC_DATETIME);
     private static final Field<LocalDateTime> RETENTION_EXPIRES_AT =
-            field(name("errand_location_track", "retention_expires_at"), LocalDateTime.class);
+            field(name("errand_location_track", "retention_expires_at"), UTC_DATETIME);
     private static final Field<Long> VERSION = field(name("errand_location_track", "version"), Long.class);
     private static final Field<LocalDateTime> UPDATED_AT =
-            field(name("errand_location_track", "updated_at"), LocalDateTime.class);
+            field(name("errand_location_track", "updated_at"), UTC_DATETIME);
 
     private static final Field<?>[] COLUMNS = {ORDER_ID, TENANT_ID, RIDER_ID, CONSENT_VERSION, CONSENT_TEXT,
             CONSENTED_AT, FIRST_LAT, FIRST_LNG, FIRST_ACCURACY, FIRST_CAPTURED_AT,
@@ -158,8 +164,7 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
     }
 
     /**
-     * 中转交接：只改 rider_id/version/updated_at，其余履约事实（同意、首末点、保留期）原样保留；
-     * CAS 按 version 防止与并发上报互相覆盖。
+     * 中转交接：CAS 同时切换骑手、独立同意和新轨迹首点，旧骑手的首末点不会被伪装成承接骑手数据。
      */
     @Override
     public boolean transferRider(ErrandLocationTrack next, long expectVersion) {
@@ -167,6 +172,20 @@ public final class JooqErrandLocationRepository implements ErrandLocationReposit
         requireNextVersion(next.version(), expectVersion + 1, "定位轨迹", next.orderId());
         int affected = dsl.update(TRACK)
                 .set(RIDER_ID, UuidBytes.toBytes(next.riderId().uuid()))
+                .set(CONSENT_VERSION, next.consentVersion())
+                .set(CONSENT_TEXT, next.consentTextVersion())
+                .set(CONSENTED_AT, utc(next.consentedAt()))
+                .set(FIRST_LAT, decimal(firstOf(next).map(Point::latitude)))
+                .set(FIRST_LNG, decimal(firstOf(next).map(Point::longitude)))
+                .set(FIRST_ACCURACY, firstOf(next).map(Point::accuracyMeters).orElse(null))
+                .set(FIRST_CAPTURED_AT, utc(firstOf(next).map(Point::capturedAt).orElse(null)))
+                .set(LAST_LAT, decimal(latest(next).map(Point::latitude)))
+                .set(LAST_LNG, decimal(latest(next).map(Point::longitude)))
+                .set(LAST_ACCURACY, latest(next).map(Point::accuracyMeters).orElse(null))
+                .set(LAST_CAPTURED_AT, utc(latest(next).map(Point::capturedAt).orElse(null)))
+                .set(STATUS, next.status().name())
+                .set(ANOMALY_REASON, truncate(next.anomalyReason(), 64))
+                .set(LAST_REPORT_AT, utc(next.lastReportAt()))
                 .set(VERSION, expectVersion + 1)
                 .set(UPDATED_AT, utc(time.now()))
                 .where(ORDER_ID.eq(UuidBytes.toBytes(next.orderId().uuid())))

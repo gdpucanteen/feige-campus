@@ -173,6 +173,91 @@ describe('Lowcode Page Schema v3', () => {
     expect(codesOf(schema)).toContain('NODE_LIMIT_EXCEEDED')
   })
 
+  it('1000 节点契约上限可接受，1001 节点被拒绝', () => {
+    const schema = baseSchema()
+    schema.compatibility = { ...(schema.compatibility as Json), maxNodes: 1000 }
+    schema.dataBindings = []
+    schema.regions = Array.from({ length: 10 }, (_, regionIndex) => ({
+      id: `r${regionIndex}`,
+      layout: { type: 'stack' },
+      nodes: Array.from({ length: 100 }, (_, nodeIndex) => ({
+        id: `r${regionIndex}-n${nodeIndex}`,
+        componentType: 'text',
+        componentVersion: '1.0.0',
+        props: { content: `节点 ${regionIndex}-${nodeIndex}` },
+      })),
+    }))
+    const result = validateLowcodePageSchema(schema)
+    expect(result.ok).toBe(true)
+
+    ;(schema.regions as Json[]).push({
+      id: 'r10',
+      layout: { type: 'stack' },
+      nodes: [{ id: 'r10-n0', componentType: 'text', componentVersion: '1.0.0', props: { content: '额外节点' } }],
+    })
+    expect(codesOf(schema)).toContain('NODE_LIMIT_EXCEEDED')
+  })
+
+  it('1000 个带常规样式的节点仍在 512KB 字节上限内（避免节点数合法但字节超限）', () => {
+    const schema = baseSchema()
+    schema.compatibility = {
+      ...(schema.compatibility as Json),
+      maxNodes: 1000,
+      maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES,
+    }
+    schema.dataBindings = []
+    const style = {
+      fontSize: 20,
+      color: '#1f2329',
+      padding: { value: 16, unit: 'rpx' },
+      margin: { value: 8, unit: 'rpx' },
+      textAlign: 'left',
+      lineHeight: 1.5,
+      fontWeight: 'bold',
+      backgroundColor: '#ffffff',
+      borderRadius: 8,
+    }
+    schema.regions = Array.from({ length: 10 }, (_, regionIndex) => ({
+      id: `r${regionIndex}`,
+      layout: { type: 'stack' },
+      nodes: Array.from({ length: 100 }, (_, nodeIndex) => ({
+        id: `r${regionIndex}-n${nodeIndex}`,
+        componentType: 'text',
+        componentVersion: '1.0.0',
+        props: { content: `节点 ${regionIndex}-${nodeIndex}` },
+        style,
+      })),
+    }))
+    const result = validateLowcodePageSchema(schema)
+    expect(result.ok).toBe(true)
+    const bytes = JSON.stringify(schema).length
+    expect(bytes).toBeGreaterThan(262_144)
+    expect(bytes).toBeLessThanOrEqual(LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES)
+  })
+
+  it('全页零节点（所有区域均空）被拒绝', () => {
+    const schema = baseSchema()
+    ;(schema.regions as Json[]).forEach((region) => { region.nodes = [] })
+    const result = validateLowcodePageSchema(schema)
+    expect(result.ok).toBe(false)
+    // expect(...) 不带断言签名，收窄不了联合类型：先显式抛，后面那几行才有 issues 可读
+    if (result.ok) throw new Error('预期校验失败，实际通过')
+    const issue = result.issues.find(
+      (i) => i.code === 'NODE_STRUCTURE_INVALID' && i.messageKey === 'validationMsgs.nodesTotalMin',
+    )
+    expect(issue, '应报零节点下限').toBeDefined()
+  })
+
+  it('仅单个区域为空、其余区域有节点时仍合法（空容器/空区域不拦）', () => {
+    const schema = baseSchema()
+    ;(schema.regions as Json[]).push({
+      id: 'empty-region',
+      layout: { type: 'stack' },
+      nodes: [],
+    })
+    expect(validateLowcodePageSchema(schema).ok).toBe(true)
+  })
+
   it('超限体积被拒绝', () => {
     const schema = baseSchema()
     schema.compatibility = { ...(schema.compatibility as Json), maxSchemaBytes: 1024 }
@@ -484,6 +569,30 @@ describe('Lowcode Page Schema v3', () => {
     expect(validateLowcodePageSchema(schema).ok).toBe(true)
   })
 
+  it('visibleWhen 的 $item. 字段只允许出现在循环容器子树内', () => {
+    const inside = baseSchema()
+    const region = (inside.regions as Json[])[0]
+    ;(region.nodes as Json[]).push({
+      id: 'repeat-list', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: [{ state: 'OPEN' }] }, style: {}, events: [],
+      nodes: [{
+        id: 'item-text', componentType: 'text', componentVersion: '1.0.0',
+        props: { content: '$item.title' }, style: {}, events: [],
+        visibleWhen: { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' },
+      }],
+    })
+    expect(validateLowcodePageSchema(inside).ok).toBe(true)
+
+    const outside = baseSchema()
+    ;((outside.regions as Json[])[0].nodes as Json[])[0].visibleWhen = { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' }
+    const result = validateLowcodePageSchema(outside)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      const issue = result.issues.find((i) => i.code === 'CONDITION_INVALID')
+      expect(issue).toEqual(expect.objectContaining({ path: 'regions[0].nodes[0].visibleWhen.fieldPath', messageKey: 'validationMsgs.conditionItemFieldOutsideRepeat' }))
+    }
+  })
+
   it('身份来源的绑定目标禁止条件显隐（否则页面只剩一个武装的报名/购买入口）', () => {
     // 与运行时 CT-B2 降级同一条判据的**静态形态**：身份来源决定入口"报的是哪个活动/商品"，
     // 其绑定目标被 visibleWhen 裁掉后，入口仍然亮着却没有任何业务主体可依——发布期就拦掉。
@@ -723,9 +832,15 @@ describe('style-spec 表驱动校验（每类控件都有双向牙）', () => {
     expect(patterns.length).toBe(1)
     const key = patterns[0].key
     valid({ [key]: '0 4px 12px -2px' })
+    // rgba()/十六进制多层阴影是编辑器面板的常规取值：Java 端此前按 40 位通用串校验，
+    // 括号与逗号一律判红，导致"编辑器能存、存草稿 400"（审查 P1-4）。两端现在同形。
+    valid({ [key]: '0 2px 8px rgba(0, 0, 0, 0.2)' })
+    valid({ [key]: '0 1px 2px #00000033, 0 8px 24px rgba(0, 0, 0, 0.2)' })
     invalid({ [key]: '0 4px 12px; color red' })
     invalid({ [key]: '0 4px 12px rgba(0 0 0 / 0.2)' })
     invalid({ [key]: 8 })
+    // 与 Java 同步的 120 位上限：超长串不再无限放行
+    invalid({ [key]: '0 0 0 ' + 'a'.repeat(120) })
   })
 
   it('styleValue 类（width/height/left/top）：数字与受限串放行，布尔判红', () => {

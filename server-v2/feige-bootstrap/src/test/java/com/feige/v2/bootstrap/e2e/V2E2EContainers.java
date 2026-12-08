@@ -21,7 +21,8 @@ public final class V2E2EContainers {
 
     /** 镜像版本与 docker-v2/docker-compose.yml 保持一致，否则"测试过的中间件"不是部署的那一个。 */
     public static final String REDIS_IMAGE = "redis:7.4-alpine";
-    public static final String RABBIT_IMAGE = "rabbitmq:3.13-management-alpine";
+    public static final String RABBIT_IMAGE = System.getProperty(
+            "v2.e2e.rabbit.image", "rabbitmq:4.4-management-alpine");
 
     public static final MySQLContainer<?> MYSQL = V2TestSchemas.mysql();
 
@@ -36,10 +37,10 @@ public final class V2E2EContainers {
         REDIS.start();
     }
 
-    /** 连接串补齐生产同款的会话参数；容器无 TLS，故 useSSL=false（生产为 true，见 application.yml）。 */
+    /** 连接串补齐生产同款的会话参数（含 application.yml 指定的 Asia/Shanghai）；容器无 TLS，故 useSSL=false。 */
     public static String mysqlJdbcUrl() {
         return MYSQL.getJdbcUrl()
-                + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+                + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
                 + "&characterEncoding=utf8&rewriteBatchedStatements=true";
     }
 

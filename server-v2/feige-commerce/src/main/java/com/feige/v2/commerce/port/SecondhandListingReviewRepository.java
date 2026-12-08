@@ -18,6 +18,16 @@ public interface SecondhandListingReviewRepository {
 
     void insert(ReviewRecord record);
 
+    default java.util.Optional<ReviewRecord> findLatestForListing(long tenantId, PublicId listingId) {
+        return java.util.Optional.empty();
+    }
+
+    /** 提交申诉时锁定与商品绑定的决定行，避免审核结论和申诉受理交叉读取。 */
+    default java.util.Optional<ReviewRecord> findDecisionForUpdate(long tenantId, PublicId listingId,
+                                                                    PublicId reviewDecisionId) {
+        return findLatestForListing(tenantId, listingId).filter(record -> record.recordId().equals(reviewDecisionId));
+    }
+
     record ReviewRecord(PublicId recordId, long tenantId, PublicId listingId, PublicId reviewerId,
                         Decision decision, String reason, Instant decisionAt) {
 

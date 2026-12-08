@@ -27,6 +27,18 @@ class ContentOutletAuthorBatchingTest {
     private static final PublicId READER = PublicId.parse("01991306-7c39-7000-8000-000000000204");
 
     @Test
+    void detailsNeverEmbedTheSeparatelyAuthorizedCommentThread() {
+        var world = new ContentFixtures.World();
+        var post = world.publishPublished(ALICE, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC, "公开帖子");
+        world.comments.seed(post, BOB, "读者", false, null, "独立评论");
+        var reader = ContentFixtures.viewer(READER, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A);
+        assertThat(world.outlets.detail(reader, post).comments()).isEmpty();
+        assertThat(world.outlets.commentThread(reader, post, null)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("三帖 feed 列表：作者解析恰好一次批量调用，零次逐帖查询")
     void listBatchResolvesAuthorsWithoutPerPostQueries() {
         ContentFixtures.World world = new ContentFixtures.World();

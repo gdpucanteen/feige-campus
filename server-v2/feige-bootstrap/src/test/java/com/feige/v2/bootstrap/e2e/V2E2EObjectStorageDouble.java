@@ -42,6 +42,28 @@ public class V2E2EObjectStorageDouble {
     /** 内存实现：evidenceRef → 封存状态。进程内可见，跨用例共享（每所学校的记录本来就各不相同）。 */
     static final class InMemoryEvidence implements VerificationEvidencePort {
 
+        final Map<Long, Runnable> afterStage = new ConcurrentHashMap<>();
+        private final Map<String, byte[]> images = new ConcurrentHashMap<>();
+        @Override public void putBytes(String key, byte[] payload) {
+            if (!stagedUntil.containsKey(key)) throw ErrorCode.CONFLICT.of("材料槽不存在");
+            images.put(key, payload.clone());
+        }
+        @Override public FrozenEvidence freeze(String staging, String destination, Instant now) {
+            byte[] image = images.get(staging);
+            if (image == null) throw ErrorCode.CONFLICT.of("材料尚未上传");
+            byte[] previous = images.putIfAbsent(destination, image.clone());
+            if (previous != null && !java.util.Arrays.equals(previous, image)) throw ErrorCode.CONFLICT.of("材料已经冻结");
+            sealedAt.put(destination, now);
+            try {
+                return new FrozenEvidence(image.length, "image/png", java.util.HexFormat.of().formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(image)), now);
+            } catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+        }
+        @Override public void purge(String key) {
+            stagedUntil.remove(key);
+            sealedAt.remove(key);
+            images.remove(key);
+        }
         private final Map<String, Instant> sealedAt = new ConcurrentHashMap<>();
         private final Map<String, Instant> stagedUntil = new ConcurrentHashMap<>();
 
@@ -53,6 +75,8 @@ public class V2E2EObjectStorageDouble {
             }
             String ref = "e2e-evidence/" + schoolId + "/" + actorId.value() + "/" + PublicId.random().value();
             stagedUntil.put(ref, now.plus(uploadWindow));
+            var hook = afterStage.remove(schoolId);
+            if (hook != null) hook.run();
             return new StagedEvidence(ref, "https://e2e.invalid/upload/" + ref, now.plus(uploadWindow));
         }
 
@@ -70,15 +94,6 @@ public class V2E2EObjectStorageDouble {
         }
 
         @Override
-        public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
-            // 封存只在窗口内成立一次：越界说明调用顺序被改坏，而不是"存储没配"。
-            if (!stagedUntil.containsKey(evidenceRef)) {
-                throw ErrorCode.RESOURCE_NOT_FOUND.of("未 stage 过的材料引用: " + evidenceRef);
-            }
-            sealedAt.put(evidenceRef, now);
-        }
-
-        @Override
         public SignedEvidenceUrl signForRead(String evidenceRef, Instant now, Duration ttl) {
             if (!sealedAt.containsKey(evidenceRef)) {
                 throw ErrorCode.RESOURCE_NOT_FOUND.of("材料尚未封存: " + evidenceRef);
@@ -86,9 +101,5 @@ public class V2E2EObjectStorageDouble {
             return new SignedEvidenceUrl(evidenceRef, "https://e2e.invalid/read/" + evidenceRef, now.plus(ttl));
         }
 
-        @Override
-        public void schedulePurge(String evidenceRef, Instant purgeAt, String reason) {
-            sealedAt.remove(evidenceRef);
-        }
     }
 }

@@ -1,5 +1,8 @@
 package com.feige.v2.web.rest.campus;
 
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -85,6 +88,7 @@ class V2CampusControllerTest {
     private CampusAdminService campuses;
     private ActivityTicketPaymentSupport tickets;
     private MockMvc mvc;
+    private final ActionDecisionPort actions = mock(ActionDecisionPort.class);
 
     @BeforeEach
     void setUp() {
@@ -121,7 +125,7 @@ class V2CampusControllerTest {
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders.standaloneSetup(
                         new V2CampusController(operations, activities, signups, boards, profiles, campuses,
-                                tickets, com.feige.v2.kernel.tx.UnitOfWork.passthrough()))
+                                tickets, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), actions))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
@@ -129,6 +133,19 @@ class V2CampusControllerTest {
     }
 
     // ------------------------------------------------------------------ 公开校区
+
+    @Test
+    void schoolRuleProtectsNavigation() throws Exception {
+        when(boards.activeBoards(eq(TENANT), isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(), null, false));
+        org.mockito.Mockito.doThrow(com.feige.v2.kernel.error.ErrorCode.SCHOOL_ACTION_DENIED.of("school rule"))
+                .when(actions).require(any(), org.mockito.ArgumentMatchers.isNull(),
+                        org.mockito.ArgumentMatchers.isNull(), eq(BusinessAction.FORUM_BOARD_READ));
+        mvc.perform(get("/api/v2/boards").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SCHOOL_ACTION_DENIED"));
+        verifyNoInteractions(boards);
+    }
 
     @Test
     @DisplayName("GET /campuses 匿名 200：只出 ACTIVE 校区按 tenantId 升序，坐标原样带出")
@@ -243,7 +260,7 @@ class V2CampusControllerTest {
     void activitiesReturnContractShape() throws Exception {
         Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", null, 50, 0,
                 Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0, null);
-        when(activities.visibleActivities(eq(TENANT), isNull(), eq(20)))
+        when(activities.visibleActivities(any(ActiveTenant.class), isNull(), eq(20)))
                 .thenReturn(new CursorPage<>(List.of(open), open.id().value(), true));
 
         mvc.perform(get("/api/v2/activities").header("Authorization", "Bearer student-token"))

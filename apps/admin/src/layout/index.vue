@@ -222,6 +222,8 @@ import {
   OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
   Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets,
   Lock, Key, Wallet, Avatar, School, Switch, Coin, Present,
+  Picture, Finished, Document, ScaleToOriginal, Operation, Brush,
+  ChatLineRound, Histogram, Bell, Promotion,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores'
@@ -289,6 +291,9 @@ const ICON_MAP: Record<string, Component> = {
   Medal, OfficeBuilding, Iphone, MagicStick, Upload, Notification, Calendar,
   Reading, Headset, Service, Cpu, TrendCharts, DataAnalysis, Tickets, Lock,
   Key, Wallet, Avatar, School, Coin, Present,
+  // menu.ts 引用但此前缺表的 11 枚：缺表会静默回落 Odometer，侧边栏一片"仪表盘"图标
+  Document, Histogram, Picture, Finished, ScaleToOriginal, Operation,
+  Brush, ChatLineRound, Bell, Promotion, Switch,
 }
 
 function iconOf(name: string): Component {
@@ -323,8 +328,24 @@ watch(() => route.path, (path) => {
   if (key) menuRef.value?.open(key)
 })
 
+/**
+ * 顶栏标题必须是「当前语言」的菜单名：路由 meta.title 是中文兜底，
+ * 直接拼会在英文界面里留下「管理后台 · 运营概况」。按 path 反查菜单 i18nKey，
+ * 查不到才退回 meta.title（未登记进菜单的页面仍能显示名字）。
+ */
+const titleKeyByPath = computed(() => {
+  const map = new Map<string, string>()
+  const put = (leaf: MenuLeaf) => {
+    if (leaf.i18nKey) map.set(leaf.path, leaf.i18nKey)
+  }
+  MENU_ROOT_ITEMS.forEach(put)
+  MENU_GROUPS.forEach(group => group.children.forEach(put))
+  return map
+})
+
 const headerTitle = computed(() => {
-  const current = route.meta?.title
+  const key = titleKeyByPath.value.get(route.path)
+  const current = (key ? t(key) : route.meta?.title) ?? ''
   return current ? `${t('admin.adminPanel')} · ${current}` : t('admin.adminPanel')
 })
 
@@ -415,6 +436,9 @@ const handleCommand = (cmd: string) => {
 
 /** 登出：先撤销服务端会话，本地令牌无论如何都清（留着服务端已不认的令牌只会处处 401）。 */
 const signOut = async () => {
+  // 重入闸：连点/重复命令不得并发撤销——第二笔 logout 在第一笔清掉令牌后必 401，
+  // 会把"撤销失败"警告打给刚登出的用户。
+  if (signingOut.value) return
   signingOut.value = true
   try {
     await logout({ scope: 'CURRENT_SESSION' })
@@ -466,8 +490,8 @@ onUnmounted(() => {
 }
 
 /* ─── 侧边栏 ─────────────────────────────────────────
-   亮色下也用墨色栏位：整片白色侧栏 + 白色卡片是"后台显得平"的根因，
-   墨色把内容区托起来，层级一次就清楚了。侧栏背后是纯色底，
+   亮色侧栏是极浅蓝纵向渐变（#fcfdff → #f5f9ff），与纯白内容卡拉开层级；
+   暗色档翻成深蓝渐变（见 html.dark .layout-sider）。侧栏为纯色/渐变底，
    不做 backdrop-filter（对纯色模糊零变化，却常驻一个全高合成层）。 */
 .layout-sider {
   background: linear-gradient(180deg, #fcfdff 0%, #f5f9ff 100%);

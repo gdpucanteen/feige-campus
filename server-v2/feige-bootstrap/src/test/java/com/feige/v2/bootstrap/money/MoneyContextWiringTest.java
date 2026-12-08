@@ -47,6 +47,11 @@ class MoneyContextWiringTest {
         }
 
         @Bean
+        com.feige.v2.contracts.access.ActionDecisionPort actionDecisionPort() {
+            return org.mockito.Mockito.mock(com.feige.v2.contracts.access.ActionDecisionPort.class);
+        }
+
+        @Bean
         V2Secrets v2Secrets() {
             return new V2Secrets(
                     new V2Secrets.Jwt("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210fed",

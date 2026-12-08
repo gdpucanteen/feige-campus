@@ -31,13 +31,13 @@ class CommentReplyPreviewTest {
     }
 
     @Test
-    @DisplayName("thread 随行下发预览：≤3 位最新可见回复作者，与回复行视图同源；匿名回复给别名+『认证用户』")
+    @DisplayName("thread 随行下发预览：≤3 位最新可见回复作者，与回复行视图同源")
     void previewMirrorsReplyExposure() {
         var root = world.commentService.post(world.verifiedCommenter("pvroot0001"), contentId, "主楼层", false);
 
         var r1 = world.commentService.reply(commenter("b1"), contentId, root.commentId(), "回复一", false);
         var r2 = world.commentService.reply(commenter("b2"), contentId, root.commentId(), "回复二", false);
-        var r3 = world.commentService.reply(commenter("b3"), contentId, root.commentId(), "匿名回复", true);
+        world.commentService.reply(commenter("b3"), contentId, root.commentId(), "回复三", false);
         var r4 = world.commentService.reply(commenter("b4"), contentId, root.commentId(), "回复四", false);
         var r5 = world.commentService.reply(commenter("b5"), contentId, root.commentId(), "回复五", false);
 
@@ -60,12 +60,7 @@ class CommentReplyPreviewTest {
             assertThat(preview.get(index).handle()).isEqualTo(row.authorHandle());
             assertThat(preview.get(index).masked()).isEqualTo(row.maskedAuthor());
         }
-        // 预览里恰好有一条匿名回复（r3，"认证用户"），按 ID 定位校验脱敏口径
-        CommentApplicationService.ReplyAuthor anonymous = preview.stream()
-                .filter(author -> author.authorId().value().equals(r3.exposedAuthorId().value()))
-                .findFirst().orElseThrow(() -> new AssertionError("匿名回复必须进预览"));
-        assertThat(anonymous.masked()).as("匿名回复必须脱敏").isTrue();
-        assertThat(anonymous.handle()).isEqualTo("认证用户");
+        assertThat(preview).allSatisfy(author -> assertThat(author.masked()).isFalse());
     }
 
     @Test

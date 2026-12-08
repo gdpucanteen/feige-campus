@@ -192,17 +192,22 @@ public class V2ErrandFulfillmentController {
                                                 HttpServletRequest request) {
         ActiveTenant viewer = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        HandoffRow row = handoffs.offer(viewer.tenantId(), requireId(id),
-                viewer.actorId(), body.toRider(), body.evidenceMediaId(), TraceIdFilter.of(request));
+        HandoffRow row = handoffs.offer(viewer, requireId(id), body.toRider(), body.evidenceMediaId(), TraceIdFilter.of(request));
         return handoffViewOf(row);
     }
 
-    /** 承接骑手确认：确认人身份取自 token；确认即完成订单换人（同一工作单元）。 */
+    /** 承接骑手确认：token 身份与独立定位同意/首点一并原子落库。 */
     @PostMapping("/{id}/handoff/confirm")
-    public ErrandHandoffView confirmErrandHandoff(@PathVariable String id, HttpServletRequest request) {
+    public ErrandHandoffView confirmErrandHandoff(@PathVariable String id,
+                                                   @RequestBody @Valid HandoffLocationConsentRequest body,
+                                                   HttpServletRequest request) {
         ActiveTenant viewer = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        var confirmation = handoffs.confirm(viewer.tenantId(), requireId(id), viewer.actorId(),
+        PublicId orderId = requireId(id);
+        ErrandOrder.LocationConsent consent = handoffs.buildLocationConsent(viewer.tenantId(), orderId,
+                body.consentVersion(), body.consentTextVersion(), body.latitude(), body.longitude(),
+                body.accuracyMeters(), body.capturedAt());
+        var confirmation = handoffs.confirm(viewer, orderId, consent,
                 TraceIdFilter.of(request));
         return handoffViewOf(confirmation.handoff());
     }
@@ -244,6 +249,18 @@ public class V2ErrandFulfillmentController {
 
     /** 契约 {@code ErrandHandoffOfferRequest}：evidenceMediaId 是交接现场照片的可选引用。 */
     public record ErrandHandoffOfferRequest(@NotNull PublicId toRider, PublicId evidenceMediaId) {
+    }
+
+    /** 套用接单定位授权词表，承接骑手必须独立同意并提交首个有效定位点。 */
+    public record HandoffLocationConsentRequest(
+            @NotNull Integer consentVersion,
+            @NotBlank @jakarta.validation.constraints.Size(max = 32) String consentTextVersion,
+            @NotNull @jakarta.validation.constraints.DecimalMin("-90.0")
+            @jakarta.validation.constraints.DecimalMax("90.0") Double latitude,
+            @NotNull @jakarta.validation.constraints.DecimalMin("-180.0")
+            @jakarta.validation.constraints.DecimalMax("180.0") Double longitude,
+            @NotNull @jakarta.validation.constraints.Min(0) Integer accuracyMeters,
+            @NotNull Instant capturedAt) {
     }
 
     // ------------------------------------------------------------------ 契约形状（响应）

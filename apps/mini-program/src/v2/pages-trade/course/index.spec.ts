@@ -83,6 +83,7 @@ type CourseVm = {
   pickScore: (value: number) => void
   submit: () => Promise<void>
   removeRating: (item: Record<string, unknown>) => Promise<void>
+  removingRatingId: string
   ratingLabel: (item: Record<string, unknown>) => string
 }
 
@@ -155,6 +156,26 @@ describe('课程详情 · 评课', () => {
     expect(campusApi.deleteCourseRating).toHaveBeenCalledWith('r-2')
     expect(vm.ratings.some((row) => row.id === 'r-2')).toBe(false)
     expect(taro.showToast).toHaveBeenCalledWith({ title: '评课已删除', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('删除评课在途闸：首请求未返回前重复触发只调一次，返回后释放 busyId', async () => {
+    let resolveDelete: (value: unknown) => void = () => undefined
+    campusApi.deleteCourseRating.mockImplementation(() => new Promise((resolve) => { resolveDelete = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as CourseVm
+    const own = vm.ratings.find((row) => row.authorId === 'acc-me')!
+
+    const first = vm.removeRating(own)
+    await flushPromises()
+    expect(vm.removingRatingId).toBe('r-2')
+    await vm.removeRating(own)
+    expect(campusApi.deleteCourseRating).toHaveBeenCalledTimes(1)
+
+    resolveDelete(undefined)
+    await first
+    await flushPromises()
+    expect(vm.removingRatingId).toBe('')
     wrapper.unmount()
   })
 

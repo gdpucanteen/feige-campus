@@ -30,10 +30,20 @@ public class SecondhandTradeTimingService {
         return settings.find(tenantId).orElse(SecondhandTradeTiming.DEFAULTS);
     }
 
+    public record Versioned(SecondhandTradeTiming settings, long version, boolean configured) { }
+
+    public Versioned versioned(long tenantId) {
+        return settings.findVersioned(tenantId)
+                .map(row -> new Versioned(row.timing(), row.revision(), true))
+                .orElseGet(() -> new Versioned(SecondhandTradeTiming.DEFAULTS, 0, false));
+    }
+
     public SecondhandTradeTiming saveSettings(long tenantId, int offerTtlHours, int acceptedTtlHours,
-                                              PublicId updatedBy, Instant at) {
+                                              PublicId updatedBy, Instant at, long expectedVersion) {
         SecondhandTradeTiming next = SecondhandTradeTiming.of(offerTtlHours, acceptedTtlHours);
-        settings.save(tenantId, next, updatedBy, at);
+        if (!settings.saveVersioned(tenantId, next, updatedBy, at, expectedVersion)) {
+            throw com.feige.v2.kernel.error.ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("议价时限已被并发修改，请刷新后重试");
+        }
         return next;
     }
 }

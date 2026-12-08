@@ -23,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 用户卡片：头像 + 昵称（认证标记）+ 简介 + 关注按钮。
  * 头像大小/边框、昵称/简介颜色字号、按钮样式均可由 props 覆盖。
@@ -52,7 +53,12 @@ const props = defineProps<{
   buttonBgColor?: string
   buttonTextColor?: string
   bgColor?: string
+  /** 节点 style 的边框/圆角落到真实卡面，而不是只落在被卡片盖住的外层。 */
+  borderColor?: string
+  borderWidth?: number
+  radius?: number
   padding?: number
+  surfaceStyle?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -62,11 +68,15 @@ const emit = defineEmits<{
 
 const rootStyle = computed(() => ({
   backgroundColor: props.bgColor || 'var(--feige-surface)',
-  padding: props.padding !== undefined ? `${props.padding}rpx` : '24rpx',
-  borderRadius: 'var(--feige-radius-md)',
+  padding: props.padding !== undefined ? `${rpxLength(props.padding)}` : rpxLength(24),
+  borderRadius: props.radius !== undefined ? `${rpxLength(props.radius)}` : 'var(--feige-radius-md)',
+  ...(props.borderWidth !== undefined && props.borderWidth > 0 && props.borderColor !== undefined
+    ? { border: `${rpxLength(props.borderWidth)} solid ${props.borderColor}` }
+    : {}),
+  ...(props.surfaceStyle ?? {}),
 }))
 const avatarStyle = computed(() => {
-  const size = `${props.avatarSize ?? 88}rpx`
+  const size = `${rpxLength(props.avatarSize ?? 88)}`
   return {
     width: size,
     height: size,
@@ -76,11 +86,11 @@ const avatarStyle = computed(() => {
 })
 const nameStyle = computed(() => ({
   color: props.nameColor || 'var(--feige-text)',
-  fontSize: `calc(${props.nameSize ?? 30}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.nameSize ?? 30)} * var(--feige-font-scale, 1))`,
 }))
 const bioStyle = computed(() => ({
   color: props.bioColor || 'var(--feige-text-secondary)',
-  fontSize: `calc(${props.bioSize ?? 24}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.bioSize ?? 24)} * var(--feige-font-scale, 1))`,
 }))
 const buttonStyle = computed(() => ({
   backgroundColor: props.buttonBgColor || 'var(--feige-text)',

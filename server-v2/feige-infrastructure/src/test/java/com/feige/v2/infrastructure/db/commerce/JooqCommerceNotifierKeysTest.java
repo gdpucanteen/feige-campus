@@ -3,6 +3,7 @@ package com.feige.v2.infrastructure.db.commerce;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.feige.v2.commerce.domain.policy.SecondhandNotificationKeys;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,36 @@ import org.junit.jupiter.api.Test;
  * 而发送侧真正认的键在这里。两边一旦不同步，管理端保存的覆盖就会静默失效。
  */
 class JooqCommerceNotifierKeysTest {
+
+    @Test
+    void notifierDeclaresEveryErrandTemplateActuallySentByCommerce() {
+        assertThat(JooqCommerceNotifier.copyKeys())
+                .as("跑腿服务发送键必须有可读文案，不能把模板键或参数 JSON 展示给用户")
+                .containsAll(List.of(
+                        "errand.order.paid",
+                        "errand.order.urged",
+                        "errand.order.picked-up",
+                        "errand.order.delivered",
+                        "errand.order.released",
+                        "errand.order.expired",
+                        "errand.order.admin-cancelled",
+                        "errand.rider.defaulted",
+                        "errand.refund.final",
+                        "errand.refund.failed",
+                        "errand.settlement.done",
+                        "errand.settlement.failed",
+                        "errand.dispute.opened",
+                        "errand.dispute.post-sale.opened",
+                        "errand.dispute.resolved",
+                        "errand.dispute.postsale.resolved",
+                        "errand.auto-completed",
+                        "errand.auto-completion.blocked",
+                        "errand.source-invalidated",
+                        "errand.source-refunded-pending",
+                        "errand.handoff.offered",
+                        "errand.handoff.confirmed",
+                        "errand.handoff.withdrawn"));
+    }
 
     @Test
     void notifierDeclaresEverySecondhandKeyThatAdminMayOverride() {

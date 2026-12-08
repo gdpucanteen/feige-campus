@@ -19,13 +19,13 @@ import jakarta.servlet.http.HttpServletRequest;
  * {@link ActiveTenant#viewScopeAllowed(long)} 或 {@link ActiveTenant#requireSameTenant(long)}，
  * 校级管理员没有跨校通道。
  */
-final class V2AdminRequests {
+public final class V2AdminRequests {
 
     private V2AdminRequests() {
     }
 
     /** 管理端全部路由的公共前置：未登录 401（由 {@link V2Requests#tenant} 抛出），非管理角色 403。 */
-    static ActiveTenant administrator(HttpServletRequest request) {
+    public static ActiveTenant administrator(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         if (!administratorEnough(actor, request)) {
             throw ErrorCode.ACCESS_DENIED.of("管理端接口需要管理角色，当前角色: " + actor.role());

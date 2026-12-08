@@ -332,6 +332,12 @@ class SecondhandQuotaGuardApplicationServiceTest {
         }
 
         @Override
+        public CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId,
+                                                              SellerState state, String cursor, int pageSize) {
+            throw new UnsupportedOperationException("不在配额守卫路径上");
+        }
+
+        @Override
         public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId,
                                                                        SecondhandListingRepository.ListingFilter filter,
                                                                        String cursor, int pageSize) {

@@ -89,10 +89,14 @@ public final class S3BlobStorageAdapter implements BlobStorageGateway {
 
     @Override
     public void put(String objectKey, byte[] payload) {
+        put(objectKey, payload, "application/octet-stream");
+    }
+
+    void put(String objectKey, byte[] payload, String contentType) {
         Objects.requireNonNull(payload, "payload");
         S3Request request = signedRequest("PUT", objectKey, null,
                 Map.of("if-none-match", "*",
-                        "content-type", "application/octet-stream",
+                        "content-type", contentType,
                         "x-amz-content-sha256", hex(sha256(payload))),
                 payload);
         HttpTransport.Response response = http.call("s3-put", request.transportRequest(), retryPolicy());
@@ -166,11 +170,12 @@ public final class S3BlobStorageAdapter implements BlobStorageGateway {
             throw new IllegalArgumentException("readAll maxBytes 必须在 1..Integer.MAX_VALUE 范围内");
         }
         S3Request request = signedRequest("GET", objectKey, Map.of(), Map.of(), null);
-        HttpTransport.Response response = http.call("s3-read-all", request.transportRequest(), retryPolicy());
+        HttpTransport.Response response = http.call("s3-read-all", request.transportRequest().withMaxResponseBytes(Math.toIntExact(maxBytes)), retryPolicy());
         requireStatus(response, 200, 0, objectKey, "读取");
-        byte[] body = response.body() == null ? new byte[0] : response.body();
+        byte[] body = response.body();
+        if (body == null) return new byte[0];
         if (body.length > maxBytes) {
-            throw new IllegalStateException("对象超过读取上限: " + objectKey);
+            throw new HttpTransport.ResponseLimitExceeded();
         }
         return body;
     }

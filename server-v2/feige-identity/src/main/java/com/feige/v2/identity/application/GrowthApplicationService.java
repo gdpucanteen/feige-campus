@@ -30,6 +30,12 @@ import com.feige.v2.kernel.id.PublicId;
  */
 public final class GrowthApplicationService {
 
+    private com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actions) {
+        this.actionDecisions = java.util.Objects.requireNonNull(actions);
+    }
+
     /** 中国校园自然日口径：签到按 Asia/Shanghai 的"今天"判定。 */
     private static final ZoneId CAMPUS_ZONE = ZoneId.of("Asia/Shanghai");
 
@@ -119,10 +125,18 @@ public final class GrowthApplicationService {
         return new PointsLogPage(rows, page.nextCursor(), page.hasMore());
     }
 
+    void requireIncentiveJoin(com.feige.v2.contracts.tenant.ActiveTenant actor) {
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.GROWTH_INCENTIVE_JOIN);
+    }
+
     // ------------------------------------------------------------------ 每日签到
 
     /** 今日签到；今天已签抛 409 CONFLICT。 */
-    public SignInView signIn(PublicId accountId) {
+    public SignInView signIn(com.feige.v2.contracts.tenant.ActiveTenant actor) {
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.GROWTH_SIGNIN);
+        PublicId accountId = actor.actorId();
         // 签到总开关（reward.checkinEnabled）：0=关闭签到，在写签到流水/加积分之前如实拒绝。
         if (!checkinEnabled.getAsBoolean()) {
             throw ErrorCode.CONFLICT.of("签到功能当前关闭，请稍后再试");

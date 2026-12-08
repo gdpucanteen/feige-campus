@@ -105,6 +105,21 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
   return wrapper
 }
 
+/**
+ * 取底部动作面板里的某一项（按文案）。
+ * 面板是 v-if + 入场动画后才落 DOM 的，整套用例并行跑（CPU 争抢）时单次 flushPromises
+ * 有概率还没画出来——此前「删除失败」那条就是这样红的（单跑 51 例全绿，全量跑必红）。
+ * 这里用 vi.waitFor 轮询，既修抖动，也让"菜单项真的渲染了"成为断言本身。
+ */
+async function findSheetItem(wrapper: VueWrapper<unknown>, label: string) {
+  let found: ReturnType<VueWrapper<unknown>['find']> | undefined
+  await vi.waitFor(() => {
+    found = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes(label))
+    if (!found) throw new Error(`动作面板项「${label}」未渲染`)
+  }, { timeout: 3000, interval: 50 })
+  return found!
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
@@ -894,7 +909,7 @@ describe('v2 首页瀑布流', () => {
     const wrapper = await mountPage()
     await flushPromises()
     // P2-7：首屏取链走批量端点一次请求，不再逐个 getMediaDownloadUrl。
-    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'])
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'], expect.objectContaining({ onImage: expect.any(Function) }))
     expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
     expect(wrapper.find('.v2-feed__post-cover').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
     wrapper.unmount()
@@ -917,7 +932,7 @@ describe('v2 首页瀑布流', () => {
     const wrapper = await mountPage()
     await flushPromises()
     expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledTimes(1)
-    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'])
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'], expect.objectContaining({ onImage: expect.any(Function) }))
     expect(wrapper.findAll('.v2-feed__post-cover').length).toBe(2)
     wrapper.unmount()
   })
@@ -932,7 +947,7 @@ describe('v2 首页瀑布流', () => {
     })
     const wrapper = await mountPage()
     await flushPromises()
-    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1', 'm-2'])
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1', 'm-2'], expect.objectContaining({ onImage: expect.any(Function) }))
     // 一张坏图不带垮整批：好的渲染，坏的少一张图。
     expect(wrapper.findAll('.v2-feed__post-cover').length).toBe(1)
     wrapper.unmount()
@@ -1071,13 +1086,13 @@ describe('v2 首页瀑布流 · 入口与分享', () => {
     const wrapper = await mountPage()
 
     await wrapper.find('.v2-feed__search-entry').trigger('tap')
-    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index' })
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index?scope=all' })
 
     await wrapper.find('.v2-feed__topic-entry').trigger('tap')
     expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages/topics/index' })
 
     await wrapper.find('.v2-feed__aside-search').trigger('tap')
-    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index' })
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/search/index?scope=all' })
 
     const asideItems = wrapper.findAll('.v2-feed__aside-item')
     expect(asideItems).toHaveLength(3)
@@ -1224,7 +1239,7 @@ describe('v2 首页瀑布流 · 卡片菜单（收藏选夹 / 没兴趣 / 删除
     }
     vm.openCardMenu(content('c-1'))
     await flushPromises()
-    const hideRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('没兴趣'))
+    const hideRow = await findSheetItem(wrapper, '没兴趣')
     await hideRow!.trigger('tap')
     await flushPromises()
     expect(vm.items.map((entry) => entry.id)).toEqual(['c-2'])
@@ -1245,7 +1260,7 @@ describe('v2 首页瀑布流 · 卡片菜单（收藏选夹 / 没兴趣 / 删除
     await flushPromises()
     vm.openCardMenu(content('c-1'))
     await flushPromises()
-    const deleteRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('删除'))
+    const deleteRow = await findSheetItem(wrapper, '删除')
     expect(deleteRow).toBeDefined()
     // 本人帖不再出「举报」，只出「删除」
     expect(wrapper.findAll('.feige-sheet__item').some((node) => node.text().includes('举报'))).toBe(false)
@@ -1284,7 +1299,7 @@ describe('v2 首页瀑布流 · 卡片菜单（收藏选夹 / 没兴趣 / 删除
       code: 'FORBIDDEN', number: 10_403, httpStatus: 403,
       message: '不能删除该内容', traceId: 't', retryable: false, details: {}, envelope: true,
     }))
-    const deleteRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('删除'))
+    const deleteRow = await findSheetItem(wrapper, '删除')
     await deleteRow!.trigger('tap')
     await flushPromises()
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '不能删除该内容', icon: 'none' })
@@ -1298,7 +1313,7 @@ describe('v2 首页瀑布流 · 卡片菜单（收藏选夹 / 没兴趣 / 删除
     const vm = wrapper.vm as unknown as { openCardMenu: (item: Record<string, unknown>) => void }
     vm.openCardMenu(content('c-1'))
     await flushPromises()
-    const reportRow = wrapper.findAll('.feige-sheet__item').find((node) => node.text().includes('举报'))
+    const reportRow = await findSheetItem(wrapper, '举报')
     await reportRow!.trigger('tap')
     await flushPromises()
 

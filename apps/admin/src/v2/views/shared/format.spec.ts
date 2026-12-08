@@ -36,6 +36,8 @@ import {
   formatRfc3339,
   isRfc3339,
   isUuidV7,
+  ledgerSourceTypeText,
+  listJoin,
   locationStatusTag,
   locationStatusText,
   maskedOrDash,
@@ -44,6 +46,8 @@ import {
   releaseReceiptStateText,
   releaseStateText,
   remainingText,
+  riderStateTag,
+  riderStateText,
   riskLevelText,
   verificationStatusText,
 } from './format'
@@ -55,6 +59,14 @@ describe('金额与基点口径', () => {
     expect(formatMoneyMinor(5)).toBe('¥0.05')
     expect(formatMoneyMinor(-1250)).toBe('-¥12.50')
     expect(formatMoneyMinor(1500, 'USD')).toBe('USD 15.00')
+  })
+
+  it('缺字段 / NaN / 非有限数不渲染 NaN，回退占位（AC-12）', () => {
+    expect(formatMoneyMinor(undefined)).toBe('—')
+    expect(formatMoneyMinor(null)).toBe('—')
+    expect(formatMoneyMinor(Number.NaN)).toBe('—')
+    expect(formatMoneyMinor(Number.POSITIVE_INFINITY)).toBe('—')
+    expect(formatMoneyMinor(0)).toBe('¥0.00')
   })
 
   it('creditBps=学分×100、scoreBps=评分×1000，位数给足不裁尾零', () => {
@@ -127,9 +139,26 @@ describe('状态文案', () => {
     expect(auditStateText('UNKNOWN')).toBe('结论不可考')
     expect(auditStateTag('UNKNOWN')).toBe('info')
     expect(auditStateTag('APPLIED')).toBe('success')
+    expect(exportStateText('QUEUED')).toBe('排队中')
+    expect(exportStateText('RUNNING')).toBe('生成中')
+    expect(exportStateText('SUCCEEDED')).toBe('可下载')
+    expect(exportStateText('FAILED')).toBe('失败')
     expect(exportStateText('EXPIRED')).toBe('链接已过期')
+    expect(ledgerSourceTypeText('REFUND')).toBe('退款')
+    expect(ledgerSourceTypeText('PAYMENT_CAPTURE')).toBe('支付入账')
+    expect(ledgerSourceTypeText('REVERSAL')).toBe('红冲')
+    expect(ledgerSourceTypeText('FUTURE_SOURCE')).toBe('FUTURE_SOURCE')
     expect(bizTypeText('ERRAND')).toBe('跑腿')
     expect(ratingAppealStateText('UPHeld')).toBe('申诉成立')
+    // 骑手生命周期派生态（#134 抽共享：列表状态列/筛选下拉/收益页选项共用）
+    expect(riderStateText('PENDING')).toBe('待审')
+    expect(riderStateText('ACTIVE')).toBe('可接单')
+    expect(riderStateText('SUSPENDED')).toBe('停用')
+    expect(riderStateText('DENIED')).toBe('已驳回')
+    expect(riderStateTag('ACTIVE')).toBe('success')
+    expect(riderStateTag('PENDING')).toBe('warning')
+    expect(riderStateTag('SUSPENDED')).toBe('danger')
+    expect(riderStateTag('DENIED')).toBe('danger')
   })
 
   it('未知/缺失状态直出原文或破折号，绝不猜一个合理的词', () => {
@@ -156,7 +185,7 @@ describe('状态文案', () => {
  * 多一枚 ⇒ `CONTENT_KIND_TEXT` 的 Record 键型编译不过（页面会留一格永远不命中的翻译）。
  */
 describe('管理端内容类型：契约值域 ⇄ 标签表', () => {
-  const CONTRACT_KINDS = ['POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'PARTY', 'ANNOUNCEMENT', 'DRAFT']
+  const CONTRACT_KINDS = ['POST', 'QUESTION', 'VENT', 'PHOTO', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'PARTY', 'ANNOUNCEMENT', 'DRAFT']
 
   it('ADMIN_CONTENT_KIND_DOMAIN 与契约抄本逐字逐序相等', () => {
     expect([...ADMIN_CONTENT_KIND_DOMAIN]).toEqual(CONTRACT_KINDS)
@@ -275,5 +304,13 @@ describe('跑腿倒计时/队列年龄（浏览器时钟，纯函数口径）', 
   it('缺省入参一律「—」，不把缺事实渲染成 0', () => {
     expect(remainingText(undefined, NOW)).toBe('—')
     expect(elapsedText(undefined, NOW)).toBe('—')
+  })
+})
+
+describe('列表拼接：分隔符随语言，空项先剔除', () => {
+  it('多项按当前语言分隔符拼接；空串/null/undefined 剔除', () => {
+    expect(listJoin(['a', 'b', 'c'])).toBe('a、b、c')
+    expect(listJoin(['', null, 'x', undefined, '  '])).toBe('x')
+    expect(listJoin([])).toBe('')
   })
 })

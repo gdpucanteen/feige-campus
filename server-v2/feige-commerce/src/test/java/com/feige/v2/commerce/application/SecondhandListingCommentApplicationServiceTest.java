@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
@@ -93,6 +94,74 @@ class SecondhandListingCommentApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("新商品留言不能匿名，拒绝前不写公开留言")
+    void anonymousCommentIsRejected() {
+        var thrown = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(),
+                "匿名问价", true, freshKey()));
+
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(comments.all()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("历史匿名留言退出公开列表，治理列表仍可核对原始记录")
+    void legacyAnonymousCommentIsHiddenFromPublicList() {
+        var legacy = new SecondhandListingComment(PublicId.random(), TENANT, published.listingId(), buyer,
+                "旧匿名留言", true,
+                new SecondhandListingComment.AuthorVerification(VerificationStatus.VERIFIED, TENANT),
+                SecondhandListingComment.State.PUBLISHED, time.now());
+        comments.put(legacy);
+        var visible = service.post(tenantOf(seller), published.listingId(), "公开答复", false, freshKey());
+
+        assertThat(service.list(tenantOf(stranger), published.listingId(), null, 10).items())
+                .extracting(SecondhandListingComment::id).containsExactly(visible.id());
+        var admin = new ActiveTenant(stranger, TENANT, TENANT, ActorRole.SCHOOL_ADMIN, 1L, null);
+        assertThat(service.adminList(admin, published.listingId(), null, 10).items())
+                .extracting(SecondhandListingComment::id).contains(legacy.id(), visible.id());
+    }
+
+    @Test
+    @DisplayName("作者仅能分页发现本校仍发布的历史匿名留言")
+    void authorCanPageOnlyOwnPublishedLegacyAnonymousCommentsInCurrentTenant() {
+        var myLegacy = legacyComment(TENANT, buyer, true, SecondhandListingComment.State.PUBLISHED);
+        var anotherAuthorsLegacy = legacyComment(TENANT, stranger, true, SecondhandListingComment.State.PUBLISHED);
+        var myDeletedLegacy = legacyComment(TENANT, buyer, true, SecondhandListingComment.State.DELETED);
+        var myIdentified = legacyComment(TENANT, buyer, false, SecondhandListingComment.State.PUBLISHED);
+        var myOtherTenantLegacy = legacyComment(TENANT + 1, buyer, true, SecondhandListingComment.State.PUBLISHED);
+        comments.put(myLegacy);
+        comments.put(anotherAuthorsLegacy);
+        comments.put(myDeletedLegacy);
+        comments.put(myIdentified);
+        comments.put(myOtherTenantLegacy);
+
+        var page = service.myLegacyAnonymousComments(tenantOf(buyer), null, 10);
+
+        assertThat(page.items()).extracting(SecondhandListingComment::id).containsExactly(myLegacy.id());
+    }
+
+    private SecondhandListingComment legacyComment(long tenantId, PublicId authorId, boolean anonymous,
+                                                   SecondhandListingComment.State state) {
+        return new SecondhandListingComment(PublicId.random(), tenantId, published.listingId(), authorId,
+                "历史留言", anonymous,
+                new SecondhandListingComment.AuthorVerification(VerificationStatus.VERIFIED, tenantId),
+                state, time.now());
+    }
+
+    @Test
+    @DisplayName("学校动作拒绝发表留言时不写入公开事实")
+    void actionDecisionDeniesPostBeforeWrite() {
+        service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().unverified, 4L));
+
+        assertThat(catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(), "留言", false,
+                freshKey())))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(comments.all()).isEmpty();
+    }
+
+    @Test
     @DisplayName("正文上限是 500 码点：501 个 BMP 字符被拒；250 个增补字符（500 UTF-16 单元）合法")
     void bodyLimitIsFiveHundredCodePoints() {
         var thrown = catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(),
@@ -132,7 +201,7 @@ class SecondhandListingCommentApplicationServiceTest {
     @DisplayName("留言列表：旧→新、只含未删除；作者软删后从列表消失")
     void listReturnsPublishedOnlyInIdOrder() {
         service.post(tenantOf(buyer), published.listingId(), "第一条", false, freshKey());
-        var second = service.post(tenantOf(stranger), published.listingId(), "第二条", true, freshKey());
+        var second = service.post(tenantOf(stranger), published.listingId(), "第二条", false, freshKey());
         service.delete(tenantOf(stranger), second.id());
 
         var page = service.list(tenantOf(buyer), published.listingId(), null, 20);
@@ -219,6 +288,109 @@ class SecondhandListingCommentApplicationServiceTest {
                 .isInstanceOf(V2Exception.class);
     }
 
+    @Test
+    @DisplayName("并发 cooldown：两个请求同时通过旧式先查时只能落一条，检查与插入必须同受作者行锁保护")
+    void concurrentPostsCannotBypassCooldown() throws Exception {
+        assertConcurrentCadence(false);
+    }
+
+    @Test
+    @DisplayName("并发 dailyLimit：UTC 日窗口内只能落限额条数，不能两个请求都读到零后一起插入")
+    void concurrentPostsCannotBypassDailyLimit() throws Exception {
+        assertConcurrentCadence(true);
+    }
+
+    private void assertConcurrentCadence(boolean daily) throws Exception {
+        ConcurrentCadenceComments concurrentComments = new ConcurrentCadenceComments();
+        SecondhandListingCommentApplicationService concurrentService = new SecondhandListingCommentApplicationService(
+                listingService, concurrentComments, verifications, idempotency, time,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+        concurrentService.setCommentCooldownSeconds(() -> daily ? 0 : 30);
+        concurrentService.setCommentDailyLimit(() -> daily ? 1 : 50);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var tasks = java.util.List.of(
+                    (java.util.concurrent.Callable<Throwable>) () -> postAndCapture(concurrentService, "并发甲", "parallel-daily-a"),
+                    (java.util.concurrent.Callable<Throwable>) () -> postAndCapture(concurrentService, "并发乙", "parallel-daily-b"));
+            var outcomes = executor.invokeAll(tasks, 10, java.util.concurrent.TimeUnit.SECONDS);
+            long succeeded = outcomes.stream().filter(f -> {
+                try {
+                    return f.get() == null;
+                } catch (Exception ex) {
+                    throw new IllegalStateException(ex);
+                }
+            }).count();
+            Throwable rejected = outcomes.stream().map(f -> {
+                try {
+                    return f.get();
+                } catch (Exception ex) {
+                    throw new IllegalStateException(ex);
+                }
+            }).filter(java.util.Objects::nonNull).findFirst().orElseThrow();
+            assertThat(succeeded).as("同一作者并发发言只能放行一条").isEqualTo(1);
+            assertThat(rejected).isInstanceOfSatisfying(V2Exception.class,
+                    ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+            assertThat(concurrentComments.all()).hasSize(1);
+            assertThat(concurrentComments.lockCalls.get()).isEqualTo(2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private Throwable postAndCapture(SecondhandListingCommentApplicationService target, String body, String key) {
+        try {
+            target.post(tenantOf(buyer), published.listingId(), body, false, IdempotencyKey.of(key));
+            return null;
+        } catch (Throwable ex) {
+            return ex;
+        }
+    }
+
+    /** 旧实现不进入锁回调，两个读操作在栅栏汇合以确定性复现先查后插；新实现串行后不再等待对方。 */
+    private static final class ConcurrentCadenceComments extends CommerceFakes.SecondhandListingComments {
+        private final java.util.concurrent.CountDownLatch reads = new java.util.concurrent.CountDownLatch(2);
+        private final java.util.concurrent.atomic.AtomicInteger lockCalls =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        private ConcurrentCadenceComments() {
+        }
+
+        @Override
+        public <T> T withAuthorCadenceLock(long tenantId, PublicId authorId,
+                                            java.util.function.Supplier<T> action) {
+            lockCalls.incrementAndGet();
+            synchronized (this) {
+                return action.get();
+            }
+        }
+
+        @Override
+        public Optional<Instant> lastAuthoredAt(long tenantId, PublicId authorId) {
+            awaitOldRacingReads();
+            return super.lastAuthoredAt(tenantId, authorId);
+        }
+
+        @Override
+        public long countAuthoredSince(long tenantId, PublicId authorId, Instant since) {
+            awaitOldRacingReads();
+            return super.countAuthoredSince(tenantId, authorId, since);
+        }
+
+        private void awaitOldRacingReads() {
+            if (lockCalls.get() == 0) {
+                reads.countDown();
+                try {
+                    if (!reads.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("旧实现未按预期并发进入频控读取");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }
+        }
+    }
+
     /** 作者状态端口替身：默认放行（其余用例不受影响）。 */
     private com.feige.v2.commerce.port.AuthorStandingPort authorsStanding() {
         return id -> java.util.Optional.of(new com.feige.v2.contracts.identity.AuthorSnapshot(
@@ -243,6 +415,17 @@ class SecondhandListingCommentApplicationServiceTest {
         var again = service.post(tenantOf(buyer), published.listingId(), "还在吗？可以刀一点吗", false, freshKey());
         assertThat(again.id()).isNotEqualTo(first.id());
         assertThat(comments.findPageByListing(TENANT, published.listingId(), null, 10).items()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("运营发布边界：留言按租户收紧码点上限，不影响其他租户")
+    void tenantPublishBoundsTightenCommentLength() {
+        service.setCommentLengthLimit(tenantId -> tenantId == TENANT ? 2 : 500);
+        assertThat(catchThrowable(() -> service.post(tenantOf(buyer), published.listingId(),
+                "🎓🎓🎓", false, freshKey()))).isInstanceOf(V2Exception.class);
+        assertThat(comments.all()).isEmpty();
+        assertThat(service.post(tenantOf(buyer), published.listingId(), "🎓🎓", false, freshKey()).body())
+                .isEqualTo("🎓🎓");
     }
 
     // ------------------------------------------------------------------ 夹具

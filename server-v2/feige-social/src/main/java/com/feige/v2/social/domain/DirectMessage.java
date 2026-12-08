@@ -38,6 +38,7 @@ public final class DirectMessage {
     private final PublicId replyToMessageId;
 
     private String body;
+    private boolean destroyed;
     private DirectMessageStatus status;
     private Instant revokedAt;
     private Instant deliveredAt;
@@ -123,9 +124,22 @@ public final class DirectMessage {
                                         PublicId forwardedFromMessageId, PublicId replyToMessageId, String body,
                                         DirectMessageStatus status, String scopedIdempotencyKey, Instant createdAt,
                                         Instant revokedAt, Instant deliveredAt, Instant readAt, long lockVersion) {
-        return new DirectMessage(id, conversationId, senderId, recipientId, tenantId, quotedContentId,
+        return restore(id, conversationId, senderId, recipientId, tenantId, quotedContentId, forwardedFromMessageId,
+                replyToMessageId, body, status, scopedIdempotencyKey, createdAt, revokedAt, deliveredAt, readAt,
+                lockVersion, false);
+    }
+
+    public static DirectMessage restore(PublicId id, PublicId conversationId, PublicId senderId,
+                                        PublicId recipientId, long tenantId, PublicId quotedContentId,
+                                        PublicId forwardedFromMessageId, PublicId replyToMessageId, String body,
+                                        DirectMessageStatus status, String scopedIdempotencyKey, Instant createdAt,
+                                        Instant revokedAt, Instant deliveredAt, Instant readAt, long lockVersion,
+                                        boolean destroyed) {
+        DirectMessage restored = new DirectMessage(id, conversationId, senderId, recipientId, tenantId, quotedContentId,
                 forwardedFromMessageId, replyToMessageId, body, status, scopedIdempotencyKey, createdAt,
                 revokedAt, deliveredAt, readAt, lockVersion);
+        restored.destroyed = destroyed;
+        return restored;
     }
 
     /**
@@ -169,6 +183,10 @@ public final class DirectMessage {
     /** 对外呈现的正文：撤回后统一占位，双方看到的一致。 */
     public String renderedBody() {
         return status == DirectMessageStatus.REVOKED ? REVOKED_PLACEHOLDER : body;
+    }
+
+    public boolean destroyed() {
+        return destroyed;
     }
 
     public boolean revoked() {

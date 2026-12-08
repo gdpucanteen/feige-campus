@@ -5,8 +5,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, reactive } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
-import { V2ApiError } from '../../api/client'
+import { V2ApiError, type CursorPage } from '../../api/client'
 import { ORDER_STATE_DOMAIN } from '../shared/format'
 import type { components } from '@api-schema'
 
@@ -19,13 +20,31 @@ const mockAdminApi = {
   actOnOrder: vi.fn(),
   listOrderConversation: vi.fn(),
   fileErrandRiskAppeal: vi.fn(),
+  getAdminErrandFinance: vi.fn(),
+  listAdminErrandFinanceFacts: vi.fn(),
+  getAdminErrandFinanceAction: vi.fn(),
   getAdminOrderDetail: vi.fn(),
+  getSecondhandReportingClassification: vi.fn(),
+  updateSecondhandReportingClassification: vi.fn(),
+  listAdminErrandOrders: vi.fn(),
   listApprovals: vi.fn(),
+  getAdminErrandActionPreview: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
+const mockFinancePermission = reactive({ loaded: false, allowed: false })
+vi.mock('../../shared/permissions', async () => {
+  const { toRef } = await import('vue')
+  return { usePermissions: () => ({
+    loaded: toRef(mockFinancePermission, 'loaded'),
+    has: (permission: string) => permission === 'trade.orders' && mockFinancePermission.allowed,
+  }) }
+})
+const operatorSession=vi.hoisted(() => ({ current: 'operator:101:session' }))
+vi.mock('../../api/session', async (original) => ({ ...(await original<typeof import('../../api/session')>()), verificationSession: () => operatorSession.current }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
-vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+const mockPrompt = vi.fn()
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: { prompt: mockPrompt } }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 const APPROVAL = '0197cccc-7bbb-7ccc-8ddd-eeeeffff00aa'
@@ -65,11 +84,43 @@ function failure(code: string, message: string, httpStatus = 409): V2ApiError {
   })
 }
 
-async function mountPage() {
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function detailBody(orderId: string, orderNo: string): Schemas['AdminOrderDetail'] {
+  return {
+    id: orderId, orderNo, listingTitle: orderNo, buyerId: 'buyer', sellerId: 'seller',
+    orderState: 'PAID', paymentState: 'PAID', shippingState: 'NOT_SHIPPED', escrowState: 'HELD',
+    settlementState: 'NOT_SETTLED', priceMinor: 5000, paidMinor: 5000, refundedMinor: 0,
+    currency: 'CNY', version: 1, createdAt: '2026-09-18T02:30:00Z', timeline: [],
+  } as Schemas['AdminOrderDetail']
+}
+
+async function mountPage(config = createGlobalConfig()) {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default, createGlobalConfig())
+  const wrapper = mount(mod.default, config)
   await flushPromises()
   return wrapper
+}
+
+function financeMenuConfig(target: OrderRow) {
+  return createGlobalConfig({ stubs: {
+    ElTableColumn: defineComponent({
+      setup: () => ({ row: target }),
+      template: '<div><slot :row="row" /></div>',
+    }),
+    ElDropdown: defineComponent({
+      emits: ['command'],
+      template: '<div @click="$emit(\'command\', $event.target.dataset.command)"><slot /><slot name="dropdown" /></div>',
+    }),
+    ElDropdownItem: defineComponent({
+      props: ['command'],
+      template: '<button :data-command="command"><slot /></button>',
+    }),
+  } })
 }
 
 /** 打开一个强动作弹窗并填好合法字段（各用例只改自己关心的那一项）。 */
@@ -83,12 +134,309 @@ function openAndFill(wrapper: Awaited<ReturnType<typeof mountPage>>, action: Ord
 
 beforeEach(() => {
   vi.resetAllMocks()
+  mockFinancePermission.loaded = false
+  mockFinancePermission.allowed = false
+  operatorSession.current='operator:101:session'
+  localStorage.clear()
+  const queues=new Map<string,Promise<unknown>>()
+  Object.defineProperty(navigator,'locks',{configurable:true,value:{
+    request: (name: string, optionsOrCallback: unknown, callback?: () => Promise<unknown>) => {
+      const task=(callback ?? optionsOrCallback) as () => Promise<unknown>
+      const run=(queues.get(name) ?? Promise.resolve()).catch(() => undefined).then(() => task())
+      queues.set(name,run)
+      return run
+    },
+  }})
   mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row()]))
+  mockAdminApi.getSecondhandReportingClassification.mockResolvedValue({ testOrder: false, version: 0, canChange: false })
   mockAdminApi.actOnOrder.mockResolvedValue(receipt())
   mockAdminApi.listApprovals.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  mockAdminApi.listAdminErrandOrders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  mockAdminApi.getAdminErrandFinance.mockResolvedValue({})
+  mockAdminApi.listAdminErrandFinanceFacts.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  mockAdminApi.getAdminErrandFinanceAction.mockResolvedValue({})
+  mockAdminApi.getAdminErrandActionPreview.mockImplementation(async (orderId: string, action: string) => ({
+    orderId, action, orderVersion: 1, impactRevision: 'a'.repeat(64), feasible: true,
+    approvalRequired: true, mfaRequired: true, requiredReviewers: 1, impacts: [],
+  }))
 })
-
 describe('订单管理页（V2）', () => {
+  it('二手详情可标记和撤销测试状态，并携带分类版本和原因', async () => {
+    mockFinancePermission.allowed = true
+    const orderId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
+    mockAdminApi.getAdminOrderDetail.mockResolvedValue({ id: orderId, timeline: [] })
+    mockAdminApi.getSecondhandReportingClassification.mockResolvedValue({ testOrder: false, version: 4, canChange: true })
+    mockAdminApi.updateSecondhandReportingClassification
+      .mockResolvedValueOnce({ testOrder: true, version: 5, canChange: true })
+      .mockResolvedValueOnce({ testOrder: false, version: 6, canChange: true })
+    mockPrompt.mockResolvedValue({ value: '  运营验收记录  ' })
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    const button = wrapper.get('[data-test="change-reporting-classification"]')
+    await button.trigger('click')
+    await flushPromises()
+    expect(mockAdminApi.updateSecondhandReportingClassification).toHaveBeenNthCalledWith(1, orderId,
+      { testOrder: true, expectedVersion: 4, reason: '运营验收记录' })
+    await button.trigger('click')
+    await flushPromises()
+    expect(mockAdminApi.updateSecondhandReportingClassification).toHaveBeenNthCalledWith(2, orderId,
+      { testOrder: false, expectedVersion: 5, reason: '运营验收记录' })
+    wrapper.unmount()
+  })
+
+  it('明确标识免费赠送单，并避免将零元展示为普通应付金额', async () => {
+    const gift = row({ freeGift: true, state: 'RESERVED', amountMinor: 0 })
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([gift]))
+    const wrapper = await mountPage(financeMenuConfig(gift))
+    expect(wrapper.text()).toContain('免费赠送')
+    expect(wrapper.text()).not.toContain('¥0.00')
+    wrapper.unmount()
+  })
+
+  it('赠送类型筛选自动限定二手业务并重新请求服务端', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.listAdminOrders.mockClear()
+    wrapper.vm.freeGiftFilter = 'true'
+    await flushPromises()
+    expect(mockAdminApi.listAdminOrders).toHaveBeenLastCalledWith({
+      bizType: 'SECONDHAND', state: undefined, freeGift: true, limit: 20,
+    })
+    mockAdminApi.listAdminOrders.mockClear()
+    wrapper.vm.bizTypeFilter = 'ERRAND'
+    await flushPromises()
+    expect(mockAdminApi.listAdminOrders).toHaveBeenLastCalledWith({
+      bizType: 'ERRAND', state: undefined, limit: 20,
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['权限尚未加载', 'ERRAND', false, true],
+    ['没有 trade.orders', 'ERRAND', true, false],
+    ['二手订单', 'SECONDHAND', true, true],
+    ['会员订单', 'VIP', true, true],
+  ] as const)('%s 时隐藏财务菜单且不会发出财务请求', async (_name, bizType, loaded, allowed) => {
+    Object.assign(mockFinancePermission, { loaded, allowed })
+    const target = row({ bizType })
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([target]))
+    const wrapper = await mountPage(financeMenuConfig(target))
+    expect(wrapper.find('[data-command="FINANCE"]').exists()).toBe(false)
+    wrapper.vm.rowCommand(target)('FINANCE')
+    await flushPromises()
+    expect(mockAdminApi.getAdminErrandFinance).not.toHaveBeenCalled()
+    expect(mockAdminApi.listAdminErrandFinanceFacts).not.toHaveBeenCalled()
+    expect(mockAdminApi.getAdminErrandFinanceAction).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('有权限时点击跑腿行财务菜单只打开财务抽屉并读取本单摘要', async () => {
+    Object.assign(mockFinancePermission, { loaded: true, allowed: true })
+    const target = row({ bizType: 'ERRAND' })
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([target]))
+    mockAdminApi.getAdminErrandFinance.mockReturnValue(new Promise(() => undefined))
+    const wrapper = await mountPage(financeMenuConfig(target))
+    await wrapper.get('[data-command="FINANCE"]').trigger('click')
+    expect(wrapper.get('[data-test="finance-errand-badge"]').text()).toContain('ERRAND')
+    expect(mockAdminApi.getAdminErrandFinance).toHaveBeenCalledWith(target.orderId)
+    expect(mockAdminApi.getAdminOrderDetail).not.toHaveBeenCalled()
+    expect(mockAdminApi.listAdminErrandOrders).not.toHaveBeenCalled()
+    Object.assign(mockFinancePermission, { allowed: false })
+    await flushPromises()
+    expect(wrapper.get('[data-test="finance-permission-error"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('未付款跑腿关闭按服务端实时预览免审批和 MFA，弹窗展示无资金影响', async () => {
+    const unpaid = row({ bizType: 'ERRAND', state: 'UNPAID' })
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([unpaid]))
+    mockAdminApi.getAdminErrandActionPreview.mockResolvedValue({
+      orderId: unpaid.orderId, action: 'ORDER_CLOSE', orderVersion: 4,
+      impactRevision: 'b'.repeat(64), feasible: true, approvalRequired: false,
+      mfaRequired: false, requiredReviewers: 0, impacts: [],
+      noEffectReason: 'NO_PENDING_REFUND_OR_RIDER_COMPENSATION',
+    })
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'CLOSE')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="approval-frozen-impact"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('NO_PENDING_REFUND_OR_RIDER_COMPENSATION')
+    wrapper.vm.reason = '未付款订单关闭'
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.actOnOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'CLOSE', reason: '未付款订单关闭', expectedVersion: 4, impactRevision: 'b'.repeat(64) }),
+      undefined, expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    )
+    expect(mockAdminApi.actOnOrder.mock.calls[0][0].approvalId).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('跑腿执行前资金影响变化时刷新展示并拒绝本次提交', async () => {
+    const target = row({ bizType: 'ERRAND' })
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([target]))
+    mockAdminApi.getAdminErrandActionPreview
+      .mockResolvedValueOnce({ orderId: target.orderId, action: 'ORDER_FORCE_CANCEL', orderVersion: 3,
+        impactRevision: 'c'.repeat(64), feasible: true, approvalRequired: true,
+        mfaRequired: true, requiredReviewers: 1, impacts: [] })
+      .mockResolvedValueOnce({ orderId: target.orderId, action: 'ORDER_FORCE_CANCEL', orderVersion: 4,
+        impactRevision: 'd'.repeat(64), feasible: true, approvalRequired: true,
+        mfaRequired: true, requiredReviewers: 1, impacts: [] })
+    const wrapper = await mountPage()
+    openAndFill(wrapper, 'FORCE_CANCEL')
+    await flushPromises()
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.actOnOrder).not.toHaveBeenCalled()
+    expect(wrapper.vm.errandPreview?.orderVersion).toBe(4)
+    wrapper.unmount()
+  })
+
+  it('首发预览版本冲突后能重新核对并用新版本提交，不再锁住旧记录', async () => {
+    const unpaid = row({ bizType: 'ERRAND', state: 'UNPAID' })
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([unpaid]))
+    const preview = { orderId: unpaid.orderId, action: 'ORDER_CLOSE', orderVersion: 1,
+      impactRevision: 'a'.repeat(64), feasible: true, approvalRequired: false,
+      mfaRequired: false, requiredReviewers: 0, impacts: [] }
+    mockAdminApi.getAdminErrandActionPreview.mockResolvedValue(preview)
+    mockAdminApi.actOnOrder.mockRejectedValueOnce(failure('OPTIMISTIC_LOCK_CONFLICT', 'preview changed', 409))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'CLOSE')
+    await flushPromises()
+    wrapper.vm.reason = '重新核对未付款单'
+    await wrapper.vm.confirm()
+    expect(wrapper.vm.pendingRecovery).toBe(false)
+    const first = mockAdminApi.actOnOrder.mock.calls[0]
+    mockAdminApi.getAdminErrandActionPreview.mockResolvedValue({ ...preview,
+      orderVersion: 2, impactRevision: 'b'.repeat(64) })
+    await wrapper.vm.refreshCurrentPreview()
+    await wrapper.vm.confirm()
+    const second = mockAdminApi.actOnOrder.mock.calls[1]
+    expect(second[0]).toMatchObject({ expectedVersion: 2, impactRevision: 'b'.repeat(64) })
+    expect(second[2].idempotencyKey).not.toBe(first[2].idempotencyKey)
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('未知结果的原请求恢复不受新的预览故障阻断', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row({ bizType: 'ERRAND' })]))
+    mockAdminApi.actOnOrder.mockRejectedValueOnce(new TypeError('response lost'))
+    const first = await mountPage()
+    openAndFill(first, 'FORCE_CANCEL')
+    await first.vm.confirm()
+    first.unmount()
+
+    mockAdminApi.getAdminErrandActionPreview.mockRejectedValue(new TypeError('preview unavailable'))
+    const reopened = await mountPage()
+    reopened.vm.openAction(reopened.vm.list.rows.value[0], 'FORCE_CANCEL')
+    await flushPromises()
+    expect(reopened.vm.pendingRecovery).toBe(true)
+    expect(reopened.vm.canConfirm).toBe(true)
+    await reopened.vm.confirm()
+    expect(mockAdminApi.actOnOrder).toHaveBeenCalledTimes(2)
+    expect(mockAdminApi.actOnOrder.mock.calls[1][2].idempotencyKey)
+      .toBe(mockAdminApi.actOnOrder.mock.calls[0][2].idempotencyKey)
+    reopened.unmount()
+  })
+
+  it('切换登录会话后迟到的跑腿预览不能回填旧资金事实', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row({ bizType: 'ERRAND' })]))
+    const pending = deferred<Schemas['AdminErrandActionPreview']>()
+    mockAdminApi.getAdminErrandActionPreview.mockReturnValueOnce(pending.promise)
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'FORCE_CANCEL')
+    operatorSession.current = 'operator:102:new-session'
+    pending.resolve({ orderId: row().orderId, action: 'ORDER_FORCE_CANCEL', orderVersion: 1,
+      impactRevision: 'a'.repeat(64), feasible: true, approvalRequired: true,
+      mfaRequired: true, requiredReviewers: 1, impacts: [] })
+    await flushPromises()
+    expect(wrapper.vm.errandPreview).toBeNull()
+    expect(wrapper.vm.canConfirm).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('跑腿预览读取失败可在原弹窗重试，未读到可行预览前禁止执行', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row({ bizType: 'ERRAND' })]))
+    mockAdminApi.getAdminErrandActionPreview.mockRejectedValueOnce(new TypeError('preview unavailable'))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'FORCE_CANCEL')
+    await flushPromises()
+    expect(wrapper.vm.canConfirm).toBe(false)
+    await wrapper.vm.refreshCurrentPreview()
+    expect(wrapper.vm.canConfirm).toBe(true)
+    wrapper.unmount()
+  })
+  it('跑腿资金未知结果重开页面后复用原请求体和原 key，不能用修改后的输入另发', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row({bizType:'ERRAND'})]))
+    mockAdminApi.actOnOrder.mockRejectedValueOnce(new TypeError('network response lost'))
+    const first=await mountPage()
+    openAndFill(first,'FORCE_CANCEL')
+    await first.vm.confirm()
+    const original=mockAdminApi.actOnOrder.mock.calls[0]
+    expect(original[2]?.idempotencyKey).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    first.unmount()
+    const reopened=await mountPage()
+    openAndFill(reopened,'FORCE_CANCEL',{reason:'changed after unknown',approvalId:'another-approval'})
+    await reopened.vm.confirm()
+    expect(mockAdminApi.actOnOrder.mock.calls[1][0]).toEqual(original[0])
+    expect(mockAdminApi.actOnOrder.mock.calls[1][2]?.idempotencyKey).toBe(original[2].idempotencyKey)
+    reopened.unmount()
+  })
+
+  it('跑腿恢复遇到新的权限拒绝仍保留原键，当前错误不能证明首请求没执行', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row({bizType:'ERRAND'})]))
+    mockAdminApi.actOnOrder.mockRejectedValueOnce(new TypeError('response lost'))
+    const wrapper=await mountPage()
+    openAndFill(wrapper,'FORCE_CANCEL')
+    await wrapper.vm.confirm()
+    const original=mockAdminApi.actOnOrder.mock.calls[0]
+    mockAdminApi.actOnOrder.mockRejectedValueOnce(failure('ACCESS_DENIED','permission revoked',403))
+    await wrapper.vm.confirm()
+    mockAdminApi.actOnOrder.mockResolvedValueOnce(receipt())
+    wrapper.vm.reason='edited after failure'
+    await wrapper.vm.confirm()
+    for(const call of mockAdminApi.actOnOrder.mock.calls) {
+      expect(call[0]).toEqual(original[0])
+      expect(call[2].idempotencyKey).toBe(original[2].idempotencyKey)
+    }
+    wrapper.unmount()
+  })
+
+  it('跑腿资金发出后立刻清空验证码并使用掩码输入，失败不能保留原码', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([row({bizType:'ERRAND'})]))
+    const pending=deferred<ReturnType<typeof receipt>>()
+    mockAdminApi.actOnOrder.mockReturnValueOnce(pending.promise)
+    const wrapper=await mountPage()
+    openAndFill(wrapper,'FORCE_CANCEL')
+    const submitting=wrapper.vm.confirm()
+    await flushPromises()
+    expect(wrapper.vm.otpCode).toBe('')
+    expect(wrapper.get('input[maxlength="16"]').attributes('type')).toBe('password')
+    pending.resolve(receipt())
+    await submitting
+    wrapper.unmount()
+  })
+
+  it('跑腿资金迟到回执不能关闭新订单弹窗，切身份会中止原提交', async () => {
+    const a=row({bizType:'ERRAND'});const b=row({bizType:'ERRAND',orderId:'0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'})
+    mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([a,b]))
+    const pending=deferred<ReturnType<typeof receipt>>()
+    mockAdminApi.actOnOrder.mockReturnValueOnce(pending.promise)
+    const wrapper=await mountPage()
+    openAndFill(wrapper,'FORCE_CANCEL')
+    const submitting=wrapper.vm.confirm()
+    await flushPromises()
+    const options=mockAdminApi.actOnOrder.mock.calls[0][2]
+    expect(options?.assertCurrent).toBeTypeOf('function')
+    wrapper.vm.openAction(b,'FORCE_CANCEL')
+    pending.resolve(receipt())
+    await submitting
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(wrapper.vm.activeRow.orderId).toBe(b.orderId)
+    operatorSession.current='operator:another-school:session'
+    expect(() => options.assertCurrent()).toThrow()
+    wrapper.unmount()
+  })
+
+
   it('订单详情：二手行按订单号取五轴+时间线；跑腿行不发请求；失败如实显示', async () => {
     mockAdminApi.getAdminOrderDetail.mockResolvedValue({
       id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
@@ -122,6 +470,9 @@ describe('订单管理页（V2）', () => {
     expect(mockAdminApi.getAdminOrderDetail).toHaveBeenCalledWith('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
     expect(wrapper.vm.detail.orderNo).toBe('NO-DETAIL-1')
     expect(wrapper.vm.detail.timeline[0].action).toBe('secondhand.place')
+    // 详情抽屉：业务线取列表行（AdminOrderDetail 不带 bizType），商品标题有自己的标签，不再互冒
+    expect(wrapper.vm.detailBizType).toBe('SECONDHAND')
+    expect(wrapper.text()).toContain('九成新键盘')
 
     await wrapper.vm.openDetail(row({ bizType: 'ERRAND' }))
     expect(mockAdminApi.getAdminOrderDetail).toHaveBeenCalledTimes(1)
@@ -134,6 +485,113 @@ describe('订单管理页（V2）', () => {
     wrapper.unmount()
   })
 
+
+  it('详情抽屉展示资金与履约、仲裁案卷：缺席格显示 ——，有值按契约格渲染', async () => {
+    mockAdminApi.getAdminOrderDetail.mockResolvedValue({
+      ...detailBody('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0003', 'NO-FUNDS-1'),
+      refundableMinor: 3000,
+      payoutHoldUntil: '2026-09-25T02:30:00Z',
+      deliveryMode: 'CAMPUS_PICKUP',
+      trackingNo: 'SF1234567890',
+      pickupAddress: '南门快递柜 3 号格',
+      remark: '周末取件',
+      arbitrationCaseId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00c1',
+      arbitrations: [
+        {
+          caseId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00c1',
+          applicantId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+          respondentId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2',
+          claim: '收到的键盘少两个键帽',
+          state: 'RULED',
+          ruling: 'REFUND_PARTIAL',
+          refundAmountMinor: 3000,
+          currency: 'CNY',
+          filedAt: '2026-09-20T02:30:00Z',
+          evidenceDeadline: '2026-09-23T02:30:00Z',
+          ruledAt: '2026-09-24T02:30:00Z',
+          evidences: [
+            {
+              evidenceId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00e1',
+              submittedBy: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+              fileReference: 'media-1',
+              submittedAt: '2026-09-20T03:00:00Z',
+              lateSubmission: false,
+            },
+          ],
+        },
+      ],
+    })
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    // 有值格：交付方式、自取点、备注、可退余额、仲裁案由都要落进抽屉
+    expect(wrapper.text()).toContain('CAMPUS_PICKUP')
+    expect(wrapper.text()).toContain('南门快递柜 3 号格')
+    expect(wrapper.text()).toContain('周末取件')
+    expect(wrapper.text()).toContain('30.00')
+    expect(wrapper.text()).toContain('收到的键盘少两个键帽')
+    expect(wrapper.text()).toContain('REFUND_PARTIAL')
+    // 缺席格（在途退款）显示 ——，不是 undefined
+    expect(wrapper.text()).not.toContain('undefined')
+    expect(wrapper.text()).not.toContain('null')
+    wrapper.unmount()
+  })
+
+  it('详情竞态：A 的慢主体及关联跑腿响应不得覆盖 B 的最新详情', async () => {
+    const idA = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
+    const idB = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
+    const slowA = deferred<Schemas['AdminOrderDetail']>()
+    const slowB = deferred<Schemas['AdminOrderDetail']>()
+    mockAdminApi.getAdminOrderDetail
+      .mockReturnValueOnce(slowA.promise)
+      .mockReturnValueOnce(slowB.promise)
+    const wrapper = await mountPage()
+    const openingA = wrapper.vm.openDetail(row({ orderId: idA }))
+    const openingB = wrapper.vm.openDetail(row({ orderId: idB }))
+    expect(wrapper.vm.detailLoading).toBe(true)
+
+    slowB.resolve(detailBody(idB, 'NO-DETAIL-B'))
+    await openingB
+    expect(wrapper.vm.detail?.orderNo).toBe('NO-DETAIL-B')
+    expect(mockAdminApi.listAdminErrandOrders).toHaveBeenCalledWith({ sourceOrderId: idB, limit: 20 })
+
+    slowA.resolve(detailBody(idA, 'NO-DETAIL-A'))
+    await openingA
+    expect(wrapper.vm.detail?.orderNo).toBe('NO-DETAIL-B')
+    expect(mockAdminApi.listAdminErrandOrders).not.toHaveBeenCalledWith({ sourceOrderId: idA, limit: 20 })
+    expect(wrapper.vm.detailLoading).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('关联跑腿竞态：A 的慢反查不得覆盖 B，旧 finally 不得提前清掉 B 的加载态', async () => {
+    const idA = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
+    const idB = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
+    const slowA = deferred<CursorPage<Schemas['AdminErrandOrderRow']>>()
+    const slowB = deferred<CursorPage<Schemas['AdminErrandOrderRow']>>()
+    mockAdminApi.getAdminOrderDetail
+      .mockResolvedValueOnce(detailBody(idA, 'NO-DETAIL-A'))
+      .mockResolvedValueOnce(detailBody(idB, 'NO-DETAIL-B'))
+    mockAdminApi.listAdminErrandOrders
+      .mockReturnValueOnce(slowA.promise)
+      .mockReturnValueOnce(slowB.promise)
+    const wrapper = await mountPage()
+    const openingA = wrapper.vm.openDetail(row({ orderId: idA }))
+    await flushPromises()
+    const openingB = wrapper.vm.openDetail(row({ orderId: idB }))
+    await flushPromises()
+    expect(wrapper.vm.linkedErrandLoading).toBe(true)
+
+    const errandB = { orderNo: 'ERRAND-B', state: 'DELIVERED', sourceKind: 'SECONDHAND', rewardAmountMinor: 500, currency: 'CNY', createdAt: '2026-09-18T02:30:00Z' }
+    slowB.resolve({ items: [errandB], nextCursor: null, hasMore: false } as CursorPage<Schemas['AdminErrandOrderRow']>)
+    await openingB
+    slowA.resolve({ items: [{ ...errandB, orderNo: 'ERRAND-A' }], nextCursor: null, hasMore: false } as CursorPage<Schemas['AdminErrandOrderRow']>)
+    await openingA
+    expect(wrapper.vm.detail?.orderNo).toBe('NO-DETAIL-B')
+    expect(wrapper.vm.linkedErrands.map((item: Schemas['AdminErrandOrderRow']) => item.orderNo)).toEqual(['ERRAND-B'])
+    expect(wrapper.vm.linkedErrandLoading).toBe(false)
+    expect(wrapper.vm.linkedErrandError).toBe('')
+    wrapper.unmount()
+  })
 
   it('首屏只带契约查询参数；两枚下拉都已服务端化，不再有本地筛选口径', async () => {
     const wrapper = await mountPage()
@@ -254,7 +712,8 @@ describe('订单管理页（V2）', () => {
     await flushPromises()
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('强制动作需要审批单'))
     expect(wrapper.vm.dialogVisible).toBe(true)
-    expect(wrapper.vm.reason.value).not.toBe('')
+    // defineExpose 的 ref 在 vm 上已解包：断言字符串本身在拒绝提交后原样保留
+    expect(wrapper.vm.reason).toBe('仲裁成立，按工单编号 2026-0918 处置')
     expect(wrapper.vm.list.phase.value).toBe('success')
     wrapper.unmount()
   })
@@ -293,6 +752,49 @@ describe('订单管理页（V2）', () => {
     await wrapper.vm.list.loadMore()
     expect(mockAdminApi.listAdminOrders).toHaveBeenLastCalledWith({ bizType: undefined, state: undefined, limit: 20, cursor: 'cursor-9' })
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('列表竞态：旧筛选的慢首屏不得覆盖新筛选结果', async () => {
+    const slowPaid = deferred<Schemas['AdminOrderListResponse']>()
+    mockAdminApi.listAdminOrders
+      .mockResolvedValueOnce(pageBody([row()]))
+      .mockReturnValueOnce(slowPaid.promise)
+      .mockResolvedValueOnce(pageBody([row({ orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'ACCEPTED' })]))
+    const wrapper = await mountPage()
+    wrapper.vm.stateFilter = 'PAID'
+    await flushPromises()
+    wrapper.vm.stateFilter = 'ACCEPTED'
+    await flushPromises()
+    expect(wrapper.vm.list.rows.value.map((item: OrderRow) => item.state)).toEqual(['ACCEPTED'])
+    slowPaid.resolve(pageBody([row({ state: 'PAID' })]))
+    await flushPromises()
+    expect(wrapper.vm.list.rows.value.map((item: OrderRow) => item.state)).toEqual(['ACCEPTED'])
+    wrapper.unmount()
+  })
+
+  it('翻页竞态：旧条件慢续页不得追加到新筛选首屏', async () => {
+    const slowPage = deferred<Schemas['AdminOrderListResponse']>()
+    mockAdminApi.listAdminOrders
+      .mockResolvedValueOnce(pageBody([row()], { nextCursor: 'paid-page-2', hasMore: true }))
+      .mockReturnValueOnce(slowPage.promise)
+      .mockResolvedValueOnce(pageBody([row({ orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'ACCEPTED' })]))
+    const wrapper = await mountPage()
+    const paging = wrapper.vm.list.loadMore()
+    wrapper.vm.stateFilter = 'ACCEPTED'
+    await flushPromises()
+    slowPage.resolve(pageBody([row({ orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0003' })]))
+    await paging
+    expect(wrapper.vm.list.rows.value.map((item: OrderRow) => item.orderId)).toEqual(['0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'])
+    expect(wrapper.vm.list.nextCursor.value).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('RULING_OPTIONS 与契约枚举（openapi ArbitrationRuling）逐字同序', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.RULING_OPTIONS.map((option: { value: string }) => option.value)).toEqual([
+      'CONTINUE_PERFORMANCE', 'REFUND_FULL', 'REFUND_PARTIAL', 'RELEASE_ESCROW', 'DISMISS_CLAIM', 'MEDIATED',
+    ])
     wrapper.unmount()
   })
 
@@ -526,6 +1028,7 @@ describe('订单管理页（V2）', () => {
       nextCursor: null,
       hasMore: false,
     })
+
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'FORCE_REFUND')
     await flushPromises()
@@ -547,6 +1050,47 @@ describe('订单管理页（V2）', () => {
     expect(mockAdminApi.actOnOrder).toHaveBeenCalledWith(expect.objectContaining({
       approvalId: APPROVAL, amountMinor: 5000,
     }), '123456')
+    wrapper.unmount()
+  })
+
+  it('沟通记录：可加载更早消息，失败时保留已加载证据并允许重试', async () => {
+    const first = { id: 'first', body: '最新证据', sentAt: '2026-09-18T04:00:00Z' }
+    const older = { id: 'older', body: '更早证据', sentAt: '2026-09-18T03:00:00Z' }
+    mockAdminApi.listOrderConversation.mockResolvedValueOnce({ messages: [first], nextCursor: 'first', hasMore: true })
+      .mockRejectedValueOnce(failure('NETWORK_ERROR', '网络错误', 503))
+      .mockResolvedValueOnce({ messages: [older, first], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    wrapper.vm.openConversation(wrapper.vm.list.rows.value[0])
+    wrapper.vm.conversationReason = '仲裁取证'
+    await wrapper.vm.loadConversation()
+    expect(wrapper.vm.conversationCursor).toBe('first')
+    await wrapper.vm.loadOlderConversation()
+    expect(wrapper.vm.conversationMessages.map((message: { id: string }) => message.id)).toEqual(['first'])
+    expect(wrapper.vm.conversationError).toContain('网络错误')
+    await wrapper.vm.loadOlderConversation()
+    expect(mockAdminApi.listOrderConversation).toHaveBeenLastCalledWith(
+      wrapper.vm.list.rows.value[0].orderId, '仲裁取证', { skipCache: true }, 'first')
+    expect(wrapper.vm.conversationMessages.map((message: { id: string }) => message.id)).toEqual(['older', 'first'])
+    expect(wrapper.vm.conversationCursor).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('切换订单后迟到的旧取证响应不能覆盖当前订单', async () => {
+    let resolveOld!: (view: unknown) => void
+    mockAdminApi.listOrderConversation.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+      .mockResolvedValueOnce({ messages: [{ id: 'current', body: '当前订单' }], hasMore: false })
+    const wrapper = await mountPage()
+    const original = wrapper.vm.list.rows.value[0]
+    wrapper.vm.openConversation(original)
+    wrapper.vm.conversationReason = '旧单取证'
+    const oldRequest = wrapper.vm.loadConversation()
+    wrapper.vm.openConversation({ ...original, orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0099' })
+    expect(wrapper.vm.conversationLoading).toBe(false)
+    wrapper.vm.conversationReason = '新单取证'
+    await wrapper.vm.loadConversation()
+    resolveOld({ messages: [{ id: 'stale', body: '旧订单' }], hasMore: false })
+    await oldRequest
+    expect(wrapper.vm.conversationMessages.map((message: { id: string }) => message.id)).toEqual(['current'])
     wrapper.unmount()
   })
 

@@ -17,6 +17,9 @@ const wxMock: Record<string, any> = {
   switchTab: vi.fn(),
   navigateTo: vi.fn(),
   showActionSheet: vi.fn(),
+  // 原生 nextTick：同步执行，保证「ActionSheet 收起后再跳」的时序在用例里可断言
+  nextTick: (cb: () => void) => cb(),
+  showToast: vi.fn(),
   getAppBaseInfo: () => ({ theme: 'light' }),
   onThemeChanged: vi.fn(),
   offThemeChanged: vi.fn(),
@@ -46,9 +49,30 @@ interface FixtureItem {
   path: string
   raised?: boolean
   badge?: '' | 'unread'
+  badgeColor?: string
+  badgeSize?: number
   color?: string
   selectedColor?: string
   iconSize?: number
+  labelVisible?: boolean
+  labelFontSize?: number
+  slotWidth?: number
+  activeStyle?: 'inherit' | 'underline' | 'pill' | 'glow' | 'none'
+  activeBgColor?: string
+  activeBgOpacity?: number
+  activeBorderOpacity?: number
+  activeBorderColor?: string
+  activeBorderWidth?: number
+  underlineWidth?: number
+  glowOpacity?: number
+  glowRadius?: number
+  idleStyle?: 'none' | 'pill' | 'underline'
+  idleBgOpacity?: number
+  idleBgColor?: string
+  idleBorderColor?: string
+  idleBorderWidth?: number
+  idleBorderOpacity?: number
+  selectedIconSize?: number
 }
 
 interface FixtureConfig {
@@ -57,6 +81,7 @@ interface FixtureConfig {
   color: string
   selectedColor: string
   height: number
+  glass?: Record<string, unknown>
 }
 
 const CONFIG: FixtureConfig = {
@@ -64,7 +89,7 @@ const CONFIG: FixtureConfig = {
     { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
     { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index' },
     { key: 'create', label: '', icon: 'create', path: '/v2/pages/publish/index', raised: true },
-    { key: 'notifications', label: '通知', icon: 'notifications', path: '/v2/pages-trade/notifications/index', badge: 'unread' },
+    { key: 'notifications', label: '通知', icon: 'notifications', path: '/v2/pages-trade/notifications/index', badge: 'unread', badgeColor: '#FF8800', badgeSize: 22 },
     { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index' },
   ],
   backgroundColor: '#ffffff',
@@ -79,12 +104,44 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
     vi.clearAllMocks()
   })
 
+  it('皮肤跟随：tabBarFollowSkin 打开时底栏吃皮肤色板，关闭后回配置色', () => {
+    const chrome = {
+      skin: 'ocean',
+      light: { bg: '#F3F8FF', fg: '#0A1B2E', muted: '#4A5B70', primary: '#0B4F9E', border: '#E3ECF7' },
+      dark: { bg: '#06111E', fg: '#EAF2FF', muted: '#9FB2C8', primary: '#8FC7FF', border: '#22344A' },
+    }
+    storage.set('feige-ui-skin-chrome', chrome)
+    storage.set('feige_nav_config_v1', {
+      ...CONFIG,
+      skinPolicy: { skin: 'ocean', policy: 'FORCED', tabBarFollowSkin: true },
+    })
+    const inst = makeInstance()
+    inst.initConfig()
+    expect(inst.data.barBg).toBe('#F3F8FF')
+    expect(inst.data.color).toBe('#4A5B70')
+    expect(inst.data.selectedColor).toBe('#0B4F9E')
+    expect(inst.data.borderTop).toBe('1px solid #E3ECF7')
+
+    // 后台关掉跟随：立刻回到底栏自己的配置色/分隔线，不再被皮肤色盖住
+    storage.set('feige_nav_config_v1', {
+      ...CONFIG,
+      skinPolicy: { skin: 'ocean', policy: 'FORCED', tabBarFollowSkin: false },
+    })
+    inst.initConfig()
+    expect(inst.data.barBg).toBe('#ffffff')
+    expect(inst.data.color).toBe('#ff0000')
+    expect(inst.data.selectedColor).toBe('#00ff00')
+    expect(inst.data.borderTop).toBe('1px solid rgba(0, 0, 0, 0.08)')
+  })
+
   it('解析：对象配置进 data（槽位/全局色/高度），badge 与 raised 保留', () => {
     storage.set('feige_nav_config_v1', CONFIG)
     const inst = makeInstance()
     inst.initConfig()
     expect(inst.data.items).toHaveLength(5)
     expect(inst.data.items[3].badge).toBe('unread')
+    expect(inst.data.items[3].badgeColor).toBe('#FF8800')
+    expect(inst.data.items[3].badgeSize).toBe(22)
     expect(inst.data.items[2].raised).toBe(true)
     expect(inst.data.barBackground).toBe('#ffffff')
     expect(inst.data.barBg).toBe('#ffffff') // 配置色原样渲染
@@ -150,11 +207,12 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
     expect(inst.data.barBg).toBe('#ffffff')
   })
 
-  it('渲染：选中槽用 selectedColor、未选中用 color；尺寸随 iconSize', () => {
+  it('渲染：选中槽用 selectedColor、未选中用 color；尺寸随 iconSize，选中尺寸可单独覆盖', () => {
     const cfg = JSON.parse(JSON.stringify(CONFIG)) as FixtureConfig
     cfg.items[0].color = '#112233'
     cfg.items[0].selectedColor = '#445566'
     cfg.items[0].iconSize = 64
+    cfg.items[0].selectedIconSize = 84
     storage.set('feige_nav_config_v1', cfg)
     const inst = makeInstance()
     inst.initConfig()
@@ -163,7 +221,7 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
     const home = inst.data.items[0]
     // SVG data URI 内颜色被 URL 编码（#445566 → %23445566）
     expect(home.iconStyle).toContain('%23445566') // 选中态
-    expect(home.iconStyle).toContain('width:64rpx')
+    expect(home.iconStyle).toContain('width:84rpx')
     const dm = inst.data.items[1]
     expect(dm.labelStyle).toContain('#ff0000') // 未选中用全局 color
     expect(dm.customIcon).toBe(false)
@@ -185,7 +243,8 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
     expect(inst.data.items[0].iconStyle).toContain('%23f5f5f7')
     expect(inst.data.items[1].iconStyle).toContain('%23878787') // 未选中兜底深色 mut（5.26:1）
     expect(inst.data.barBackground).toBe('')
-    expect(inst.data.barBg).toBe('#141414') // 深色主题兜底（与 H5 令牌同视觉口径）
+    // 深色兜底 = 页面底色令牌 --feige-bg #101010（原 #141414 亮一档，底部留色带）
+    expect(inst.data.barBg).toBe('#101010')
   })
 
   it('渲染：http(s) 自定义图标按原图渲染（customIcon=true）；未知图标回退主题色占位，不产出 url("")', () => {
@@ -206,29 +265,166 @@ describe('custom-tab-bar（V107 原生底栏）', () => {
     expect(fallback.iconStyle).toContain('data:image/svg+xml')
   })
 
+  it('布局与逐项覆盖：glass 共用参数、labelVisible/字号/槽宽、胶囊圆角/放大、发布键尺寸与红点都落到内联样式', () => {
+    const cfg = JSON.parse(JSON.stringify(CONFIG)) as FixtureConfig
+    cfg.items[0]!.activeStyle = 'pill'
+    cfg.items[0]!.activeBgColor = '#112233'
+    cfg.items[0]!.activeBgOpacity = 55
+    cfg.items[0]!.activeBorderOpacity = 68
+    cfg.items[0]!.activeBorderColor = '#00FF00'
+    cfg.items[0]!.activeBorderWidth = 4
+    cfg.items[1]!.labelVisible = false
+    cfg.items[1]!.labelFontSize = 32
+    cfg.items[1]!.slotWidth = 150
+    cfg.glass = {
+      labelVisible: true, labelFontSize: 30, labelWeight: 600,
+      iconLabelGap: 8, itemGap: 20, itemPaddingY: 12,
+      createWidth: 120, createRadius: 40, createFillOpacity: 20,
+      activeBorderOpacity: 44, activeRadius: 44, activeIconScale: 120,
+      badgeSize: 24, badgeColor: '#112233',
+    }
+    storage.set('feige_nav_config_v1', cfg)
+    const inst = makeInstance()
+    inst.initConfig()
+    inst.setData({ active: 'home' })
+    inst.renderIcons()
+
+    expect(inst.data.barStyle).toContain('gap:20rpx')
+    expect(inst.data.barStyle).toContain('padding:12rpx 16rpx')
+    const home = inst.data.items[0]
+    expect(home.itemStyle).toContain('border-radius:44rpx')
+    expect(home.itemStyle).toContain('0.55')
+    expect(home.itemStyle).toContain('0.68')
+    expect(home.itemStyle).toContain('border:8rpx solid rgba(0, 255, 0, 0.68)')
+    expect(home.activeBorderWidth).toBe(4)
+    expect(home.activeBorderColor).toBe('#00FF00')
+    expect(home.iconStyle).toContain('scale(1.2)')
+    expect(home.labelStyle).toContain('font-size:30rpx')
+    const dm = inst.data.items[1]
+    expect(dm.showLabel).toBe(false)
+    expect(dm.labelStyle).toContain('display:none')
+    expect(dm.labelStyle).toContain('font-size:32rpx')
+    expect(dm.itemStyle).toContain('width:150rpx')
+    const create = inst.data.items[2]
+    expect(create.itemStyle).toContain('width:120rpx')
+    expect(create.itemStyle).toContain('border-radius:40rpx')
+    expect(create.itemStyle).toContain('rgba(0, 255, 0, 0.2)')
+    expect(create.badgeStyle).toContain('width:24rpx')
+    expect(create.badgeStyle).toContain('#112233')
+    expect(inst.data.items[3].badgeStyle).toContain('width:22rpx')
+    expect(inst.data.items[3].badgeStyle).toContain('#FF8800')
+  })
+
+  it('逐项下划线粗细：px 配置按 2rpx/px 落到选中标签，0 不画线', () => {
+    const cfg = JSON.parse(JSON.stringify(CONFIG)) as FixtureConfig
+    cfg.items[3]!.activeStyle = 'underline'
+    cfg.items[3]!.underlineWidth = 3
+    storage.set('feige_nav_config_v1', cfg)
+    const inst = makeInstance()
+    inst.initConfig()
+    inst.setData({ active: 'notifications' })
+    inst.renderIcons()
+    expect(inst.data.items[3].labelStyle).toContain('text-decoration-thickness:6rpx')
+
+    cfg.items[3]!.underlineWidth = 0
+    storage.set('feige_nav_config_v1', cfg)
+    inst.initConfig()
+    inst.setData({ active: 'notifications' })
+    inst.renderIcons()
+    expect(inst.data.items[3].labelStyle).not.toContain('text-decoration:underline')
+  })
+
+  it('逐项光晕强度：浓度与半径按 px→2rpx 落到图标和标签', () => {
+    const cfg = JSON.parse(JSON.stringify(CONFIG)) as FixtureConfig
+    cfg.items[3]!.activeStyle = 'glow'
+    cfg.items[3]!.glowOpacity = 70
+    cfg.items[3]!.glowRadius = 6
+    storage.set('feige_nav_config_v1', cfg)
+    const inst = makeInstance()
+    inst.initConfig()
+    inst.setData({ active: 'notifications' })
+    inst.renderIcons()
+    expect(inst.data.items[3].iconStyle).toContain('drop-shadow(0 0 12rpx')
+    expect(inst.data.items[3].iconStyle).toContain('0.7')
+    expect(inst.data.items[3].labelStyle).toContain('text-shadow:0 0 12rpx')
+    expect(inst.data.items[3].labelStyle).toContain('0.7')
+  })
+
+  it('逐项未选中形状：pill 用本槽未选中色画底板，underline 落在文字', () => {
+    const cfg = JSON.parse(JSON.stringify(CONFIG)) as FixtureConfig
+    cfg.items[0]!.idleStyle = 'pill'
+    cfg.items[0]!.idleBgOpacity = 26
+    cfg.items[0]!.idleBgColor = '#FF00AA'
+    storage.set('feige_nav_config_v1', cfg)
+    const inst = makeInstance()
+    inst.initConfig()
+    inst.setData({ active: 'dm' })
+    inst.renderIcons()
+    expect(inst.data.items[0].itemStyle).toContain('background:rgba(')
+    expect(inst.data.items[0].itemStyle).toContain('rgba(255, 0, 170, 0.26)')
+    expect(inst.data.items[0].itemStyle).toContain('0.26')
+    expect(inst.data.items[0].itemStyle).toContain('border-radius:')
+
+    cfg.items[0]!.idleStyle = 'underline'
+    storage.set('feige_nav_config_v1', cfg)
+    const inst2 = makeInstance()
+    inst2.initConfig()
+    inst2.setData({ active: 'dm' })
+    inst2.renderIcons()
+    expect(inst2.data.items[0].labelStyle).toContain('text-decoration:underline')
+    expect(inst2.data.items[0].labelStyle).toContain('text-decoration-color:rgba(255, 0, 170,')
+  })
+
+  it('未选中 pill 描边：缺省不画边框，显式粗细/颜色/透明度按 2rpx 落内联样式', () => {
+    const cfg = JSON.parse(JSON.stringify(CONFIG)) as FixtureConfig
+    cfg.items[0]!.idleStyle = 'pill'
+    cfg.items[0]!.idleBgOpacity = 26
+    cfg.items[0]!.idleBgColor = '#FF00AA'
+    storage.set('feige_nav_config_v1', cfg)
+    const inst = makeInstance()
+    inst.initConfig()
+    inst.setData({ active: 'dm' })
+    inst.renderIcons()
+    // 缺省 0：明确写 border:0，避免微信默认 1px 黑边把 pill 描成硬框。
+    expect(inst.data.items[0].itemStyle).toContain('border:0')
+
+    cfg.items[0]!.idleBorderWidth = 3
+    cfg.items[0]!.idleBorderColor = '#00FF00'
+    cfg.items[0]!.idleBorderOpacity = 68
+    storage.set('feige_nav_config_v1', cfg)
+    const inst2 = makeInstance()
+    inst2.initConfig()
+    inst2.setData({ active: 'dm' })
+    inst2.renderIcons()
+    // 3px × 2 = 6rpx；颜色走本槽描边色，与底板色可不同。
+    expect(inst2.data.items[0].itemStyle).toContain('border:6rpx solid rgba(0, 255, 0, 0.68)')
+    expect(inst2.data.items[0].itemStyle).toContain('box-sizing:border-box')
+  })
+
   it('导航：tab 页 switchTab；非 tab 页 navigateTo；发布槽弹 ActionSheet 后带 kind=PARTY 跳转', () => {
     const inst = makeInstance()
     tap(inst, 'home', '/v2/pages/feed/index')
-    expect(wxMock.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/feed/index' })
+    expect(wxMock.switchTab).toHaveBeenCalledWith(expect.objectContaining({ url: '/v2/pages/feed/index' }))
 
     tap(inst, 'profile', '/v2/pages/profile/index')
-    expect(wxMock.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/profile/index' })
+    expect(wxMock.switchTab).toHaveBeenCalledWith(expect.objectContaining({ url: '/v2/pages/profile/index' }))
 
     tap(inst, 'dm', '/v2/pages/dm-list/index')
-    expect(wxMock.switchTab).toHaveBeenCalledWith({ url: '/v2/pages/dm-list/index' })
+    expect(wxMock.switchTab).toHaveBeenCalledWith(expect.objectContaining({ url: '/v2/pages/dm-list/index' }))
 
     tap(inst, 'notifications', '/v2/pages-trade/notifications/index')
-    expect(wxMock.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/notifications/index' })
+    expect(wxMock.navigateTo).toHaveBeenCalledWith(expect.objectContaining({ url: '/v2/pages-trade/notifications/index' }))
 
     tap(inst, 'create', '/v2/pages/publish/index')
     expect(wxMock.showActionSheet).toHaveBeenCalled()
     const opts = wxMock.showActionSheet.mock.calls[0][0] as { success: (r: { tapIndex: number }) => void }
     opts.success({ tapIndex: 1 })
-    expect(wxMock.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/publish/index?kind=PARTY' })
+    // 发布槽跳转被推到下一个 tick（等原生 ActionSheet 收起后再 navigateTo）
+    expect(wxMock.navigateTo).toHaveBeenCalledWith(expect.objectContaining({ url: '/v2/pages/publish/index?kind=PARTY' }))
   })
 
   it('红点：dm badge storage 有未读亮、无未读灭；show 时同步', () => {
-    storage.set('feige_dm_badge_v1', { totalUnread: 3, pendingRequests: 0 })
+    storage.set('feige_dm_badge_v1', { unreadConversations: 1, totalUnread: 3, pendingRequests: 0 })
     const inst = makeInstance()
     inst.syncDmDot()
     expect(inst.data.dmDot).toBe(true)

@@ -28,7 +28,20 @@ returns exit code `1`; successful HTTP runs use `PASS_EXTERNAL` and only a
 production-targeted run with all required external evidence can set
 `productionReady=true`.
 
-本目录只放 **Task 13 范围**（观测、限流、配置、发布平台）的脚本。
+## 低代码首屏性能测量
+
+`measure-lowcode-perf.mjs` 内置 gzip 静态服务、真实 `/api/v2/**` 代理和编辑器健康 mock，避免用 Vite `preview`（不压缩）或全 500 mock 测出失真 LCP：
+
+```powershell
+node scripts/v2/measure-lowcode-perf.mjs --mode=editor --dist=apps/admin/dist
+node scripts/v2/measure-lowcode-perf.mjs --mode=h5 --dist=apps/mini-program/dist `
+  --api=http://127.0.0.1:8082 --token-file=apps/admin/tmp-token.txt --runs=20
+```
+
+`--token-file` 只读 staging accessToken，按 Taro H5 的 `{data: token}` 包装写入 localStorage，不打印密码或 token。测量结果含 LCP/FCP/传输字节/长任务和资源明细，可加 `--out` 落 JSON。`--runs>1` 输出成功次数与 pageerror；`--block-locale` 可模拟语言包被阻断，仅用于定位瓶颈。
+
+本目录主要放 **Task 13 范围**（观测、限流、配置、发布平台）的脚本；另有 Task 3 的只读历史匿名内容盘点查询：
+`audit-legacy-anonymous-content.sql`。该 SQL 只输出学校/类型/状态聚合计数，不修改数据库，也不盘点搜索、缓存、对象存储和备份副本。
 Task 14/15 的 `export-historical-snapshot.ps1`、`transform-historical-snapshot.ps1`、
 `import-v2.ps1`、`verify-import.ps1`、`compare-read-results.mjs` 不在本次交付内。
 

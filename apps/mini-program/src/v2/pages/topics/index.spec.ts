@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { t } from '../../i18n'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -91,6 +92,21 @@ describe('v2 话题广场', () => {
     const vm = wrapper.vm as unknown as { state: string; errorText: string }
     expect(vm.state).toBe('error')
     expect(vm.errorText).toBe('页大小超限')
+    wrapper.unmount()
+  })
+
+  it('403 无服务端文案 → forbidden 档：kind 与专属兜底文案同源（不被通用失败文案替换）', async () => {
+    contentApi.topicsPager.mockImplementation(() => ({
+      next: () => Promise.reject(new V2ApiError({
+        code: 'ACCESS_DENIED', number: 10_403, httpStatus: 403,
+        message: '', traceId: 't', retryable: false, details: {}, envelope: true,
+      })),
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; errorText: string; errorKind: string }
+    expect(vm.state).toBe('error')
+    expect(vm.errorKind).toBe('forbidden')
+    expect(vm.errorText).toBe(t('mini.shared.forbiddenCopy'))
     wrapper.unmount()
   })
 

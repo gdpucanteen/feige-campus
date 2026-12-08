@@ -33,6 +33,9 @@ public interface PageTemplateRepository {
      */
     Optional<PageModel.Template> findAppliedByPageKey(long tenantId, String pageKey);
 
+    /** Bounded slug-ordered scan of current published revisions in one authorized tenant. */
+    List<PageModel.PublishedSchema> publishedSchemas(long tenantId, String afterSlug, int limit);
+
     /**
      * 把同逻辑页的其它已发布方案置为未应用：它们的 PUBLISHED release 标 ROLLED_BACK，
      * 模板 state 转 ARCHIVED（published_revision 保留为历史事实，重新发布仍可回到 PUBLISHED）。
@@ -77,6 +80,9 @@ public interface PageTemplateRepository {
 
     List<PageModel.Release> releaseHistory(PublicId templateId, int limit);
 
+    /** 管理端发布看板：本租户最近 N 条发布/回滚单（不跨校）。 */
+    List<PageModel.Release> releaseHistoryForTenant(long tenantId, int limit);
+
     /**
      * 把线上指向某个 revision：新增 release 行 + 更新模板 {@code published_revision} +
      * 将被取代的 release 标为 ROLLED_BACK。
@@ -84,4 +90,16 @@ public interface PageTemplateRepository {
      * <p>历史 release 行只改状态列，不改 {@code revision} 列，回滚因此永远可追溯。
      */
     boolean repointPublished(PageModel.Release newRelease, PublicId supersededReleaseId, long expectedTemplateVersion);
+
+    /**
+     * 修订保留策略（P2-3）：每模板只保留最新 {@code keepLatestPerTemplate} 版，
+     * 且只删 {@code created_at < olderThan} 的；**被任何 page_release 引用的修订永不删**——
+     * 回滚与审计都按 {@code (template_id, revision)} 找行，删掉引用版本等于毁掉回滚历史。
+     *
+     * <p>删除是 append-only 表的唯一例外：口径写在迁移 V190 的 catalog retention_days=180 与
+     * {@code docs/operations}；实现只删"既超出近期窗口、又超出时间窗、又没被引用"的三重交集。
+     *
+     * @return 实际删除行数；0 也正常（没有可回收项）
+     */
+    int purgeRevisions(int keepLatestPerTemplate, java.time.Instant olderThan);
 }

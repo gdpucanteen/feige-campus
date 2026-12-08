@@ -29,6 +29,10 @@
 | `mvn` 报"找不到符号/程序包不存在"，源码明明在 | §3.1 共用 `~/.m2` 的构件混用 |
 | 测试"跳过了但 CI 是绿的" | §3.2 docker 没起时 Testcontainers 全跳 |
 | 备份跑完没报错，恢复时才发现是空的 | §4.1 本轮 P0，已修，判据在清单里 |
+| 概况页「集群」格显示「未接入」 | §8（`PROMETHEUS_URL` 没配或容器网络不通；单查 600ms 超时就降级，不代表集群挂了）|
+| 概况页「图片存储」没有百分比/写满天数 | §8（解码顺序是 `OSS_CAPACITY_BYTES` → MinIO 卷探测；两个都拿不到才只报已用字节与增速。探测链路看 §8.4）|
+| 概况页二手仲裁数字带「+」 | §8（案件状态在 `arbitrations_ciphertext` 里，SQL 数不出总数，按 50 条取样给下界）|
+| 概况页客诉预警比「未结工单」少 | §8（`staleFeedbackCount ⊆ openFeedbackCount`，只数超过 24 小时的）|
 
 ## 1. 请求进得来吗（网关链，不是业务链）
 
@@ -135,6 +139,16 @@ mode 一旦设成 OFF，该校连 `POST /api/v2/verifications` 都会 409 `STUDE
 `SCHOOL_ADMIN` → 正常登录。E2E 里固化成 `V2EndToEndFixture#registerAndLoginAdmin`。
 注意别用 `PLATFORM_ADMIN`：`MembershipSelection#select` 会过滤 platform-wide 关系，
 登录后拿不到上下文。
+
+### 1.9 一次性废止升级前的对象存储签名链
+
+图片下载 API `GET /api/v2/media/{id}/download-url` 现在返回同源 `/api/v2/media/{id}/content`，
+图片字节由应用按每次请求重新检查当前学校 `forum.detail`、媒体关联与读者权限后返回。
+旧版本曾签发 S3 预签名 GET，学校策略变更不会撤销已签发 URL。切换到代理读取时，应在启用策略写入前完成一次性对象存储 IAM 凭据轮换，停用旧主体，使升级前 URL 失效。此轮换是版本切换操作，不在每次学校策略发布时执行。
+
+切换顺序、验证与恢复动作见 [V2-EXTERNAL-BLOCKERS.md §6.3a](./V2-EXTERNAL-BLOCKERS.md)。切换期间必须先停掉全部可用旧凭据签名的服务实例和签发任务，再让所有新实例使用新 IAM 凭据，验证新应用读取后禁用旧主体，确认旧 GET/PUT URL 被对象存储拒绝，最后开放学校策略写入。不能让旧实例在新用户部署后继续生成旧签名。
+
+旧下载、管理员预览、导出和待上传签名 URL 会随旧主体停用而失效。图片调用方重新请求下载 URL。学生认证待上传材料通过本人认证接口重新获取上传位，再上传并确认当前 evidence version。管理员审核预览、履约证据与导出由各自业务入口重新读取授权事实并签发新地址或重新生成导出。各对象存储适配器的用户停用、凭据撤销及 URL 失效语义需在目标 provider 上单独验证。
 
 ## 2. 事实链自查（钱、事件、幂等）
 
@@ -516,7 +530,69 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 
 这几条都有编号卡片或绿用例兜着，**不要**在没读卡片前"顺手修一下"或把测试改绿。
 
-## 8. 相关文档
+## 8. 运营概况页（`/v2/overview`）的指标口径与配置
+
+这一页回答四件事：今天有多少人来过、产生了什么内容与成交、哪几件事等我拍板、系统还撑不撑得住。每枚数字都能点进对应的列表页；**页面不接受手填数字**，读不到的事实下发 `available=false` 或 `null`，前端显示「未接入/—」，不拿 0 冒充。
+
+### 8.1 接口与权限
+
+| 接口 | 用途 | 权限键 |
+|---|---|---|
+| `GET /api/v2/admin/stats/overview?from&to&rangeDays` | 窗口指标 + 队列存量 + 漏斗 + 存量事实（在售/均价/跑腿待接单/当日 DAU）+ 按天序列 | `overview.read` |
+| `GET /api/v2/admin/system/health` | 服务器 / 数据库 / 存储 / 集群 四格，各带 `available` 位 | `overview.read` |
+| `GET /api/v2/admin/secondhand/disputes?state=FILED&limit=50` | 二手仲裁待裁（订单维度客诉） | 裁决权限（同现有仲裁页） |
+| `GET /api/v2/admin/contents/{id}/comments`、`GET /api/v2/admin/users/{id}/timeline?type=comments` | 评论治理台（`/v2/comments`）的两条检索入口 | `forum.contents` |
+
+### 8.2 口径表
+
+| 页面格 | 事实源 | 口径 | 读不到/为空时 |
+|---|---|---|---|
+| 今日访客（DAU） | `device_session` | 当日 00:00Z 起签发、按 `account_id` 去重 | 0（真 0，不是占位） |
+| 发帖 / 评论 | 内容、评论表 | 窗口内新建行数 | 0 |
+| 二手在售 / 均价 | `secondhand_listing` | `state IN (LISTED,RESERVED) AND deleted_at IS NULL`；均价 = `AVG(price_minor)` | 无在售时均价为 `null`，页面显示「—」 |
+| 二手发布 / 成交额 / 平台佣金 | 订单、`secondhand_fee_snapshot` | 佣金按 `paid_at` 归日，取 `platform_revenue_minor` | 0 |
+| 跑腿待接单 | `errand_order` | `order_state IN (CREATED,PAID) AND rider_id IS NULL` | 0 |
+| 跑腿完成 / 成交额 / 平台抽成 | `errand_order` | 抽成取 `platform_fee_minor`，按 `paid_at` 归日 | 0 |
+| 客诉预警 | `feedback_ticket` | `state='OPEN' AND created_at < now-24h`；SLA 24h 常量在 `JooqAdminReadGateway` | 0；恒 ⊆ 未结工单数 |
+| 二手仲裁 | `secondhand_order_arbitration` | 取样 50 条 `state=FILED`，`hasMore` 时显示 `N+` | 请求失败显示「—」 |
+| 集群 | Prometheus | `100*avg(1-rate(node_cpu_seconds_total{mode="idle"}[5m]))`、`100*(1-sum(node_memory_MemAvailable_bytes)/sum(node_memory_MemTotal_bytes))`、`sum(up)`、`count(up)` | 未配 URL 或查询失败 → `available=false` + 原因 |
+| 图片存储 | `media_object` + Prometheus | `SUM(byte_size)`、`COUNT(*)`、`mime_type LIKE 'image/%'` 张数；分母 = `OSS_CAPACITY_BYTES`＞0 用它（`capacitySource=CONFIG`），否则取 `minio_cluster_capacity_usable_total_bytes`（`capacitySource=MINIO`）；剩余优先 `minio_cluster_capacity_usable_free_bytes`；写满天 = 剩余 ÷ 近 7 天日均新增 | 两个来源都没有 → `capacityBytes=0`、`capacitySource=null`，百分比与写满天数均为 `null` |
+
+### 8.3 两处「看起来像缺口」的设计，不是漏做
+
+1. **评论没有待审队列。** 评论状态机只有 `VISIBLE / DELETED / HIDDEN_BY_REPORT`（`CommentStatus`），正文以密文存在 `content_comment.body_ciphertext`，拿不到低成本的全站评论流。所以治理台只提供「按内容 ID 看整串 / 按作者 ID 看时间线 + 隐藏」，页面上明写不提供全站评论流。
+2. **仲裁计数是下界。** 案件状态在 `secondhand_order_arbitration.arbitrations_ciphertext` 的密文 JSON 值列表里；表上只有 `has_open_case` 布尔投影（"该订单还有未结案"，由写路径同步维护、投影 worker 回填，`NULL` 表示尚未投影），数不出 `FILED` 细分。所以页面取 50 条样本按 `state=FILED` 数，满了就显示 `N+`。注意这枚投影回答的是"订单有没有未结案"，与"待裁 FILED 案件数"不是同一口径，别拿它去替换卡片数字，否则会出现卡片数 ≠ 点进去条数。
+
+### 8.4 两个可选配置
+
+| 变量 | 放在哪 | 不配时的表现 |
+|---|---|---|
+| `PROMETHEUS_URL` | compose 已默认 `http://prometheus:9090`（同网）；k8s 需在 overlays 的 ConfigMap 补同键 | 集群格 `available=false`、detail「PROMETHEUS_URL 未配置」，页面显示未接入；图片存储也失去自动探测，退回只看 `OSS_CAPACITY_BYTES` |
+| `OSS_CAPACITY_BYTES` | `docker-v2/.env`（模板默认 `0`＝自动探测）；k8s ConfigMap 同键 | 留 `0` 时后端自己从 Prometheus 读 MinIO 卷容量，页面容量行标「自动探测」；云 OSS（没有 MinIO 指标可抓）必须人工填套餐容量，此时标「人工配置」 |
+
+容量自动探测的完整链路（compose 拓扑已就位，缺一段就退回「容量未接入」）：
+
+1. MinIO 打开匿名指标：`minio` 服务必须有 `MINIO_PROMETHEUS_AUTH_TYPE: "public"`（9000 已映射宿主机，宿主机不可信时改回 `jwt` 并显式填 `OSS_CAPACITY_BYTES`）。
+2. Prometheus 抓 MinIO：`docker-v2/monitoring/prometheus.yml` 的 job `feige-v2-minio`（`metrics_path: /minio/v2/metrics/cluster`、`targets: ["minio:9000"]`），`/targets` 里该 job 必须 `up`。
+3. 后端读指标：`PROMETHEUS_URL` 可达即可，`SystemHealthProbe` 查 `minio_cluster_capacity_usable_total_bytes` / `_free_bytes`，结果缓存 60 秒。
+4. 自查一行命令（在 backend 容器里打 Prometheus，绕开登录）：
+
+```bash
+docker exec feige-v2-backend-2 sh -c \
+  "curl -s 'http://prometheus:9090/api/v1/query?query=minio_cluster_capacity_usable_total_bytes'"
+```
+
+**两个口径不要混着看**：图片存储格的「已用」始终是 `media_object` 的字节合计，而 MinIO 自己的 `minio_cluster_usage_total_bytes` 只在对象真的写进桶后才增长。`OSS_ENABLED=false` 时库里可能有若干条对象记录、桶里却是空的（2026-11-30 实测：表内 17 条 / 1,912,902 字节，桶内 24,601 字节），此时页面显示的是「库里登记了多少」，不是「桶里占了多少」——要判桶内真实占用，直接查 `minio_cluster_usage_total_bytes`。容量分母取的是卷容量（同一块盘），与这两个口径都无关。
+
+集群格单次查询超时 600ms、结果缓存 30s；首查失败即短路，不会把整页拖慢。Prometheus 没采 node_exporter 时 CPU/内存为 `null`、但 `up` 有数时仍判 `available=true`。
+
+### 8.5 怎么验
+
+- 业务口径：`V2AdminReadControllerTest`（65 例，含 `/stats/overview` 的窗口、租户边界、队列 9 字段）与 `SystemHealthProbeTest`（8 例：未配 URL、正常读数、查询失败、容量 0、容量非 0 但读不到库、MinIO 自动探测、配置优先于探测、探测空结果回落）。
+- 契约面：`node scripts/v2/check-contract-sync.mjs`（G 段查询参数 97/97 绑定、筛选值域 70/70）。
+- 表达式是否在现网 scrape 上有效：直接在 Prometheus 里打上面四条 PromQL；`status=success` 且 `data.result` 有非空向量即为有效。
+
+## 9. 相关文档
 
 - [V2-RELEASE-CHECKLIST.md](./V2-RELEASE-CHECKLIST.md) — 上线检查清单（门禁、开关、回滚判据）
 - [V2-RECOVERY-DRILL.md](./V2-RECOVERY-DRILL.md) — 恢复演练：可执行脚本 + 本轮实测输出

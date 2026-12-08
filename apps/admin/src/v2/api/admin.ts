@@ -37,16 +37,31 @@ export const ADMIN_PATHS = {
   contentAuthorIdentity: (contentId: string) => `/api/v2/admin/contents/${contentId}/author-identity`,
   // 2026-10-24 治理视角评论列表（查看全文的评论区半区）
   contentComments: (contentId: string) => `/api/v2/admin/contents/${contentId}/comments`,
+  contentReactionAdjustment: (contentId: string) =>
+    `/api/v2/admin/contents/${encodeURIComponent(contentId)}/reaction-adjustment`,
+  commentReactionAdjustment: (commentId: string) =>
+    `/api/v2/admin/comments/${encodeURIComponent(commentId)}/reaction-adjustment`,
+  commentPin: (commentId: string) => `/api/v2/admin/comments/${encodeURIComponent(commentId)}/pin`,
+  commentUnpin: (commentId: string) => `/api/v2/admin/comments/${encodeURIComponent(commentId)}/unpin`,
   // 2026-10-06 话题管理：幂等创建 + 全量列表（与 C 端广场同投影）
   topics: '/api/v2/admin/topics',
   // 2026-10-24 话题治理：改名 / 停用（软删除）
   topic: (topicId: string) => `/api/v2/admin/topics/${topicId}`,
-  // 2026-10-24 私信治理查看：指定用户的会话列表 / 某会话的消息正文（查看即审计）
-  userDmConversations: (accountId: string) => `/api/v2/admin/users/${accountId}/dm-conversations`,
-  userDmMessages: (accountId: string) => `/api/v2/admin/users/${accountId}/dm-messages`,
+  userSanctions: (accountId: string) => `/api/v2/admin/users/${accountId}/sanctions`,
+  userSanctionPreview: (accountId: string) => `/api/v2/admin/users/${accountId}/sanctions/preview`,
+  userSanctionRevoke: (accountId: string, sanctionId: string) =>
+    `/api/v2/admin/users/${accountId}/sanctions/${sanctionId}/revoke`,
+  schoolSanctionAppeals: '/api/v2/admin/sanction-appeals',
+  schoolSanctionAppealDecision: (appealId: string) =>
+    `/api/v2/admin/sanction-appeals/${appealId}/decision`,
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   reports: '/api/v2/admin/reports',
   reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
+  reportDmEvidence: (reportId: string) => `/api/v2/admin/reports/${reportId}/dm-evidence`,
+  // 2026-11-15 内容治理申诉（W2-I-P1-002 收口）：队列 / 详情 / 裁决（权限键 forum.appeals）
+  appeals: '/api/v2/admin/appeals',
+  appeal: (appealId: string) => `/api/v2/admin/appeals/${appealId}`,
+  appealDecision: (appealId: string) => `/api/v2/admin/appeals/${appealId}/decision`,
   // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体
   adminComment: (commentId: string) => `/api/v2/admin/comments/${commentId}`,
   // 2026-10-02 论坛设置中心（B5）：13 键运行参数管理端读写
@@ -60,6 +75,8 @@ export const ADMIN_PATHS = {
   contactConfig: '/api/v2/admin/contact-config',
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
+  secondhandChannelComplaints: '/api/v2/admin/secondhand/channel-complaints',
+  secondhandChannelComplaint: (id: string) => `/api/v2/admin/secondhand/channel-complaints/${id}`,
   orderDetail: (id: string) => `/api/v2/admin/orders/${id}`,
   // V129 审批中心：订单强操作的二次确认单（申请→复核→执行，单次使用）
   approvals: '/api/v2/admin/approvals',
@@ -82,9 +99,12 @@ export const ADMIN_PATHS = {
   pageDrafts: '/api/v2/admin/pages/drafts',
   pageDraft: (pageId: string) => `/api/v2/admin/pages/${pageId}/drafts`,
   pageRevisions: (pageId: string) => `/api/v2/admin/pages/${pageId}/revisions`,
+  pageReleases: (pageId: string) => `/api/v2/admin/pages/${pageId}/releases`,
+  pageReleasesOverview: '/api/v2/admin/pages/releases',
   pageRevision: (pageId: string, revision: number) => `/api/v2/admin/pages/${pageId}/revisions/${revision}`,
   adminMedia: '/api/v2/admin/media',
   adminMediaDownloadUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/download-url`,
+  adminMediaDownloadUrlsBatch: '/api/v2/admin/media/download-urls',
   adminMediaAuditUrl: (mediaId: string) => `/api/v2/admin/media/${mediaId}/audit-url`,
   // P0-4 媒体审核台：队列只出 MEDIA 类型（服务端按 targetType 过滤，不在内存里挑）
   adminMediaModerationQueue: '/api/v2/admin/media/moderation-queue',
@@ -98,6 +118,8 @@ export const ADMIN_PATHS = {
   ratings: '/api/v2/admin/ratings',
   feedback: '/api/v2/admin/feedback',
   feedbackDetail: (id: string) => `/api/v2/admin/feedback/${id}`,
+  feedbackFollowUp: (id: string) => `/api/v2/admin/feedback/${encodeURIComponent(id)}/follow-up`,
+  feedbackDmEvidence: (id: string) => `/api/v2/admin/feedback/${encodeURIComponent(id)}/dm-evidence`,
   auditLogs: '/api/v2/admin/audit-logs',
   exports: '/api/v2/admin/exports',
   statsOverview: '/api/v2/admin/stats/overview',
@@ -111,25 +133,50 @@ export const ADMIN_PATHS = {
   verificationRevoke: (id: string) => `/api/v2/admin/verifications/${id}/revoke`,
   // V69：凭证原图短时签名 URL（审核台查看学生上传材料）
   verificationEvidence: (id: string) => `/api/v2/admin/verifications/${id}/evidence-url`,
+  policyWorkspace: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy/workspace`,
+  policyPreview: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy/workspace/preview`,
   accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
   errandOrders: '/api/v2/admin/errand/orders',
+  errandFinance: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/finance`,
+  errandFinanceFacts: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/finance/facts`,
+  errandFinanceAction: (orderId: string, auditLogId: string) =>
+    `/api/v2/admin/errand/orders/${orderId}/finance/actions/${auditLogId}`,
   errandConfig: '/api/v2/admin/errand/config',
   // 2026-09-30 二手闲置 V2 批次：全局设置（额度/会员/毕业季/IM 保留）
   secondhandSettings: '/api/v2/admin/secondhand/settings',
+  secondhandSellerCountPreview: '/api/v2/admin/secondhand/settings/seller-count-preview',
+  secondhandChannelFeePreview: '/api/v2/admin/secondhand/settings/channel-fee-preview',
   // 2026-11-11 售后冻结（V173）：确认收货后货款冻多久才能提现，运营自己配
   secondhandPayoutHold: '/api/v2/admin/secondhand/payout-hold',
+  secondhandOrderImageRetentionSettings: '/api/v2/admin/secondhand/order-image-retention/settings',
+  secondhandOrderImageRetention: (orderId: string) =>
+    `/api/v2/admin/secondhand/order-image-retention/orders/${encodeURIComponent(orderId)}`,
+  secondhandOrderImageHolds: (orderId: string) =>
+    `/api/v2/admin/secondhand/order-image-retention/orders/${encodeURIComponent(orderId)}/holds`,
+  secondhandOrderImageHoldRelease: (orderId: string) =>
+    `/api/v2/admin/secondhand/order-image-retention/orders/${encodeURIComponent(orderId)}/holds/release`,
   // 2026-11-12 议价时限（V182）：还价有效期与接受后下单窗口，运营自己配
   secondhandTradeTiming: '/api/v2/admin/secondhand/trade-timing',
   // 2026-11-12 交易节点时限（V183）：兜底放款等待与仲裁举证窗，运营自己配
   secondhandTradeNodes: '/api/v2/admin/secondhand/trade-nodes',
+  secondhandLegacyNoticePolicy: '/api/v2/admin/secondhand/legacy-anonymous-notice-policy',
+  secondhandLegacyPolicyApprovals: '/api/v2/admin/secondhand/legacy-anonymous-policy-approvals',
+  secondhandLegacyPolicyApprovalDecision: (id: string) =>
+    `/api/v2/admin/secondhand/legacy-anonymous-policy-approvals/${id}/decision`,
+  secondhandLegacyOverdueAudits: '/api/v2/admin/secondhand/legacy-anonymous-overdue-audits',
   // 2026-09-30 二手闲置审核流（V43）：待审核队列 + 审核决策
   secondhandListings: '/api/v2/admin/secondhand/listings',
+  secondhandAppeals: '/api/v2/admin/secondhand/appeals',
+  secondhandAppeal: (id: string) => `/api/v2/admin/secondhand/appeals/${encodeURIComponent(id)}`,
+  secondhandAppealDecision: (id: string) => `/api/v2/admin/secondhand/appeals/${encodeURIComponent(id)}/decision`,
+  secondhandListingOrder: '/api/v2/admin/secondhand/listings/order',
   // 2026-11-07 治理闭环：单条商品详情（全字段 + 当前留言首屏）
   secondhandListingDetail: (id: string) => `/api/v2/admin/secondhand/listings/${id}`,
   secondhandListingReview: (id: string) => `/api/v2/admin/secondhand/listings/${id}/review`,
   // 2026-10-25 PM 审查 C：管理员违规下架 + 佣金对账
   secondhandListingTakedown: (id: string) => `/api/v2/admin/secondhand/listings/${id}/takedown`,
   secondhandFeeSnapshots: '/api/v2/admin/secondhand/fee-snapshots',
+  secondhandLegacyRepublishConsents: '/api/v2/admin/secondhand/legacy-republish-consents',
   // 2026-09-30 二手 360° 档案（V45）：查看即审计
   secondhandUserProfile: (id: string) => `/api/v2/admin/secondhand/users/${id}/profile`,
   secondhandUserLookup: '/api/v2/admin/secondhand/users/lookup',
@@ -141,6 +188,8 @@ export const ADMIN_PATHS = {
   // 2026-10-25 P2-7：开放仲裁队列 + 裁决（V117）
   secondhandDisputes: '/api/v2/admin/secondhand/disputes',
   secondhandDisputeRuling: (orderId: string) => `/api/v2/admin/secondhand/disputes/${orderId}/ruling`,
+  secondhandDisputeTerms: (orderId: string, caseId: string) =>
+    `/api/v2/admin/secondhand/disputes/${orderId}/cases/${caseId}/terms`,
   errandConfigDrafts: '/api/v2/admin/errand/config/drafts',
   errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
   errandConfigRollback: '/api/v2/admin/errand/config/rollback',
@@ -153,6 +202,8 @@ export const ADMIN_PATHS = {
   // 好评率是用户域只读聚合（非管理端专属）：成长画像/二手档案都按它展示信誉口径。
   userRating: (userId: string) => `/api/v2/users/${userId}/rating`,
   errandOrder: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}`,
+  errandActionPreview: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/action-preview`,
+  errandHandoffHistory: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/handoff/history`,
   errandOrderRating: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rating`,
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
@@ -163,6 +214,7 @@ export const ADMIN_PATHS = {
     `/api/v2/admin/errand/orders/${orderId}/post-completion-dispute/resolve`,
   errandRisk: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/risk`,
   errandRiderDefault: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rider-default`,
+  errandOrderRiderCandidates: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rider-candidates`,
   errandOrderRiderInvites: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/rider-invites`,
   // P0-1：骑手审批 / 停用（供给侧断链的最后一环：此前骑手永远停在 PENDING）
   errandRiderApprove: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/approve`,
@@ -175,16 +227,25 @@ export const ADMIN_PATHS = {
   adminRiders: '/api/v2/admin/errand/riders',
   // 骑手收益看板（管理端视角）：累计结算收入 lifetime 桶 + 钱包余额 + 最近 20 条提现记录
   adminRiderEarnings: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/earnings`,
+  adminRiderFinance: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/finance`,
   // S1 骑手证件（审批不再盲审）：短时效签名 URL + 每次查看写 operation_audit
   adminRiderDocuments: (riderId: string) => `/api/v2/admin/errand/riders/${riderId}/documents`,
   // 2026-10-09 跑腿 V4 第四/五批：SLA 救援任务、风险误判申诉、校园取送区域
+  errandSlaHistory: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/history`,
+  errandSlaOwnerCandidates: '/api/v2/admin/errand/sla-owner-candidates',
   errandSlaTasks: '/api/v2/admin/errand/sla-tasks',
   errandOrderSlaTasks: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/sla-tasks`,
+  errandSlaTaskClaim: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/claim`,
+  errandSlaTaskTransfer: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/transfer`,
+  errandSlaTaskFollowUp: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/follow-up`,
+  errandSlaTaskCancel: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/cancel`,
   errandSlaTaskClose: (taskId: string) => `/api/v2/admin/errand/sla-tasks/${taskId}/close`,
   errandRiskAppeals: '/api/v2/admin/errand/risk-appeals',
   errandRiskAppealFile: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/risk-appeals`,
   errandRiskAppealResolve: (appealId: string) => `/api/v2/admin/errand/risk-appeals/${appealId}/resolve`,
   errandZones: '/api/v2/admin/errand/zones',
+  errandSchoolPolicy: '/api/v2/admin/errand/policy',
+  errandSchoolPolicyTimeZonePreview: '/api/v2/admin/errand/policy/timezone-preview',
   errandZone: (zoneId: string) => `/api/v2/admin/errand/zones/${zoneId}`,
   // 2026-10-09 提现队列（V77）：裁决放款/驳回（只有 PENDING 可动，终态再动 409）
   adminWithdrawals: '/api/v2/admin/withdrawals',
@@ -264,25 +325,66 @@ export function listAdminContentComments(contentId: string, query: ListQuery<'ad
   return apiClient.page<AdminCommentRow>(ADMIN_PATHS.contentComments(contentId), query as QueryParams, options)
 }
 
-/**
- * 私信治理查看（2026-10-24）：理由必填，服务端按动作码 DM_CONVERSATIONS_VIEW / DM_CHAT_VIEW
- * 落操作审计。会话列表是游标分页；消息正文单页返回（服务端上限 200）。
- */
-export type AdminDmConversationView = Schemas['AdminDmConversationView']
-export type AdminDmMessageView = Schemas['AdminDmMessageView']
+export type AdminReactionAdjustment = Schemas['AdminReactionAdjustment']
+export type AdminReactionAdjustmentRequest = Schemas['AdminReactionAdjustmentRequest']
+export type AdminPinCommentRequest = Schemas['AdminPinCommentRequest']
+export type CommentPinReceipt = Schemas['CommentPinReceipt']
 
-export function listUserDmConversations(accountId: string, reason: string,
-                                        query: Omit<ListQuery<'adminListUserDmConversations'>, 'reason'> = {},
-                                        options?: RequestOptions): Promise<CursorPage<AdminDmConversationView>> {
-  return apiClient.page<AdminDmConversationView>(ADMIN_PATHS.userDmConversations(accountId),
-    { reason, ...query } as QueryParams, { skipCache: true, ...options })
+/** 展示数快照必须回源读取，以免用缓存中的 revision 覆盖新修正。 */
+export function getContentReactionAdjustment(contentId: string, options?: RequestOptions)
+  : Promise<AdminReactionAdjustment> {
+  return apiClient.get<AdminReactionAdjustment>(ADMIN_PATHS.contentReactionAdjustment(contentId), undefined,
+    { skipCache: true, ...options })
 }
 
-export function listUserDmMessages(accountId: string, reason: string, conversationId: string,
-                                   limit = 200, options?: RequestOptions)
-  : Promise<Schemas['AdminDmMessagesResponse']> {
-  return apiClient.get<Schemas['AdminDmMessagesResponse']>(ADMIN_PATHS.userDmMessages(accountId),
-    { reason, conversationId, limit } as QueryParams, { skipCache: true, ...options })
+export function getCommentReactionAdjustment(commentId: string, options?: RequestOptions)
+  : Promise<AdminReactionAdjustment> {
+  return apiClient.get<AdminReactionAdjustment>(ADMIN_PATHS.commentReactionAdjustment(commentId), undefined,
+    { skipCache: true, ...options })
+}
+
+/** 修正与置顶均为可审计写操作：客户端生成幂等键并关闭自动重试。 */
+export function setContentReactionAdjustment(contentId: string, body: AdminReactionAdjustmentRequest,
+                                             options?: RequestOptions): Promise<AdminReactionAdjustment> {
+  return apiClient.put<AdminReactionAdjustment>(ADMIN_PATHS.contentReactionAdjustment(contentId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function setCommentReactionAdjustment(commentId: string, body: AdminReactionAdjustmentRequest,
+                                             options?: RequestOptions): Promise<AdminReactionAdjustment> {
+  return apiClient.put<AdminReactionAdjustment>(ADMIN_PATHS.commentReactionAdjustment(commentId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function pinComment(commentId: string, body: AdminPinCommentRequest,
+                           options?: RequestOptions): Promise<CommentPinReceipt> {
+  return apiClient.post<CommentPinReceipt>(ADMIN_PATHS.commentPin(commentId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function unpinComment(commentId: string, body: AdminPinCommentRequest,
+                             options?: RequestOptions): Promise<CommentPinReceipt> {
+  return apiClient.post<CommentPinReceipt>(ADMIN_PATHS.commentUnpin(commentId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 按举报案件读取单条私信证据；每次请求携带理由并要求 users.dm-view。 */
+export function getAdminDmReportEvidence(reportId: string, reason: string,
+                                         options?: RequestOptions): Promise<Schemas['AdminDmReportEvidence']> {
+  return apiClient.get<Schemas['AdminDmReportEvidence']>(ADMIN_PATHS.reportDmEvidence(reportId),
+    { reason } as QueryParams, { skipCache: true, ...options })
+}
+
+export function linkFeedbackDmEvidence(feedbackId: string, body: Schemas['FeedbackDmEvidenceLinkRequest'],
+                                       options?: RequestOptions): Promise<Schemas['FeedbackDmEvidenceLinkReceipt']> {
+  return apiClient.post<Schemas['FeedbackDmEvidenceLinkReceipt']>(ADMIN_PATHS.feedbackDmEvidence(feedbackId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function getFeedbackDmEvidence(feedbackId: string, reason: string,
+                                      options?: RequestOptions): Promise<Schemas['FeedbackDmEvidence']> {
+  return apiClient.get<Schemas['FeedbackDmEvidence']>(ADMIN_PATHS.feedbackDmEvidence(feedbackId),
+    { reason } as QueryParams, { skipCache: true, ...options })
 }
 
 /**
@@ -319,6 +421,27 @@ export function listAdminReports(query: ListQuery<'adminListReports'> = {}): Pro
 export function decideReport(reportId: string, body: Schemas['AdminReportDecisionRequest'],
                              options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.reportDecision(reportId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+// ---------- 内容治理申诉（W2-I-P1-002 收口，权限键 forum.appeals） ----------
+
+export type AdminAppealRow = Schemas['AdminAppeal']
+
+/** 申诉裁决队列（OPEN，due_at 升序 = SLA 最紧在前）。 */
+export function listAdminAppeals(query: ListQuery<'adminListAppeals'> = {}): Promise<CursorPage<AdminAppealRow>> {
+  return apiClient.page<AdminAppealRow>(ADMIN_PATHS.appeals, query as QueryParams)
+}
+
+/** 申诉单条详情（裁决前查看目标上下文）。 */
+export function getAdminAppeal(appealId: string, options?: RequestOptions): Promise<AdminAppealRow> {
+  return apiClient.get<AdminAppealRow>(ADMIN_PATHS.appeal(appealId), undefined, options)
+}
+
+/** 申诉裁决（upheld=true 反转治理动作 / false 维持原判）：理由必填，落 operation_audit。 */
+export function decideAppeal(appealId: string, body: Schemas['AdminAppealDecisionRequest'],
+                             options?: RequestOptions): Promise<Schemas['AdminAppealDecisionReceipt']> {
+  return apiClient.post<Schemas['AdminAppealDecisionReceipt']>(ADMIN_PATHS.appealDecision(appealId), body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
@@ -421,6 +544,16 @@ export function getAdminOrderDetail(orderId: string, options?: RequestOptions): 
   return apiClient.get<Schemas['AdminOrderDetail']>(ADMIN_PATHS.orderDetail(orderId), undefined, options)
 }
 
+export function getSecondhandReportingClassification(orderId: string): Promise<Schemas['AdminSecondhandOrderReportingClassification']> {
+  return apiClient.get(`/api/v2/admin/orders/${encodeURIComponent(orderId)}/reporting-classification`, undefined,
+    { skipCache: true })
+}
+
+export function updateSecondhandReportingClassification(orderId: string,
+  body: Schemas['AdminSecondhandOrderReportingClassificationRequest']): Promise<Schemas['AdminSecondhandOrderReportingClassification']> {
+  return apiClient.put(`/api/v2/admin/orders/${encodeURIComponent(orderId)}/reporting-classification`, body)
+}
+
 export type AdminOrderConversationView = Schemas['AdminOrderConversationView']
 
 /**
@@ -428,9 +561,9 @@ export type AdminOrderConversationView = Schemas['AdminOrderConversationView']
  * 双方从未开过会话时 `conversationId` 缺席、`messages` 为空数组，页面呈现"无沟通记录"。
  */
 export function listOrderConversation(orderId: string, reason: string,
-                                      options?: RequestOptions): Promise<AdminOrderConversationView> {
+                                      options?: RequestOptions, cursor?: string): Promise<AdminOrderConversationView> {
   return apiClient.get<AdminOrderConversationView>(ADMIN_PATHS.orderConversation(orderId),
-    { reason } as QueryParams, options)
+    { reason, ...(cursor ? { cursor } : {}) } as QueryParams, options)
 }
 
 // ------------------------------------------------------------------ V129 审批中心
@@ -513,15 +646,23 @@ export function cancelRewardRedemption(id: string, body: AdminRewardCancelReques
  */
 export type SecondhandGlobalSettings = Schemas['SecondhandGlobalSettings']
 export type SecondhandGlobalSettingsUpdateRequest = Schemas['SecondhandGlobalSettingsUpdateRequest']
+export type SecondhandSellerCountPreview = Schemas['SecondhandSellerCountPreview']
 /** 售后冻结天数（V173）：holdDays 0~30，configured=false 表示当前是系统默认 1 天。 */
 export type SecondhandPayoutHoldSettings = Schemas['SecondhandPayoutHoldSettings']
 export type SecondhandPayoutHoldSettingsUpdateRequest = Schemas['SecondhandPayoutHoldSettingsUpdateRequest']
+export type SecondhandOrderImageRetentionSettings = Schemas['SecondhandOrderImageRetentionSettings']
+export type SecondhandOrderImageRetentionSettingsUpdateRequest = Schemas['SecondhandOrderImageRetentionSettingsUpdateRequest']
+export type SecondhandOrderImageRetentionView = Schemas['SecondhandOrderImageRetentionView']
+export type SecondhandOrderImageHoldRequest = Schemas['SecondhandOrderImageHoldRequest']
 /** 议价时限（V182）：还价有效期 1~72 小时、接受后下单 1~24 小时，configured=false 表示当前是系统默认 24/2。 */
 export type SecondhandTradeTiming = Schemas['SecondhandTradeTiming']
 export type SecondhandTradeTimingUpdateRequest = Schemas['SecondhandTradeTimingUpdateRequest']
 /** 交易节点时限（V183）：兜底放款等待 1~30 天、举证窗 1~168 小时，configured=false 表示系统默认 7/48。 */
 export type SecondhandTradeNodeSettings = Schemas['SecondhandTradeNodeSettings']
 export type SecondhandTradeNodeSettingsUpdateRequest = Schemas['SecondhandTradeNodeSettingsUpdateRequest']
+/** 历史匿名内容提醒与逾期策略（V229），按学校隔离并带版本控制。 */
+export type SecondhandLegacyNoticePolicy = Schemas['SecondhandLegacyNoticePolicy']
+export type SecondhandLegacyNoticePolicyUpdateRequest = Schemas['SecondhandLegacyNoticePolicyUpdateRequest']
 
 /**
  * 二手闲置全局设置（GET）：租户从未配置时返回 version=0 的文档默认口径；
@@ -529,6 +670,23 @@ export type SecondhandTradeNodeSettingsUpdateRequest = Schemas['SecondhandTradeN
  */
 export function getSecondhandGlobalSettings(options?: RequestOptions): Promise<SecondhandGlobalSettings> {
   return apiClient.get<SecondhandGlobalSettings>(ADMIN_PATHS.secondhandSettings, undefined, options)
+}
+
+export type SecondhandChannelFeePreview = Schemas['SecondhandChannelFeePreview']
+export type SecondhandChannelFeePreviewRequest = Schemas['SecondhandChannelFeePreviewRequest']
+
+export function previewSecondhandChannelFee(body: SecondhandChannelFeePreviewRequest,
+                                             options?: RequestOptions): Promise<SecondhandChannelFeePreview> {
+  return apiClient.post<SecondhandChannelFeePreview>(ADMIN_PATHS.secondhandChannelFeePreview, body, options)
+}
+
+export function previewSecondhandSellerCount(query: {
+  expectedVersion: number
+  includeFullyRefunded: boolean
+  includePartiallyRefunded: boolean
+  includeFreeGifts: boolean
+}, options?: RequestOptions): Promise<SecondhandSellerCountPreview> {
+  return apiClient.get<SecondhandSellerCountPreview>(ADMIN_PATHS.secondhandSellerCountPreview, query, options)
 }
 
 /** 更新全局设置（PUT）：expectedVersion 乐观锁（0 = 首次初始化），reason 随操作审计落库。 */
@@ -546,6 +704,33 @@ export function getSecondhandPayoutHoldSettings(options?: RequestOptions): Promi
 export function updateSecondhandPayoutHoldSettings(body: SecondhandPayoutHoldSettingsUpdateRequest,
                                                    options?: RequestOptions): Promise<SecondhandPayoutHoldSettings> {
   return apiClient.put<SecondhandPayoutHoldSettings>(ADMIN_PATHS.secondhandPayoutHold, body, options)
+}
+
+export function getSecondhandOrderImageRetentionSettings(options?: RequestOptions): Promise<SecondhandOrderImageRetentionSettings> {
+  return apiClient.get<SecondhandOrderImageRetentionSettings>(ADMIN_PATHS.secondhandOrderImageRetentionSettings, undefined, options)
+}
+
+export function updateSecondhandOrderImageRetentionSettings(body: SecondhandOrderImageRetentionSettingsUpdateRequest,
+                                                             options?: RequestOptions): Promise<SecondhandOrderImageRetentionSettings> {
+  return apiClient.put<SecondhandOrderImageRetentionSettings>(ADMIN_PATHS.secondhandOrderImageRetentionSettings,
+    body, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function getSecondhandOrderImageRetention(orderId: string,
+                                                 options?: RequestOptions): Promise<SecondhandOrderImageRetentionView> {
+  return apiClient.get<SecondhandOrderImageRetentionView>(ADMIN_PATHS.secondhandOrderImageRetention(orderId), undefined, options)
+}
+
+export function holdSecondhandOrderImages(orderId: string, body: SecondhandOrderImageHoldRequest,
+                                          options?: RequestOptions): Promise<SecondhandOrderImageRetentionView> {
+  return apiClient.post<SecondhandOrderImageRetentionView>(ADMIN_PATHS.secondhandOrderImageHolds(orderId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function releaseSecondhandOrderImageHold(orderId: string, body: SecondhandOrderImageHoldRequest,
+                                                options?: RequestOptions): Promise<SecondhandOrderImageRetentionView> {
+  return apiClient.post<SecondhandOrderImageRetentionView>(ADMIN_PATHS.secondhandOrderImageHoldRelease(orderId),
+    body, { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 /** 读议价时限（GET /api/v2/admin/secondhand/trade-timing）。 */
@@ -568,6 +753,45 @@ export function getSecondhandTradeNodes(options?: RequestOptions): Promise<Secon
 export function updateSecondhandTradeNodes(body: SecondhandTradeNodeSettingsUpdateRequest,
                                            options?: RequestOptions): Promise<SecondhandTradeNodeSettings> {
   return apiClient.put<SecondhandTradeNodeSettings>(ADMIN_PATHS.secondhandTradeNodes, body, options)
+}
+
+/** 读逐校历史匿名内容提醒策略。 */
+export function getSecondhandLegacyNoticePolicy(options?: RequestOptions): Promise<SecondhandLegacyNoticePolicy> {
+  return apiClient.get<SecondhandLegacyNoticePolicy>(ADMIN_PATHS.secondhandLegacyNoticePolicy, undefined, options)
+}
+
+/** 保存逐校策略：包含预期版本与审计理由，409 时调用方重读基线。 */
+export function updateSecondhandLegacyNoticePolicy(body: SecondhandLegacyNoticePolicyUpdateRequest,
+                                                   options?: RequestOptions): Promise<SecondhandLegacyNoticePolicy> {
+  return apiClient.put<SecondhandLegacyNoticePolicy>(ADMIN_PATHS.secondhandLegacyNoticePolicy, body, options)
+}
+
+export type SecondhandLegacyPolicyApproval = Schemas['SecondhandLegacyPolicyApproval']
+export type SecondhandLegacyPolicyApprovalPage = Schemas['SecondhandLegacyPolicyApprovalPage']
+export type SecondhandLegacyOverdueAuditPage = Schemas['SecondhandLegacyOverdueAuditPage']
+
+export function listSecondhandLegacyPolicyApprovals(query: ListQuery<'listSecondhandLegacyPolicyApprovals'> = {},
+                                                   options?: RequestOptions): Promise<SecondhandLegacyPolicyApprovalPage> {
+  return apiClient.page<SecondhandLegacyPolicyApproval>(ADMIN_PATHS.secondhandLegacyPolicyApprovals,
+    query as QueryParams, options)
+}
+
+export function requestSecondhandLegacyPolicyApproval(body: Schemas['SecondhandLegacyPolicyApprovalRequest'],
+                                                       options?: RequestOptions): Promise<SecondhandLegacyPolicyApproval> {
+  return apiClient.post<SecondhandLegacyPolicyApproval>(ADMIN_PATHS.secondhandLegacyPolicyApprovals, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function decideSecondhandLegacyPolicyApproval(id: string,
+    body: Schemas['SecondhandLegacyPolicyDecisionRequest'], options?: RequestOptions): Promise<SecondhandLegacyPolicyApproval> {
+  return apiClient.post<SecondhandLegacyPolicyApproval>(ADMIN_PATHS.secondhandLegacyPolicyApprovalDecision(id), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function listSecondhandLegacyOverdueAudits(query: ListQuery<'listSecondhandLegacyOverdueAudits'>,
+                                                   options?: RequestOptions): Promise<SecondhandLegacyOverdueAuditPage> {
+  return apiClient.page<SecondhandLegacyOverdueAuditPage['items'][number]>(ADMIN_PATHS.secondhandLegacyOverdueAudits,
+    query as QueryParams, options)
 }
 
 export type SecondhandUserProfile = Schemas['SecondhandUserProfile']
@@ -598,7 +822,7 @@ export function listAdminRiders(query: ListQuery<'adminListRiders'> = {}): Promi
  *
  * 口径（owner 2026-11-11 拍板）：**邀约 ≠ 指派**。这里只写"我请了他"，订单的 riderId / ACCEPTED
  * 仍只能由骑手本人的接单动作写入（定位同意 + 资质 + 当日配额 + 并发 CAS 一个不少）。
- * 同一单对同一骑手重复邀约是幂等的（刷新有效期、作废上次的"不接"）。
+ * 同键重试回放原请求；显式重邀使用新键，追加新轮事件。
  */
 export type AdminErrandRiderInviteRow = Schemas['AdminErrandRiderInviteRow']
 export type AdminErrandRiderInviteRequest = Schemas['AdminErrandRiderInviteRequest']
@@ -607,6 +831,12 @@ export function inviteErrandRider(orderId: string, body: AdminErrandRiderInviteR
                                   options?: RequestOptions): Promise<AdminErrandRiderInviteRow> {
   return apiClient.post<AdminErrandRiderInviteRow>(ADMIN_PATHS.errandOrderRiderInvites(orderId), body,
     { skipRetry: true, ...options })
+}
+
+export function listErrandRiderCandidates(orderId: string, query: { cursor?: string; limit?: number; q?: string } = {},
+                                          options?: RequestOptions): Promise<Schemas['AdminErrandRiderCandidates']> {
+  return apiClient.get<Schemas['AdminErrandRiderCandidates']>(ADMIN_PATHS.errandOrderRiderCandidates(orderId), query,
+    { ...options, skipCache: true })
 }
 
 /** 这一单请过谁（含已拒绝、已过期）：GET /admin/errand/orders/{orderId}/rider-invites。 */
@@ -618,6 +848,12 @@ export function listErrandRiderInvites(orderId: string,
 
 /** 单个骑手收益看板（GET /admin/errand/riders/{id}/earnings）：累计结算收入 + 余额 + 最近提现记录。 */export function getAdminRiderEarnings(riderId: string, options?: RequestOptions): Promise<Schemas['AdminRiderEarningsView']> {
   return apiClient.get<Schemas['AdminRiderEarningsView']>(ADMIN_PATHS.adminRiderEarnings(riderId), undefined, { skipCache: true, ...options })
+}
+
+/** 跨订单骑手账本汇总（GET /admin/errand/riders/{id}/finance），只在 trade.orders 授权后调用。 */
+export function getAdminRiderFinance(riderId: string, options?: RequestOptions): Promise<Schemas['AdminErrandRiderFinanceSummary']> {
+  return apiClient.get<Schemas['AdminErrandRiderFinanceSummary']>(ADMIN_PATHS.adminRiderFinance(riderId), undefined,
+    { skipCache: true, ...options })
 }
 
 /** S1 骑手证件（GET /admin/errand/riders/{id}/documents）：全部证件 + 短时效签名 URL；查看即审计。 */
@@ -633,6 +869,37 @@ export function listErrandRiderDocuments(riderId: string,
 export function listSecondhandReviewQueue(query: ListQuery<'adminListSecondhandListings'> = {},
                                          options?: RequestOptions): Promise<CursorPage<Schemas['SecondhandListing']>> {
   return apiClient.page<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListings, query as QueryParams, options)
+}
+
+export function listSecondhandAppeals(query: { cursor?: string; limit?: number } = {},
+                                      options?: RequestOptions): Promise<CursorPage<Schemas['SecondhandListingAppeal']>> {
+  return apiClient.page<Schemas['SecondhandListingAppeal']>(ADMIN_PATHS.secondhandAppeals,
+    query as QueryParams, options)
+}
+
+export function getSecondhandAppeal(id: string, options?: RequestOptions): Promise<Schemas['SecondhandListingAppealDetail']> {
+  return apiClient.get<Schemas['SecondhandListingAppealDetail']>(ADMIN_PATHS.secondhandAppeal(id), undefined,
+    { skipCache: true, ...options })
+}
+
+export function decideSecondhandAppeal(id: string, body: Schemas['SecondhandAppealDecisionRequest'],
+                                       options?: RequestOptions): Promise<Schemas['SecondhandAppealDecisionReceipt']> {
+  return apiClient.post<Schemas['SecondhandAppealDecisionReceipt']>(ADMIN_PATHS.secondhandAppealDecision(id), body,
+    { skipRetry: true, ...options })
+}
+
+/**
+ * 人工编排在售商品次序（POST /admin/secondhand/listings/order，契约 adminReorderSecondhandListings）。
+ * 入参是最终次序（整批有序 ID），服务端按步长留缝落 `secondhand_listing.rank`；只影响 ON_SALE 行，
+ * `applied` 可能小于 `requested`（差额=已不在售），调用方必须如实提示差额。
+ */
+export function reorderSecondhandListings(
+  body: Schemas['AdminSecondhandListingOrderRequest'],
+  options?: RequestOptions,
+): Promise<Schemas['AdminSecondhandListingOrderResponse']> {
+  return apiClient.post<Schemas['AdminSecondhandListingOrderResponse']>(
+    ADMIN_PATHS.secondhandListingOrder, body, { skipRetry: true, ...options },
+  )
 }
 
 /** 管理端商品详情（GET /admin/secondhand/listings/{id}，2026-11-07）：单条全字段 + 留言首屏。 */
@@ -657,7 +924,7 @@ export function reviewSecondhandListing(id: string, body: SecondhandListingRevie
   return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingReview(id), body, options)
 }
 
-/** 管理员违规下架（POST /listings/{id}/takedown，V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED。 */
+/** 违规处置在售、锁单或到期隐藏的商品。 */
 export function takedownSecondhandListing(id: string, body: Schemas['SecondhandListingTakedownRequest'],
                                           options?: RequestOptions): Promise<Schemas['SecondhandListing']> {
   return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingTakedown(id), body, options)
@@ -685,24 +952,28 @@ export async function listSecondhandFeeSnapshots(query: ListQuery<'adminListSeco
   return { ...page, platformRevenueTotalMinor: typeof total === 'number' ? total : 0 }
 }
 
+/** 查看历史匿名商品作者实名重发同意记录；必须传理由，服务端每次分页访问都留敏感查看审计。 */
+export function listSecondhandLegacyRepublishConsents(
+  query: ListQuery<'adminListSecondhandLegacyRepublishConsents'>,
+  options?: RequestOptions,
+): Promise<CursorPage<Schemas['AdminSecondhandLegacyRepublishConsent']>> {
+  return apiClient.page<Schemas['AdminSecondhandLegacyRepublishConsent']>(
+    ADMIN_PATHS.secondhandLegacyRepublishConsents, query as QueryParams, options)
+}
+
 // ---------- P2-5：类目/成色字典维护（V118） ----------
 
 export type AdminCatalogItem = Schemas['AdminCatalogItem']
 export type AdminCatalogList = Schemas['AdminCatalogList']
 
-/** 新建/修改请求体：code 在创建时由客户端填写，修改时不允许改 code。 */
-export interface AdminCatalogUpsertRequest {
-  code: string
-  name: string
-  sortOrder: number
-  enabled: boolean
+export function listPublicSecondhandCategories(options?: RequestOptions): Promise<Schemas['CatalogList']> {
+  return apiClient.get<Schemas['CatalogList']>('/api/v2/secondhand/categories', undefined, options)
 }
 
-export interface AdminCatalogUpdateRequest {
-  name: string
-  sortOrder: number
-  enabled: boolean
-}
+/** 新建/修改请求体：契约补齐 requestBody（AdminCatalogUpsert/UpdateRequest）后从生成类型派生——
+ *  此前手写 interface 使 check-contract-sync 管不到这两个端点的请求形状（2026-11-20 收编）。 */
+export type AdminCatalogUpsertRequest = Schemas['AdminCatalogUpsertRequest']
+export type AdminCatalogUpdateRequest = Schemas['AdminCatalogUpdateRequest']
 
 /** 类目列表（含停用）。 */
 export function listSecondhandCategories(options?: RequestOptions): Promise<AdminCatalogList> {
@@ -747,17 +1018,18 @@ export function deleteSecondhandCondition(code: string, options?: RequestOptions
 export type DisputeQueueList = Schemas['DisputeQueueList']
 export type DisputeQueueItem = DisputeQueueList['items'][number]
 export type DisputeRuling = Schemas['DisputeRuling']
+/** 裁决结论的完整六种（契约 {@code ArbitrationRuling}）：继续履行 / 全额退款 / 部分退款 / 放款 / 驳回 / 调解。 */
+export type ArbitrationRuling = Schemas['ArbitrationRuling']
 
 /**
- * 裁决请求体（契约 {@code POST /admin/secondhand/disputes/{orderId}/ruling} 的 requestBody）：
- * judgement=BUYER → 全额退款；SELLER → 放款；MEDIATED → 调解结案（双方已和解、不动资金、不扣信用分）；
- * PLATFORM → 驳回买家诉求。reason 必填；MEDIATED 时 reason 必须写明双方约定与履行情况。
+ * 裁决请求体（契约 {@code POST /admin/secondhand/disputes/{orderId}/ruling} 的 requestBody，
+ * 从契约派生）。`ruling` 是完整结论；`judgement` 是兼容旧调用的四档口径（都给以 ruling 为准）。
+ * 分级口径：退款类（REFUND_FULL / REFUND_PARTIAL）必须带 approvalId 并过二次因子；
+ * 继续履行 / 驳回 / 调解不动钱，凭 reason 即可执行。
  */
-export interface DisputeRulingRequest {
-  judgement: 'BUYER' | 'SELLER' | 'PLATFORM' | 'MEDIATED'
-  reason: string
-  approvalRef?: string
-}
+export type DisputeRulingRequest = operations['adminRuleDispute']['requestBody']['content']['application/json']
+/** 兼容旧调用的四档口径（契约 {@code judgement}）。 */
+export type DisputeJudgement = NonNullable<DisputeRulingRequest['judgement']>
 
 /** 仲裁队列（GET /disputes，游标分页）：只返回 state=FILED 的未决案件。 */
 export function listSecondhandDisputes(query: ListQuery<'adminListDisputes'> = {},
@@ -765,14 +1037,29 @@ export function listSecondhandDisputes(query: ListQuery<'adminListDisputes'> = {
   return apiClient.page<DisputeQueueItem>(ADMIN_PATHS.secondhandDisputes, query as QueryParams, options)
 }
 
-/** 裁决（POST /disputes/{orderId}/ruling）：重复裁决由状态机拒绝（409）。 */
-export function ruleSecondhandDispute(orderId: string, body: DisputeRulingRequest,
+export function getSecondhandDisputeTerms(orderId: string, caseId: string, reason: string) {
+  return apiClient.get<Schemas['SecondhandOrderTermsResponse']>(
+    ADMIN_PATHS.secondhandDisputeTerms(orderId, caseId), { reason }, { skipCache: true },
+  )
+}
+
+/**
+ * 裁决（POST /disputes/{orderId}/ruling）：与订单页共用同一条分级闸门——退款类裁决必须带
+ * approvalId 并过二次因子（验证码经 X-MFA-Code 头发送），缺失由服务端 409，客户端不静默重试。
+ * 重复裁决由状态机拒绝（409）。裁决之后资金不会自己动：还要再执行一次（actOnOrder 的 EXECUTE_ARBITRATION）。
+ */
+export function ruleSecondhandDispute(orderId: string, body: DisputeRulingRequest, otpCode?: string,
                                       options?: RequestOptions): Promise<DisputeRuling> {
-  return apiClient.post<DisputeRuling>(ADMIN_PATHS.secondhandDisputeRuling(orderId), body, options)
+  return apiClient.post<DisputeRuling>(ADMIN_PATHS.secondhandDisputeRuling(orderId), body,
+    mfaRequestOptions(otpCode, { skipRetry: true, ...options }))
 }
 
 export type AdminErrandOrderRow = Schemas['AdminErrandOrderRow']
 export type AdminErrandOrderDetail = Schemas['AdminErrandOrderDetail']
+export type AdminErrandFinanceSummary = Schemas['AdminErrandFinanceSummary']
+export type AdminErrandFinancePage = Schemas['AdminErrandFinancePage']
+export type AdminErrandFinanceFact = Schemas['AdminErrandFinanceFact']
+export type AdminErrandFinanceAction = Schemas['AdminErrandFinanceAction']
 /** 敏感查看联系方式回执：phone 缺席 = 事实缺失或策略隐藏，不得伪装成"查到了"。 */
 export type AdminErrandContactView = Schemas['AdminErrandContactView']
 
@@ -780,9 +1067,39 @@ export function listAdminErrandOrders(query: ListQuery<'listAdminErrandOrders'> 
   return apiClient.page<AdminErrandOrderRow>(ADMIN_PATHS.errandOrders, query as QueryParams)
 }
 
-/** 单单处置详情（行事实 + 证据全量 + 争议/轨迹/窗口/收货码计数）。敏感事实不做缓存，每次进抽屉都重取。 */
-export function getAdminErrandOrder(orderId: string, options?: RequestOptions): Promise<AdminErrandOrderDetail> {
-  return apiClient.get<AdminErrandOrderDetail>(ADMIN_PATHS.errandOrder(orderId), undefined, { skipCache: true, ...options })
+export function getAdminErrandFinance(orderId: string): Promise<AdminErrandFinanceSummary> {
+  return apiClient.get<AdminErrandFinanceSummary>(ADMIN_PATHS.errandFinance(orderId), undefined,
+    { skipCache: true })
+}
+
+export function listAdminErrandFinanceFacts(orderId: string,
+  query: operations['listAdminErrandFinanceFacts']['parameters']['query']): Promise<AdminErrandFinancePage> {
+  return apiClient.get<AdminErrandFinancePage>(ADMIN_PATHS.errandFinanceFacts(orderId), query,
+    { skipCache: true })
+}
+
+export function getAdminErrandFinanceAction(orderId: string, auditLogId: string): Promise<AdminErrandFinanceAction> {
+  return apiClient.get<AdminErrandFinanceAction>(ADMIN_PATHS.errandFinanceAction(orderId, auditLogId), undefined,
+    { skipCache: true })
+}
+
+export function getAdminErrandOrder(orderId: string, options?: RequestOptions,
+  include?: NonNullable<operations['getAdminErrandOrder']['parameters']['query']>['include']): Promise<AdminErrandOrderDetail> {
+  const query = include?.length ? { include: include.join(',') } : undefined
+  return apiClient.get<AdminErrandOrderDetail>(ADMIN_PATHS.errandOrder(orderId), query, { ...options, skipCache: true })
+}
+
+export function getAdminErrandActionPreview(orderId: string, action: Schemas['AdminErrandPreviewAction'],
+  amountMinor?: number, currency?: string, options?: RequestOptions): Promise<Schemas['AdminErrandActionPreview']> {
+  return apiClient.get<Schemas['AdminErrandActionPreview']>(ADMIN_PATHS.errandActionPreview(orderId),
+    { action, ...(amountMinor === undefined ? {} : { amountMinor, currency }) }, { skipCache: true, ...options })
+}
+
+/** 管理员只读交接段历史，服务端按订单租户授权且不下发精确坐标。 */
+export function getAdminErrandHandoffHistory(orderId: string,
+                                             options?: RequestOptions): Promise<Schemas['AdminErrandHandoffLocationHistory']> {
+  return apiClient.get<Schemas['AdminErrandHandoffLocationHistory']>(ADMIN_PATHS.errandHandoffHistory(orderId), undefined,
+    { skipCache: true, ...options })
 }
 
 /** 双方评价（P0-1，裁决/客诉依据）：互不可见策略不适用于管理端，返回全集（创建时间升序）。 */
@@ -793,7 +1110,7 @@ export function getAdminErrandOrderRating(orderId: string,
 }
 
 /**
- * 重置收货码：服务端强制审批引用（缺位 409 ADMIN_ACTION_REQUIRES_APPROVAL），本模块不静默重试。
+ * 重置收货码：D2 后 approvalId 为可选审计备注（缺位服务端透传，不再 409），本模块不静默重试。
  * 回执只有"已重置"事实——新旧码值服务端从不下发给管理端。
  */
 export function resetErrandReceiptCode(orderId: string, body: Schemas['AdminErrandReceiptResetRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
@@ -808,13 +1125,13 @@ export function viewAdminErrandContact(orderId: string, body: Schemas['AdminErra
 // ---------- 跑腿 P0-2：争议裁决 / 风险标记 / 违约回退（补接入层缺口） ----------
 
 /** 裁决待确认期异议：upholdUser=true 支持用户（回到待确认）；并发裁决单胜（败方 409），不静默重试。 */
-export function resolveErrandDispute(orderId: string, body: Schemas['ErrandDisputeResolveRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
-  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandDisputeResolve(orderId), body, { skipRetry: true, ...options })
+export function resolveErrandDispute(orderId: string, body: Schemas['ErrandDisputeResolveRequest'], otpCode?: string, options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandDisputeResolve(orderId), body, mfaRequestOptions(otpCode, { skipRetry: true, ...options }))
 }
 
 /** 裁决售后期争议：还原到原完成态（完成方式不可改写）。 */
-export function resolveErrandPostCompletionDispute(orderId: string, body: Schemas['ErrandDisputeResolveRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
-  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandPostCompletionDisputeResolve(orderId), body, { skipRetry: true, ...options })
+export function resolveErrandPostCompletionDispute(orderId: string, body: Schemas['ErrandDisputeResolveRequest'], otpCode?: string, options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandPostCompletionDisputeResolve(orderId), body, mfaRequestOptions(otpCode, { skipRetry: true, ...options }))
 }
 
 /** 登记风险等级：中高风险阻断自动完结，也是申诉翻案后解除风险的唯一通道。 */
@@ -823,8 +1140,8 @@ export function markErrandRisk(orderId: string, body: Schemas['ErrandRiskMarkReq
 }
 
 /** 判定骑手违约回退：订单过期 + 用户全额退款 + 对骑手投递扣款（罚金由服务端策略派生）。 */
-export function declareErrandRiderDefault(orderId: string, body: Schemas['ErrandRiderDefaultRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
-  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderDefault(orderId), body, { skipRetry: true, ...options })
+export function declareErrandRiderDefault(orderId: string, body: Schemas['ErrandRiderDefaultRequest'], otpCode?: string, options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandRiderDefault(orderId), body, mfaRequestOptions(otpCode, { skipRetry: true, ...options }))
 }
 
 /** P0-1 审批骑手资质：待审 → 可接单；重复审批服务端 409（不静默重试）。 */
@@ -909,7 +1226,7 @@ export function createErrandConfigDraft(body: Schemas['ErrandConfigDraftRequest'
     { skipRetry: true, ...options })
 }
 
-/** 发布草稿：分配新版本号；approvalId 必填（409 ADMIN_ACTION_REQUIRES_APPROVAL）。 */
+/** 发布草稿：分配新版本号；D2 后 approvalId 为可选审计备注（缺位服务端透传，不再 409）。 */
 export function publishErrandConfig(draftId: string, body: Schemas['ErrandConfigPublishRequest'],
                                     options?: RequestOptions): Promise<Schemas['ErrandFulfillmentConfigView']> {
   return apiClient.post<Schemas['ErrandFulfillmentConfigView']>(ADMIN_PATHS.errandConfigPublish(draftId), body,
@@ -924,9 +1241,9 @@ export function rollbackErrandConfig(body: Schemas['ErrandConfigRollbackRequest'
 }
 
 /** 撤销待定时生效行：SCHEDULED → SUPERSEDED，当前发布不受影响（404 = 行不存在或已不在待生效）。 */
-export function cancelScheduledErrandConfig(id: string,
+export function cancelScheduledErrandConfig(id: string, body: Schemas['ErrandConfigScheduledCancelRequest'],
                                             options?: RequestOptions): Promise<void> {
-  return apiClient.post<void>(ADMIN_PATHS.errandConfigScheduledCancel(id), undefined,
+  return apiClient.post<void>(ADMIN_PATHS.errandConfigScheduledCancel(id), body,
     { skipRetry: true, ...options })
 }
 
@@ -974,6 +1291,16 @@ export function listPageRevisions(pageId: string, options?: RequestOptions): Pro
   return apiClient.get<Schemas['AdminPageRevisionSummary'][]>(ADMIN_PATHS.pageRevisions(pageId), undefined, options)
 }
 
+/** 发布历史（只读）：最近 50 条发布/回滚单，含失败原因与被回滚单，按发布时间倒序。 */
+export function listPageReleases(pageId: string, limit = 50, options?: RequestOptions): Promise<Schemas['AdminPageReleaseList']> {
+  return apiClient.get<Schemas['AdminPageReleaseList']>(ADMIN_PATHS.pageReleases(pageId), { limit } as QueryParams, options)
+}
+
+/** 发布看板（只读）：本租户最近 50 条发布/回滚单，不跨校。 */
+export function listRecentPageReleases(limit = 50, options?: RequestOptions): Promise<Schemas['AdminPageReleaseList']> {
+  return apiClient.get<Schemas['AdminPageReleaseList']>(ADMIN_PATHS.pageReleasesOverview, { limit } as QueryParams, options)
+}
+
 export function getPageRevision(pageId: string, revision: number, options?: RequestOptions): Promise<Schemas['PageDraft']> {
   return apiClient.get<Schemas['PageDraft']>(ADMIN_PATHS.pageRevision(pageId, revision), undefined, options)
 }
@@ -985,6 +1312,18 @@ export function listAdminMedia(query: { cursor?: string; limit?: number } = {}, 
 /** 管理端素材预览签名地址：仅 APPROVED 且未隔离未删除的本租户媒体可签（学生端属主语义不变）。 */
 export function getAdminMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
   return apiClient.get<Schemas['MediaDownloadUrl']>(ADMIN_PATHS.adminMediaDownloadUrl(mediaId), undefined, options)
+}
+
+/**
+ * 管理端素材批量预览签发（契约 POST /api/v2/admin/media/download-urls，admin 语义）：
+ * 授权口径与单签完全一致（仅 APPROVED），一次为审核队列的缩略图签发 ≤50 条。
+ * 响应复用 MediaDownloadUrlBatch：`urls`（mediaId → {url, expiresAt}）+ `rejected`（带失败码穷尽）。
+ * C 端批量端点走学生端属主/可见性语义，对审核队列里的待审图会拒签，两者不可互替。
+ */
+export function getAdminMediaDownloadUrlsBatch(mediaIds: string[],
+                                               options?: RequestOptions): Promise<Schemas['MediaDownloadUrlBatch']> {
+  return apiClient.post<Schemas['MediaDownloadUrlBatch']>(
+    ADMIN_PATHS.adminMediaDownloadUrlsBatch, { mediaIds }, { skipRetry: true, ...options })
 }
 
 /**
@@ -1061,16 +1400,23 @@ export function listFeedback(query: ListQuery<'adminListFeedback'> = {}): Promis
   return apiClient.page<Schemas['Feedback']>(ADMIN_PATHS.feedback, query as QueryParams)
 }
 
-export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?: string; action?: string; from?: string; to?: string; state?: AuditStateFilter } = {}): Promise<CursorPage<AuditLog>> {
-  return apiClient.page<AuditLog>(ADMIN_PATHS.auditLogs, query as QueryParams)
+export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?: string; targetType?: string; targetId?: string; action?: string; from?: string; to?: string; state?: AuditStateFilter } = {}, options?: RequestOptions): Promise<CursorPage<AuditLog>> {
+  // targetId 在场 = 按目标查处置历史（所有操作者）；契约注明与 actorId 互斥，混给是 400。
+  // options 供治理视图跳过读缓存（处置刚发生就要看到对应审计行）。
+  return apiClient.page<AuditLog>(ADMIN_PATHS.auditLogs, query as QueryParams, options)
 }
 
 export function statsOverview(query: ListQuery<'adminStatsOverview'> = {}, options?: RequestOptions): Promise<AdminStatsOverview> {
   return apiClient.get<AdminStatsOverview>(ADMIN_PATHS.statsOverview, query as QueryParams, { skipCache: true, ...options })
 }
 
-/** 留存报表（运营报表扩展）：返回近 N 天 cohort 的次日/第 7 日留存。 */
-export type AdminRetentionReport = Schemas['AdminRetentionReport']
+/** 系统健康（运营驾驶舱）：服务器 / 数据库连接池 / 对象存储容量，三格各自带 available 位。 */
+export type AdminSystemHealth = Schemas['AdminSystemHealth']
+export function adminSystemHealth(options?: RequestOptions): Promise<AdminSystemHealth> {
+  return apiClient.get<AdminSystemHealth>('/api/v2/admin/system/health', {}, { skipCache: true, ...options })
+}
+
+/** 留存报表（运营报表扩展）：返回近 N 天 cohort 的次日/第 7 日留存。 */export type AdminRetentionReport = Schemas['AdminRetentionReport']
 export type AdminRetentionCohort = Schemas['AdminRetentionCohort']
 export function statsRetention(query: ListQuery<'adminStatsRetention'> = {}, options?: RequestOptions): Promise<AdminRetentionReport> {
   return apiClient.get<AdminRetentionReport>(ADMIN_PATHS.statsRetention, query as QueryParams, { skipCache: true, ...options })
@@ -1111,6 +1457,58 @@ export function moderateContent(body: Schemas['AdminContentModerationRequest'], 
 
 export function actOnUser(body: Schemas['AdminUserActionRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.users, body, options)
+}
+
+export type SchoolUserSanction = Schemas['AdminSchoolUserSanction']
+export type SchoolUserSanctionPage = Schemas['AdminSchoolUserSanctionPage']
+export type SchoolUserSanctionCreateRequest = Schemas['SchoolUserSanctionCreateRequest']
+export type SchoolUserSanctionRevokeRequest = Schemas['SchoolUserSanctionRevokeRequest']
+export type SchoolUserSanctionPreview = Schemas['SchoolUserSanctionPreview']
+export type SchoolUserSanctionReceipt = Schemas['SchoolUserSanctionReceipt']
+export type AdminSchoolSanctionAppeal = Schemas['AdminSchoolSanctionAppeal']
+export type SchoolUserSanctionAppealDecisionRequest = Schemas['SchoolUserSanctionAppealDecisionRequest']
+
+/** 读取本校待裁决个人处分申诉，不接受客户端租户号。 */
+export function listSchoolSanctionAppeals(query: { cursor?: string; limit?: number } = {},
+                                        options?: RequestOptions): Promise<CursorPage<AdminSchoolSanctionAppeal>> {
+  return apiClient.page<AdminSchoolSanctionAppeal>(ADMIN_PATHS.schoolSanctionAppeals,
+    query, { skipCache: true, ...options })
+}
+
+/** 按申诉和处分版本裁决；apiClient 自动生成并在重试中复用幂等键。 */
+export function decideSchoolSanctionAppeal(appealId: string,
+    body: SchoolUserSanctionAppealDecisionRequest, options?: RequestOptions): Promise<AdminSchoolSanctionAppeal> {
+  return apiClient.post<AdminSchoolSanctionAppeal>(ADMIN_PATHS.schoolSanctionAppealDecision(appealId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 读取指定账号在当前学校的处分历史。服务端按当前可信学校重新解析用户目录关系。 */
+export function listUserSanctions(userId: string, query: { cursor?: string; limit?: number } = {},
+                                  options?: RequestOptions): Promise<SchoolUserSanctionPage> {
+  return apiClient.get<SchoolUserSanctionPage>(ADMIN_PATHS.userSanctions(userId),
+    { sourceType: 'ADMIN_USER_DIRECTORY', sourceId: userId, sourceRole: 'SUBJECT', ...query },
+    { skipCache: true, ...options })
+}
+
+/** 执行前预览处分叠加及受保护履约入口。 */
+export function previewUserSanction(userId: string, body: SchoolUserSanctionCreateRequest,
+                                    options?: RequestOptions): Promise<SchoolUserSanctionPreview> {
+  return apiClient.post<SchoolUserSanctionPreview>(ADMIN_PATHS.userSanctionPreview(userId), body,
+    { skipRetry: true, skipCache: true, ...options })
+}
+
+/** 创建校级个人处分并以幂等键安全重试。 */
+export function createUserSanction(userId: string, body: SchoolUserSanctionCreateRequest,
+                                   options?: RequestOptions): Promise<SchoolUserSanctionReceipt> {
+  return apiClient.post<SchoolUserSanctionReceipt>(ADMIN_PATHS.userSanctions(userId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 按历史版本定向解除单条处分。 */
+export function revokeUserSanction(userId: string, sanctionId: string, body: SchoolUserSanctionRevokeRequest,
+                                   options?: RequestOptions): Promise<SchoolUserSanctionReceipt> {
+  return apiClient.post<SchoolUserSanctionReceipt>(ADMIN_PATHS.userSanctionRevoke(userId, sanctionId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 // ---------- 用户管理增强：禁言 / 拉黑（V2AdminModerationController 已实现） ----------
@@ -1226,7 +1624,12 @@ export function batchModerateContents(body: Schemas['AdminContentBatchActionRequ
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
-/** 强制退款/放款：缺 approvalId 时服务端返回 409 ADMIN_ACTION_REQUIRES_APPROVAL，客户端不做静默重试。 */
+/**
+ * 订单强操作（POST /admin/orders）。分级口径：动钱的动作（退款 / 放款 / 强制完成 / 已付款取消 /
+ * 退款类裁决及其执行）必须带 approvalId 并过二次因子，缺 approvalId 服务端返回
+ * 409 ADMIN_ACTION_REQUIRES_APPROVAL；不动钱的动作（关单 / 未付款取消 / 继续履行·驳回·调解的裁决与执行）
+ * 凭 reason 即可执行。两种情况客户端都不做静默重试。
+ */
 export function actOnOrder(body: Schemas['AdminOrderActionRequest'], otpCode?: string,
                            options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.orders, body,
@@ -1330,6 +1733,10 @@ export function getFeedbackDetail(feedbackId: string, options?: RequestOptions):
   return apiClient.get<Schemas['Feedback']>(ADMIN_PATHS.feedbackDetail(feedbackId), undefined, options)
 }
 
+export function getFeedbackFollowUp(feedbackId: string): Promise<Schemas['FeedbackFollowUp']> {
+  return apiClient.get<Schemas['FeedbackFollowUp']>(ADMIN_PATHS.feedbackFollowUp(feedbackId), undefined, { skipCache: true })
+}
+
 export function createExport(body: Schemas['ExportCreateRequest'], options?: RequestOptions): Promise<Schemas['ExportJob']> {
   return apiClient.post<Schemas['ExportJob']>(ADMIN_PATHS.exports, body, options)
 }
@@ -1353,11 +1760,11 @@ export async function listExports(options?: RequestOptions): Promise<Schemas['Ex
 
 // ---------- 学生认证与访问策略 ----------
 
-export function listAdminVerifications(query: { cursor?: string; limit?: number; status?: string } = {}): Promise<CursorPage<StudentVerification>> {
-  return apiClient.page<StudentVerification>(ADMIN_PATHS.verifications, query as QueryParams)
+export function listAdminVerifications(query: { cursor?: string; limit?: number; status?: string; evidenceProgress?: string } = {}, options?: RequestOptions): Promise<CursorPage<StudentVerification>> {
+  return apiClient.page<StudentVerification>(ADMIN_PATHS.verifications, query as QueryParams, { skipCache: true, ...options })
 }
 
-export function approveVerification(id: string, body: Schemas['AdminReviewRequest'], options?: RequestOptions): Promise<StudentVerification> {
+export function approveVerification(id: string, body: Schemas['VerificationApprovalRequest'], options?: RequestOptions): Promise<StudentVerification> {
   return apiClient.post<StudentVerification>(ADMIN_PATHS.verificationApprove(id), body, options)
 }
 
@@ -1375,6 +1782,18 @@ export function getAccessPolicy(tenantId: string, options?: RequestOptions): Pro
 
 export function updateAccessPolicy(tenantId: string, body: Schemas['SchoolAccessPolicyUpdateRequest'], options?: RequestOptions): Promise<SchoolAccessPolicy> {
   return apiClient.put<SchoolAccessPolicy>(ADMIN_PATHS.accessPolicy(tenantId), body, options)
+}
+
+export function getSchoolPolicyWorkspace(tenantId: string, options?: RequestOptions, cursor?: { historyBefore?: number; operationBefore?: number }): Promise<Schemas['SchoolPolicyWorkspace']> {
+  return apiClient.get(ADMIN_PATHS.policyWorkspace(tenantId), cursor, options)
+}
+
+export function schoolPolicyCommand(tenantId: string, body: Schemas['SchoolPolicyWorkflowCommand'], options?: RequestOptions): Promise<Schemas['SchoolPolicyReceipt']> {
+  return apiClient.post(ADMIN_PATHS.policyWorkspace(tenantId), body, options)
+}
+
+export function previewSchoolPolicy(tenantId: string, body: Schemas['SchoolPolicyPreview'], options?: RequestOptions): Promise<Schemas['SchoolPolicyPreviewResult']> {
+  return apiClient.post(ADMIN_PATHS.policyPreview(tenantId), body, options)
 }
 
 // ---------- 媒体与 AI ----------
@@ -1407,7 +1826,9 @@ export interface AiMessagesRequestOptions {
 }
 
 export function aiMessagesRequest(conversationId: string, body: Schemas['AiMessageRequest'], options: AiMessagesRequestOptions = {}): { method: 'POST'; path: string; body: Schemas['AiMessageRequest']; headers: Record<string, string> } {
-  const idempotencyKey = options.idempotencyKey ?? apiClient.currentIdempotencyKey() ?? generateIdempotencyKey()
+  // 不回落 currentIdempotencyKey()：那是共享客户端"上一次完成写请求"的 key，与这次 AI 对话无关，
+  // 复用它会把两条不同业务的请求当成同一幂等意图（重放/去重可能吞掉其中一条）。
+  const idempotencyKey = options.idempotencyKey ?? generateIdempotencyKey()
   const accessToken = options.accessToken === undefined ? apiClient.currentAccessToken() : options.accessToken
   const headers: Record<string, string> = {
     Accept: 'text/event-stream',
@@ -1669,9 +2090,9 @@ export function disablePaymentChannel(channel: 'WECHAT' | 'TIANQUE', reason: str
 /** 凭证原图短时签名 URL：url 是 bearer 凭证，只在内存中转手给 <img>，绝不落日志/存储。 */
 export type EvidenceUrlView = Schemas['EvidenceUrlView']
 
-export function getVerificationEvidenceUrl(verificationId: string,
+export function getVerificationEvidenceUrl(verificationId: string, evidenceVersion: number,
   options?: RequestOptions): Promise<EvidenceUrlView> {
-  return apiClient.get<EvidenceUrlView>(ADMIN_PATHS.verificationEvidence(verificationId), undefined,
+  return apiClient.get<EvidenceUrlView>(ADMIN_PATHS.verificationEvidence(verificationId), { evidenceVersion },
     { skipCache: true, ...options })
 }
 
@@ -1757,8 +2178,17 @@ export type ErrandZoneUpsertRequest = Schemas['ErrandZoneUpsertRequest']
  * SLA 任务队列（GET /admin/errand/sla-tasks）：本校任务按到期升序（NULLS LAST），
  * status/layer/kind 全部服务端筛选，keyset 游标。
  */
+export function listErrandSlaHistory(taskId: string, query: ListQuery<'listErrandSlaHistory'>) {
+  return apiClient.get<Schemas['ErrandSlaHistoryPage']>(ADMIN_PATHS.errandSlaHistory(taskId), query as QueryParams, { skipCache: true })
+}
+
+export type ErrandOwnerCandidate = Schemas['ErrandOwnerCandidate']
+export function listErrandSlaOwnerCandidates(query: ListQuery<'listErrandSlaOwnerCandidates'>) {
+  return apiClient.page<ErrandOwnerCandidate>(ADMIN_PATHS.errandSlaOwnerCandidates, query as QueryParams, { skipCache: true })
+}
+
 export function listErrandSlaTasks(query: ListQuery<'listErrandSlaTasks'> = {}): Promise<CursorPage<AdminErrandSlaTaskRow>> {
-  return apiClient.page<AdminErrandSlaTaskRow>(ADMIN_PATHS.errandSlaTasks, query as QueryParams)
+  return apiClient.page<AdminErrandSlaTaskRow>(ADMIN_PATHS.errandSlaTasks, query as QueryParams, { skipCache: true })
 }
 
 /**
@@ -1772,6 +2202,30 @@ export function createErrandSlaTask(orderId: string, body: ErrandSlaTaskCreateRe
 }
 
 /** 关闭 SLA 任务（POST /admin/errand/sla-tasks/{taskId}/close）：result 处置结论必填（审计）；只有 OPEN 可关，终态再动 409。 */
+export function claimErrandSlaTask(taskId: string, body: Schemas['ErrandSlaTaskClaimRequest'],
+                                  options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandSlaTaskClaim(taskId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function transferErrandSlaTask(taskId: string, body: Schemas['ErrandSlaTaskTransferRequest'],
+                                  options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandSlaTaskTransfer(taskId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function followUpErrandSlaTask(taskId: string, body: Schemas['ErrandSlaTaskFollowUpRequest'],
+                                  options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandSlaTaskFollowUp(taskId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+export function cancelErrandSlaTask(taskId: string, body: Schemas['ErrandSlaTaskCancelRequest'],
+                                  options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandSlaTaskCancel(taskId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
 export function closeErrandSlaTask(taskId: string, body: ErrandSlaTaskCloseRequest,
                                   options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
   return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandSlaTaskClose(taskId), body,
@@ -1823,6 +2277,25 @@ export function createErrandZone(body: ErrandZoneUpsertRequest,
 export function updateErrandZone(zoneId: string, body: ErrandZoneUpsertRequest,
                                 options?: RequestOptions): Promise<ErrandZoneRow> {
   return apiClient.put<ErrandZoneRow>(ADMIN_PATHS.errandZone(zoneId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
+/** 本校跑腿营业状态与暂停影响量；学校范围来自管理端令牌。 */
+export function getErrandSchoolPolicy(options?: RequestOptions): Promise<Schemas['ErrandSchoolPolicyView']> {
+  return apiClient.get<Schemas['ErrandSchoolPolicyView']>(ADMIN_PATHS.errandSchoolPolicy, undefined, options)
+}
+
+/** 时区切换预览：全量区域用于确认影响；分钟值只展示、不自动改写。 */
+export function previewErrandTimeZone(targetTimeZoneId: string,
+                                      options?: RequestOptions): Promise<Schemas['ErrandTimeZoneMigrationPreview']> {
+  return apiClient.get<Schemas['ErrandTimeZoneMigrationPreview']>(
+    ADMIN_PATHS.errandSchoolPolicyTimeZonePreview, { targetTimeZoneId }, options)
+}
+
+/** 保存本校暂停与时区；时区有变化时必须携带刚生成的预览 checksum。 */
+export function updateErrandSchoolPolicy(body: Schemas['ErrandSchoolPolicyUpdateRequest'],
+                                          options?: RequestOptions): Promise<Schemas['ErrandSchoolPolicyView']> {
+  return apiClient.put<Schemas['ErrandSchoolPolicyView']>(ADMIN_PATHS.errandSchoolPolicy, body,
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 

@@ -232,7 +232,8 @@ public class V2AdminModerationController {
                         row.rootId().value(),
                         row.body(), row.authorId().value(), row.anonymous(),
                         AdminStateVocabulary.requireEmitted("AdminCommentRow.status", row.status(), row.contentId()),
-                        row.replyCount(), row.createdAt()))
+                        row.replyCount(), row.createdAt(), row.actualReactionCount(), row.adjustment(),
+                        row.reactionCount(), row.authorPinned(), row.adminPinned()))
                 .toList(), page.nextCursor(), page.hasMore());
     }
 
@@ -290,7 +291,8 @@ public class V2AdminModerationController {
 
     public record AdminCommentRow(String commentId, String contentId, String parentId, String rootId,
                                   String body, String authorId, boolean anonymous, String status,
-                                  int replyCount, Instant createdAt) {
+                                  int replyCount, Instant createdAt, Long actualReactionCount, Long adjustment,
+                                  Long reactionCount, boolean authorPinned, boolean adminPinned) {
     }
 
     @PostMapping("/contents")
@@ -334,7 +336,9 @@ public class V2AdminModerationController {
             case UNTOP -> AdminAuditService.SensitiveAction.CONTENT_UNTOP;
             case FOLD -> AdminAuditService.SensitiveAction.CONTENT_FOLD;
             case UNFOLD -> AdminAuditService.SensitiveAction.CONTENT_UNFOLD;
-            case DELETE -> AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE;
+            // A6（2026-11-15）：单条 DELETE 实际执行 Moderation.HIDE（可恢复隐藏，RESTORE 可回），
+            // 审计码名实相符——CONTENT_FORCE_DELETE 只留给批量 delete（真软删终态 + 媒体释放 + 积分回收）。
+            case DELETE -> AdminAuditService.SensitiveAction.CONTENT_HIDE;
             case RESTORE -> AdminAuditService.SensitiveAction.CONTENT_RESTORE;
             case FEATURED -> AdminAuditService.SensitiveAction.CONTENT_FEATURED;
             case UNFEATURED -> AdminAuditService.SensitiveAction.CONTENT_UNFEATURED;

@@ -84,33 +84,26 @@ class SecondhandArbitrationCreditTest {
             UnitOfWork.passthrough());
 
     @Test
-    @DisplayName("复现旧缺陷：REFUND_FULL 裁决必须给卖家落 −10 信用事件，买家不动")
+    @DisplayName("REFUND_FULL 裁决保留业务结果，但不再给买卖双方新增信用事件")
     void refundRulingChargesSeller() {
-        service.setCreditService(new SecondhandCreditApplicationService(creditStore, time));
         SecondhandOrder shipped = ship(placed());
         PublicId caseId = service.fileArbitration(
                 new FileArbitration(TENANT, shipped.orderId(), sellerId, "货不对板", "t"), buyer)
                 .arbitrations().getLast().caseId();
 
-        service.ruleArbitration(new RuleArbitration(TENANT, shipped.orderId(), caseId,
+        SecondhandOrder ruled = service.ruleArbitration(new RuleArbitration(TENANT, shipped.orderId(), caseId,
                 ArbitrationCase.Ruling.REFUND_FULL, PRICE, "ARBITRATION-2026-0001", "支持全额退款", "t"), admin);
 
-        assertThat(creditStore.recorded()).as("卖家必须有一条 ARBITRATION_LOSS 事件")
-                .anySatisfy(event -> {
-                    assertThat(event.userId()).isEqualTo(sellerId);
-                    assertThat(event.delta()).isEqualTo(-10);
-                    assertThat(event.reasonCode()).isEqualTo("ARBITRATION_LOSS");
-                });
-        assertThat(creditStore.recorded()).as("买家不得被误扣")
-                .noneSatisfy(event -> assertThat(event.userId()).isEqualTo(buyerId));
-        assertThat(creditStore.scoreOf(sellerId)).isEqualTo(90);
+        assertThat(ruled.arbitrations().getLast().ruling())
+                .isEqualTo(ArbitrationCase.Ruling.REFUND_FULL);
+        assertThat(creditStore.recorded()).as("裁决不再生成信用事件").isEmpty();
+        assertThat(creditStore.scoreOf(sellerId)).isEqualTo(100);
         assertThat(creditStore.scoreOf(buyerId)).isEqualTo(100);
     }
 
     @Test
-    @DisplayName("RELEASE_ESCROW / DISMISS_CLAIM 裁决给买家落 −10；CONTINUE_PERFORMANCE 同口径")
+    @DisplayName("DISMISS_CLAIM 裁决不再给买家新增信用事件")
     void sellerFriendlyRulingsChargeBuyer() {
-        service.setCreditService(new SecondhandCreditApplicationService(creditStore, time));
         SecondhandOrder shipped = ship(placed());
         PublicId caseId = service.fileArbitration(
                 new FileArbitration(TENANT, shipped.orderId(), sellerId, "无理由申诉", "t"), buyer)
@@ -119,18 +112,13 @@ class SecondhandArbitrationCreditTest {
         service.ruleArbitration(new RuleArbitration(TENANT, shipped.orderId(), caseId,
                 ArbitrationCase.Ruling.DISMISS_CLAIM, null, "ARBITRATION-2026-0002", "证据不足驳回", "t"), admin);
 
-        assertThat(creditStore.recorded()).as("买家必须有一条 ARBITRATION_LOSS 事件")
-                .anySatisfy(event -> {
-                    assertThat(event.userId()).isEqualTo(buyerId);
-                    assertThat(event.delta()).isEqualTo(-10);
-                });
-        assertThat(creditStore.scoreOf(buyerId)).isEqualTo(90);
+        assertThat(creditStore.recorded()).as("驳回裁决不再生成信用事件").isEmpty();
+        assertThat(creditStore.scoreOf(buyerId)).isEqualTo(100);
     }
 
     @Test
     @DisplayName("MEDIATED 调解结案：和解不是败诉，双方都不扣信用分（2026-11-14）")
     void mediatedRulingChargesNobody() {
-        service.setCreditService(new SecondhandCreditApplicationService(creditStore, time));
         SecondhandOrder shipped = ship(placed());
         PublicId caseId = service.fileArbitration(
                 new FileArbitration(TENANT, shipped.orderId(), sellerId, "货不对板，协商解决", "t"), buyer)
@@ -146,9 +134,8 @@ class SecondhandArbitrationCreditTest {
     }
 
     @Test
-    @DisplayName("同一订单重复裁决被状态机拒绝，信用事件不双计")
+    @DisplayName("同一订单重复裁决被状态机拒绝，且没有新增信用事件")
     void repeatedRulingDoesNotDoubleCharge() {
-        service.setCreditService(new SecondhandCreditApplicationService(creditStore, time));
         SecondhandOrder shipped = ship(placed());
         PublicId caseId = service.fileArbitration(
                 new FileArbitration(TENANT, shipped.orderId(), sellerId, "重复裁决防护", "t"), buyer)
@@ -163,7 +150,7 @@ class SecondhandArbitrationCreditTest {
         Throwable thrown = catchThrowable(again);
         assertThat(thrown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.TRADE_STATE_TRANSITION_DENIED);
-        assertThat(creditStore.recorded()).as("只有首次裁决的一条扣分").hasSize(1);
+        assertThat(creditStore.recorded()).as("首次及重复裁决都不新增信用事件").isEmpty();
     }
 
     // ------------------------------------------------------------------ 流程辅助
@@ -189,6 +176,7 @@ class SecondhandArbitrationCreditTest {
 
         private final Map<String, Event> events = new HashMap<>();
         private final Map<String, Score> scores = new HashMap<>();
+        private final Set<String> applied = new java.util.HashSet<>();
 
         List<Event> recorded() {
             return List.copyOf(events.values());
@@ -220,8 +208,20 @@ class SecondhandArbitrationCreditTest {
         }
 
         @Override
-        public boolean record(Event event) {
-            return events.putIfAbsent(event.dedupeKey(), event) == null;
+        public Optional<Event> begin(Event event) {
+            Event stored = events.putIfAbsent(event.dedupeKey(), event);
+            return applied.contains(event.dedupeKey()) ? Optional.empty()
+                    : Optional.of(stored == null ? event : stored);
+        }
+
+        @Override
+        public boolean markApplied(long tenantId, String dedupeKey, Instant at) {
+            return applied.add(dedupeKey);
+        }
+
+        @Override
+        public List<Event> findRecentEvents(long tenantId, PublicId userId, int limit) {
+            return findEvents(tenantId, userId);
         }
 
         @Override

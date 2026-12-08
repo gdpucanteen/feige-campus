@@ -116,7 +116,8 @@ public final class TradeOrderNotificationHandler {
         PublicId buyerId = EventPayloads.requirePublicId(payload, "buyerId");
         String paymentState = EventPayloads.requireText(payload, "paymentState");
         long refundedMinor = EventPayloads.requireLong(payload, "refundedMinor");
-        var override = overrideOf(EventPayloads.requireTenant(envelope), buyerId, "secondhand.order.refund-final");
+        var override = overrideOf(EventPayloads.requireTenant(envelope), buyerId,
+                com.feige.v2.commerce.domain.policy.SecondhandNotificationKeys.REFUND_FINAL);
         java.util.Map<String, String> params = java.util.Map.of(
                 "orderId", orderId.value(), "amount", String.valueOf(refundedMinor), "state", paymentState);
         String title = override == null ? "您的退款已处理完成" : render(override.title(), params);
@@ -190,15 +191,21 @@ public final class TradeOrderNotificationHandler {
                 ? "后台点名请你接单，打开「定向邀约」看看"
                 : "订单 " + orderNo + " 邀你接单，请在 " + (ttlMinutes == null ? "有效期内" : ttlMinutes + " 分钟内")
                         + "回应";
-        // actor 传 null（系统动作）：事实唯一键退化为 system:ERRAND_RIDER_INVITED:errand_order:<orderId>，
-        // 于是"同一单同一骑手只提醒一次"对所有管理员一致——不再按操作者拆成多条。
+        // actor 传 null（系统动作），并把事件 ID 作为去重令牌：同一轮事件重放仍只提醒一次，
+        // 同一管理员重邀或换管理员重邀则因新事件 ID 产生新提醒，不会被上一轮通知吞掉。
         return notify(envelope, riderId, null, KIND_ERRAND_RIDER_INVITE, "ERRAND_RIDER_INVITED", ERRAND_ORDER,
-                orderId, ROUTE_RIDER_INVITES, "有人点名请你接单", body);
+                orderId, ROUTE_RIDER_INVITES, "有人点名请你接单", body, envelope.eventId());
     }
 
     private String notify(DomainEventEnvelope<?> envelope, PublicId recipientId, PublicId actorId,
                           String kind, String action, String targetType, PublicId targetId,
                           String route, String title, String body) {
+        return notify(envelope, recipientId, actorId, kind, action, targetType, targetId, route, title, body, null);
+    }
+
+    private String notify(DomainEventEnvelope<?> envelope, PublicId recipientId, PublicId actorId,
+                          String kind, String action, String targetType, PublicId targetId,
+                          String route, String title, String body, String dedupeToken) {
         NotificationApplicationService.NotificationOutcome outcome = notifications.notifyRecipient(
                 new NotificationApplicationService.NotificationCommand(
                         EventPayloads.requireTenant(envelope), recipientId, actorId, action, kind,
@@ -210,7 +217,7 @@ public final class TradeOrderNotificationHandler {
                         Set.of(NotificationDelivery.Channel.WEBSOCKET,
                                 NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
                                 NotificationDelivery.Channel.WECHAT_OFFICIAL),
-                        envelope.traceId(), null));
+                        envelope.traceId(), dedupeToken));
         return action + ":" + outcome.status()
                 + (outcome.notificationId() == null ? "" : ":" + outcome.notificationId().value());
     }

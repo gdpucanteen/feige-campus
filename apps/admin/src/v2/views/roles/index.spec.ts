@@ -240,4 +240,47 @@ describe('角色与权限页（V72 细粒度 RBAC）', () => {
       '01970000-0000-7000-8000-00000000ro01', { cursor: '0197aaa-member-01', limit: 20 })
     wrapper.unmount()
   })
+
+  it('写动作有在飞锁：API 未返回前 mutating 为真且重复触发 early-return，结束后复位', async () => {
+    const wrapper = await mountPage()
+    let resolveDelete: (() => void) | undefined
+    mockAdminApi.deleteAdminRole.mockImplementationOnce(
+      () => new Promise<void>(resolve => { resolveDelete = resolve }))
+    const target = (wrapper.vm.roles as Array<Record<string, unknown>>)[1]
+    const first = wrapper.vm.removeRole(target)
+    await flushPromises()
+    // 在飞：锁为真，重复点击（按钮禁用 + 函数早退）不会发出第二次 DELETE
+    expect(wrapper.vm.mutating).toBe(true)
+    const second = wrapper.vm.removeRole(target)
+    await flushPromises()
+    expect(mockAdminApi.deleteAdminRole).toHaveBeenCalledTimes(1)
+    resolveDelete?.()
+    await Promise.all([first, second])
+    await flushPromises()
+    expect(wrapper.vm.mutating).toBe(false)
+    expect(mockAdminApi.deleteAdminRole).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('停用/启用同样走在飞锁：请求挂起时置位 mutating，复位后不再拦截重复触发', async () => {
+    const wrapper = await mountPage()
+    let resolveUpdate: (() => void) | undefined
+    mockAdminApi.updateAdminRole.mockImplementationOnce(
+      () => new Promise<void>(resolve => { resolveUpdate = resolve }))
+    const target = (wrapper.vm.roles as Array<Record<string, unknown>>)[1]
+    void wrapper.vm.toggleStatus(target)
+    await flushPromises()
+    expect(wrapper.vm.mutating).toBe(true)
+    // 挂起期间重复触发 early-return（updateAdminRole 只被调用一次）
+    void wrapper.vm.toggleStatus(target)
+    expect(mockAdminApi.updateAdminRole).toHaveBeenCalledTimes(1)
+    resolveUpdate?.()
+    await flushPromises()
+    expect(wrapper.vm.mutating).toBe(false)
+    // 锁复位后可再次触发
+    mockAdminApi.updateAdminRole.mockResolvedValueOnce(target)
+    await wrapper.vm.toggleStatus(target)
+    expect(mockAdminApi.updateAdminRole).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
 })

@@ -24,6 +24,12 @@ public interface SecondhandOfferRepository {
 
     Optional<SecondhandOffer> findActive(long tenantId, PublicId listingId, PublicId buyerId);
 
+    Optional<SecondhandOffer> activeExclusive(long tenantId, PublicId listingId, Instant now);
+
+    int activeExclusiveUnits(long tenantId, PublicId buyerId, Instant now);
+
+    boolean cancelledExclusiveAfter(long tenantId, PublicId buyerId, PublicId listingId, Instant cutoff);
+
     /** 撞 {@code uk_offer_active} 返回 false（并发重复还价）。 */
     boolean insert(SecondhandOffer offer);
 

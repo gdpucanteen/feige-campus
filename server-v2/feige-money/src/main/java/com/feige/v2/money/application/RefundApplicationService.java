@@ -152,6 +152,12 @@ public class RefundApplicationService {
         return unitOfWork.inTransaction(() -> initiateRefundInTx(command, false));
     }
 
+    /** 调用方已持有工作单元：孤儿支付审计、退款单、reserve、durable job 与 Outbox 必须同事务提交。 */
+    public RefundResult initiateRefundInTx(InitiateRefundCommand command) {
+        Objects.requireNonNull(command, "command");
+        return initiateRefundInTx(command, false);
+    }
+
     /** Self-service refund: enforce ownership in the transaction before reserving funds or an idempotency key. */
     public RefundResult initiateRefundForOwner(InitiateRefundCommand command) {
         Objects.requireNonNull(command, "command");
@@ -470,6 +476,17 @@ public class RefundApplicationService {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("退款单不存在: " + refundId);
         }
         return refund;
+    }
+
+    /** 支付详情冷启动读取：先收敛支付单归属，再有界查询该单最新退款。 */
+    public Optional<RefundOrder> findLatestForOwner(long tenantId, PublicId userId, PublicId paymentOrderId) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(paymentOrderId, "paymentOrderId");
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        if (order.tenantId() != tenantId || !order.userId().equals(userId)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + paymentOrderId);
+        }
+        return refunds.findLatestForPaymentOwner(tenantId, userId, paymentOrderId);
     }
 
     public List<RefundOrder> refundsOfOrder(PublicId paymentOrderId) {

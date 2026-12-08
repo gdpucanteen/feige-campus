@@ -151,7 +151,8 @@ class RedisChatFanoutTest {
             return true;
         });
         AtomicReference<RealtimeDeliveryPort.Receipt> marked = new AtomicReference<>();
-        var subscriber = new RedisChatFanoutSubscriber(local, marked::set);
+        local.onDelivered(marked::set);
+        var subscriber = new RedisChatFanoutSubscriber(local);
 
         subscriber.forward(RedisChatFanoutTestHolder.readTree(publisherJson(receipt(), false)));
 
@@ -165,9 +166,22 @@ class RedisChatFanoutTest {
         // 收件人不在线：静默，不回调
         local.unregister(recipient, 4L);
         AtomicReference<RealtimeDeliveryPort.Receipt> notMarked = new AtomicReference<>();
-        var silent = new RedisChatFanoutSubscriber(local, notMarked::set);
+        local.onDelivered(notMarked::set);
+        var silent = new RedisChatFanoutSubscriber(local);
         silent.forward(RedisChatFanoutTestHolder.readTree(publisherJson(receipt(), false)));
         assertThat(notMarked.get()).isNull();
+    }
+
+    @Test
+    void failedSocketNeverMarksDelivered() throws InterruptedException {
+        local.registerSession(new RealtimeRouteToken(recipient, selfInstance, 8L, NOW,
+                NOW.plus(Duration.ofHours(1))), payload -> false);
+        AtomicReference<RealtimeDeliveryPort.Receipt> marked = new AtomicReference<>();
+        local.onDelivered(marked::set);
+        var subscriber = new RedisChatFanoutSubscriber(local);
+        subscriber.forward(RedisChatFanoutTestHolder.readTree(publisherJson(receipt(), false)));
+        assertThat(local.awaitDrained(recipient, 2_000)).isTrue();
+        assertThat(marked.get()).isNull();
     }
 
     @Test
@@ -176,7 +190,8 @@ class RedisChatFanoutTest {
         local.registerSession(new RealtimeRouteToken(recipient, selfInstance, 5L, NOW,
                 NOW.plus(Duration.ofHours(1))), payload -> true);
         AtomicReference<RealtimeDeliveryPort.Receipt> marked = new AtomicReference<>();
-        var subscriber = new RedisChatFanoutSubscriber(local, marked::set);
+        local.onDelivered(marked::set);
+        var subscriber = new RedisChatFanoutSubscriber(local);
 
         subscriber.forward(RedisChatFanoutTestHolder.readTree(publisherJson(receipt(), true)));
 

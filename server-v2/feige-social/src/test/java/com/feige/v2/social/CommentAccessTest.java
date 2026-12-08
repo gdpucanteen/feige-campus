@@ -11,6 +11,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ActionDecision;
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+import com.feige.v2.contracts.access.SchoolActionDenied;
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -42,12 +46,349 @@ class CommentAccessTest {
     private SocialFixtures.World world;
     private PublicId contentId;
 
+    @Test
+    @DisplayName("历史匿名评论自助页只映射本人未删除记录并按服务端学校隔离")
+    void legacyAnonymousCommentsArePrivateAndAuthorScoped() {
+        var author = world.owner("legacy-self-service");
+        var own = Comment.post(PublicId.random(), contentId, author.tenantId(), author.actorId(), true,
+                PublicId.random(), VerificationStatus.VERIFIED, "本人旧匿名评论", world.time.now());
+        var deleted = Comment.post(PublicId.random(), contentId, author.tenantId(), author.actorId(), true,
+                PublicId.random(), VerificationStatus.VERIFIED, "已删除历史评论", world.time.now());
+        deleted.softDelete(author.actorId(), world.time.now());
+        var otherSchool = Comment.post(PublicId.random(), contentId, SocialFixtures.SCHOOL_B, author.actorId(), true,
+                PublicId.random(), VerificationStatus.VERIFIED, "其他学校记录", world.time.now());
+        world.comments.insert(own);
+        world.comments.insert(deleted);
+        world.comments.insert(otherSchool);
+
+        var page = world.commentService.myLegacyAnonymousComments(author.viewerAccess(), null, 20);
+
+        assertThat(page.items()).singleElement().satisfies(view -> {
+            assertThat(view.commentId()).isEqualTo(own.id());
+            assertThat(view.body()).isEqualTo("本人旧匿名评论");
+        });
+        var otherUser = SocialFixtures.World.ctx(PublicId.random(), com.feige.v2.contracts.tenant.ActorRole.STUDENT,
+                SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A, "legacy-other-user");
+        assertThat(world.commentService.myLegacyAnonymousComments(otherUser.viewerAccess(), null, 20).items())
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("作者重发历史匿名评论时创建实名主评论，永久来源映射使不同幂等键也只产生一条")
+    void legacyAnonymousCommentRepublishIsDurablyMappedAndIdempotent() {
+        var author = world.owner("legacy-republish-seed");
+        var source = Comment.post(PublicId.random(), contentId, author.tenantId(), author.actorId(), true,
+                PublicId.random(), VerificationStatus.VERIFIED, "旧匿名回复", world.time.now());
+        world.comments.insert(source);
+
+        var first = world.commentService.republishLegacyAnonymous(world.owner("legacy-republish-key-01"), source.id());
+        var replayWithNewKey = world.commentService.republishLegacyAnonymous(world.owner("legacy-republish-key-02"), source.id());
+
+        assertThat(first.commentId()).isEqualTo(replayWithNewKey.commentId());
+        assertThat(first.parentId()).isNull();
+        assertThat(first.body()).isEqualTo("旧匿名回复");
+        assertThat(first.exposedAuthorId()).isEqualTo(author.actorId());
+        assertThat(world.rawComments()).filteredOn(comment -> comment.id().equals(first.commentId())).singleElement()
+                .satisfies(comment -> assertThat(comment.anonymous()).isFalse());
+    }
+
+    @Test
+    @DisplayName("历史匿名回复重发成为新的一级评论，不保留匿名父楼层关系")
+    void legacyAnonymousReplyRepublishDoesNotCarryItsParentRelation() {
+        var author = world.verifiedCommenter("legacy-reply-author");
+        var root = Comment.post(PublicId.random(), contentId, author.tenantId(), author.actorId(), false,
+                null, VerificationStatus.VERIFIED, "实名楼层", world.time.now());
+        var reply = Comment.reply(root, PublicId.random(), author.actorId(), true, PublicId.random(),
+                VerificationStatus.VERIFIED, "旧匿名回复", world.time.now());
+        world.comments.insert(root);
+        world.comments.insert(reply);
+
+        var published = world.commentService.republishLegacyAnonymous(
+                world.verifiedCommenter("legacy-reply-publish"), reply.id());
+
+        assertThat(published.commentId()).isNotEqualTo(reply.id());
+        assertThat(published.parentId()).isNull();
+        assertThat(published.rootId()).isEqualTo(published.commentId());
+    }
+
+    @Test
+    @DisplayName("其他作者和已隐藏历史匿名评论不能走实名重发路径")
+    void legacyAnonymousRepublishRequiresVisibleSourceOwnedByActor() {
+        var sourceAuthor = world.owner("legacy-republish-owner");
+        var source = Comment.post(PublicId.random(), contentId, sourceAuthor.tenantId(), sourceAuthor.actorId(), true,
+                PublicId.random(), VerificationStatus.VERIFIED, "旧匿名评论", world.time.now());
+        var hidden = Comment.post(PublicId.random(), contentId, sourceAuthor.tenantId(), sourceAuthor.actorId(), true,
+                PublicId.random(), VerificationStatus.VERIFIED, "已隐藏评论", world.time.now());
+        hidden.hideByModeration(world.time.now());
+        world.comments.insert(source);
+        world.comments.insert(hidden);
+
+        assertThatThrownBy(() -> world.commentService.republishLegacyAnonymous(
+                world.verifiedCommenter("legacy-republish-other"), source.id()))
+                .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> world.commentService.republishLegacyAnonymous(sourceAuthor, hidden.id()))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(world.rawComments()).hasSize(2);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = BusinessAction.class, names = {
+            "FORUM_DETAIL", "FORUM_COMMENTS_READ", "FORUM_REPLIES_READ"})
+    void forumReferencesFollowTheActualPostRootAndReplyReadRules(BusinessAction gate) {
+        var ctx = world.owner("read-rule-owner");
+        var root = world.commentService.post(world.owner("read-rule-root"), contentId, "根", false).commentId();
+        var reply = world.commentService.replyTo(world.owner("read-rule-child"), root, "回复", false).commentId();
+        var target = gate == BusinessAction.FORUM_DETAIL ? contentId : gate == BusinessAction.FORUM_COMMENTS_READ ? root : reply;
+        var type = target.equals(contentId) ? ReactionTargetType.CONTENT : ReactionTargetType.COMMENT;
+        var folder = world.favoriteService.create(ctx, "学习");
+        world.favoriteService.favoriteItem(world.owner("read-rule-pin"), folder.folderId(), type, target);
+        ActionDecisionPort decisions = request -> new ActionDecision(request.action().key,
+                request.action() == gate && request.objectId().equals(target) ? ActionDecision.Outcome.DENIED
+                        : ActionDecision.Outcome.CONTINUE, request.action().verified, 5);
+        world.reactionService.setActionDecisions(decisions);
+        world.commentService.setActionDecisions(decisions);
+        assertThatThrownBy(() -> world.reactionService.react(ctx, target, type, ReactionKind.LIKE, null))
+                .isInstanceOf(SchoolActionDenied.class);
+        assertThatThrownBy(() -> world.commentService.replyTo(ctx, root, "新回复", false, null, reply))
+                .isInstanceOf(SchoolActionDenied.class);
+        var masked = world.favoriteService.items(ctx.viewerAccess(), folder.folderId(), null, 20).items().getFirst();
+        assertThat(masked.targetId()).isNull();
+        assertThat(world.reactionService.cancelById(ctx, masked.favoriteItemId())).isTrue();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = BusinessAction.class, names = {
+            "FORUM_COMMENT_CREATE", "FORUM_REPLY_CREATE", "FORUM_MENTION",
+            "FORUM_REACT", "FORUM_FAVORITE", "FORUM_FOLLOW_AUTHOR"})
+    void configuredInteractionsCheckTheActorAndTarget(BusinessAction restricted) {
+        var ctx = world.owner("target-check");
+        PublicId peer = SocialFixtures.VERIFIED_COMMENTER;
+        var root = world.commentService.post(world.owner("seed-comment"), contentId, "楼根", false).commentId();
+        ActionDecisionPort gate = request -> {
+            boolean deny = request.action() == restricted && restricted.wiring == BusinessAction.Wiring.CONFIGURABLE;
+            if (deny) {
+                assertThat(request.actor().actorId()).isEqualTo(ctx.actorId());
+                if (restricted == BusinessAction.FORUM_FOLLOW_AUTHOR) assertThat(request.peerId()).isEqualTo(peer);
+                else assertThat(request.objectId()).isEqualTo(restricted == BusinessAction.FORUM_REPLY_CREATE ? root : contentId);
+            }
+            return new ActionDecision(request.action().key, deny ? ActionDecision.Outcome.DENIED
+                    : ActionDecision.Outcome.CONTINUE, request.action().verified, 2);
+        };
+        world.followService.setActionDecisions(gate);
+        world.reactionService.setActionDecisions(gate);
+        world.commentService.setActionDecisions(gate);
+        assertThatThrownBy(() -> {
+            switch (restricted) {
+                case FORUM_REPLY_CREATE -> world.commentService.replyTo(ctx, root, "回复", false);
+                case FORUM_COMMENT_CREATE, FORUM_MENTION ->
+                    world.commentService.post(ctx, contentId, "@同学", false, List.of(),
+                            List.of(new com.feige.v2.social.domain.CommentMention(peer, 0, 3)));
+                case FORUM_REACT, FORUM_FAVORITE -> world.reactionService.react(ctx, contentId, ReactionTargetType.CONTENT,
+                        restricted == BusinessAction.FORUM_REACT ? ReactionKind.LIKE : ReactionKind.FAVORITE, null);
+                case FORUM_FOLLOW_AUTHOR -> world.followService.follow(ctx, peer, null);
+                default -> throw new AssertionError(restricted);
+            }
+        }).isInstanceOf(SchoolActionDenied.class);
+    }
+
+    @Test
+    void schoolBlocksNewFollowsBeforeRecordingTheRelationship() {
+        world.followService.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().verified, 3));
+        assertThatThrownBy(() -> world.followService.follow(world.owner("school-follow"), SocialFixtures.VERIFIED_COMMENTER, null))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+    }
+
+    @Test
+    void schoolReactionRulesApplyToForumLikesAndFavoritesIndependently() {
+        world.reactionService.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, request.action() == com.feige.v2.contracts.access.BusinessAction.FORUM_REACT
+                        ? com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED
+                        : com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE, request.action().verified, 3));
+        assertThatThrownBy(() -> world.reactionService.react(world.owner("deny-forum-like"),
+                contentId, ReactionTargetType.CONTENT, ReactionKind.LIKE, null))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+    }
+
+    @Test
+    void anonymousCommentCannotBeEnabledBySchoolActionPolicy() {
+        world.commentService.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, request.action() == com.feige.v2.contracts.access.BusinessAction.FORUM_COMMENT_ANONYMOUS
+                        ? com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED
+                        : com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE, request.action().verified, 2));
+        assertThatThrownBy(() -> world.commentService.post(world.owner("anonymous-deny"), contentId, "评论正文", true))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+    }
+
+    @Test
+    void newAnonymousCommentAndReplyAreRejectedBeforeWriting() {
+        var actor = world.owner("no-anon-comment");
+        var root = world.commentService.post(world.owner("plain-root"), contentId, "实名楼层", false).commentId();
+        int before = world.comments.all().size();
+
+        assertThatThrownBy(() -> world.commentService.post(actor, contentId, "匿名评论", true))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+        assertThatThrownBy(() -> world.commentService.replyTo(actor, root, "匿名回复", true))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+        assertThat(world.comments.all()).hasSize(before);
+    }
+
+    @Test
+    @DisplayName("历史匿名评论及其回复楼层不可继续公开对话")
+    void legacyAnonymousThreadRejectsNewReplies() {
+        var anonymousRoot = Comment.post(PublicId.random(), contentId, SocialFixtures.SCHOOL_A,
+                SocialFixtures.CONTENT_OWNER, true, PublicId.random(), VerificationStatus.VERIFIED,
+                "历史匿名评论", world.time.now(), List.of(), "秋天的木", "fox");
+        var legacyReply = Comment.reply(anonymousRoot, PublicId.random(), SocialFixtures.VERIFIED_COMMENTER,
+                false, null, VerificationStatus.VERIFIED, "旧的实名回复", world.time.now());
+        world.comments.insert(anonymousRoot);
+        world.comments.insert(legacyReply);
+        int before = world.comments.all().size();
+        var actor = world.verifiedCommenter("legacy-thread-reply");
+
+        assertThatThrownBy(() -> world.commentService.replyTo(actor, anonymousRoot.id(), "新回复", false))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThatThrownBy(() -> world.commentService.replyTo(actor, legacyReply.id(), "回复旧楼层", false))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThat(world.comments.all()).hasSize(before);
+        assertThat(world.notifications.pageOf(SocialFixtures.CONTENT_OWNER, SocialFixtures.SCHOOL_A,
+                false, null, 20).items()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("历史匿名评论及其旧回复不可经旧 ID 新建举报案件")
+    void legacyAnonymousThreadCannotReceiveNewReports() {
+        var anonymousRoot = Comment.post(PublicId.random(), contentId, SocialFixtures.SCHOOL_A,
+                SocialFixtures.CONTENT_OWNER, true, PublicId.random(), VerificationStatus.VERIFIED,
+                "历史匿名评论", world.time.now(), List.of(), "秋天的木", "fox");
+        var legacyReply = Comment.reply(anonymousRoot, PublicId.random(), SocialFixtures.VERIFIED_COMMENTER,
+                false, null, VerificationStatus.VERIFIED, "旧的实名回复", world.time.now());
+        world.comments.insert(anonymousRoot);
+        world.comments.insert(legacyReply);
+
+        assertThatThrownBy(() -> world.reportService.file(world.verifiedCommenter("legacy-report-root"), anonymousRoot.id(),
+                ReactionTargetType.COMMENT, Report.Reason.SPAM, "举报旧匿名评论"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThatThrownBy(() -> world.reportService.file(world.verifiedCommenter("legacy-report-reply"), legacyReply.id(),
+                ReactionTargetType.COMMENT, Report.Reason.SPAM, "举报旧楼层回复"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThat(world.reports.rowsCount()).isZero();
+    }
+
     @BeforeEach
     void gateContent() {
         world = new SocialFixtures.World();
         contentId = SocialFixtures.id("c0");
         world.gatedContent(contentId, SocialFixtures.CONTENT_OWNER, SchoolAccessPolicyMode.VERIFIED_ONLY);
         world.contentSummaries.seed(contentId, SocialFixtures.SECRET_BODY);
+    }
+
+    @Test
+    void historicalTargetsAreUnknownAndModeratedTargetsExposeOnlyTheirState() {
+        var root = world.commentService.post(world.owner("safetarget00"), contentId, "root", false).commentId();
+        var target = world.commentService.replyTo(world.verifiedCommenter("safetarget01"), root, "secret", false).commentId();
+        var answer = world.commentService.replyTo(world.owner("safetarget02"), root, "answer", false, List.of(), target).commentId();
+        var visible = world.commentService.single(world.verifiedViewer(), answer).replyTarget();
+        assertThat(visible.commentId()).isEqualTo(target);
+        assertThat(visible.excerpt()).isEqualTo("secret");
+        assertThat(visible.author().authorId()).isEqualTo(SocialFixtures.VERIFIED_COMMENTER);
+        var hidden = world.comments.findById(target).orElseThrow();
+        long version = hidden.lockVersion();
+        hidden.hideByReport(world.time.now());
+        world.comments.update(hidden, version);
+        var folded = world.commentService.single(world.verifiedViewer(), answer).replyTarget();
+        assertThat(folded.state()).isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+        assertThat(folded.author()).isNull();
+        assertThat(folded.excerpt()).isNull();
+        var old = world.commentService.reply(world.owner("safetarget03"), contentId, root, "legacy", false,
+                List.of(), SocialFixtures.VERIFIED_COMMENTER);
+        assertThat(world.commentService.single(world.verifiedViewer(), old.commentId()).replyTarget()).isNull();
+        world.commentService.delete(world.verifiedCommenter("safetarget04"), target);
+        var deleted = world.commentService.single(world.verifiedViewer(), answer).replyTarget();
+        assertThat(deleted.state()).isEqualTo(CommentStatus.DELETED);
+        assertThat(deleted.author()).isNull();
+        assertThat(deleted.excerpt()).isNull();
+        var crossSchool = com.feige.v2.contracts.access.ViewerAccess.anonymous(SocialFixtures.SCHOOL_B, 1L);
+        assertThatThrownBy(() -> world.commentService.context(crossSchool, target, null, 1, 1))
+                .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    void onlySelectedSameSchoolFollowReceivesMentionAndReplyTakesPrecedence() {
+        var actor = world.owner("mentionsauthor");
+        var peer = SocialFixtures.VERIFIED_COMMENTER;
+        String body = "@认证同学";
+        var selected = List.of(new com.feige.v2.social.domain.CommentMention(peer, 0, body.length()));
+        assertThatThrownBy(() -> world.commentService.post(actor, contentId, body, false, List.of(), selected))
+                .isInstanceOf(V2Exception.class);
+        world.followService.follow(world.owner("mentionsfollow"), peer, null);
+        var root = world.commentService.post(world.owner("mentionspost1"), contentId, body, false, List.of(), selected);
+        assertThat(world.notifications.all()).filteredOn(n -> n.targetId().equals(root.commentId()))
+                .extracting(Notification::action).containsExactly(Notification.NotificationAction.MENTION);
+        var target = world.commentService.replyTo(world.verifiedCommenter("mentionsreply1"), root.commentId(), "reply", false);
+        var answer = world.commentService.replyTo(world.owner("mentionsreply2"), root.commentId(), body,
+                false, List.of(), target.commentId(), selected);
+        assertThat(world.notifications.all()).filteredOn(n -> n.targetId().equals(answer.commentId()))
+                .extracting(Notification::action).containsExactly(Notification.NotificationAction.REPLY);
+    }
+
+    @Test
+    void deepContextPagesBothDirectionsWithoutDuplicatesAndHonoursCurrentReader() {
+        var roots = new java.util.ArrayList<PublicId>();
+        for (int i = 0; i < 7; i++) {
+            roots.add(world.commentService.post(world.owner("contextroot" + i), contentId, "root", false).commentId());
+        }
+        PublicId root = roots.getLast();
+        var ids = new java.util.ArrayList<PublicId>();
+        for (int i = 0; i < 26; i++) {
+            ids.add(world.commentService.replyTo(world.verifiedCommenter("contextchild" + i), root,
+                    "child" + i, false).commentId());
+        }
+        ids.sort(java.util.Comparator.comparing(PublicId::value));
+        PublicId target = ids.get(20);
+        var first = world.commentService.context(world.verifiedViewer(), target, null, 2, 2);
+        assertThat(first.rootCommentId()).isEqualTo(root);
+        assertThat(first.items()).extracting(CommentApplicationService.CommentView::commentId)
+                .containsExactly(ids.get(22), ids.get(21), target, ids.get(19), ids.get(18));
+        assertThat(world.commentService.context(world.verifiedViewer(), target, first.olderCursor(), 2, 2).items())
+                .extracting(CommentApplicationService.CommentView::commentId).startsWith(ids.get(17), ids.get(16));
+        assertThat(world.commentService.context(world.verifiedViewer(), target, first.newerCursor(), 2, 2).items())
+                .extracting(CommentApplicationService.CommentView::commentId).contains(ids.get(23), ids.get(24))
+                .doesNotContain(ids.get(22));
+        assertThatThrownBy(() -> world.commentService.context(world.unverifiedViewer(), target, null, 2, 2))
+                .isInstanceOf(V2Exception.class);
+        world.commentService.delete(world.owner("contextdelroot"), root);
+        assertThatThrownBy(() -> world.commentService.context(world.verifiedViewer(), target, null, 2, 2))
+                .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    void replyToCommentKeepsExactTargetAndSendsOneNotificationPerRecipient() {
+        PublicId root = world.commentService.post(world.owner("targetroot01"), contentId, "root", false).commentId();
+        PublicId target = world.commentService.replyTo(world.verifiedCommenter("targetchild01"), root,
+                "target", false).commentId();
+        assertThat(world.notifications.all()).extracting(Notification::action)
+                .containsExactly(Notification.NotificationAction.REPLY);
+        PublicId answer = world.commentService.replyTo(world.owner("targetreply01"), root,
+                "answer", false, List.of(), target).commentId();
+        assertThat(world.comments.findById(answer).orElseThrow())
+                .extracting("replyToCommentId").isEqualTo(target);
+        assertThat(world.notifications.all()).filteredOn(n -> n.targetId().equals(answer))
+                .singleElement().satisfies(n -> {
+                    assertThat(n.recipientId()).isEqualTo(SocialFixtures.VERIFIED_COMMENTER);
+                    assertThat(n.route()).isEqualTo("/v2/pages/content-detail/index?id=" + contentId.value()
+                            + "&rootCommentId=" + root.value() + "&commentId=" + answer.value());
+                });
+        assertThatThrownBy(() -> world.commentService.replyTo(world.owner("targetreply01"), root,
+                "answer", false, List.of(), root)).isInstanceOf(V2Exception.class);
     }
 
     @Test
@@ -204,6 +545,9 @@ class CommentAccessTest {
         assertThat(forUnverified.allowed()).isFalse();
         assertThat(forUnverified.body()).isEqualTo(AccessDecision.MASKED_EXCERPT);
         assertThat(forUnverified.exposedActorId()).isNull();
+        assertThat(forUnverified.contentId()).isNull();
+        assertThat(forUnverified.targetId()).isNull();
+        assertThat(forUnverified.route()).isNull();
 
         // 别人的通知不是读取接口：非收件人（即使已认证）一律拒绝，而不是返回一份脱敏副本。
         Notification forOwner = world.notifications.findFirstFor(SocialFixtures.CONTENT_OWNER).orElseThrow();

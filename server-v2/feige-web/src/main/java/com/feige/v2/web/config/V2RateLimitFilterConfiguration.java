@@ -12,6 +12,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -26,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class V2RateLimitFilterConfiguration {
 
     @Bean
+    @ConditionalOnProperty(prefix = "feige.v2.ratelimit", name = "enabled", havingValue = "true")
     FilterRegistrationBean<V2RateLimitFilter> rateLimitFilter(RateLimitStore rateLimitStore,
                                                               UnaryOperator<String> principalHasher,
                                                               V2RateLimitProperties properties,

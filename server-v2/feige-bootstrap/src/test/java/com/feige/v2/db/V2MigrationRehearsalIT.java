@@ -4,16 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,8 +21,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptStatementFailedException;
@@ -34,7 +33,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
  *
  * <p>{@link V2SchemaInstallIT} 证明了"空库装得上、重复装不变"；本类补上它没有证明的三件事：
  * <ol>
- *   <li>U28..U1 逆序真的能把整库拆干净再装回来——回滚脚本存在不等于回滚可用；</li>
+ *   <li>完整回滚序列能逆序拆除整库并重新安装；</li>
  *   <li>schema_catalog 登记与真实 information_schema 逐表对得上（append-only / PII 密文列
  *       两套判据从"解析 SQL 文本"换成分母是"真库列"再算一遍，防解析器与 DDL 漂移）；</li>
  *   <li>租户列、唯一键、外键在真库上真的会拒绝坏数据，而不是只在文档里拒绝。</li>
@@ -55,14 +54,224 @@ class V2MigrationRehearsalIT {
         MYSQL.start();
     }
 
+    @Test
+    void errandCommitmentRollbackKeepsNonemptyEvidenceAndEmptyUndoReinstalls() throws Exception {
+        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(),MYSQL.getUsername(),MYSQL.getPassword())) {
+            jdbc.update("insert into errand_approval_commitment(approval_id,tenant_id,order_id,schema_version,order_version,impact_revision,decision_json) "
+                    + "values(uuid_to_bin('00000000-0000-0000-0000-000000000212'),1,uuid_to_bin(uuid()),1,1,repeat('a',64),'{}')");
+            var undo = new ClassPathResource("db/migration/rollback/U213__errand_approval_commitment.sql");
+            try {
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection,undo))
+                        .isInstanceOf(ScriptStatementFailedException.class)
+                        .hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("select count(*) from errand_approval_commitment",Integer.class)).isOne();
+                assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name='errand_approval_commitment'",Integer.class)).isOne();
+            } finally { jdbc.update("delete from errand_approval_commitment where approval_id=uuid_to_bin('00000000-0000-0000-0000-000000000212')"); }
+            ScriptUtils.executeSqlScript(connection,undo);
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() and table_name='errand_approval_commitment'",Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name='errand_approval_commitment'",Integer.class)).isZero();
+            ScriptUtils.executeSqlScript(connection,new ClassPathResource("db/migration/V213__errand_approval_commitment.sql"));
+            assertThat(jdbc.queryForObject("select count(*) from errand_approval_commitment",Integer.class)).isZero();
+        }
+    }
+
     private JdbcTemplate jdbc;
+
+    @Test
+    void feedbackFollowUpRollbackPreservesEvidenceAndAllowsEmptyReinstall() throws Exception {
+        long school = 28101L;
+        String ticket = "01970000-0000-7000-8000-000000000281";
+        String supplement = "01970000-0000-7000-8000-000000000282";
+        var undo = new ClassPathResource("db/migration/rollback/U281__feedback_secondhand_follow_up.sql");
+        try (var connection = connection()) {
+            jdbc.update("""
+                    INSERT INTO feedback_ticket(id, tenant_id, account_id, kind, detail_ciphertext, state, created_at)
+                    VALUES (UUID_TO_BIN(?), ?, UUID_TO_BIN(?), 'OTHER', X'00', 'OPEN', UTC_TIMESTAMP(6))
+                    """, ticket, school, ticket);
+            try {
+                assertThatThrownBy(() -> jdbc.update("""
+                        INSERT INTO feedback_ticket_secondhand_source VALUES (?, UUID_TO_BIN(?), 'SECONDHAND_ORDER', UUID_TO_BIN(?))
+                        """, school + 1, ticket, ticket))
+                        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+                jdbc.update("""
+                        INSERT INTO feedback_ticket_secondhand_source VALUES (?, UUID_TO_BIN(?), 'SECONDHAND_ORDER', UUID_TO_BIN(?))
+                        """, school, ticket, ticket);
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM feedback_ticket_secondhand_source", Integer.class)).isOne();
+                jdbc.update("DELETE FROM feedback_ticket_secondhand_source WHERE tenant_id=?", school);
+                jdbc.update("""
+                        INSERT INTO feedback_ticket_supplement
+                        VALUES (?, UUID_TO_BIN(?), UUID_TO_BIN(?), UUID_TO_BIN(?), 'test-281-key', X'00', UTC_TIMESTAMP(6))
+                        """, school, ticket, supplement, ticket);
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM feedback_ticket_supplement", Integer.class)).isOne();
+            } finally {
+                jdbc.update("DELETE FROM feedback_ticket_supplement WHERE tenant_id=?", school);
+                jdbc.update("DELETE FROM feedback_ticket_secondhand_source WHERE tenant_id=?", school);
+                jdbc.update("DELETE FROM feedback_ticket WHERE tenant_id=? AND id=UUID_TO_BIN(?)", school, ticket);
+            }
+            ScriptUtils.executeSqlScript(connection, undo);
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V281__feedback_secondhand_follow_up.sql"));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM feedback_ticket_supplement", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void errandActionReceiptRollbackPreservesNonemptyEvidenceAndEmptyUndoReinstalls() throws Exception {
+        try (var connection = connection()) {
+            jdbc.update("insert into errand_action_receipt(tenant_id,actor_id,key_hash,order_id,request_fingerprint,receipt_json,occurred_at) "
+                    + "values(1,uuid_to_bin(uuid()),repeat('a',64),uuid_to_bin(uuid()),repeat('b',64),'{}',utc_timestamp(6))");
+            var undo = new ClassPathResource("db/migration/rollback/U220__errand_action_receipt.sql");
+            try {
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("select count(*) from errand_action_receipt", Integer.class)).isOne();
+                assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name='errand_action_receipt'", Integer.class)).isOne();
+            } finally { jdbc.update("delete from errand_action_receipt where tenant_id=1"); }
+            ScriptUtils.executeSqlScript(connection, undo);
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() and table_name='errand_action_receipt'", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name='errand_action_receipt'", Integer.class)).isZero();
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V220__errand_action_receipt.sql"));
+            assertThat(jdbc.queryForObject("select count(*) from errand_action_receipt", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void errandUrgeReceiptRollbackPreservesNonemptyEvidenceAndEmptyUndoReinstalls() throws Exception {
+        try (var connection = connection()) {
+            jdbc.update("insert into errand_urge_receipt(tenant_id,actor_id,key_hash,order_id,request_fingerprint,urge_count,urged_at,cooldown_until) "
+                    + "values(1,uuid_to_bin(uuid()),repeat('a',64),uuid_to_bin(uuid()),repeat('b',64),1,utc_timestamp(6),utc_timestamp(6))");
+            var undo = new ClassPathResource("db/migration/rollback/U222__errand_urge_receipt.sql");
+            try {
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("select count(*) from errand_urge_receipt", Integer.class)).isOne();
+                assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name='errand_urge_receipt'", Integer.class)).isOne();
+            } finally { jdbc.update("delete from errand_urge_receipt where tenant_id=1"); }
+            ScriptUtils.executeSqlScript(connection, undo);
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() and table_name='errand_urge_receipt'", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name='errand_urge_receipt'", Integer.class)).isZero();
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V222__errand_urge_receipt.sql"));
+            assertThat(jdbc.queryForObject("select count(*) from errand_urge_receipt", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void legacyRepublishConsentRollbackPreservesNonemptyAuthorEvidenceAndReinstallsWhenEmpty() throws Exception {
+        try (var connection = connection()) {
+            String source = "00000000-0000-0000-0000-000000000227";
+            jdbc.update("insert into secondhand_legacy_republish_consent(tenant_id,source_listing_id,"
+                            + "republished_listing_id,seller_id,source_version,consent_version,consented_at) "
+                            + "values(1,uuid_to_bin(?),uuid_to_bin(uuid()),uuid_to_bin(uuid()),3,"
+                            + "'SECONDHAND_LEGACY_ANONYMOUS_REPUBLISH_V1',utc_timestamp(6))", source);
+            var undo = new ClassPathResource(
+                    "db/migration/rollback/U227__secondhand_legacy_republish_consent.sql");
+            try {
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class)
+                        .hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("select count(*) from secondhand_legacy_republish_consent",
+                        Integer.class)).isOne();
+                assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name=?",
+                        Integer.class, "secondhand_legacy_republish_consent")).isOne();
+            } finally {
+                jdbc.update("delete from secondhand_legacy_republish_consent where tenant_id=1 "
+                        + "and source_listing_id=uuid_to_bin(?)", source);
+            }
+            ScriptUtils.executeSqlScript(connection, undo);
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() "
+                    + "and table_name='secondhand_legacy_republish_consent'", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name=?", Integer.class,
+                    "secondhand_legacy_republish_consent")).isZero();
+            ScriptUtils.executeSqlScript(connection,
+                    new ClassPathResource("db/migration/V227__secondhand_legacy_republish_consent.sql"));
+            assertThat(jdbc.queryForObject("select count(*) from secondhand_legacy_republish_consent", Integer.class))
+                    .isZero();
+        }
+    }
+
+    @Test
+    void legacyNoticePolicyRollbackPreservesNonemptySchoolConfigurationAndReinstallsWhenEmpty() throws Exception {
+        try (var connection = connection()) {
+            jdbc.update("insert into secondhand_legacy_notice_policy(tenant_id,enabled,reminder_interval_hours,"
+                    + "max_reminder_count,response_window_days,overdue_action,revision,updated_at,updated_by) "
+                    + "values(1,1,72,4,30,'KEEP_PRIVATE',1,utc_timestamp(6),uuid_to_bin(uuid()))");
+            var undo = new ClassPathResource("db/migration/rollback/U229__secondhand_legacy_notice_policy.sql");
+            try {
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class)
+                        .hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("select count(*) from secondhand_legacy_notice_policy", Integer.class))
+                        .isOne();
+                assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name=?",
+                        Integer.class, "secondhand_legacy_notice_policy")).isOne();
+            } finally {
+                jdbc.update("delete from secondhand_legacy_notice_policy where tenant_id=1");
+            }
+            ScriptUtils.executeSqlScript(connection, undo);
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() "
+                    + "and table_name='secondhand_legacy_notice_policy'", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name=?",
+                    Integer.class, "secondhand_legacy_notice_policy")).isZero();
+            ScriptUtils.executeSqlScript(connection,
+                    new ClassPathResource("db/migration/V229__secondhand_legacy_notice_policy.sql"));
+            assertThat(jdbc.queryForObject("select count(*) from secondhand_legacy_notice_policy", Integer.class))
+                    .isZero();
+        }
+    }
+
+    @Test
+    void legacyOverdueAuditRollbackPreservesNonemptyEvidenceAndReinstallsWhenEmpty() throws Exception {
+        try (var connection = connection()) {
+            var contentId = UUID.randomUUID().toString();
+            jdbc.update("insert into legacy_content_overdue_audit(id,tenant_id,content_family,content_id,action,"
+                            + "source_state,first_notice_at,response_deadline,acted_at,operator_id,policy_revision) "
+                            + "values(uuid_to_bin(uuid()),1,'FORUM_COMMENT',uuid_to_bin(?),'SOFT_DELETE',"
+                            + "'POLICY_HIDDEN','2026-11-01 00:00:00','2026-12-01 00:00:00',"
+                            + "'2026-12-02 00:00:00',uuid_to_bin(uuid()),4)", contentId);
+            var undo = new ClassPathResource("db/migration/rollback/U230__legacy_content_overdue_audit.sql");
+            try {
+                assertThatThrownBy(() -> ScriptUtils.executeSqlScript(connection, undo))
+                        .isInstanceOf(ScriptStatementFailedException.class)
+                        .hasRootCauseInstanceOf(SQLException.class);
+                assertThat(jdbc.queryForObject("select count(*) from legacy_content_overdue_audit",
+                        Integer.class)).isOne();
+                assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name=?",
+                        Integer.class, "legacy_content_overdue_audit")).isOne();
+            } finally {
+                jdbc.update("delete from legacy_content_overdue_audit where content_id=uuid_to_bin(?)", contentId);
+            }
+            ScriptUtils.executeSqlScript(connection, undo);
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() "
+                    + "and table_name='legacy_content_overdue_audit'", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from schema_catalog where table_name=?", Integer.class,
+                    "legacy_content_overdue_audit")).isZero();
+            ScriptUtils.executeSqlScript(connection,
+                    new ClassPathResource("db/migration/V230__legacy_content_overdue_audit.sql"));
+            assertThat(jdbc.queryForObject("select count(*) from legacy_content_overdue_audit", Integer.class)).isZero();
+        }
+    }
+
     private int expectedMigrations;
-    private Path rollbackDir;
+    private List<Resource> rollbacks;
 
     @BeforeAll
     void installFromEmpty() throws IOException {
-        expectedMigrations = new org.springframework.core.io.support.PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*__*.sql").length;
+        var resolver = new PathMatchingResourcePatternResolver();
+        // 两组脚本来自同一次 Maven 资源复制，长测期间新增源码迁移不会改变本次快照。
+        var migrations = resolver.getResources("classpath*:db/migration/V*__*.sql");
+        rollbacks = Arrays.stream(resolver.getResources("classpath*:db/migration/rollback/U*__*.sql"))
+                .sorted(Comparator.comparingInt(V2MigrationRehearsalIT::scriptVersion).reversed())
+                .toList();
+        expectedMigrations = migrations.length;
         assertThat(expectedMigrations).as("迁移目录不得为空").isPositive();
+        assertThat(rollbacks.stream().map(V2MigrationRehearsalIT::scriptVersion).toList())
+                .as("同一构建快照的迁移与回滚版本必须一一对应")
+                .containsExactlyInAnyOrderElementsOf(Arrays.stream(migrations)
+                        .map(V2MigrationRehearsalIT::scriptVersion)
+                        .toList());
         assertThat(flyway().migrate().migrationsExecuted).isEqualTo(expectedMigrations);
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
@@ -70,21 +279,15 @@ class V2MigrationRehearsalIT {
         dataSource.setUsername(MYSQL.getUsername());
         dataSource.setPassword(MYSQL.getPassword());
         jdbc = new JdbcTemplate(dataSource);
-        Path migrations = locateMigrationDir();
-        rollbackDir = migrations.resolve("rollback");
-        assertThat(rollbackDir).as("rollback 目录必须存在").isDirectory();
     }
 
     @Test
-    @DisplayName("U28..U1 逆序执行后整库只剩 flyway_schema_history，且能原样装回")
+    @DisplayName("完整回滚序列逆序执行后整库只剩 flyway_schema_history，且能原样装回")
     void fullRollbackDrillTearsDownAndReinstalls() throws Exception {
         int baseTablesBefore = baseTableCount();
-        List<Path> rollbacks = rollbackScriptsNewestFirst();
-        assertThat(rollbacks).as("每条迁移都有回滚（check-v2-migrations R2 的运行期复核）").hasSize(expectedMigrations);
-
-        for (Path rollback : rollbacks) {
+        for (Resource rollback : rollbacks) {
             try (Connection connection = connection()) {
-                ScriptUtils.executeSqlScript(connection, new FileSystemResource(rollback.toFile()));
+                ScriptUtils.executeSqlScript(connection, rollback);
             }
         }
 
@@ -176,26 +379,9 @@ class V2MigrationRehearsalIT {
         return DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
     }
 
-    private List<Path> rollbackScriptsNewestFirst() throws IOException {
-        try (var stream = Files.list(rollbackDir)) {
-            return stream.filter(p -> p.getFileName().toString().matches("U\\d+__.*\\.sql")).sorted(Comparator.comparingInt((Path p) -> Integer.parseInt(p.getFileName().toString().substring(1, p.getFileName().toString().indexOf("__")))).reversed()).toList();
-        }
-    }
-
-    private static Path locateMigrationDir() throws IOException {
-        Path cursor = Path.of("").toAbsolutePath();
-        while (cursor != null) {
-            Path candidate = cursor.resolve("feige-bootstrap/src/main/resources/db/migration");
-            if (Files.isDirectory(candidate)) {
-                return candidate;
-            }
-            Path alternative = cursor.resolve("server-v2/feige-bootstrap/src/main/resources/db/migration");
-            if (Files.isDirectory(alternative)) {
-                return alternative;
-            }
-            cursor = cursor.getParent();
-        }
-        throw new UncheckedIOException(new IOException("未找到 V2 迁移目录"));
+    private static int scriptVersion(Resource script) {
+        String filename = script.getFilename();
+        return Integer.parseInt(filename.substring(1, filename.indexOf("__")));
     }
 
     private record CatalogRow(String classification, int appendOnly, String piiColumns) {

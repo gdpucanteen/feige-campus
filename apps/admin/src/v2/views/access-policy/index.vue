@@ -1,267 +1,357 @@
 <template>
-  <div class="v2-access-policy">
-    <el-card>
-      <template #header>
-        <div class="v2-access-policy__bar">
-          <span class="v2-access-policy__title">{{ t('admin.v2.accessPolicy.title') }}</span>
-          <el-input
-            v-model="schoolId"
-            class="v2-access-policy__school"
-            :placeholder="t('admin.v2.accessPolicy.schoolPlaceholder')"
-            clearable
-            @keyup.enter="onLoad"
-          />
-          <el-button :loading="loading" :disabled="saving" @click="onLoad">{{ t('admin.v2.accessPolicy.loadButton') }}</el-button>
-        </div>
-      </template>
-
-      <p class="v2-access-policy__note">{{ t('admin.v2.accessPolicy.loadHint') }}</p>
-      <p v-if="defaultTenantId !== ''" class="v2-access-policy__note">
-        {{ t('admin.v2.accessPolicy.defaultSchool') }} {{ defaultTenantName === '' ? defaultTenantId : `${defaultTenantName}（${defaultTenantId}）` }}
-      </p>
-
-      <div v-if="loading" class="v2-access-policy__phase">{{ t('admin.v2.common.loading') }}</div>
-      <div v-else-if="loadError !== ''" class="v2-access-policy__phase v2-access-policy__phase--error">
-        <p>{{ loadError }}</p>
-        <el-button :disabled="schoolId.trim() === ''" @click="onLoad">{{ t('admin.v2.common.retry') }}</el-button>
+  <el-card class="v2-access-policy">
+    <template #header>
+      <div class="v2-access-policy__bar">
+        <strong>{{ t('admin.v2.accessPolicy.title') }}</strong>
+        <el-input v-model="schoolId" class="v2-access-policy__school" :placeholder="t('admin.v2.accessPolicy.schoolPlaceholder')" clearable @keyup.enter="load" />
+        <el-button :loading="loading" @click="load">{{ t('admin.v2.accessPolicy.loadButton') }}</el-button>
       </div>
-      <el-empty v-else-if="policy === null" :description="t('admin.v2.accessPolicy.notLoaded')" />
-
-      <template v-else>
-        <el-descriptions :column="2" border class="v2-access-policy__meta">
-          <el-descriptions-item :label="t('admin.v2.common.colTenant')">{{ policy.tenantId || t('admin.v2.common.notIssued') }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelPolicyVersion')">{{ policy.policyVersion || t('admin.v2.common.notIssued') }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelUpdatedAt')">{{ formatRfc3339(policy.updatedAt) || t('admin.v2.common.notIssued') }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.accessPolicy.labelUpdatedBy')">
-            <span v-if="policy.updatedBy">{{ policy.updatedBy }}</span>
-            <span v-else class="v2-access-policy__absent">{{ t('admin.v2.common.notIssued') }}</span>
-          </el-descriptions-item>
-        </el-descriptions>
-
-        <el-form label-width="208px" class="v2-access-policy__form">
-          <el-form-item :label="t('admin.v2.accessPolicy.labelMode')">
-            <el-select v-model="form.mode" class="v2-access-policy__mode" :disabled="saving">
-              <el-option
-                v-for="mode in MODE_DOMAIN"
-                :key="mode"
-                :label="modeText(mode)"
-                :value="mode"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item :label="t('admin.v2.accessPolicy.labelVerificationGate')">
-            <!-- 只读事实：studentVerificationEnabled 不在更新请求里（由 mode 推导），本页只展示服务端下发的值 -->
-            <el-tag :type="policy.studentVerificationEnabled === true ? 'success' : 'info'">
-              {{ policy.studentVerificationEnabled === undefined ? t('admin.v2.common.notIssued') : (policy.studentVerificationEnabled ? t('admin.v2.accessPolicy.gateOn') : t('admin.v2.accessPolicy.gateOff')) }}
-            </el-tag>
-          </el-form-item>
-          <el-form-item :label="t('admin.v2.accessPolicy.labelReason')" required>
-            <el-input v-model="reason" type="textarea" :rows="2" maxlength="512" show-word-limit
-                      :disabled="saving" :placeholder="t('admin.v2.accessPolicy.reasonPlaceholder')" />
-          </el-form-item>
-          <el-form-item :label="t('admin.v2.users.labelOtp')">
-            <!-- 高风险动作走 AdminMfaService#requireSecondFactor：角色开了 MFA 缺码即 403 AUTH_MFA_REQUIRED。
-                 客户端不强制填写（服务端才是裁决方），但要把这条前置说清楚。 -->
-            <el-input v-model="otpCode" maxlength="16" :disabled="saving"
-                      :placeholder="t('admin.v2.verification.otpPlaceholder')" />
-          </el-form-item>
-          <el-form-item>
-            <el-button :disabled="saving" @click="resetForm">{{ t('admin.v2.accessPolicy.reloadButton') }}</el-button>
-            <el-button type="primary" :loading="saving" @click="onSave">{{ t('admin.v2.accessPolicy.saveButton') }}</el-button>
-          </el-form-item>
-        </el-form>
-      </template>
-    </el-card>
-  </div>
+    </template>
+    <el-alert v-if="loadError" type="error" :title="loadError" :closable="false" />
+    <el-empty v-else-if="!policy" :description="t('admin.v2.accessPolicy.notLoaded')" />
+    <template v-else>
+      <p>{{ t('admin.v2.common.colTenant') }} {{ policy.tenantId }} · {{ labels('effective') }} v{{ policy.policyVersion }} · {{ labels(policy.current.source) }}</p>
+      <p v-if="policy.draft">{{ labels('draft') }} v{{ policy.draft.version }} · {{ labels(policy.draft.status) }} {{ policy.draft.scheduledAt && displayInstant(policy.draft.scheduledAt) }}</p>
+      <p v-if="policy.draft?.status === 'SCHEDULED'">{{ labels('cancelBeforeEdit') }}</p>
+      <el-alert v-if="policy.draft?.failureCode" type="warning" :closable="false" :title="labels(policy.draft.failureCode === 'TENANT_DISABLED' ? 'schoolDisabled' : 'dispatchFailed')">
+        {{ policy.draft.failureCode }} · {{ labels('attempts') }} {{ policy.draft.attempts }}
+        <span v-if="policy.draft.retryAt"> · {{ labels('retryAt') }} {{ displayInstant(policy.draft.retryAt) }}</span>
+      </el-alert>
+      <el-alert v-if="comparison" type="warning" :closable="false" :title="labels('conflict') + ' v' + comparison.policyVersion">
+        {{ labels('effective') }} · {{ modeText(comparison.current.proposal.mode) }} · {{ labels('intake') }} {{ gate(comparison.current.proposal.studentVerificationEnabled) }}
+        <p>{{ labels('draftConflict') }} v{{ policy.draft?.version ?? 0 }} → v{{ comparison.draft?.version ?? 0 }}</p>
+        <p>{{ labels('localDraft') }} · {{ modeText(form.mode) }} · {{ labels('intake') }} {{ gate(form.studentVerificationEnabled) }}</p>
+        <p>{{ labels('remoteDraft') }} · {{ modeText(remoteProposal.mode) }} · {{ labels('intake') }} {{ gate(remoteProposal.studentVerificationEnabled) }}</p>
+        <p v-for="entry in conflictActions" :key="entry">{{ entry }}</p>
+        <el-button @click="adoptComparison">{{ labels('rebase') }}</el-button>
+      </el-alert>
+      <el-form label-width="auto" :disabled="saving">
+        <el-form-item :label="labels('template')">
+          <el-radio-group v-model="template" @change="prefill">
+            <el-radio-button v-for="item in templates" :key="item" :value="item">{{ labels(item) }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.accessPolicy.labelMode')">
+          <el-select v-model="form.mode"><el-option v-for="mode in modes" :key="mode" :label="modeText(mode)" :value="mode" /></el-select>
+        </el-form-item>
+        <el-form-item :label="labels('intake')">
+          <el-switch v-model="form.studentVerificationEnabled" />
+          <span>{{ labels('intakeHint') }}</span>
+        </el-form-item>
+        <el-form-item :label="labels('action')">
+          <el-input v-model="search" :placeholder="labels('search')" clearable />
+          <el-select v-model="group" clearable :placeholder="labels('group')"><el-option v-for="g in groups" :key="g" :label="labels(g)" :value="g" /></el-select>
+        </el-form-item>
+        <el-table :data="filtered" max-height="388" row-key="key">
+          <el-table-column :label="labels('action')" min-width="140"><template #default="{ row }">{{ actionLabel(row) }}</template></el-table-column>
+          <el-table-column v-for="column in columns" :key="column" :label="labels(column)" min-width="130">
+            <template #default="{ row }">
+              <el-select v-if="row.wiring === 'CONFIGURABLE'" :model-value="form.actions[row.key]?.[column] ?? 'INHERIT'" @update:model-value="setColumn(row.key,column,$event)">
+                <el-option v-for="value in settings" :key="value" :label="labels(value)" :value="value" />
+              </el-select>
+              <span v-else>{{ labels(row[column].baseline) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="labels('wiring')" min-width="125"><template #default="{ row }">{{ labels(row.wiring) }}</template></el-table-column>
+        </el-table>
+        <p>{{ labels('objectHint') }}</p>
+        <p v-if="unwiredIntent">{{ labels('intentHint') }} ({{ unwiredIntent }})</p>
+        <el-form-item :label="labels('changes')"><span>{{ differences.join(' · ') || labels('noChanges') }}</span></el-form-item>
+        <el-form-item :label="t('admin.v2.accessPolicy.labelReason')" required>
+          <el-input v-model="reason" type="textarea" :rows="2" maxlength="512" show-word-limit :placeholder="t('admin.v2.accessPolicy.reasonPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.users.labelOtp')">
+          <el-input v-model="otpCode" maxlength="16" :placeholder="t('admin.v2.verification.otpPlaceholder')" />
+        </el-form-item>
+        <div class="actions">
+          <el-button @click="preview">{{ labels('preview') }}</el-button>
+          <el-button type="primary" :disabled="!!comparison || !!unwiredIntent || policy.draft?.status === 'SCHEDULED'" @click="save('SAVE')">{{ labels('save') }}</el-button>
+          <el-button :disabled="!publishable" @click="save('PUBLISH')">{{ labels('publish') }}</el-button>
+          <el-button @click="resetForm">{{ t('admin.v2.accessPolicy.reloadButton') }}</el-button>
+        </div>
+        <el-collapse>
+          <el-collapse-item :title="labels('schedule')">
+            <p>{{ labels('timeZone') }} · {{ operatorZone }}<span v-if="scheduledAt"> · {{ scheduledAt.toISOString() }}</span></p>
+            <el-date-picker v-model="scheduledAt" type="datetime" />
+            <el-button :disabled="!schedulable || !scheduledAt" @click="save('SCHEDULE')">{{ labels('schedule') }}</el-button>
+            <el-button :disabled="!!comparison || policy.draft?.status !== 'SCHEDULED'" @click="save('CANCEL')">{{ labels('cancel') }}</el-button>
+          </el-collapse-item>
+          <el-collapse-item :title="labels('history')">
+            <p v-for="op in policy.operations" :key="op.draftVersion">{{ labels(operationLabels[op.operation] ?? op.operation) }} · {{ displayInstant(op.at) }} · {{ op.actor }} · {{ op.reason }}
+              <span v-if="op.scheduledAt"> · {{ labels('schedule') }} {{ displayInstant(op.scheduledAt) }}</span>
+              <span v-if="op.rollbackVersion"> · v{{ op.rollbackVersion }} → v{{ op.policyVersion }}</span>
+            </p>
+            <el-button v-if="policy.nextOperationBefore" :loading="paging.operations" @click="loadOlder('operations')">{{ labels('moreOperations') }}</el-button>
+            <p v-for="r in policy.history" :key="r.version">v{{ r.version }} · {{ displayInstant(r.at) }} · {{ r.reason }} · {{ modeText(r.proposal.mode) }} · {{ labels('intake') }} {{ gate(r.proposal.studentVerificationEnabled) }}
+              <el-button v-if="r.version < policy.policyVersion" :disabled="!!comparison" @click="save('ROLLBACK',r.version)">{{ labels('rollback') }}</el-button>
+            </p>
+            <el-button v-if="policy.nextHistoryBefore" :loading="paging.history" @click="loadOlder('history')">{{ labels('moreHistory') }}</el-button>
+          </el-collapse-item>
+        </el-collapse>
+        <section v-if="previewed">
+          <h3>{{ labels('preview') }}</h3>
+          <p>{{ labels('previewHint') }}</p>
+          <p>{{ labels('intake') }} · {{ gate(previewed.newApplications) }} · {{ labels('pendingReview') }} {{ gate(previewed.pendingReviewContinues) }}</p>
+          <p>{{ labels('readerScenario') }} · {{ labels('unverified') }} {{ gate(previewed.unverifiedReader) }} · {{ labels('sameSchool') }} {{ gate(previewed.verifiedSameSchoolReader) }} · {{ labels('otherSchool') }} {{ gate(previewed.verifiedOtherSchoolReader) }}</p>
+          <p v-for="row in previewed.actions" :key="row.key">{{ actionLabel(row) }} · {{ labels('unverified') }} {{ decisionText(row.unverified) }} · {{ labels('verified') }} {{ decisionText(row.verified) }}</p>
+        </section>
+      </el-form>
+    </template>
+  </el-card>
 </template>
 
 <script setup lang="ts">
-/**
- * V2 平行实现：学校访问策略（GET/PUT /api/v2/admin/schools/{tenantId}/access-policy）。
- *
- * 契约要点：
- *  - `tenantId` 是路径参数（可视化范围内任一学校），越权读取/写入由服务端 403/404 裁决，
- *    本页把错误原文如实展示（describeLoadFailure / describeActionFailure），不猜测原因。
- *  - **本接口真正能改的只有 `mode`**（2026-10-12 核对）：`studentVerificationEnabled` 由 mode 推导
- *    （控制器写的是 `body.mode() != OFF`），`anonymousPublishAllowed` / `externalViewerAllowed`
- *    在身份域 `SchoolAccessPolicy` 记录里根本不存在——请求体收下后无人读取、响应侧也永不下发。
- *    因此本页**不再提供那两个开关**：给出一个"点得动、提交 200、什么都没变"的开关，比不给更糟。
- *    契约同步删掉了那 4 个幽灵属性（登记见 docs/operations/V2-OPERATIONS.md §1.7）。
- *  - `reason` **必填**：交付层是 `@NotBlank @Size(max=512)`，缺位直接 400（不是"可选进审计"）。
- *  - `otpCode` 条件必填：`changePolicy` 走 `AdminMfaService#requireSecondFactor(ACCESS_POLICY_CHANGE)`，
- *    角色开了 MFA 缺码即 403 AUTH_MFA_REQUIRED。客户端不强制填写，但把这条前置说清楚。
- *  - `expectedVersion` 照发（契约声明），但**它不是并发安全的依据**：`ChangePolicyCommand` 没有这一格，
- *    CAS 在库内按行版本自比对。409 仍可能由真并发写入触发，故冲突分支保留"重读最新版本"的处理。
- *  - 默认预填当前管理员的 tenantId（/auth/me）；拿不到就留空，不猜一个学校。
- */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { getAccessPolicy, updateAccessPolicy, type SchoolAccessPolicy } from '../../api/admin'
+import type { components } from '@api-schema'
+import { getSchoolPolicyWorkspace, previewSchoolPolicy, schoolPolicyCommand } from '../../api/admin'
+import { verificationSession } from '../../api/session'
 import { me } from '../../api/auth'
 import { describeActionFailure, describeLoadFailure, presentError } from '../shared/errors'
 import { formatRfc3339 } from '../shared/format'
-import type { components } from '@api-schema'
 
-type Schemas = components['schemas']
-/** 契约 SchoolAccessPolicyMode：候选值直接取自生成类型，页面编不出服务端不收的模式。 */
-type AccessPolicyMode = Schemas['SchoolAccessPolicy']['mode']
-
+type S = components['schemas']
+type Workspace = S['SchoolPolicyWorkspace']
+type Proposal = S['SchoolPolicyProposal']
+type Command = S['SchoolPolicyWorkflowCommand']
+type Column = keyof S['PolicyActionColumns']
 const { t } = useI18n()
-
-const MODE_DOMAIN: readonly AccessPolicyMode[] = ['OFF', 'VERIFIED_ONLY', 'VERIFIED_SAME_SCHOOL']
-
+const labels = (key: string) => t(`admin.v2.policyWorkflow.${key}`)
+function actionLabel(row: { key: string; label: string }): string {
+  return row.key === 'growth.incentive.join' ? labels('action_growth_incentive_join') : row.label
+}
+const modeText = (mode: Proposal['mode']) => t(`admin.v2.accessPolicy.mode_${mode}`)
+const gate = (value: boolean) => value ? t('admin.v2.accessPolicy.gateOn') : t('admin.v2.accessPolicy.gateOff')
+const operationLabels: Record<string,string> = {SAVE:'save',PUBLISH:'publish',SCHEDULE:'schedule',CANCEL:'cancel',ROLLBACK:'rollback'}
+const modes = ['OFF','VERIFIED_ONLY','VERIFIED_SAME_SCHOOL'] as const
+const operatorZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+function displayInstant(instant: string) { return formatRfc3339(instant) + ' (' + operatorZone + ' · ' + instant + ')' }
+const templates = ['custom','open','postOnly'] as const
+const settings = ['INHERIT','ALLOW','DENY'] as const
+const columns = ['unverified','verified'] as const
+function decisionText(decision: S['SchoolActionDecision']) {
+  return labels(decision.outcome === 'CONTINUE' ? decision.baseline : decision.outcome)
+}
 const schoolId = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
-const policy = ref<SchoolAccessPolicy | null>(null)
-
-/** 当前管理员的租户上下文（/auth/me）：仅用于默认预填，越权仍由服务端裁决。 */
-const defaultTenantId = ref('')
-const defaultTenantName = ref('')
-
-/** 表单快照：只有 mode 一格是真输入；expectedVersion 永远来自**已加载行**，不接受手填。 */
-const form = ref<{
-  mode: AccessPolicyMode
-}>({
-  mode: 'OFF',
-})
-
-/** 审计理由（必填，≤512）与二次因子口令。两者都在每次变更后清空，不跨操作残留。 */
+const policy = ref<Workspace | null>(null)
+const comparison = ref<Workspace | null>(null)
+const empty = (): Proposal => ({ mode: 'OFF', studentVerificationEnabled: false, actions: {} })
+const form = ref<Proposal>(empty())
 const reason = ref('')
 const otpCode = ref('')
-
-function modeText(mode: AccessPolicyMode): string {
-  return t(`admin.v2.accessPolicy.mode_${mode}`)
-}
-
-function applyPolicy(loaded: SchoolAccessPolicy): void {
-  policy.value = loaded
-  form.value = { mode: loaded.mode }
-}
-
-function resetForm(): void {
-  if (policy.value !== null) applyPolicy(policy.value)
+const group = ref('')
+const search = ref('')
+const template = ref<string>('custom')
+const scheduledAt = ref<Date | null>(null)
+const previewed = ref<S['SchoolPolicyPreviewResult'] | null>(null)
+const unwiredIntent = ref(0)
+let owner = ''
+let generation = 0
+let mounted = true
+const groups = computed(() => [...new Set(policy.value?.actions.map(row => row.group) ?? [])])
+const filtered = computed(() => policy.value?.actions.filter(row => (!group.value || row.group === group.value)
+  && (actionLabel(row) + ' ' + row.key).toLowerCase().includes(search.value.trim().toLowerCase())) ?? [])
+function same(a: Proposal,b: Proposal) { return JSON.stringify(a) === JSON.stringify(b) }
+const publishable = computed(() => {
+  const draft = policy.value?.draft
+  return !!draft && ['DRAFT','SCHEDULED'].includes(draft.status) && draft.baseVersion === policy.value?.policyVersion
+    && same(form.value,draft.proposal) && !comparison.value && !unwiredIntent.value
+})
+const differences = computed(() => {
+  const current = policy.value?.current.proposal
+  if (!current) return []
+  const list: string[] = []
+  if (current.mode !== form.value.mode) list.push(modeText(current.mode) + ' → ' + modeText(form.value.mode))
+  if (current.studentVerificationEnabled !== form.value.studentVerificationEnabled)
+    list.push(labels('intake') + ' ' + gate(current.studentVerificationEnabled) + ' → ' + gate(form.value.studentVerificationEnabled))
+  for (const row of policy.value?.actions ?? []) for (const column of columns) {
+    const before = current.actions[row.key]?.[column] ?? 'INHERIT'
+    const after = form.value.actions[row.key]?.[column] ?? 'INHERIT'
+    if (before !== after) list.push(actionLabel(row) + ' ' + labels(column) + ' ' + labels(before) + ' → ' + labels(after))
+  }
+  return list
+})
+const schedulable = computed(() => publishable.value || !!policy.value?.draft && policy.value.draft.status === 'FAILED'
+  && policy.value.draft.baseVersion === policy.value.policyVersion && same(form.value,policy.value.draft.proposal)
+  && !comparison.value && !unwiredIntent.value)
+function resetForm() {
+  const workspace = policy.value
+  const draft = workspace?.draft
+  const base = draft && ['DRAFT','SCHEDULED','FAILED'].includes(draft.status) ? draft.proposal : workspace?.current.proposal
+  form.value = base ? JSON.parse(JSON.stringify(base)) : empty()
+  unwiredIntent.value = 0
+  template.value = 'custom'
   reason.value = ''
   otpCode.value = ''
+  scheduledAt.value = null
+  previewed.value = null
 }
-
-async function load(): Promise<void> {
-  const tenantId = schoolId.value.trim()
-  if (tenantId === '') return
+function setColumn(key: string,column: Column,value: S['PolicyActionColumns'][Column]) {
+  form.value.actions[key] = { ...(form.value.actions[key] ?? {unverified:'INHERIT',verified:'INHERIT'}), [column]:value }
+}
+function prefill() {
+  const selected = template.value
+  const current = policy.value?.current.proposal
+  if (!current) return
+  form.value = JSON.parse(JSON.stringify(current))
+  unwiredIntent.value = 0
+  if (selected === 'custom') return
+  for (const row of policy.value?.actions ?? []) {
+    if (row.wiring === 'PROTECTED' || row.wiring === 'UNAVAILABLE') continue
+    const pair = { verified: 'ALLOW', unverified: selected === 'postOnly' && (row.group === 'dm' || row.key.startsWith('secondhand.dm.')) ? 'DENY' : 'ALLOW' } as const
+    form.value.actions[row.key] = pair
+    if (row.wiring !== 'CONFIGURABLE') unwiredIntent.value++
+  }
+}
+function clearScope() {
+  generation++
+  owner = ''
+  policy.value = comparison.value = null
+  loading.value = saving.value = false
+  loadError.value = ''
+  resetForm()
+}
+watch(schoolId, clearScope, { flush: 'sync' })
+watch(form, () => { previewed.value = null }, { deep:true, flush:'sync' })
+function guard(id: string, session: string, sequence: number) {
+  return () => {
+    if (!mounted || sequence !== generation || schoolId.value.trim() !== id || session !== verificationSession())
+      throw new Error('School policy session changed')
+  }
+}
+function current(check: () => void) { try { check(); return true } catch { return false } }
+function install(workspace: Workspace, session: string) {
+  if (workspace.tenantId !== schoolId.value.trim()) throw new Error('Unexpected school policy scope')
+  owner = session
+  policy.value = workspace
+  comparison.value = null
+  paging.value = {history:false,operations:false}
+  resetForm()
+}
+async function load() {
+  const id = schoolId.value.trim()
+  if (!id) return
+  const session = verificationSession()
+  const check = guard(id,session,++generation)
   loading.value = true
+  saving.value = false
   loadError.value = ''
   try {
-    applyPolicy(await getAccessPolicy(tenantId))
-  } catch (cause) {
-    policy.value = null
-    loadError.value = describeLoadFailure(cause)
-  } finally {
-    loading.value = false
-  }
+    const row = await getSchoolPolicyWorkspace(id,{ assertCurrent:check,skipCache:true })
+    check()
+    install(row,session)
+  } catch (error) { if (current(check)) loadError.value = describeLoadFailure(error) }
+  finally { if (current(check)) loading.value = false }
 }
-
-function onLoad(): void {
-  void load()
-}
-
-async function save(): Promise<void> {
-  const tenantId = schoolId.value.trim()
-  const loaded = policy.value
-  if (tenantId === '' || loaded === null || saving.value) return
-  const note = reason.value.trim()
-  if (note === '') {
-    // 服务端 @NotBlank：理由空就等于这次变更根本不成立，别把必然的 400 当"待办"发出去
-    ElMessage.warning(t('admin.v2.accessPolicy.reasonRequired'))
-    return
-  }
-  saving.value = true
-  const otp = otpCode.value.trim()
+const paging = ref({history:false,operations:false})
+async function loadOlder(stream: 'history' | 'operations') {
+  const base = policy.value
+  if (!base || owner !== verificationSession() || paging.value[stream]) return
+  const before = stream === 'history' ? base.nextHistoryBefore : base.nextOperationBefore
+  if (before === null || before === undefined) return
+  const check = guard(base.tenantId,owner,generation)
+  const pending = paging.value
+  pending[stream] = true
   try {
-    const body: Schemas['SchoolAccessPolicyUpdateRequest'] = {
-      mode: form.value.mode,
-      expectedVersion: loaded.policyVersion,
-      reason: note.slice(0, 512),
-      // 口令空就不带这一格：带上空串等于给服务端递一个"我提交了错误口令"的判定依据
-      ...(otp === '' ? {} : { otpCode: otp }),
+    const next = await getSchoolPolicyWorkspace(base.tenantId,{assertCurrent:check,skipCache:true},
+      stream === 'history' ? {historyBefore:before} : {operationBefore:before})
+    if (!current(check) || policy.value !== base || next.tenantId !== base.tenantId) return
+    if (stream === 'history') {
+      base.history.push(...next.history)
+      base.nextHistoryBefore = next.nextHistoryBefore
+    } else {
+      base.operations.push(...next.operations)
+      base.nextOperationBefore = next.nextOperationBefore
     }
-    const saved = await updateAccessPolicy(tenantId, body)
-    applyPolicy(saved)
-    // 理由与口令都是一次性输入：成功后立刻清空，避免下一次变更把上一条理由当成本次动机记进审计
-    reason.value = ''
-    otpCode.value = ''
-    ElMessage.success(t('admin.v2.accessPolicy.saveSuccess', { version: saved.policyVersion }))
-  } catch (cause) {
-    ElMessage.error(describeActionFailure(cause))
-    // 409（真并发写入）：本地这份版本已过期，重新读取让管理员基于最新事实改，而不是对着旧版本反复撞 409。
-    if (presentError(cause).code === 'OPTIMISTIC_LOCK_CONFLICT') await load()
-  } finally {
-    saving.value = false
+  } catch (error) { if (current(check)) ElMessage.error(describeLoadFailure(error)) }
+  finally { pending[stream] = false }
+}
+const remoteProposal = computed(() => comparison.value?.draft?.proposal ?? comparison.value?.current.proposal ?? empty())
+const conflictActions = computed(() => {
+  const entries = []
+  const remote = remoteProposal.value.actions
+  for (const key of new Set([...Object.keys(form.value.actions),...Object.keys(remote)])) {
+    for (const col of columns) {
+      const local = form.value.actions[key]?.[col] ?? 'INHERIT'
+      const latest = remote[key]?.[col] ?? 'INHERIT'
+      if (local !== latest) entries.push(key + ' · ' + labels(col) + ' · ' + labels(local) + ' → ' + labels(latest))
+    }
   }
-}
-
-function onSave(): void {
-  void save()
-}
-
-defineExpose({
-  schoolId, loading, saving, loadError, policy, form, reason, otpCode, defaultTenantId,
-  load, save, resetForm, MODE_DOMAIN,
+  return entries
 })
-
-onMounted(() => {
-  // 只拿租户上下文做默认预填；拿不到（会话异常/字段缺失）就保持空输入，按最小权限不猜学校。
-  me({ skipCache: true }).then((user) => {
-    if (user.tenantId === undefined) return
-    defaultTenantId.value = user.tenantId
-    defaultTenantName.value = user.tenantName ?? ''
-    if (schoolId.value.trim() === '') {
-      schoolId.value = user.tenantId
-      void load()
+function adoptComparison() {
+  if (!comparison.value || owner !== verificationSession()) return
+  policy.value = comparison.value
+  comparison.value = null
+}
+async function preview() {
+  const loaded = policy.value
+  if (!loaded || owner !== verificationSession() || unwiredIntent.value) return
+  const check = guard(loaded.tenantId,owner,generation)
+  const sent = JSON.stringify(form.value)
+  try {
+    const result = await previewSchoolPolicy(loaded.tenantId,{...form.value,expectedVersion:loaded.policyVersion},{assertCurrent:check})
+    if (current(check) && JSON.stringify(form.value) === sent) previewed.value = result
+  } catch (error) { if (current(check)) ElMessage.error(describeActionFailure(error)) }
+}
+async function save(operation: Command['operation'] = 'SAVE', rollbackVersion?: number) {
+  const loaded = policy.value
+  if (!loaded || owner !== verificationSession() || schoolId.value.trim() !== loaded.tenantId || comparison.value || saving.value || loading.value) return
+  if (!reason.value.trim()) { ElMessage.warning(t('admin.v2.accessPolicy.reasonRequired')); return }
+  if (operation === 'SAVE' && (unwiredIntent.value || loaded.draft?.status === 'SCHEDULED') || operation === 'PUBLISH' && !publishable.value || operation === 'SCHEDULE' && !schedulable.value) return
+  const note = reason.value.trim()
+  const check = guard(loaded.tenantId,owner,generation)
+  const options = { assertCurrent:check,skipCache:true }
+  saving.value = true
+  try {
+    const receipt = await schoolPolicyCommand(loaded.tenantId,{
+      operation,expectedVersion:loaded.policyVersion,expectedDraftVersion:loaded.draft?.version ?? 0,reason:note,
+      ...(otpCode.value.trim() ? { otpCode:otpCode.value.trim() } : {}),
+      ...(operation === 'SAVE' ? form.value : {}),
+      ...(operation === 'SCHEDULE' && scheduledAt.value ? { scheduledAt:scheduledAt.value.toISOString() } : {}),
+      ...(operation === 'ROLLBACK' ? { rollbackVersion } : {}),
+    },options)
+    check()
+    const updated = await getSchoolPolicyWorkspace(loaded.tenantId, options)
+    check()
+    install(updated,owner)
+    ElMessage.success(t('admin.v2.accessPolicy.saveSuccess',{version:receipt.policyVersion}))
+  } catch (error) {
+    if (!current(check)) return
+    ElMessage.error(describeActionFailure(error))
+    if (presentError(error).code === 'OPTIMISTIC_LOCK_CONFLICT') {
+      try {
+        const latest = await getSchoolPolicyWorkspace(loaded.tenantId,options)
+        if (current(check) && latest.tenantId === loaded.tenantId) comparison.value = latest
+      } catch (refreshError) { if (current(check)) ElMessage.error(describeLoadFailure(refreshError)) }
     }
-  }).catch(() => {
-    defaultTenantId.value = ''
-  })
+  } finally { if (current(check)) saving.value = false }
+}
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  const session = verificationSession()
+  const initial = generation
+  const check = () => {
+    if (!mounted || initial !== generation || session !== verificationSession()) throw new Error('School policy session changed')
+  }
+  timer = setInterval(() => { if (policy.value && owner !== verificationSession()) clearScope() },200)
+  me({skipCache:true,assertCurrent:check}).then(user => {
+    if (current(check) && !schoolId.value && user.tenantId) { schoolId.value = user.tenantId; void load() }
+  }).catch(() => undefined)
 })
+onBeforeUnmount(() => { mounted = false; generation++; clearInterval(timer) })
+defineExpose({schoolId,loading,saving,policy,form,reason,otpCode,comparison,load,save,resetForm,preview})
 </script>
 
 <style scoped>
-.v2-access-policy__bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.v2-access-policy__title {
-  font-weight: 600;
-}
-.v2-access-policy__school {
-  width: 260px;
-}
-.v2-access-policy__note {
-  margin: 0 0 8px;
-  color: var(--feige-text-secondary);
-  font-size: 12px;
-}
-.v2-access-policy__phase {
-  padding: 48px 0;
-  text-align: center;
-  color: var(--feige-text-secondary);
-}
-.v2-access-policy__phase--error {
-  color: var(--feige-danger-text);
-}
-.v2-access-policy__meta {
-  margin-bottom: 16px;
-}
-.v2-access-policy__form {
-  max-width: 820px;
-}
-.v2-access-policy__mode {
-  width: 280px;
-}
-.v2-access-policy__absent {
-  color: var(--feige-text-secondary);
-  font-size: 12px;
-}
+.v2-access-policy__bar, .actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.v2-access-policy__school { max-width:260px; }
+.el-form { margin-top:16px; }
+.el-select { max-width:300px; }
+.el-form-item span { margin-left:12px; }
+.el-collapse { margin-top:20px; }
 </style>

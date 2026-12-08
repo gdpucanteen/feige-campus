@@ -71,6 +71,6 @@ public record NotificationFact(
 
     public NotificationFact maskedAs(String placeholderTitle, String placeholderBody) {
         return new NotificationFact(id, tenantId, recipientId, dedupeKey, kind, placeholderTitle,
-                placeholderBody, route, true, targetType, targetId, sourceEventId, readAt, createdAt);
+                placeholderBody, null, true, null, null, sourceEventId, readAt, createdAt);
     }
 }

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
@@ -12,6 +13,8 @@ import com.feige.v2.commerce.fakes.CommerceFakes;
 import com.feige.v2.commerce.fakes.CommerceFakes.ListingReviews;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord.Decision;
+import com.feige.v2.commerce.port.SecondhandListingRepository.PhotoReviewCandidate;
+import com.feige.v2.commerce.port.SecondhandListingRepository.PhotoReviewSample;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -51,7 +54,7 @@ class SecondhandListingReviewApplicationServiceTest {
                     com.feige.v2.kernel.tx.UnitOfWork.passthrough());
     private final SecondhandListingReviewApplicationService service =
             new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), policy, time,
-                    com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+                    com.feige.v2.kernel.tx.UnitOfWork.passthrough(), idempotency, notice -> {});
 
     private ActiveTenant admin;
     private ActiveTenant seller;
@@ -88,6 +91,176 @@ class SecondhandListingReviewApplicationServiceTest {
                 List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, null, null, null),
                 IdempotencyKey.of("review-flow-" + identifiers.hashCode() + "-" + reviews.all().size()
                         + "-" + listings.all().size()));
+    }
+
+    @Test
+    @DisplayName("ReviewSla 只读当前租户配置与时钟，null 表示不告警且不改变审核状态")
+    void reviewSlaIsAReadOnlyProjection() {
+        var defaults = SecondhandGlobalSettings.defaults();
+        assertThat(service.reviewSla(TENANT).reviewSlaHours()).isNull();
+        settings.put(1, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(),
+                defaults.expiryHandling(), defaults.notificationTemplates(), defaults.feePolicy(),
+                new SecondhandGlobalSettings.OperationalSettings(defaults.operational().creditRewards(),
+                        defaults.operational().wantControls(), new SecondhandGlobalSettings.ReviewSla(24),
+                        defaults.operational().publishBounds())));
+        time.advance(java.time.Duration.ofHours(2));
+        var snapshot = service.reviewSla(TENANT);
+        assertThat(snapshot.reviewSlaHours()).isEqualTo(24);
+        assertThat(snapshot.now()).isEqualTo(T0.plusSeconds(7200));
+    }
+
+    @Test
+    @DisplayName("跨校审核详情/通过/下架均走租户投影并统一 404，与不存在不可区分")
+    void crossTenantReviewPathsUseScopedProjection() {
+        enableReview(false);
+        SecondhandListing listing = publishUnderCurrentSwitch();
+        ActiveTenant foreignAdmin = new ActiveTenant(PublicId.random(), TENANT + 1, TENANT + 1,
+                ActorRole.SCHOOL_ADMIN, 1, java.util.Set.of());
+        listings.resetReadCalls();
+
+        assertNotFound(() -> service.detail(foreignAdmin, listing.listingId()));
+        assertNotFound(() -> service.review(foreignAdmin,
+                new SecondhandListingReviewApplicationService.ReviewCommand(TENANT + 1, listing.listingId(),
+                        Decision.APPROVE, "跨校不得审核")));
+        assertNotFound(() -> service.adminDelist(foreignAdmin,
+                new SecondhandListingReviewApplicationService.AdminDelistCommand(TENANT + 1,
+                        listing.listingId(), "跨校不得下架", null), IdempotencyKey.of("test-foreign-takedown")));
+        assertNotFound(() -> service.detail(admin, PublicId.random()));
+
+        assertThat(listings.unscopedReads()).as("审核面不得先按全局主键读取并解密").isZero();
+        assertThat(listings.tenantScopedReads()).isEqualTo(4);
+        assertThat(reviews.all()).isEmpty();
+        assertThat(listings.findByIdInTenant(listing.listingId(), TENANT).orElseThrow().state())
+                .isEqualTo(SecondhandListing.State.ON_SALE);
+    }
+
+    private static void assertNotFound(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThat(catchThrowable(call)).isInstanceOfSatisfying(V2Exception.class,
+                ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    @Test
+    void moderationReasonIsOnlyAvailableToTheListingOwner() {
+        var pending = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "被驳回的商品", "描述", SecondhandListing.ConditionLevel.GOOD, PRICE,
+                "图书", List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, true, T0,
+                null, null, null, 0));
+        var listing = pending.rejectReview("请补充商品实拍并说明缺少的配件", T0);
+        listings.insert(listing);
+        var rejection = new ReviewRecord(PublicId.random(), TENANT, listing.listingId(), admin.actorId(),
+                Decision.REJECT, "请补充商品实拍并说明缺少的配件", T0);
+        reviews.insert(rejection);
+
+        publishService.setListingReviews(reviews);
+        assertThat(publishService.ownerModerationReason(admin, listing)).isEmpty();
+        assertThat(publishService.ownerModerationReason(seller, listing))
+                .contains("请补充商品实拍并说明缺少的配件");
+        var otherStudent = new ActiveTenant(PublicId.random(), TENANT, TENANT,
+                ActorRole.STUDENT, 1, java.util.Set.of());
+        assertThat(publishService.ownerModerationReason(otherStudent, listing)).isEmpty();
+        var foreignSeller = new ActiveTenant(PublicId.random(), TENANT + 1, TENANT + 1,
+                ActorRole.STUDENT, 1, java.util.Set.of());
+        assertThat(catchThrowable(() -> publishService.ownerModerationReason(foreignSeller, listing)))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH));
+    }
+
+    @Test
+    void lowPriceReviewIsDisabledByDefaultAndOnlySignalsConfiguredCategoryThreshold() {
+        SecondhandGlobalSettings defaults = SecondhandGlobalSettings.defaults();
+        var defaultCheapBook = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "默认低价教材", "校内自提", SecondhandListing.ConditionLevel.GOOD,
+                Money.ofCnyMinor(100), "图书", List.of(), SecondhandListing.ContactPolicy.DM_ONLY,
+                false, true, T0, null, null, null, 0));
+        assertThat(service.lowPriceReview(admin, defaultCheapBook)).isEmpty();
+        var categoryRule = new com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy.CategoryOverride(
+                "BOOKS", new com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy.Rule(
+                        true, 1200, List.of("全套")));
+        var lowPrice = new com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy(
+                new com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy.Rule(false, 1000),
+                List.of(categoryRule));
+        settings.put(1, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(),
+                new SecondhandGlobalSettings.Moderation(false, defaults.moderation().photoReview(), lowPrice),
+                defaults.expiryHandling(), defaults.notificationTemplates()));
+        service.setCategoryCodesByName(name -> name.equals("图书") ? List.of("BOOKS") : List.of());
+        var cheapBook = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "低价教材", "校内自提", SecondhandListing.ConditionLevel.GOOD,
+                Money.ofCnyMinor(1000), "图书", List.of(), SecondhandListing.ContactPolicy.DM_ONLY,
+                false, true, T0, null, null, null, 0));
+        assertThat(service.lowPriceReview(admin, cheapBook))
+                .contains(new SecondhandListingReviewApplicationService.LowPriceReviewSignal(1000, 1200));
+
+        var normalBook = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "正常价教材", "校内自提", SecondhandListing.ConditionLevel.GOOD,
+                Money.ofCnyMinor(1201), "图书", List.of(), SecondhandListing.ContactPolicy.DM_ONLY,
+                false, true, T0, null, null, null, 0));
+        assertThat(service.lowPriceReview(admin, normalBook)).isEmpty();
+
+        var cheapLamp = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "低价台灯", "校内自提", SecondhandListing.ConditionLevel.GOOD,
+                Money.ofCnyMinor(100), "其他", List.of(), SecondhandListing.ContactPolicy.DM_ONLY,
+                false, true, T0, null, null, null, 0));
+        assertThat(service.lowPriceReview(admin, cheapLamp)).isEmpty();
+        var fullSetClaim = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "全套教材", "仅售封面配件", SecondhandListing.ConditionLevel.GOOD,
+                Money.ofCnyMinor(50_000), "图书", List.of(), SecondhandListing.ContactPolicy.DM_ONLY,
+                false, true, T0, null, null, null, 0));
+        assertThat(service.lowPriceReview(admin, fullSetClaim))
+                .contains(new SecondhandListingReviewApplicationService.LowPriceReviewSignal(
+                        50_000, 1200, false, List.of("全套")));
+        var foreignAdmin = new ActiveTenant(PublicId.random(), TENANT + 1, TENANT + 1,
+                ActorRole.SCHOOL_ADMIN, 1, java.util.Set.of());
+        assertThat(catchThrowable(() -> service.lowPriceReview(foreignAdmin, cheapBook)))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        failure -> assertThat(failure.errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH));
+        assertThat(cheapBook.state()).isEqualTo(SecondhandListing.State.REVIEWING);
+        assertThat(fullSetClaim.state()).isEqualTo(SecondhandListing.State.REVIEWING);
+    }
+
+    @Test
+    void photoReviewMatchesOnlyFullyVerifiedExactSetsAndReportsSampleLimits() {
+        PublicId first = PublicId.random();
+        PublicId second = PublicId.random();
+        PublicId copied = PublicId.random();
+        PublicId unavailable = PublicId.random();
+        PublicId distinct = PublicId.random();
+        var listing = SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT,
+                seller.actorId(), "不同版次待人工核实", "描述正文", SecondhandListing.ConditionLevel.GOOD,
+                PRICE, "图书", List.of(first, second), SecondhandListing.ContactPolicy.DM_ONLY, false, true, T0,
+                null, null, null, 0));
+        var match = new PhotoReviewCandidate(PublicId.random(), "同图教材", T0.minusSeconds(60), List.of(second, copied));
+        var incomplete = new PhotoReviewCandidate(PublicId.random(), "有图待核验", T0.minusSeconds(90),
+                List.of(first, unavailable));
+        var differentAlbum = new PhotoReviewCandidate(PublicId.random(), "其他版次书页", T0.minusSeconds(120),
+                List.of(first, distinct));
+        var repository = org.mockito.Mockito.mock(com.feige.v2.commerce.port.SecondhandListingRepository.class);
+        org.mockito.Mockito.when(repository.sampleSellerPhotos(TENANT, seller.actorId(), listing.listingId(),
+                "图书", listing.mediaIds(), T0.minusSeconds(7200), T0, 3))
+                .thenReturn(new PhotoReviewSample(List.of(match, incomplete, differentAlbum),
+                        Map.of(first, "a", copied, "a", second, "b", distinct, "c"), 3, true));
+        settings.put(1, new SecondhandGlobalSettings(SecondhandGlobalSettings.defaults().quota(),
+                SecondhandGlobalSettings.defaults().membership(), SecondhandGlobalSettings.defaults().graduationSeason(),
+                SecondhandGlobalSettings.defaults().imRetention(),
+                new SecondhandGlobalSettings.Moderation(false, new com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy(
+                        new com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy.Rule(true, 2, 3),
+                        List.of())), SecondhandGlobalSettings.defaults().expiryHandling(),
+                SecondhandGlobalSettings.defaults().notificationTemplates()));
+        var reader = new SecondhandListingReviewApplicationService(repository, reviews, noopFeeSnapshots(), policy,
+                time, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), idempotency, notice -> {});
+
+        var signal = reader.duplicatePhotoReview(admin, listing);
+        org.mockito.Mockito.verify(repository).sampleSellerPhotos(TENANT, seller.actorId(), listing.listingId(),
+                "图书", listing.mediaIds(), T0.minusSeconds(7200), T0, 3);
+
+        assertThat(signal.subjectComparable()).isTrue();
+        assertThat(signal.examinedCount()).isEqualTo(3);
+        assertThat(signal.truncated()).isTrue();
+        assertThat(signal.unverifiedCount()).isEqualTo(1);
+        assertThat(signal.matches()).extracting(row -> row.listingId()).containsExactly(match.listingId());
+        assertThat(listing.state()).isEqualTo(SecondhandListing.State.REVIEWING);
+        assertThat(reviews.all()).isEmpty();
     }
 
     @Test
@@ -210,7 +383,8 @@ class SecondhandListingReviewApplicationServiceTest {
         enableReview(true);
         RecordingUnitOfWork tx = new RecordingUnitOfWork();
         SecondhandListingReviewApplicationService guarded =
-                new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), policy, time, tx);
+                new SecondhandListingReviewApplicationService(listings, reviews, noopFeeSnapshots(), policy, time,
+                        tx, idempotency, notice -> {});
         SecondhandListing listing = publishUnderCurrentSwitch();
 
         // 边界外拒绝：三条前置闸都不该惊动事务——它们不写任何东西。
@@ -242,7 +416,7 @@ class SecondhandListingReviewApplicationServiceTest {
         // 决策行写入抛错必须原样穿透边界（生产实现据此回滚 CAS）
         RecordingUnitOfWork counting = new RecordingUnitOfWork();
         SecondhandListingReviewApplicationService broken = new SecondhandListingReviewApplicationService(
-                listings, new InsertFails(), noopFeeSnapshots(), policy, time, counting);
+                listings, new InsertFails(), noopFeeSnapshots(), policy, time, counting, idempotency, notice -> {});
         SecondhandListing pending = publishUnderCurrentSwitch();
         IllegalStateException boom = (IllegalStateException) catchThrowable(() -> broken.review(admin,
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),

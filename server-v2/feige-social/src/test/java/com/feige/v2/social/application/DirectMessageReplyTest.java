@@ -61,7 +61,8 @@ class DirectMessageReplyTest {
         var original = world.messageService.send(sender, SocialFixtures.DM_RECEIVER, "待撤回", null);
         world.messageService.revoke(sender, original.messageId());
 
-        assertThatThrownBy(() -> world.messageService.send(sender, SocialFixtures.DM_RECEIVER, "引用已撤回", null,
+        assertThatThrownBy(() -> world.messageService.send(world.sender("dm-reply-3-after-revoke"),
+                SocialFixtures.DM_RECEIVER, "引用已撤回", null,
                 original.messageId()))
                 .isInstanceOfSatisfying(V2Exception.class,
                         error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));

@@ -218,6 +218,33 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     }
 
     @Override
+    public java.util.List<IdempotentNotificationRepository.UnreadDirectMessageTarget> unreadDirectMessageTargets(
+            PublicId recipientId, long tenantId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        var conversation = table(name("conversation"));
+        var conversationId = field(name("conversation", "id"), byte[].class);
+        var conversationTenant = field(name("conversation", "tenant_id"), Long.class);
+        var participantA = field(name("conversation", "participant_a"), byte[].class);
+        var participantB = field(name("conversation", "participant_b"), byte[].class);
+        var listingId = field(name("conversation", "listing_id"), byte[].class);
+        var peerId = org.jooq.impl.DSL.when(participantA.eq(bytes(recipientId)), participantB).otherwise(participantA);
+        var participantScope = participantA.eq(bytes(recipientId)).or(participantB.eq(bytes(recipientId)));
+        return dsl.select(TARGET_ID, peerId, listingId.isNotNull(), conversationId.isNotNull().and(participantScope),
+                        org.jooq.impl.DSL.count())
+                .from(NOTIFICATION.leftJoin(conversation).on(TARGET_ID.eq(conversationId)
+                        .and(TENANT_ID.eq(conversationTenant))))
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(KIND.eq(Notification.NotificationAction.DIRECT_MESSAGE.name()))
+                .and(TARGET_TYPE.eq(Notification.NotificationTargetType.CONVERSATION.name()))
+                .and(TARGET_ID.isNotNull())
+                .and(READ_AT.isNull())
+                .groupBy(TARGET_ID, peerId, listingId.isNotNull(), conversationId.isNotNull().and(participantScope))
+                .fetch(row -> new IdempotentNotificationRepository.UnreadDirectMessageTarget(
+                        id(row.value1()), id(row.value2()), row.value3(), row.value4(), row.value5().longValue()));
+    }
+
+    @Override
     public void markRead(PublicId notificationId, Notification read) {
         Objects.requireNonNull(read, "read");
         int affected = dsl.update(NOTIFICATION)
@@ -234,7 +261,45 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     }
 
     @Override
+    public int markBatchRead(PublicId recipient, long tenant, java.util.List<PublicId> ids, Instant at) {
+        var scope = RECIPIENT_ID.eq(bytes(recipient)).and(TENANT_ID.eq(tenant)).and(IS_SOCIAL_ACTION_ROW)
+                .and(ID.in(ids.stream().map(id -> bytes(id)).toList()));
+        return dsl.transactionResult(configuration -> {
+            var tx = configuration.dsl();
+            if (tx.select(ID).from(NOTIFICATION).where(scope).orderBy(ID).forUpdate().fetch().size() != ids.size()) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("通知不存在");
+            }
+            return tx.update(NOTIFICATION).set(READ_AT, utc(at)).where(scope.and(READ_AT.isNull())).execute();
+        });
+    }
+
+    @Override
+    public int markDirectMessageReadThrough(PublicId recipient, long tenant, PublicId conversation,
+                                            PublicId anchor, Instant at) {
+        var messages = table(name("direct_message"));
+        var messageId = field(name("direct_message", "id"), byte[].class);
+        return dsl.update(NOTIFICATION).set(READ_AT, utc(at))
+                .where(TENANT_ID.eq(tenant)).and(RECIPIENT_ID.eq(bytes(recipient)))
+                .and(KIND.eq("DIRECT_MESSAGE")).and(TARGET_ID.eq(bytes(conversation))).and(READ_AT.isNull())
+                .andExists(dsl.selectOne().from(messages)
+                        .where(field(name("direct_message", "conversation_id"), byte[].class).eq(bytes(conversation)))
+                        .and(messageId.le(bytes(anchor)))
+                        .and(field(name("direct_message", "sender_id"), byte[].class).ne(bytes(recipient)))
+                        .and(field(name("direct_message", "read_at"), LocalDateTime.class).isNotNull())
+                        .and(field(name("direct_message", "recalled_at"), LocalDateTime.class).isNull())
+                        .and(field(name("direct_message", "destroyed_at"), LocalDateTime.class).isNull())
+                        .and(EVENT_ID.eq(field("concat('dm:', lower(bin_to_uuid({0})))", String.class, messageId))))
+                .execute();
+    }
+
+    @Override
     public int markAllRead(PublicId recipientId, long tenantId, Instant readAt) {
+        return markAllRead(recipientId, tenantId, readAt, null);
+    }
+
+    @Override
+    public int markAllRead(PublicId recipientId, long tenantId, Instant readAt,
+                           java.util.Set<Notification.NotificationAction> actions) {
         Objects.requireNonNull(recipientId, "recipientId");
         Objects.requireNonNull(readAt, "readAt");
         // 单条 UPDATE 完成"筛选 + 置读"，读回的行数即生效数，不存在中间态。
@@ -244,6 +309,7 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
                 .where(RECIPIENT_ID.eq(bytes(recipientId)))
                 .and(TENANT_ID.eq(tenantId))
                 .and(IS_SOCIAL_ACTION_ROW)
+                .and(actions == null ? org.jooq.impl.DSL.noCondition() : KIND.in(actions.stream().map(Enum::name).toList()))
                 .and(READ_AT.isNull())
                 .execute();
     }

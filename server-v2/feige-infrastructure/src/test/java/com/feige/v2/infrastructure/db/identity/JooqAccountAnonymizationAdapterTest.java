@@ -195,8 +195,10 @@ class JooqAccountAnonymizationAdapterTest {
                 .isNotEqualTo(JooqAccountAnonymizationAdapter.credentialTombstone(first, "OAUTH"))
                 .isNotEqualTo(JooqAccountAnonymizationAdapter.credentialTombstone(second, "PASSWORD"));
         // 派生串只含账号 UUID，与手机号无关：tombstone 不构成手机号的旁路字典。
+        // 断言用完整 11 位号码：早先只查 "138" 前缀，64 位十六进制里随机撞出该子串的概率
+        // 约 1.5%，2026-11-29 实测偶发红（与实现无关）。
         assertThat(JooqAccountAnonymizationAdapter.phoneTombstone(first))
-                .doesNotContain("138");
+                .doesNotContain("13800138000");
     }
 
     @Test

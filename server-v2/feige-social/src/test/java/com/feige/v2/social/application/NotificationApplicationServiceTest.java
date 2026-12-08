@@ -150,7 +150,7 @@ class NotificationApplicationServiceTest {
                 SocialFixtures.UNVERIFIED_READER, contentId, "react:g2:like:c0"));
 
         java.util.Map<String, Long> counts = world.notificationService
-                .unreadCountsByCategory(SocialFixtures.CONTENT_OWNER, SocialFixtures.SCHOOL_A);
+                .unreadCountsByCategory(world.ownerViewer(), SocialFixtures.SCHOOL_A);
 
         assertThat(counts).containsOnlyKeys("COMMENT", "REPLY", "REACTION", "FOLLOW", "DM", "SYSTEM");
         assertThat(counts.get("REACTION")).isEqualTo(2L);
@@ -158,6 +158,71 @@ class NotificationApplicationServiceTest {
         assertThat(counts.values().stream().mapToLong(Long::longValue).sum())
                 .as("类目合计必须等于全量未读数").isEqualTo(
                         world.notificationService.unreadCount(world.ownerViewer(), SocialFixtures.SCHOOL_A));
+    }
+
+    @Test
+    @DisplayName("已撤销会话历史权限的私信通知不显示，也不计入未读数")
+    void revokedConversationHistoryHidesDirectMessageNotificationsAndUnreadCount() {
+        PublicId conversationId = SocialFixtures.id("c0");
+        world.notificationService.issue(new NotificationApplicationService.Issuance(
+                SocialFixtures.CONTENT_OWNER, SocialFixtures.VERIFIED_COMMENTER,
+                Notification.NotificationAction.DIRECT_MESSAGE,
+                Notification.NotificationTargetType.CONVERSATION, conversationId, null,
+                SocialFixtures.SCHOOL_A, "dm:" + SocialFixtures.id("c1").value(),
+                SocialFixtures.VERIFIED_COMMENTER, "dm-msg-hidden"));
+        world.notifications.consultationConversations.add(conversationId);
+        world.notificationService.setReferenceAccess(viewer -> notice -> {
+            if (conversationId.equals(notice.targetId())) {
+                throw ErrorCode.CONTENT_VISIBILITY_DENIED.of("商品咨询历史权限已撤销");
+            }
+        });
+        world.notificationService.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().name(), com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                null, 1L));
+
+        var page = world.notificationService.pageOf(world.ownerViewer(), SocialFixtures.SCHOOL_A,
+                false, null, 20);
+
+        assertThat(page.items()).as("权限撤销后通知列表不能保留可推断新消息存在的占位行").isEmpty();
+        assertThat(world.notificationService.unreadCount(world.ownerViewer(), SocialFixtures.SCHOOL_A))
+                .as("通知未读数与会话未读权限保持一致").isZero();
+        assertThat(world.notificationService.unreadCountsByCategory(world.ownerViewer(), SocialFixtures.SCHOOL_A)
+                .get("DM")).as("通知分类红点也必须按当前会话授权扣除").isZero();
+    }
+
+    @Test
+    @DisplayName("商品咨询历史权限撤销只剔除对应商品会话的通知，不影响普通私信")
+    void revokedConsultationPermissionPreservesOrdinaryDirectMessageNotification() {
+        PublicId consultationId = SocialFixtures.id("c0");
+        PublicId forumId = SocialFixtures.id("c1");
+        world.notifications.consultationConversations.add(consultationId);
+        world.notificationService.issue(new NotificationApplicationService.Issuance(
+                SocialFixtures.CONTENT_OWNER, SocialFixtures.VERIFIED_COMMENTER,
+                Notification.NotificationAction.DIRECT_MESSAGE, Notification.NotificationTargetType.CONVERSATION,
+                consultationId, null, SocialFixtures.SCHOOL_A, "dm:" + SocialFixtures.id("c2").value(),
+                SocialFixtures.VERIFIED_COMMENTER, "dm-consultation"));
+        world.notificationService.issue(new NotificationApplicationService.Issuance(
+                SocialFixtures.CONTENT_OWNER, SocialFixtures.UNVERIFIED_READER,
+                Notification.NotificationAction.DIRECT_MESSAGE, Notification.NotificationTargetType.CONVERSATION,
+                forumId, null, SocialFixtures.SCHOOL_A, "dm:" + SocialFixtures.id("c3").value(),
+                SocialFixtures.UNVERIFIED_READER, "dm-forum"));
+        world.notificationService.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().name(), request.action() == com.feige.v2.contracts.access.BusinessAction.SECONDHAND_DM_HISTORY
+                        ? com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED
+                        : com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE,
+                null, 1L));
+        world.notificationService.setReferenceAccess(viewer -> notice -> {
+            if (consultationId.equals(notice.targetId())) {
+                throw ErrorCode.CONTENT_VISIBILITY_DENIED.of("商品咨询历史权限已撤销");
+            }
+        });
+
+        var page = world.notificationService.pageOf(world.ownerViewer(), SocialFixtures.SCHOOL_A,
+                false, null, 20);
+
+        assertThat(page.items()).extracting(NotificationApplicationService.NotificationView::targetId)
+                .containsExactly(forumId);
+        assertThat(world.notificationService.unreadCount(world.ownerViewer(), SocialFixtures.SCHOOL_A)).isEqualTo(1L);
     }
 
     @Test

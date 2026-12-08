@@ -1,5 +1,8 @@
 package com.feige.v2.web.rest.content;
 
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -31,10 +34,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2")
 public class V2TopicController {
 
+    private final ActionDecisionPort actions;
     private final TopicQueryService topics;
     private final StudentVerificationApplicationService profiles;
 
-    public V2TopicController(TopicQueryService topics, StudentVerificationApplicationService profiles) {
+    public V2TopicController(TopicQueryService topics, StudentVerificationApplicationService profiles, ActionDecisionPort actions) {
+        this.actions = Objects.requireNonNull(actions, "actions");
         this.topics = Objects.requireNonNull(topics, "topics");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
     }
@@ -45,6 +50,7 @@ public class V2TopicController {
                                   @RequestParam(defaultValue = "20") int limit,
                                   HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
+        actions.require(actor, null, null, BusinessAction.FORUM_TOPIC_READ);
         CursorPage<TopicQueryPort.TopicSummary> page =
                 topics.listTopics(actor.tenantId(), blankToNull(cursor), limit);
         return new TopicListResponse(page.items().stream().map(V2TopicController::viewOf).toList(),

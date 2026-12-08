@@ -10,6 +10,11 @@ public enum SchoolAccessPolicyMode {
     /** 只有与作者同校且已认证的学生可以读取。 */
     VERIFIED_SAME_SCHOOL;
 
+    /** 仅适用于普通读者读取已认证作者的 PUBLIC 帖，其他对象约束由内容域另行验证。 */
+    public boolean allowsVerifiedAuthorRead(boolean viewerVerified,boolean sameSchool) {
+        return this == OFF || viewerVerified && (this == VERIFIED_ONLY || sameSchool);
+    }
+
     public boolean enabled() {
         return this != OFF;
     }

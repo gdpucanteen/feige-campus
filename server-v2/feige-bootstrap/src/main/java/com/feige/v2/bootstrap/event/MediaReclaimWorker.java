@@ -28,12 +28,11 @@ import org.springframework.scheduling.annotation.Scheduled;
  * 代价只是同一轮内不重复空扫。批数上限 {@code maxBatches} 防单轮失控；配合 {@code fixedDelay}
  * 上一轮跑完才开始下一轮。
  *
- * <p>多副本并发由 {@code purge} 的行级删除裁决：{@code execute()} 返回 0 的副本不会重复
- * {@code storage.delete} 同一 key（同一行只会被物理删除一次）。
+ * <p>多副本并发由媒体行上的持久删除租约裁决。认领失败的副本不会删除对象；删除成功后
+ * 按令牌移除行，失败时保留行和 key 供下轮重试。新登记使用独立物理键，迟到删除不会触及新对象。
  *
- * <p><b>单个对象失败不拖累整轮</b>：{@code purge} 成功而 {@code storage.delete} 失败会留下
- * 孤儿对象（行已删、字节还在），这不是本轮能修的——记 ERROR 后继续下一批，
- * 由对象存储的生命周期策略或对账任务兜住。让一个坏对象卡死整个回收队列更糟。
+ * <p><b>单个对象失败不拖累整轮</b>：存储删除失败保留媒体行和租约，租约到期后再试；
+ * 失败候选不会在本轮反复重试。
  */
 public final class MediaReclaimWorker {
 

@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.1.3</version>
         <relativePath/>
     </parent>
 
@@ -43,6 +43,7 @@
         <!-- V2 版本锁定：任何工程师不得通过升级主框架绕过测试失败（主执行文档 §Tech Stack） -->
         <testcontainers.version>2.0.5</testcontainers.version>
         <java-jwt.version>4.6.2</java-jwt.version>
+        <jsoup.version>1.22.2</jsoup.version>
         <!--
           R-109/R-118 的 tomcat.version override（11.0.27）已于 2026-11-14 撤销：
           Spring Boot 4.1.2 托管线已自带 tomcat-embed-core 11.0.27（spring-boot-dependencies:4.1.2
@@ -176,6 +177,11 @@
                 <groupId>com.tngtech.archunit</groupId>
                 <artifactId>archunit-junit5</artifactId>
                 <version>${archunit.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jsoup</groupId>
+                <artifactId>jsoup</artifactId>
+                <version>${jsoup.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

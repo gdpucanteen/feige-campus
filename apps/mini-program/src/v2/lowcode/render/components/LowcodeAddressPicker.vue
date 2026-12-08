@@ -20,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 地址选择器：取件/送货地址等场景的可配置下拉选择器。
  * 标签、占位、选项、边框、圆角、高度、文字颜色全部来自 props（编辑器可编辑）。
@@ -89,21 +90,21 @@ function resolveColor(value: string | undefined): string | undefined {
 const wrapperStyle = computed<CSSProperties>(() => ({
   display: 'flex',
   alignItems: 'center',
-  height: `${props.height}rpx`,
-  padding: '0 24rpx',
+  height: `${rpxLength(props.height)}`,
+  padding: `0 ${rpxLength(24)}`,
   backgroundColor: resolveColor(props.bgColor),
   borderColor: resolveColor(props.borderColor),
   borderStyle: (props.borderWidth ?? 0) > 0 ? 'solid' : 'none',
-  borderWidth: `${props.borderWidth ?? 0}rpx`,
-  borderRadius: `${props.radius}rpx`,
+  borderWidth: `${rpxLength(props.borderWidth ?? 0)}`,
+  borderRadius: `${rpxLength(props.radius)}`,
   overflow: 'hidden',
 }))
 
 const labelStyle = computed<CSSProperties>(() => ({
   flexShrink: 0,
-  marginRight: '16rpx',
+  marginRight: rpxLength(16),
   color: resolveColor(props.textColor) ?? 'var(--feige-text)',
-  fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.fontSize)} * var(--feige-font-scale, 1))`,
   fontWeight: 500,
 }))
 
@@ -125,14 +126,14 @@ const valueStyle = computed<CSSProperties>(() => ({
   color: selectedLabel.value
     ? (resolveColor(props.textColor) ?? 'var(--feige-text)')
     : (resolveColor(props.placeholderColor) ?? 'var(--feige-text-secondary)'),
-  fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.fontSize)} * var(--feige-font-scale, 1))`,
 }))
 
 const arrowStyle = computed<CSSProperties>(() => ({
   flexShrink: 0,
-  marginLeft: '12rpx',
+  marginLeft: rpxLength(12),
   color: resolveColor(props.placeholderColor) ?? 'var(--feige-text-tertiary)',
-  fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.fontSize)} * var(--feige-font-scale, 1))`,
 }))
 
 const emit = defineEmits<{

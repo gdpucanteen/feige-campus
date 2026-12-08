@@ -40,9 +40,51 @@ public record StudentVerification(
         Instant revokedAt,
         PublicId revokedBy,
         String revokeReason,
+        long version,
+        Material material) {
+
+    public enum Progress { MISSING, UPLOADING, READY, NOT_REQUIRED, LEGACY_UNCONFIRMED, PURGED }
+
+    public record Material(Progress progress, long latestVersion, Long currentVersion, Long reviewedVersion) {
+        public boolean ready() {
+            return progress == Progress.READY && currentVersion != null && currentVersion == latestVersion;
+        }
+    }
+
+    public StudentVerification(
+        PublicId verificationId,
+        PublicId accountId,
+        long schoolId,
+        VerificationStatus status,
+        VerificationType verificationType,
+        VerificationSource verificationSource,
+        StudentNumberFingerprint studentNumber,
+        String evidenceRef,
+        long policyVersionAtSubmit,
+        Instant submittedAt,
+        Instant reviewDeadlineAt,
+        Instant reviewedAt,
+        PublicId reviewerId,
+        String reviewReason,
+        Instant verifiedAt,
+        Instant expiresAt,
+        Instant revokedAt,
+        PublicId revokedBy,
+        String revokeReason,
         long version) {
+        this(verificationId, accountId, schoolId, status, verificationType, verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit, submittedAt, reviewDeadlineAt, reviewedAt, reviewerId, reviewReason, verifiedAt, expiresAt, revokedAt, revokedBy, revokeReason, version,
+                new Material(verificationType.requiresUploadedEvidence() ? Progress.LEGACY_UNCONFIRMED : Progress.NOT_REQUIRED, 0L, null, null));
+    }
+
+    public StudentVerification withMaterial(Material next) {
+        return new StudentVerification(verificationId, accountId, schoolId, status, verificationType,
+                verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit, submittedAt, reviewDeadlineAt,
+                reviewedAt, reviewerId, reviewReason, verifiedAt, expiresAt, revokedAt, revokedBy, revokeReason,
+                version + 1, next);
+    }
 
     public StudentVerification {
+        Objects.requireNonNull(material, "material");
         Objects.requireNonNull(verificationId, "verificationId");
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(status, "status");
@@ -85,7 +127,9 @@ public record StudentVerification(
                 "历史导入来源不能作为 V2 新提交");
         return new StudentVerification(verificationId, accountId, schoolId, VerificationStatus.PENDING, type, source,
                 fingerprint, evidenceRef, policyVersion, Objects.requireNonNull(now, "now"),
-                now.plus(policy.pendingReviewWindow()), null, null, null, null, null, null, null, null, 1L);
+                now.plus(policy.pendingReviewWindow()), null, null, null, null, null, null, null, null, 1L,
+                new Material(type.requiresUploadedEvidence() ? Progress.MISSING : Progress.NOT_REQUIRED,
+                        type.requiresUploadedEvidence() ? 1L : 0L, null, null));
     }
 
     /**
@@ -113,16 +157,47 @@ public record StudentVerification(
         return new StudentVerification(verificationId, accountId, schoolId, VerificationStatus.VERIFIED,
                 verificationType, verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit,
                 submittedAt, reviewDeadlineAt, verifiedAt, reviewer, reason.trim(), verifiedAt,
-                expiresAt, null, null, null, version + 1);
+                expiresAt, null, null, null, version + 1, new Material(material.progress(), material.latestVersion(),
+                        material.currentVersion(), material.currentVersion()));
     }
 
     public StudentVerification reject(PublicId reviewer, String reason, Instant now) {
+        return reject(reviewer, reason, now, null);
+    }
+
+    public StudentVerification reject(PublicId reviewer, String reason, Instant now, Long reviewedEvidenceVersion) {
         requireReviewerAndReason(reviewer, reason, "驳回");
         requireTransition(VerificationStatus.REJECTED, now, "审核驳回");
         return new StudentVerification(verificationId, accountId, schoolId, VerificationStatus.REJECTED,
                 verificationType, verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit,
                 submittedAt, reviewDeadlineAt, now, reviewer, reason.trim(), null, null, null, null, null,
-                version + 1);
+                version + 1, new Material(material.progress(), material.latestVersion(), material.currentVersion(), reviewedEvidenceVersion));
+    }
+
+    public String decisionMaterialSnapshot() {
+        return String.join("|", "review1", material.progress().name(), Long.toString(material.latestVersion()),
+                String.valueOf(material.currentVersion()), String.valueOf(material.reviewedVersion()));
+    }
+
+    /** 申请身份与首次审核字段在撤销、到期和物理清理后仍保留；材料取第一次决定的快照。 */
+    public StudentVerification originalDecision(boolean approved, long decidedVersion, String snapshot) {
+        if (snapshot == null) throw ErrorCode.CONFLICT.of("审核尚未完成");
+        Material original = material;
+        if (snapshot.startsWith("review1|")) {
+            String[] fields = snapshot.split("\\|");
+            original = new Material(Progress.valueOf(fields[1]), Long.parseLong(fields[2]),
+                    optionalVersion(fields[3]), optionalVersion(fields[4]));
+        } else if (!snapshot.equals(verificationId.value()) || material.progress() == Progress.PURGED) {
+            throw ErrorCode.CONFLICT.of("缺少原审核材料快照");
+        }
+        return new StudentVerification(verificationId, accountId, schoolId,
+                approved ? VerificationStatus.VERIFIED : VerificationStatus.REJECTED, verificationType, verificationSource,
+                studentNumber, evidenceRef, policyVersionAtSubmit, submittedAt, reviewDeadlineAt, reviewedAt, reviewerId,
+                reviewReason, verifiedAt, expiresAt, null, null, null, decidedVersion, original);
+    }
+
+    private static Long optionalVersion(String value) {
+        return "null".equals(value) ? null : Long.valueOf(value);
     }
 
     /** 管理员撤销已生效的认证：必须留撤销人与原因，且同样走迁移矩阵。 */
@@ -133,7 +208,7 @@ public record StudentVerification(
         return new StudentVerification(verificationId, accountId, schoolId, VerificationStatus.REVOKED,
                 verificationType, verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit,
                 submittedAt, reviewDeadlineAt, reviewedAt, reviewerId, reviewReason, verifiedAt, expiresAt,
-                now, actorId, reason.trim(), version + 1);
+                now, actorId, reason.trim(), version + 1, material);
     }
 
     /**
@@ -149,7 +224,7 @@ public record StudentVerification(
         return new StudentVerification(verificationId, accountId, schoolId, VerificationStatus.EXPIRED,
                 verificationType, verificationSource, studentNumber, evidenceRef, policyVersionAtSubmit,
                 submittedAt, reviewDeadlineAt, reviewedAt, reviewerId, reviewReason, verifiedAt, expiresAt,
-                null, null, null, version + 1);
+                null, null, null, version + 1, material);
     }
 
     /**

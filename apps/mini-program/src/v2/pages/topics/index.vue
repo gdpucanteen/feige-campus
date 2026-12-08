@@ -3,6 +3,8 @@
   <view class="v2-topics feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
     <FeigeTopbar inset :title="t('mini.topics.title')" fallback="/v2/pages/feed/index" />
+    <!-- 顶部运营位槽 topics-slot：未发布时为空，标题栏与话题列表保持原生。 -->
+    <LowcodeShell page-key="topics-slot" />
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
@@ -19,7 +21,8 @@
         <view class="v2-topics__hash"><text>#</text></view>
         <view class="v2-topics__row-main">
           <text class="v2-topics__name">{{ topic.name }}</text>
-          <text class="v2-topics__count">{{ topic.contentCount }} {{ t('mini.tpl.items') }}</text>
+          <!-- contentCount 缺席守卫（F3-P3-003）：契约必填，但畸形响应/旧服务端缺席时不渲染裸 undefined -->
+          <text class="v2-topics__count">{{ topic.contentCount ?? 0 }} {{ t('mini.tpl.items') }}</text>
         </view>
         <view class="feige-i feige-i-chevron-gray v2-topics__chevron" />
       </view>
@@ -29,12 +32,15 @@
       <view v-else class="feige-more feige-more--end">{{ t('mini.common.exhausted') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
+    <!-- 底部第二运营位（topics-bottom-slot）：独立发布，未发布为空 -->
+    <LowcodeShell page-key="topics-bottom-slot" />
   </view>
 </template>
 
 <script setup lang="ts">
 import { useMiniI18n } from '../../i18n'
 import { useFontScale } from '../../shared/theme'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 
 /**
  * V2 话题广场（Threads 式 #话题 行列表）。
@@ -72,7 +78,8 @@ async function load(options?: { fresh?: boolean }) {
     state.value = items.value.length === 0 ? 'empty' : 'success'
   } catch (error) {
     if (generation !== loadGeneration) return
-    errorText.value = errorTextOf(error); errorKind.value = describePageError(error).kind
+    const info = describePageError(error)
+    errorText.value = info.text; errorKind.value = info.kind
     state.value = 'error'
   }
 }

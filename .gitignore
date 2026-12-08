@@ -164,3 +164,8 @@ apps/mini-program/e2e-media/
 /.qoder/
 /.tmp-automator/
 tmp-parsecheck/
+
+# 本机构建缓存与浏览器测试报告（恢复本地 Git 管理时补充）
+**/.swc/
+**/playwright-report/
+**/test-results/

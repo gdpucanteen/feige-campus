@@ -116,19 +116,24 @@ public class V2RiderProfileController {
                         "CNY"));
     }
 
-    /**
-     * 提交骑手规则培训考试成绩（V91）。
-     *
-     * <p>后端硬闸：{@code score >= 80} 才写 {@code training_passed_at}；低于 80 直接 400。
-     * 通过后骑手才能提交资质材料（{@code PUT /me/eligibility}）。已通过的档案重考是幂等空操作。
-     */
+    /** 当前题库版本与题目 ID 列表；正确选项不随接口下发。 */
+    @GetMapping("/me/training-pass")
+    public TrainingExamCatalogView getTrainingExam(HttpServletRequest request) {
+        RiderApplicationService.TrainingExamCatalog catalog = riders.trainingExamCatalog(V2Requests.tenant(request));
+        return new TrainingExamCatalogView(catalog.examVersion(), catalog.passScore(), catalog.passed(),
+                catalog.questionIds());
+    }
+
+    /** 服务端根据版本化题库核对逐题答案，客户端不得提交分数。 */
     @PostMapping("/me/training-pass")
     public TrainingExamView submitTrainingPass(@RequestBody @Valid TrainingExamRequest body,
                                                HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request, "提交骑手规则培训考试成绩");
-        RiderApplicationService.TrainingExamResult result = riders.submitTrainingExam(actor, body.score());
-        return new TrainingExamView(result.passed(), result.passedAt());
+        RiderApplicationService.TrainingExamResult result = riders.submitTrainingExam(actor, body.examVersion(),
+                body.answers().stream().map(answer -> new RiderApplicationService.TrainingExamAnswer(
+                        answer.questionId(), answer.selectedOption())).toList());
+        return new TrainingExamView(result.passed(), result.score(), result.correctCount(), result.examVersion());
     }
 
     /**
@@ -167,13 +172,20 @@ public class V2RiderProfileController {
             @NotBlank @Size(max = 32) String acceptedTermsVersion) {
     }
 
-    /** 提交培训考试成绩请求：score 0~100，后端校验 >=80 才记通过。 */
-    public record TrainingExamRequest(@NotNull @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(100)
-                                      Integer score) {
+    public record TrainingExamRequest(@NotBlank @Size(max = 64) String examVersion,
+                                      @NotEmpty @Size(min = 20, max = 20) List<@Valid TrainingExamAnswerRequest> answers) {
     }
 
-    /** 培训考试提交结果：passed 恒 true（未达线 400），passedAt 为通过时刻。 */
-    public record TrainingExamView(boolean passed, Instant passedAt) {
+    public record TrainingExamAnswerRequest(@NotBlank @Size(max = 64) String questionId,
+                                            @NotNull @jakarta.validation.constraints.Min(0)
+                                            @jakarta.validation.constraints.Max(3) Integer selectedOption) {
+    }
+
+    public record TrainingExamCatalogView(String examVersion, int passScore, boolean passed,
+                                          List<String> questionIds) {
+    }
+
+    public record TrainingExamView(boolean passed, int score, int correctCount, String examVersion) {
     }
 
     /** 契约 {@code RiderEligibilitySubmitRequest.documents[]}。 */

@@ -26,8 +26,14 @@ function t(key: string | undefined | null, params?: Record<string, unknown>): st
 /** el-tag 的 type 取值（含 primary：Element Plus 允许，用于"进行中"这类中性偏正的状态）。 */
 export type TagType = 'success' | 'warning' | 'info' | 'danger' | 'primary'
 
+/** 仲裁案件状态与裁决结论：都取自契约，页面不许自己另抄一份枚举。 */
+export type ArbitrationCaseState = AdminSchemas['ArbitrationCaseState']
+export type ArbitrationRuling = AdminSchemas['ArbitrationRuling']
+
 /** `*Minor` 整数（分）→ 展示字符串；负数（冲正）保留符号，禁止浮点参与金额。 */
-export function formatMoneyMinor(amountMinor: number, currency = 'CNY'): string {
+export function formatMoneyMinor(amountMinor: number | undefined | null, currency = 'CNY'): string {
+  // 缺字段 / NaN / 非有限数不渲染 `NaN`，与 formatBps 同一兜底口径（AC-12）。
+  if (amountMinor === undefined || amountMinor === null || !Number.isFinite(amountMinor)) return '—'
   const sign = amountMinor < 0 ? '-' : ''
   const abs = Math.abs(Math.trunc(amountMinor))
   const symbol = currency === 'CNY' ? '¥' : `${currency} `
@@ -47,6 +53,16 @@ export function formatRfc3339(value: string | undefined): string {
   if (Number.isNaN(d.getTime())) return value
   const pad = (n: number) => n.toString().padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * 列表项拼接：分隔符随当前语言（中文/日文顿号，英文逗号空格），空串/空值先剔除。
+ * 不再在调用点写死「、」，避免非中文环境仍用顿号。
+ */
+export function listJoin(items: Array<string | null | undefined>): string {
+  const separator = translate('admin.v2.common.listSeparator')
+  const cleaned = items.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+  return cleaned.join(separator)
 }
 
 /**
@@ -161,7 +177,6 @@ export function bizTypeText(bizType: string): string {
 const RELEASE_STATE_KEY: Record<string, string> = {
   DRAFT: 'admin.v2.domain.releaseState.DRAFT',
   PUBLISHED: 'admin.v2.domain.releaseState.PUBLISHED',
-  OFFLINE: 'admin.v2.domain.releaseState.OFFLINE',
   ROLLED_BACK: 'admin.v2.domain.releaseState.ROLLED_BACK',
   // announcement.state
   EXPIRED: 'admin.v2.domain.releaseState.EXPIRED',
@@ -185,8 +200,10 @@ export function releaseStateText(state: string | undefined): string {
 
 const RELEASE_STATE_TAG: Record<string, TagType> = {
   DRAFT: 'info',
+  PENDING: 'warning',
+  RENDERING: 'warning',
   PUBLISHED: 'success',
-  OFFLINE: 'warning',
+  FAILED: 'danger',
   ROLLED_BACK: 'danger',
 }
 
@@ -233,6 +250,9 @@ export function accountStatusTag(status: string | undefined): TagType {
  */
 const CONTENT_KIND_KEY: Record<AdminSchemas['AdminContentKind'], string> = {
   POST: 'admin.v2.domain.contentKind.POST',
+  QUESTION: 'admin.v2.domain.contentKind.QUESTION',
+  VENT: 'admin.v2.domain.contentKind.VENT',
+  PHOTO: 'admin.v2.domain.contentKind.PHOTO',
   LOST_AND_FOUND: 'admin.v2.domain.contentKind.LOST_AND_FOUND',
   REPOST: 'admin.v2.domain.contentKind.REPOST',
   POLL: 'admin.v2.domain.contentKind.POLL',
@@ -505,7 +525,7 @@ export const CONTENT_STATE_DOMAIN: readonly AdminSchemas['AdminContentState'][] 
  * 类型钉来自契约的 AdminContentKind，所以这一份抄本不会与契约各说各话。
  */
 export const ADMIN_CONTENT_KIND_DOMAIN: readonly AdminSchemas['AdminContentKind'][] = [
-  'POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'PARTY', 'ANNOUNCEMENT', 'DRAFT',
+  'POST', 'QUESTION', 'VENT', 'PHOTO', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'PARTY', 'ANNOUNCEMENT', 'DRAFT',
 ]
 
 export const ANNOUNCEMENT_STATE_DOMAIN: readonly AdminSchemas['AdminAnnouncementState'][] = [
@@ -540,6 +560,10 @@ export const RATING_STATE_DOMAIN: readonly AdminSchemas['AdminRatingState'][] = 
 export const SECONDHAND_LISTING_STATE_DOMAIN: readonly AdminSchemas['AdminSecondhandListingState'][] = [
   'REVIEWING', 'ON_SALE', 'LOCKED', 'SOLD', 'REMOVED', 'REJECTED',
 ]
+export const SECONDHAND_LEGACY_POLICY_APPROVAL_STATE_DOMAIN:
+  readonly AdminSchemas['AdminSecondhandLegacyPolicyApprovalState'][] = [
+    'PENDING', 'APPROVED', 'REJECTED', 'EXPIRED',
+  ]
 export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
   'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
@@ -554,6 +578,8 @@ export const APPROVAL_STATE_DOMAIN: readonly AdminSchemas['AdminApprovalState'][
 export const APPROVAL_ACTION_DOMAIN: readonly AdminSchemas['AdminApprovalAction'][] = [
   'FORCE_REFUND', 'ESCROW_RELEASE', 'ORDER_FORCE_COMPLETE', 'ORDER_FORCE_CANCEL', 'ORDER_CLOSE',
   'ARBITRATION_RULE', 'ARBITRATION_EXECUTE', 'ERRAND_DISPUTE_RESOLVE', 'ERRAND_RIDER_DEFAULT',
+  'ERRAND_CONFIRM_DISPUTE_UPHOLD', 'ERRAND_CONFIRM_DISPUTE_REJECT',
+  'ERRAND_POSTSALE_DISPUTE_UPHOLD', 'ERRAND_POSTSALE_DISPUTE_REJECT',
 ]
 
 /** 积分奖励目录上下架（V135，契约 AdminRewardState）：在架在前，即下拉显示顺序。 */
@@ -564,9 +590,16 @@ export const REWARD_REDEMPTION_STATE_DOMAIN: readonly AdminSchemas['AdminRewardR
 ]
 
 /** SLA 任务类型（V4 第四批，契约 ErrandSlaTaskKind）。 */
+export const ERRAND_PREVIEW_ACTION_DOMAIN: readonly AdminSchemas['AdminErrandPreviewAction'][] = [
+  'FORCE_REFUND', 'ORDER_CLOSE', 'ORDER_FORCE_CANCEL', 'ORDER_FORCE_COMPLETE', 'ESCROW_RELEASE',
+  'ERRAND_RIDER_DEFAULT', 'ERRAND_CONFIRM_DISPUTE_UPHOLD', 'ERRAND_CONFIRM_DISPUTE_REJECT',
+  'ERRAND_POSTSALE_DISPUTE_UPHOLD', 'ERRAND_POSTSALE_DISPUTE_REJECT',
+]
+
 export const ERRAND_SLA_KIND_DOMAIN: readonly AdminSchemas['ErrandSlaTaskKind'][] = [
   'ACCEPT_OVERDUE', 'DELIVERY_OVERDUE', 'AUTO_COMPLETE_BLOCK', 'LOCATION_STALE', 'RECEIPT_LOCKED',
-  'DISPUTE_IDLE', 'CUSTOM',
+  'DISPUTE_IDLE', 'ACCEPT_DUE_SOON', 'PICKUP_OVERDUE', 'PAYMENT_UNCONFIRMED',
+  'REFUND_UNCONFIRMED', 'HANDOFF_INTERRUPTED', 'SOURCE_ABNORMAL', 'DISPUTE_OPEN', 'CUSTOM',
 ]
 /** SLA 分层（V4 第四批，契约 ErrandSlaLayer）。 */
 export const ERRAND_SLA_LAYER_DOMAIN: readonly AdminSchemas['ErrandSlaLayer'][] = ['WARN', 'BREACH', 'CRITICAL']
@@ -595,6 +628,23 @@ export const LEDGER_SOURCE_TYPE_DOMAIN: readonly AdminSchemas['LedgerSourceType'
 export const LEDGER_DIRECTION_DOMAIN: readonly AdminSchemas['LedgerDirection'][] = ['DEBIT', 'CREDIT']
 export const LEDGER_SLOT_DOMAIN: readonly AdminSchemas['LedgerSlot'][] = ['AVAILABLE', 'FROZEN']
 
+const LEDGER_SOURCE_TEXT_KEY: Record<string, string> = {
+  OPENING: 'admin.v2.fundsLedger.source.OPENING',
+  TOP_UP: 'admin.v2.fundsLedger.source.TOP_UP',
+  PAYMENT_CAPTURE: 'admin.v2.fundsLedger.source.PAYMENT_CAPTURE',
+  REFUND: 'admin.v2.fundsLedger.source.REFUND',
+  SETTLEMENT: 'admin.v2.fundsLedger.source.SETTLEMENT',
+  WITHDRAWAL: 'admin.v2.fundsLedger.source.WITHDRAWAL',
+  FREEZE: 'admin.v2.fundsLedger.source.FREEZE',
+  UNFREEZE: 'admin.v2.fundsLedger.source.UNFREEZE',
+  REVERSAL: 'admin.v2.fundsLedger.source.REVERSAL',
+}
+
+/** 账本来源类型（LedgerSourceType）本地化；未登记键原样回退枚举原文，不兜底固定标签。 */
+export function ledgerSourceTypeText(value: string | undefined): string {
+  return value ? t(LEDGER_SOURCE_TEXT_KEY[value] ?? value) : '—'
+}
+
 /**
  * 审计结论的筛选值域：服务端把参数直接绑到端口枚举 `OperationAuditGateway.StateFilter`，
  * 域外值是 Spring 的 400。响应枚举 `AuditLog.state` 比它多一格 FAILED（今天没有写入方），
@@ -609,6 +659,10 @@ export const AUDIT_FILTER_STATE_DOMAIN: readonly AdminSchemas['AdminAuditFilterS
  * 不是管理端某一列的取值域，所以它不进 F 段的 Admin*State 对账，只由类型钉住
  *（契约改值 ⇒ `check:ts` 红）＋用户页的 option 整排相等断言。
  */
+export const VERIFICATION_EVIDENCE_PROGRESS_DOMAIN: readonly AdminSchemas['VerificationEvidenceProgress'][] = [
+    'MISSING', 'UPLOADING', 'READY', 'NOT_REQUIRED', 'LEGACY_UNCONFIRMED', 'PURGED',
+]
+
 export const VERIFICATION_STATUS_DOMAIN: readonly AdminSchemas['VerificationStatus'][] = [
     'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
 ]
@@ -620,6 +674,29 @@ export const RIDER_STATE_DOMAIN: readonly AdminSchemas['AdminRiderState'][] = [
     'SUSPENDED',
     'DENIED',
 ]
+
+/** 骑手状态文案键：列表状态列、筛选下拉、收益页骑手选项共用一张表（#134 抽共享，避免枚举原文直出）。 */
+const RIDER_STATE_KEY: Record<AdminSchemas['AdminRiderState'], string> = {
+  PENDING: 'admin.v2.riders.statePending',
+  ACTIVE: 'admin.v2.riders.stateActive',
+  SUSPENDED: 'admin.v2.riders.stateSuspended',
+  DENIED: 'admin.v2.riders.stateDenied',
+}
+
+export function riderStateText(state: string | undefined): string {
+  return state ? t(RIDER_STATE_KEY[state as AdminSchemas['AdminRiderState']] ?? state) : '—'
+}
+
+const RIDER_STATE_TAG: Record<string, TagType> = {
+  PENDING: 'warning',
+  ACTIVE: 'success',
+  SUSPENDED: 'danger',
+  DENIED: 'danger',
+}
+
+export function riderStateTag(state: string | undefined): TagType {
+  return state ? RIDER_STATE_TAG[state] ?? 'info' : 'info'
+}
 
 /**
  * 骑手资质等级（P1-13；契约把这一枚枚举内联在 AdminRiderRow.qualificationLevel 与
@@ -633,7 +710,21 @@ export const RIDER_QUALIFICATION_LEVEL_DOMAIN: readonly NonNullable<AdminSchemas
     'PRO',
 ]
 
+/** 资质等级文案键：列表等级列、档案侧栏、邀请下拉后缀共用一张表（AC-1/AC-3 收口，避免枚举原文外显）。 */
+const RIDER_LEVEL_KEY: Record<NonNullable<AdminSchemas['AdminRiderRow']['qualificationLevel']>, string> = {
+  BASIC: 'admin.v2.riders.levelBasic',
+  VERIFIED: 'admin.v2.riders.levelVerified',
+  PRO: 'admin.v2.riders.levelPro',
+}
+
+export function qualificationLevelText(level: string | undefined): string {
+  return level ? t(RIDER_LEVEL_KEY[level as NonNullable<AdminSchemas['AdminRiderRow']['qualificationLevel']>] ?? level) : '—'
+}
+
 /* ------------------------------------------------------------------ 跑腿工作台（V4 第二批） */
+
+export const SECONDHAND_CHANNEL_COMPLAINT_CHANNEL_DOMAIN:
+  readonly AdminSchemas['SecondhandChannelComplaintChannel'][] = ['WECHAT', 'TIANQUE']
 
 /** 跑腿这台状态机的真值域（契约 `ErrandOrderState`，逐字同序）：AdminOrderState 的真子集，
  *  工作台的下拉只提供跑腿写得出的值——照抄两台机器的并集会让"选了另一台机器的状态"
@@ -642,6 +733,10 @@ export const ERRAND_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'UNPAID', 'PAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
   'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'CANCELLED', 'DISPUTED',
   'POST_COMPLETION_DISPUTE',
+]
+
+export const ADMIN_ERRAND_HANDOFF_STAGE_DOMAIN: readonly AdminSchemas['AdminErrandHandoffStage'][] = [
+  'ACCEPTED', 'PICKED_UP',
 ]
 
 export const ERRAND_COMPLETION_METHOD_DOMAIN: readonly AdminSchemas['ErrandCompletionMethod'][] = [
@@ -710,6 +805,33 @@ const MODERATION_MACHINE_DECISION_KEY: Record<string, string> = {
 
 export function machineDecisionText(decision: string | undefined): string {
   return decision ? t(MODERATION_MACHINE_DECISION_KEY[decision] ?? decision) : '—'
+}
+
+/**
+ * 内容列表机审结论（契约 {@code AdminContentRecord.machineDecision} = [PASS, RISKY, ERROR]）。
+ *
+ * <p>与媒体队列的 {@code ModerationMachineDecision}（PASS/REVIEW/BLOCK）同形但**不同源**：
+ * 服务端 AdminStateVocabulary 明确这两套是不同域的词汇表，不能共用一张翻译表——
+ * 内容域的 RISKY/ERROR 之前落不到任何键上，管理台直接把英文枚举原样显示。
+ */
+const CONTENT_MACHINE_DECISION_KEY: Record<string, string> = {
+  PASS: 'admin.v2.domain.contentMachineDecision.PASS',
+  RISKY: 'admin.v2.domain.contentMachineDecision.RISKY',
+  ERROR: 'admin.v2.domain.contentMachineDecision.ERROR',
+}
+
+export function contentMachineDecisionText(decision: string | undefined): string {
+  return decision ? t(CONTENT_MACHINE_DECISION_KEY[decision] ?? decision) : '—'
+}
+
+const CONTENT_MACHINE_DECISION_TAG: Record<string, TagType> = {
+  PASS: 'success',
+  RISKY: 'warning',
+  ERROR: 'info',
+}
+
+export function contentMachineDecisionTag(decision: string | undefined): TagType {
+  return decision ? CONTENT_MACHINE_DECISION_TAG[decision] ?? 'info' : 'info'
 }
 
 /** 媒体对象审核态文案（契约 {@code AdminMediaAuditUrl.moderationState}，四格同序）。 */
@@ -996,4 +1118,70 @@ export function withdrawalStateText(
   state: AdminSchemas['AdminWithdrawalState'] | undefined,
 ): string {
   return state ? t(WITHDRAWAL_STATE_KEY[state] ?? state) : '—'
+}
+
+// ---------- 仲裁工作台（2026-11-28）：案件状态 / 裁决结论 / 交付方式 ----------
+
+/** 仲裁案件状态值域（与契约 ArbitrationCaseState 逐字同序）：待裁决 / 待执行 / 已执行。 */
+export const ARBITRATION_CASE_STATE_DOMAIN: readonly ArbitrationCaseState[] = [
+  'FILED', 'RULED', 'EXECUTED',
+]
+
+const ARBITRATION_CASE_STATE_KEY: Record<ArbitrationCaseState, string> = {
+  FILED: 'admin.v2.domain.arbitrationCaseState.FILED',
+  RULED: 'admin.v2.domain.arbitrationCaseState.RULED',
+  EXECUTED: 'admin.v2.domain.arbitrationCaseState.EXECUTED',
+}
+
+export function arbitrationCaseStateText(state: string | undefined): string {
+  // 入参是契约宽化后的 string（来自响应体）：先查表，查不到就把原值原样显示，不编造译名。
+  return state ? t(ARBITRATION_CASE_STATE_KEY[state as ArbitrationCaseState] ?? state) : '—'
+}
+
+export function arbitrationCaseStateTag(state: string | undefined): TagType {
+  if (state === 'FILED') return 'warning'
+  if (state === 'RULED') return 'primary'
+  return 'info'
+}
+
+/** 裁决结论值域（与契约 ArbitrationRuling 逐字同序，顺序就是裁决面板的显示顺序）。 */
+export const ARBITRATION_RULING_DOMAIN: readonly ArbitrationRuling[] = [
+  'CONTINUE_PERFORMANCE', 'REFUND_FULL', 'REFUND_PARTIAL', 'RELEASE_ESCROW', 'DISMISS_CLAIM', 'MEDIATED',
+]
+
+const ARBITRATION_RULING_KEY: Record<ArbitrationRuling, string> = {
+  CONTINUE_PERFORMANCE: 'admin.v2.domain.arbitrationRuling.CONTINUE_PERFORMANCE',
+  REFUND_FULL: 'admin.v2.domain.arbitrationRuling.REFUND_FULL',
+  REFUND_PARTIAL: 'admin.v2.domain.arbitrationRuling.REFUND_PARTIAL',
+  RELEASE_ESCROW: 'admin.v2.domain.arbitrationRuling.RELEASE_ESCROW',
+  DISMISS_CLAIM: 'admin.v2.domain.arbitrationRuling.DISMISS_CLAIM',
+  MEDIATED: 'admin.v2.domain.arbitrationRuling.MEDIATED',
+}
+
+export function arbitrationRulingText(ruling: string | undefined): string {
+  return ruling ? t(ARBITRATION_RULING_KEY[ruling as ArbitrationRuling] ?? ruling) : '—'
+}
+
+/**
+ * 这次裁决/已裁决的案件会不会让钱移动：退给买家（全额/部分）或放款给卖家。
+ * 会动钱的动作，裁决与执行都要过审批单与二次因子。入参放宽到 string：队列行/表单模型里
+ * 结论可能是空串（未选）或脏值，按"不动钱"处理即可——服务端是终审。
+ */
+export function rulingMovesFunds(ruling: string | undefined | null): boolean {
+  return ruling === 'REFUND_FULL' || ruling === 'REFUND_PARTIAL' || ruling === 'RELEASE_ESCROW'
+}
+
+/**
+ * 二手订单的交付方式：发货时冻结进订单的 carrierCode，与契约 SecondhandShipRequest.deliveryMode 四格同源。
+ * 业务口径只做前三格（校内自取 / 当面交付 / 校园跑腿代送）；EXPRESS 是历史保留，如实显示不隐藏。
+ */
+const DELIVERY_MODE_KEY: Record<string, string> = {
+  CAMPUS_PICKUP: 'admin.v2.domain.deliveryMode.CAMPUS_PICKUP',
+  IN_PERSON: 'admin.v2.domain.deliveryMode.IN_PERSON',
+  ERRAND: 'admin.v2.domain.deliveryMode.ERRAND',
+  EXPRESS: 'admin.v2.domain.deliveryMode.EXPRESS',
+}
+
+export function deliveryModeText(mode: string | undefined): string {
+  return mode ? t(DELIVERY_MODE_KEY[mode] ?? mode) : '—'
 }

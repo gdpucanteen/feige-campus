@@ -24,12 +24,12 @@
           <text class="v2-fb__receipt-value">{{ formatDateTime(receipt.createdAt) }}</text>
         </view>
       </view>
-      <!-- 契约事实：用户侧只有提交端点，没有"我的反馈"查询端点，不承诺进度查询 -->
       <text class="v2-fb__receipt-note">{{ t('mini.feedback.receiptNote') }}</text>
       <button class="v2-fb__submit feige-press" @tap="resetForm">{{ t('mini.feedback.submitAnother') }}</button>
     </view>
 
     <view v-else class="v2-fb__form">
+      <text v-if="source" class="v2-fb__history-note">{{ sourceLabel(source) }}</text>
       <text class="v2-fb__label">{{ t('mini.feedback.category') }}</text>
       <view class="v2-fb__options">
         <view
@@ -46,8 +46,8 @@
       <text class="v2-fb__label">{{ t('mini.feedback.body') }}</text>
       <view class="v2-fb__field">
         <view v-if="h5Runtime" class="v2-fb__editor">
-          <textarea
-            v-model="body"
+          <textarea v-model="body" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-fb__textarea"
             :maxlength="BODY_MAX"
             :placeholder="t('mini.feedback.bodyPlaceholder')"
@@ -60,9 +60,9 @@
             class="v2-fb__editor-hint"
           >{{ t('mini.feedback.bodyPlaceholder') }}</text>
         </view>
-        <textarea
-          v-else
-          v-model="body"
+        <textarea v-else v-model="body"
+          placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-fb__textarea"
           :maxlength="BODY_MAX"
           :placeholder="t('mini.feedback.bodyPlaceholder')"
@@ -101,12 +101,34 @@
             <text v-if="item.repliedAt" class="v2-fb__history-time">{{ formatDateTime(item.repliedAt) }}</text>
           </view>
           <text v-else class="v2-fb__history-note">{{ t('mini.feedback.noReply') }}</text>
+          <button class="v2-fb__follow-up" data-test="feedback-follow-up" @tap="openFollowUp(item.id)">{{ t('mini.feedback.followUp') }}</button>
+          <view v-if="followUpId === item.id">
+            <text v-if="followUpError" class="v2-fb__error">{{ followUpError }}</text>
+            <text v-if="followUpBusy" class="v2-fb__history-note">{{ t('mini.common.loading') }}</text>
+            <template v-if="followUp">
+              <button v-if="followUp.source" class="v2-fb__follow-up" @tap="viewSource(followUp.source)">
+                {{ sourceLabel(followUp.source) }}
+              </button>
+              <view v-for="entry in followUp.supplements" :key="entry.id" class="v2-fb__history-reply">
+                <text class="v2-fb__history-reply-text">{{ entry.body }}</text>
+                <text class="v2-fb__history-time">{{ formatDateTime(entry.createdAt) }}</text>
+              </view>
+              <template v-if="followUp.canSupplement">
+                <textarea v-model="supplementBody" class="v2-fb__textarea" placeholder-class="feige-ph" cursor-spacing="20" data-test="feedback-supplement" :maxlength="BODY_MAX"
+                          :placeholder="t('mini.feedback.supplementPlaceholder')" />
+                <button class="v2-fb__follow-up" :disabled="followUpBusy || !supplementBody.trim()"
+                        data-test="feedback-send-supplement" @tap="appendSupplement">{{ t('mini.feedback.sendSupplement') }}</button>
+              </template>
+            </template>
+          </view>
         </view>
       </view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
   </view>
   </LowcodeShell>
+  <!-- 底部第二运营位：整页壳之外，独立发布，未发布为空 -->
+  <LowcodeShell page-key="feedback-bottom-slot" />
 </template>
 
 <script setup lang="ts">
@@ -126,9 +148,11 @@ import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
  *    但不回传联系方式；本页首屏加载历史，失败不阻断提交表单。
  *  - 提交成功后刷新历史列表；回执仍展示 id/state/createdAt，进度以下方列表为准。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { listFeedback, submitFeedback, type Feedback, type FeedbackCategory } from '../../services/api/campus'
+import { getFeedbackFollowUp, listFeedback, submitFeedback, submitSecondhandFeedback, supplementFeedback,
+  type Feedback, type FeedbackCategory, type FeedbackFollowUp, type FeedbackSecondhandSource } from '../../services/api/campus'
+import { currentIdentityGeneration, generateIdempotencyKey, onTokensLifecycle } from '../../services/api/client'
 import { errorTextOf, formatDateTime } from '../shared/page-utils'
 // 提交反馈统一通道（B 包收尾）：showLoading(mask) → fn → finally hideLoading 兜底。
 import { withSubmitFeedback } from '../../shared/toast'
@@ -166,6 +190,28 @@ const body = ref('')
 const submitting = ref(false)
 const submitError = ref('')
 const receipt = ref<Feedback | null>(null)
+const source = ref<FeedbackSecondhandSource | null>(null)
+const followUpId = ref('')
+const followUp = ref<FeedbackFollowUp | null>(null)
+const followUpBusy = ref(false)
+const followUpError = ref('')
+const supplementBody = ref('')
+let supplementAttempt: { ticketId: string; text: string; key: string } | undefined
+let followUpRequest = 0
+const identity = currentIdentityGeneration()
+const stopIdentity = onTokensLifecycle(() => {
+  if (identity === currentIdentityGeneration()) return
+  followUpRequest++
+  followUpId.value = ''
+  followUp.value = null
+  followUpBusy.value = false
+  followUpError.value = ''
+  supplementBody.value = ''
+  supplementAttempt = undefined
+  history.value = []
+  resetForm()
+})
+onUnmounted(() => { followUpRequest++; stopIdentity() })
 
 const history = ref<Feedback[]>([])
 const historyState = ref<'loading' | 'ready' | 'error'>('loading')
@@ -186,9 +232,11 @@ async function loadHistory(): Promise<void> {
   historyError.value = ''
   try {
     const page = await listFeedback({ limit: 20 })
+    if (identity !== currentIdentityGeneration()) return
     history.value = page.items
     historyState.value = 'ready'
   } catch (cause) {
+    if (identity !== currentIdentityGeneration()) return
     historyError.value = errorTextOf(cause, t('mini.feedback.historyError'))
     historyState.value = 'error'
   }
@@ -208,6 +256,11 @@ function applyQueryPrefill(): void {
   if (rawBody) {
     body.value = rawBody.slice(0, BODY_MAX)
   }
+  if (typeof params.sourceId === 'string' && params.sourceId &&
+      (params.sourceType === 'SECONDHAND_LISTING' || params.sourceType === 'SECONDHAND_ORDER')) {
+    source.value = { type: params.sourceType, id: params.sourceId }
+    category.value ??= 'OTHER'
+  }
 }
 
 onMounted(() => {
@@ -222,12 +275,18 @@ async function submit(): Promise<void> {
   try {
     // 契约：subject 非空值服务端 400，这里不发 subject；body 去掉首尾空白后提交。
     // 提交反馈统一通道：showLoading(mask) 防双击，finally hideLoading 兜底。
-    receipt.value = await withSubmitFeedback(() => submitFeedback({
+    const payload = {
       category: category.value as FeedbackCategory,
       body: body.value.trim(),
-    }))
+    }
+    const currentSource = source.value
+    const submitted = await withSubmitFeedback(() => currentSource
+      ? submitSecondhandFeedback({ ...payload, source: currentSource }) : submitFeedback(payload))
+    if (identity !== currentIdentityGeneration()) return
+    receipt.value = submitted
     void loadHistory()
   } catch (cause) {
+    if (identity !== currentIdentityGeneration()) return
     submitError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-feedback'))
   } finally {
     submitting.value = false
@@ -239,6 +298,60 @@ function resetForm(): void {
   body.value = ''
   submitError.value = ''
   receipt.value = null
+  source.value = null
+}
+
+function sourceLabel(value: FeedbackSecondhandSource): string {
+  return value.type === 'SECONDHAND_ORDER' ? t('mini.feedback.relatedOrder') : t('mini.feedback.relatedListing')
+}
+
+function viewSource(value: FeedbackSecondhandSource): void {
+  const parameter = value.type === 'SECONDHAND_ORDER' ? 'id' : 'listingId'
+  void Taro.navigateTo({ url: `/v2/pages-trade/secondhand-order/index?${parameter}=${encodeURIComponent(value.id)}&__lc=native` })
+}
+
+async function openFollowUp(id: string): Promise<void> {
+  if (identity !== currentIdentityGeneration()) return
+  const request = ++followUpRequest
+  if (followUpId.value !== id) {
+    supplementBody.value = ''
+    supplementAttempt = undefined
+  }
+  followUpId.value = id
+  followUp.value = null
+  followUpError.value = ''
+  followUpBusy.value = true
+  try {
+    const details = await getFeedbackFollowUp(id)
+    if (request === followUpRequest) followUp.value = details
+  } catch (cause) {
+    if (request === followUpRequest) followUpError.value = errorTextOf(cause, t('mini.feedback.historyError'))
+  } finally {
+    if (request === followUpRequest) followUpBusy.value = false
+  }
+}
+
+async function appendSupplement(): Promise<void> {
+  const id = followUpId.value
+  const text = supplementBody.value.trim()
+  if (followUpBusy.value || !followUp.value?.canSupplement || !text || identity !== currentIdentityGeneration()) return
+  if (supplementAttempt?.ticketId !== id || supplementAttempt.text !== text) {
+    supplementAttempt = { ticketId: id, text, key: generateIdempotencyKey() }
+  }
+  const request = followUpRequest
+  followUpBusy.value = true
+  followUpError.value = ''
+  try {
+    await supplementFeedback(id, { body: text }, { idempotencyKey: supplementAttempt.key })
+    if (request !== followUpRequest) return
+    supplementBody.value = ''
+    supplementAttempt = undefined
+    await openFollowUp(id)
+  } catch (cause) {
+    if (request === followUpRequest) followUpError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-feedback'))
+  } finally {
+    if (request === followUpRequest) followUpBusy.value = false
+  }
 }
 
 defineExpose({
@@ -264,6 +377,7 @@ defineExpose({
 <style lang="scss">
 .v2-fb {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 24rpx 28rpx;
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));

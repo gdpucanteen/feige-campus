@@ -4,10 +4,12 @@ import java.time.Instant;
 import java.util.Objects;
 
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
+import com.feige.v2.commerce.port.SecondhandCreditRepository.Event;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 二手信用分用例（执行文档 §1.5/§4.5）：交易事件驱动、消费至少一次但处理幂等。
@@ -25,15 +27,30 @@ public class SecondhandCreditApplicationService {
     /** 当前规则版本：换口径必须换版本号，历史事件按落库时的版本解释。 */
     public static final int RULE_VERSION = 1;
 
-    /** 计分 CAS 的有界重读次数（D-B11-002）：预算耗尽放弃本增量，事件行仍留库可据事件表重算修复。 */
+    /** 计分 CAS 的有界重试次数；耗尽必须抛错回滚，绝不能留下已完成事件。 */
     private static final int MAX_SCORE_ATTEMPTS = 3;
 
     private final SecondhandCreditRepository credits;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
+    private SecondhandSettingsApplicationService settings;
 
-    public SecondhandCreditApplicationService(SecondhandCreditRepository credits, TimeProvider time) {
+    public void setSettings(SecondhandSettingsApplicationService settings) {
+        this.settings = settings;
+    }
+
+    private com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings.CreditRewards rewards(long tenantId) {
+        return settings == null ? com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings.CreditRewards.defaults()
+                : settings.find(tenantId).map(SecondhandSettingsApplicationService.Saved::settings)
+                        .orElse(com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings.defaults())
+                        .operational().creditRewards();
+    }
+
+    public SecondhandCreditApplicationService(SecondhandCreditRepository credits, TimeProvider time,
+                                              UnitOfWork unitOfWork) {
         this.credits = Objects.requireNonNull(credits, "credits");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 契约 {@code GET /api/v2/secondhand/credit-score}：无事件 = 数据不足，不把初始分当满分信用展示。 */
@@ -52,45 +69,56 @@ public class SecondhandCreditApplicationService {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(buyerId, "buyerId");
         Objects.requireNonNull(sellerId, "sellerId");
-        apply(new SecondhandCreditRepository.Event(PublicId.random(), tenantId, buyerId, +2, "TRADE_COMPLETED",
-                "SECONDHAND_ORDER", orderId.value(), dedupeKey(tenantId, "buyer", orderId), RULE_VERSION,
+        var rewards = rewards(tenantId);
+        apply(new SecondhandCreditRepository.Event(PublicId.random(), tenantId, buyerId, rewards.completedDelta(), "TRADE_COMPLETED",
+                "SECONDHAND_ORDER", orderId.value(), dedupeKey(tenantId, "buyer", orderId), rewards.ruleVersion(),
                 occurredAt));
-        apply(new SecondhandCreditRepository.Event(PublicId.random(), tenantId, sellerId, +2, "TRADE_COMPLETED",
-                "SECONDHAND_ORDER", orderId.value(), dedupeKey(tenantId, "seller", orderId), RULE_VERSION,
+        apply(new SecondhandCreditRepository.Event(PublicId.random(), tenantId, sellerId, rewards.completedDelta(), "TRADE_COMPLETED",
+                "SECONDHAND_ORDER", orderId.value(), dedupeKey(tenantId, "seller", orderId), rewards.ruleVersion(),
                 occurredAt));
     }
 
     /** 仲裁败诉：−10。 */
     public void onArbitrationLoss(long tenantId, PublicId orderId, PublicId loserId, Instant occurredAt) {
         Objects.requireNonNull(loserId, "loserId");
-        apply(new SecondhandCreditRepository.Event(PublicId.random(), tenantId, loserId, -10, "ARBITRATION_LOSS",
-                "SECONDHAND_ORDER", orderId.value(), dedupeKey(tenantId, "arbitration", orderId), RULE_VERSION,
+        var rewards = rewards(tenantId);
+        apply(new SecondhandCreditRepository.Event(PublicId.random(), tenantId, loserId, rewards.arbitrationLossDelta(), "ARBITRATION_LOSS",
+                "SECONDHAND_ORDER", orderId.value(), dedupeKey(tenantId, "arbitration", orderId), rewards.ruleVersion(),
                 occurredAt));
     }
 
     // ------------------------------------------------------------------ 内部
 
     private void apply(SecondhandCreditRepository.Event event) {
-        if (!credits.record(event)) {
-            return;
-        }
-        // 并发计分（D-B11-002）：CAS 失败就静默丢弃会让该事件增量永久丢失——事件已按
-        // dedupeKey 记账，不会再来第二次，旧注释"下一次事件追平"不成立（下次读的是已更新分）。
-        // 分值是收敛量不抛错，但有界重读重算：clamp 保证无论重读到的基线是多少都落在 [0,100]。
-        for (int attempt = 0; attempt < MAX_SCORE_ATTEMPTS; attempt++) {
-            SecondhandCreditRepository.Score current = credits.find(event.tenantId(), event.userId())
-                    .orElseGet(() -> SecondhandCreditRepository.Score.initial(event.userId()));
-            int next = Math.max(0, Math.min(100, current.score() + event.delta()));
-            if (next == current.score()) {
-                return;
+        // 买家、卖家是两条独立事件事务：买家已提交而卖家失败时，重投只补卖家，不双计买家。
+        // 若调用方已有事务（如仲裁裁决），UnitOfWork 加入外层，裁决与扣分仍同提交同回滚。
+        unitOfWork.inTransaction(() -> {
+            var pending = credits.begin(event);
+            if (pending.isEmpty()) {
+                return null;
             }
-            if (credits.updateScore(event.tenantId(), event.userId(), current.version(), next,
-                    event.occurredAt())) {
-                return;
+            Event fact = pending.get();
+            for (int attempt = 0; attempt < MAX_SCORE_ATTEMPTS; attempt++) {
+                SecondhandCreditRepository.Score current = credits.findForUpdate(fact.tenantId(), fact.userId())
+                        .orElseGet(() -> SecondhandCreditRepository.Score.initial(fact.userId()));
+                int next = Math.max(0, Math.min(100, current.score() + fact.delta()));
+                if (next == current.score()) {
+                    complete(fact);
+                    return null;
+                }
+                if (credits.updateScore(fact.tenantId(), fact.userId(), current.version(), next, fact.occurredAt())) {
+                    complete(fact);
+                    return null;
+                }
             }
+            throw new IllegalStateException("信用分 CAS 连续 " + MAX_SCORE_ATTEMPTS + " 次失败，事件保持待应用并回滚");
+        });
+    }
+
+    private void complete(SecondhandCreditRepository.Event event) {
+        if (!credits.markApplied(event.tenantId(), event.dedupeKey(), time.now())) {
+            throw new IllegalStateException("信用事件未从待应用状态完成: " + event.dedupeKey());
         }
-        // 预算耗尽：放弃本增量（极小概率事件）。事件行已按 dedupeKey 留库含 delta，
-        // 修复路径 = 据事件表重算分数；无日志依赖的领域模块不另留痕。
     }
 
     private static String dedupeKey(long tenantId, String role, PublicId orderId) {

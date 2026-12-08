@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const { trade, taro } = vi.hoisted(() => ({
-  taro: { navigateTo: vi.fn(), showToast: vi.fn(), useDidShow: vi.fn() },
+  taro: { navigateTo: vi.fn(), showToast: vi.fn(), useDidShow: vi.fn(), useReachBottom: vi.fn(), showModal: vi.fn(), stopPullDownRefresh: vi.fn(), usePullDownRefresh: vi.fn() },
   trade: {
     listMySecondhandOffers: vi.fn(),
     listReceivedSecondhandOffers: vi.fn(),
@@ -26,8 +26,8 @@ function offer(overrides: Record<string, unknown> = {}): Record<string, unknown>
   }
 }
 
-function page(items: Record<string, unknown>[]): Record<string, unknown> {
-  return { items, nextCursor: null, hasMore: false }
+function page(items: Record<string, unknown>[], nextCursor: string | null = null, hasMore = false): Record<string, unknown> {
+  return { items, nextCursor, hasMore }
 }
 
 async function mountPage() {
@@ -55,7 +55,7 @@ describe('我的还价页（V131）', () => {
     wrapper.unmount()
   })
 
-  it('接受/拒绝/撤销回写行状态；去下单跳商品页', async () => {
+  it('接受/拒绝/撤销回写行状态；拒绝/撤销有二次确认（取消=不发起）；去下单跳商品页', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       rows: Array<Record<string, unknown>>
@@ -70,7 +70,13 @@ describe('我的还价页（V131）', () => {
     await flushPromises()
     expect(vm.rows[0].state).toBe('ACCEPTED')
 
+    // 拒绝/撤销是不可逆终态迁移：必须先过二次确认——取消（confirm:false）不发起请求
     trade.rejectSecondhandOffer.mockResolvedValue(offer({ state: 'REJECTED' }))
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+    await vm.reject(vm.rows[0])
+    expect(trade.rejectSecondhandOffer).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: true })
     await vm.reject(vm.rows[0])
     await flushPromises()
     expect(vm.rows[0].state).toBe('REJECTED')
@@ -79,6 +85,7 @@ describe('我的还价页（V131）', () => {
     await vm.cancel(vm.rows[0])
     await flushPromises()
     expect(vm.rows[0].state).toBe('CANCELLED')
+    expect(taro.showModal).toHaveBeenCalledTimes(3)
 
     vm.openListing(vm.rows[0])
     expect(taro.navigateTo).toHaveBeenCalledWith({
@@ -181,6 +188,93 @@ describe('我的还价页 · 分支补齐', () => {
     // 买家视角那句的结尾是"（逾期报价失效）"；卖家这一侧出现它就说明人称串了
     expect(text).not.toContain('（逾期报价失效）')
     expect(text).not.toContain('Invalid Date')
+    wrapper.unmount()
+  })
+
+  it('游标续页：保留当前页签查询并带 cursor 追加，hasMore 终止后不再请求', async () => {
+    trade.listMySecondhandOffers
+      .mockResolvedValueOnce(page([offer({ id: 'of-1' })], 'mine-2', true))
+      .mockResolvedValueOnce(page([offer({ id: 'of-2' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      rows: Array<{ id: string }>; nextCursor: string | null; hasMore: boolean
+      loadMore: () => Promise<void>
+    }
+    expect(vm.hasMore).toBe(true)
+    await vm.loadMore()
+    expect(trade.listMySecondhandOffers).toHaveBeenLastCalledWith({ limit: 100, cursor: 'mine-2' })
+    expect(vm.rows.map((row) => row.id)).toEqual(['of-1', 'of-2'])
+    expect(vm.nextCursor).toBeNull()
+    expect(vm.hasMore).toBe(false)
+    await vm.loadMore()
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('续页失败保留已加载行与游标，可重试；重复点击只发一次', async () => {
+    let release: ((value: Record<string, unknown>) => void) | undefined
+    trade.listMySecondhandOffers
+      .mockResolvedValueOnce(page([offer({ id: 'of-1' })], 'mine-2', true))
+      .mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      rows: Array<{ id: string }>; nextCursor: string | null; loadMoreError: string
+      loadMore: () => Promise<void>
+    }
+    const first = vm.loadMore()
+    await vm.loadMore()
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(2)
+    release?.(page([offer({ id: 'of-2' })]))
+    await first
+    expect(vm.rows.map((row) => row.id)).toEqual(['of-1', 'of-2'])
+
+    trade.listMySecondhandOffers
+      .mockResolvedValueOnce(page([offer({ id: 'of-1' })], 'mine-2', true))
+      .mockRejectedValueOnce(new Error('翻页超时'))
+    await (wrapper.vm as unknown as { load: () => Promise<void> }).load()
+    await vm.loadMore()
+    expect(vm.rows.map((row) => row.id)).toEqual(['of-1'])
+    expect(vm.nextCursor).toBe('mine-2')
+    expect(vm.loadMoreError).toBe('加载失败')
+    expect(wrapper.text()).toContain('点击重试')
+    wrapper.unmount()
+  })
+
+  it('切页签后旧页签的慢续页不得追加到新页签；新首页重置游标', async () => {
+    let releaseMine: ((value: Record<string, unknown>) => void) | undefined
+    trade.listMySecondhandOffers
+      .mockResolvedValueOnce(page([offer({ id: 'mine-1' })], 'mine-2', true))
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseMine = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      rows: Array<{ id: string }>; hasMore: boolean; nextCursor: string | null
+      loadMore: () => Promise<void>; switchTab: (tab: 'MINE' | 'RECEIVED') => Promise<void>
+    }
+    const pending = vm.loadMore()
+    await vm.switchTab('RECEIVED')
+    await flushPromises()
+    expect(trade.listReceivedSecondhandOffers).toHaveBeenCalledWith({ limit: 100 })
+    expect(vm.hasMore).toBe(false)
+    expect(vm.nextCursor).toBeNull()
+    releaseMine?.(page([offer({ id: 'mine-old-page-2' })]))
+    await pending
+    expect(vm.rows.map((row) => row.id)).toEqual(['of-1'])
+    expect(vm.rows[0]?.id).not.toBe('mine-old-page-2')
+    wrapper.unmount()
+  })
+
+  it('触底注册续页；下拉刷新重置游标且不带旧 cursor', async () => {
+    trade.listMySecondhandOffers
+      .mockResolvedValueOnce(page([offer({ id: 'of-1' })], 'mine-2', true))
+      .mockResolvedValueOnce(page([offer({ id: 'of-fresh' })]))
+    const wrapper = await mountPage()
+    expect(taro.useReachBottom).toHaveBeenCalledTimes(1)
+    const refresh = taro.usePullDownRefresh.mock.calls[0]?.[0] as () => void
+    refresh()
+    await flushPromises()
+    expect(trade.listMySecondhandOffers).toHaveBeenLastCalledWith({ limit: 100 })
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledTimes(2)
+    expect(taro.stopPullDownRefresh).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

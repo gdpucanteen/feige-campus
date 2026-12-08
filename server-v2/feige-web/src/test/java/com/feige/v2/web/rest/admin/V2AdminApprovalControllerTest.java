@@ -46,7 +46,9 @@ class V2AdminApprovalControllerTest {
     @BeforeEach
     void setUp() {
         approvals = mock(ApprovalApplicationService.class);
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminApprovalController(approvals), V2AdminEndpointHarness.tenants());
+        mvc = V2AdminEndpointHarness.mvc(new V2AdminApprovalController(approvals, mock(V2AdminErrandPreviewController.class),
+                new com.feige.v2.web.config.V2ApprovalJson(tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build()),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough()), V2AdminEndpointHarness.tenants());
     }
 
     @Test

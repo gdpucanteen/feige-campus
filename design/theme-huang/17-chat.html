@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>会话 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .chat { position: absolute; inset: 44px 0 0; display: flex; flex-direction: column; }
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 16px 10px; }
+  .nav__av { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(140deg, #FFE07A, #F0B400); display: grid; place-items: center; font-size: 13px; font-weight: 800; color: #4a3300; position: relative; }
+  .nav__av i { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--green); border: 2px solid #fff; }
+  .nav__t { font-size: 15px; font-weight: 800; }
+  .nav__s { font-size: 10px; color: var(--ink-3); margin-top: 2px; }
+  .nav__more { margin-left: auto; }
+
+  .msgs { flex: 1; overflow: hidden; padding: 4px 16px 0; }
+  .day { text-align: center; font-size: 10px; color: var(--ink-3); margin: 6px 0 14px; }
+  .day span { background: rgba(255,255,255,.7); padding: 4px 10px; border-radius: 999px; }
+
+  .m { display: flex; gap: 8px; margin-bottom: 14px; }
+  .m__av { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(140deg, #FFE7A8, #FFC53D); display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #6b4b00; flex: 0 0 30px; }
+  .bubble { max-width: 236px; padding: 11px 13px; border-radius: 16px; font-size: 13.5px; line-height: 1.5; background: var(--surface); box-shadow: 0 4px 12px rgba(176,128,0,.10); }
+  .m--me { flex-direction: row-reverse; }
+  .m--me .bubble { background: #FFF0C9; box-shadow: 0 4px 12px rgba(240,180,0,.16); }
+  .m--me .m__av { background: #1a1a1a; color: var(--brand); }
+  .time { font-size: 9px; color: var(--ink-4); margin-top: 5px; text-align: right; }
+
+  .thumb { width: 148px; height: 108px; border-radius: 14px; overflow: hidden; background: #ffe08a; margin-top: 6px; position: relative; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb b { position: absolute; left: 6px; bottom: 6px; font-size: 9px; background: rgba(26,26,26,.72); color: #fff; padding: 3px 7px; border-radius: 999px; font-weight: 600; }
+
+  .quick { display: flex; gap: 8px; padding: 2px 16px 10px; overflow: hidden; }
+  .quick .pill { height: 30px; font-size: 11.5px; }
+
+  .composer { display: flex; align-items: center; gap: 9px; padding: 10px 16px 26px; background: #fff; border-top: 1px solid var(--line-soft); }
+  .composer__field { flex: 1; height: 40px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); display: flex; align-items: center; padding: 0 14px; font-size: 13px; color: var(--ink-3); }
+  .composer__send { width: 40px; height: 40px; border-radius: 50%; background: var(--brand); display: grid; place-items: center; box-shadow: 0 6px 14px rgba(255,180,0,.4); }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="chat">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__av">陈<i></i></div>
+      <div>
+        <div class="nav__t">陈可 · 计算机 22</div>
+        <div class="nav__s">在线 · 通常 5 分钟内回复</div>
+      </div>
+      <div class="iconbtn nav__more" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="6" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18" r="1.4"/></svg>
+      </div>
+    </div>
+
+    <div class="msgs">
+      <div class="day"><span>今天 14:20</span></div>
+
+      <div class="m">
+        <div class="m__av">陈</div>
+        <div>
+          <div class="bubble">在吗？小推车还在的，社团换新剩下的，三层都能推 📦</div>
+          <div class="time" style="text-align:left">14:20</div>
+        </div>
+      </div>
+
+      <div class="m m--me">
+        <div class="m__av">林</div>
+        <div>
+          <div class="bubble">在的，什么时候方便自提？我在东区宿舍</div>
+          <div class="time">14:22</div>
+        </div>
+      </div>
+
+      <div class="m">
+        <div class="m__av">陈</div>
+        <div>
+          <div class="bubble">我今晚 7 点在三饭门口，顺路带过去也行
+            <div class="thumb"><img src="img/cart.jpg" alt="" /><b>实拍 · 三层推车</b></div>
+          </div>
+          <div class="time" style="text-align:left">14:23</div>
+        </div>
+      </div>
+
+      <div class="m m--me">
+        <div class="m__av">林</div>
+        <div>
+          <div class="bubble">那就 7 点三饭，我拍下咯 ✅</div>
+          <div class="time">14:24</div>
+        </div>
+      </div>
+
+      <div class="m">
+        <div class="m__av">陈</div>
+        <div>
+          <div class="bubble">收到，记得当面验一下轮子，有问题当场退</div>
+          <div class="time" style="text-align:left">14:25</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="quick">
+      <div class="pill">还在吗</div>
+      <div class="pill">可以便宜点吗</div>
+      <div class="pill">什么时候自提</div>
+      <div class="pill">发我实拍</div>
+    </div>
+
+    <div class="composer">
+      <div class="composer__field">说点什么，交易只在本校内…</div>
+      <div class="composer__send">
+        <svg class="ic" style="color:#1a1a1a" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6-7-2z"/></svg>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

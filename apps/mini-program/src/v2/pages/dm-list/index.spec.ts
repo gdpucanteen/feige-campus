@@ -88,6 +88,56 @@ beforeEach(() => {
 })
 
 describe('v2 私信会话列表', () => {
+  it('旧版共享会话显示旧历史标记', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [
+      conversation('legacy', { legacyMixedContext: true }),
+    ], hasMore: false }]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('旧版共用会话')
+    expect(wrapper.find('.v2-dm-list__legacy-tag').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('混合会话列表按行显示学校限制，仍可读取获准会话摘要', async () => {
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [
+      conversation('direct', { lastMessagePreview: '允许的会话摘要' }),
+      conversation('listing', { lastMessagePreview: null, listingId: 'listing', historyRestriction: {
+        action: 'secondhand.dm.history', reasonCode: 'SCHOOL_POLICY', policyVersion: 5,
+        verificationStatus: 'VERIFIED', recovery: 'SCHOOL_HELP',
+      } }),
+    ], hasMore: false }]))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('允许的会话摘要')
+    expect(wrapper.text()).toContain('学校已限制读取此会话的历史消息')
+    await wrapper.get('.v2-dm-list__history-remedy').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/help/index' })
+    wrapper.unmount()
+  })
+
+  it.each(['返回页', '续页'])('%s 收到禁读历史后清除旧摘要，并提供服务端指定的恢复入口', async (entry) => {
+    const denied = new V2ApiError({
+      code: 'SCHOOL_ACTION_DENIED', number: 30007, httpStatus: 403,
+      message: '学校暂停读取会话历史', traceId: 'test', retryable: false, envelope: true,
+      details: { action: 'dm.history.read', recovery: 'SCHOOL_HELP' },
+    })
+    const next = vi.fn().mockResolvedValueOnce({ items: [conversation('old')], hasMore: true }).mockRejectedValue(denied)
+    contentApi.listDmConversationsPager.mockReturnValue({ next })
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('在吗？')
+    const vm = wrapper.vm as unknown as {
+      conversations: unknown[]; hasMore: boolean; loadMore(): Promise<void>; load(options: { silent: boolean }): Promise<void>
+    }
+    if (entry === '续页') await vm.loadMore()
+    else await vm.load({ silent: true })
+    await flushPromises()
+    expect(vm.conversations).toEqual([])
+    expect(vm.hasMore).toBe(false)
+    expect(wrapper.text()).not.toContain('在吗？')
+    await wrapper.get('.feige-error-phase__action').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/help/index' })
+    wrapper.unmount()
+  })
+
   it('有会话 → success 渲染对方句柄与最后一条消息；点击进入会话详情', async () => {
     contentApi.listDmConversationsPager.mockReturnValue(makePager([
       { items: [conversation('c-1')], hasMore: false },
@@ -354,6 +404,30 @@ describe('v2 私信会话列表', () => {
     wrapper.unmount()
   })
 
+  it('动作在途闸：首个接受请求未返回前，重复触发不重复发起，返回后释放闸', async () => {
+    let resolveAccept: () => void = () => undefined
+    contentApi.acceptDmRequest.mockImplementationOnce(
+      () => new Promise<{ id: string; pendingRequest: boolean }>((resolve) => {
+        resolveAccept = () => resolve({ id: 'c-1', pendingRequest: false })
+      }),
+    )
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      actionPendingId: string | null
+      acceptRequest: (id: string) => Promise<void>
+    }
+    const first = vm.acceptRequest('c-1')
+    await flushPromises()
+    expect(vm.actionPendingId).toBe('c-1')
+    await vm.acceptRequest('c-1')
+    expect(contentApi.acceptDmRequest).toHaveBeenCalledTimes(1)
+    resolveAccept()
+    await first
+    await flushPromises()
+    expect(vm.actionPendingId).toBeNull()
+    wrapper.unmount()
+  })
+
   it('未读角标 >0 时在请求页签外亮角标；点撰写进 dm-new', async () => {
     contentApi.getDmUnreadSummary.mockResolvedValueOnce({ totalUnread: 3, pendingRequests: 5 })
     contentApi.listDmConversationsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
@@ -405,5 +479,25 @@ describe('v2 私信会话列表 · 分支补齐', () => {
     expect(wrapper.find('.v2-dm-list__listing-tag').exists()).toBe(true)
     expect(wrapper.text()).toContain('同学')
     wrapper.unmount()
+  })
+
+  it('卸载时清理在途会话防抖定时器：卸载后快进超时不再重载会话列表', async () => {
+    const pager = makePager([{ items: [conversation('c-1')], hasMore: false }])
+    contentApi.listDmConversationsPager.mockReturnValue(pager)
+    contentApi.searchUsers.mockResolvedValue({ items: [] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { keyword: string }
+    vi.useFakeTimers()
+    try {
+      const callsBefore = pager.next.mock.calls.length
+      vm.keyword = '在途关键词'
+      await flushPromises()
+      wrapper.unmount()
+      vi.advanceTimersByTime(400)
+      expect(pager.next.mock.calls.length).toBe(callsBefore)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flushPromises()
   })
 })

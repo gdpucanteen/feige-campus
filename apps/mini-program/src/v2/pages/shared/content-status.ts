@@ -42,6 +42,13 @@ export function isPublicContentState(state: string | null | undefined): boolean 
  * 这条"唯一"不是口号而是判据：`content-status.spec.ts` 会巡 src/v2 全树，
  * 任何文件再抄一份 `/v2/pages/content-detail/index?id=` 拼串即红（2026-10-15 一次归一 14 处）。
  */
-export function contentDetailPath(contentId: string): string {
-  return `/v2/pages/content-detail/index?id=${contentId}`
+export function contentDetailPath(contentId: string, commentId?: string, focus?: 'actors'): string {
+  const base = `/v2/pages/content-detail/index?id=${contentId}`
+  // 评论/回复通知要"点进去就定位到那一楼"（2026-11-22）：锚点必须以**查询参数**带过去。
+  // 服务端 route 给的是 `/…/index?id=x#c-{commentId}`，但 H5 是 hash 路由，`#c-` 会被路由吃掉；
+  // weapp 的 navigateTo 也不认 `#` 片段。统一转成 `commentId=`，由详情页自己滚动+闪一下。
+  let path = commentId ? `${base}&commentId=${encodeURIComponent(commentId)}` : base
+  // 赞/表态通知直达"谁赞过"面板，不必进详情后再找入口
+  if (focus) path += `&focus=${focus}`
+  return path
 }

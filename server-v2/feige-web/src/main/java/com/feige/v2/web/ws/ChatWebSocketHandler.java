@@ -10,15 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
-import com.feige.v2.commerce.application.SecondhandListingApplicationService;
-import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.port.RealtimeDeliveryPort.ProjectionRejected;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
-import com.feige.v2.social.port.ConversationListingLinkPort;
 import com.feige.v2.web.config.V2RealtimeJson;
 import com.feige.v2.web.error.TraceIdFilter;
 import org.slf4j.Logger;
@@ -82,10 +80,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private static final CloseStatus GATEWAY_UNWIRED = new CloseStatus(1013, "realtime gateway not wired");
 
     private final DirectMessageApplicationService messages;
+    private final com.feige.v2.platform.notification.NotificationApplicationService notifications;
     private final StudentVerificationApplicationService profiles;
-    private final SecondhandPolicyApplicationService secondhandPolicy;
-    private final SecondhandListingApplicationService secondhandListings;
-    private final ConversationListingLinkPort listingLinks;
     private final ObjectProvider<ChatSessionGateway> gateway;
     /** 跨副本连接上限（R-1）：未装配（单副本）时只走实例级上限，行为与历史版本一致。 */
     private final ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter;
@@ -99,18 +95,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     public ChatWebSocketHandler(DirectMessageApplicationService messages,
                                 StudentVerificationApplicationService profiles,
-                                SecondhandPolicyApplicationService secondhandPolicy,
-                                SecondhandListingApplicationService secondhandListings,
-                                ConversationListingLinkPort listingLinks,
                                 ObjectProvider<ChatSessionGateway> gateway,
                                 ObjectProvider<com.feige.v2.social.port.ChatConnectionLimiter> connectionLimiter,
                                 V2RealtimeJson json,
-                                com.feige.v2.identity.application.TenantApplicationService tenants) {
+                                com.feige.v2.identity.application.TenantApplicationService tenants,
+                                com.feige.v2.platform.notification.NotificationApplicationService notifications) {
+        this.notifications = notifications;
         this.messages = messages;
         this.profiles = profiles;
-        this.secondhandPolicy = secondhandPolicy;
-        this.secondhandListings = secondhandListings;
-        this.listingLinks = listingLinks;
         this.gateway = gateway;
         this.connectionLimiter = connectionLimiter;
         this.json = json;
@@ -159,20 +151,51 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.SERVER_ERROR.withReason("session registration failed"));
             return;
         }
-        // 重连补发（IM 打磨 2026-10-24 R-2）：会话注册成功即异步补投离线期间的消息——
-        // 不在握手线程上做 IO；有界批（undeliveredFlushBatch）、逐条重判权限、失败只记日志。
-        // 代次守卫：生产网关从 1 起签发代次；0 = 注册未真正发生（替身/未装配），没有路由
-        // 事实可补发，也不启动后台任务（补发会与帧处理并发调用应用服务，单测里构成竞态）。
         Object generation = session.getAttributes().get(ATTR_GENERATION);
-        if (generation instanceof Long value && value >= 1L) {
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
-                try {
-                    messages.flushAllUndelivered(context(tenant, PublicId.random().value()));
-                } catch (RuntimeException ex) {
-                    log.info("ws 重连补发未完成 actor={} code={}", tenant.actorId(), ex.getClass().getSimpleName());
-                }
-            });
+        if (generation instanceof Long value && value > 0) {
+            liveGenerations.merge(tenant.actorId(), value, Math::max);
+            scheduleFlush(session, tenant, value, null, 0);
         }
+    }
+
+    private final ConcurrentMap<PublicId, Long> liveGenerations = new ConcurrentHashMap<>();
+    private final java.util.concurrent.ScheduledExecutorService backlog =
+            java.util.concurrent.Executors.newScheduledThreadPool(2,
+                    Thread.ofPlatform().daemon().name("chat-backlog-", 0).factory());
+
+    @jakarta.annotation.PreDestroy
+    public void closeBacklog() {
+        backlog.shutdownNow();
+    }
+
+    private void scheduleFlush(WebSocketSession session, ActiveTenant tenant, long generation, PublicId after, int retries) {
+        backlog.schedule(() -> {
+            if (!session.isOpen() || !Long.valueOf(generation).equals(liveGenerations.get(tenant.actorId()))) {
+                return;
+            }
+            try {
+                ActiveTenant current = revalidatedTenant(session, tenant);
+                if (current == null) {
+                    return;
+                }
+                var page = messages.flushUndeliveredPage(context(current, PublicId.random().value()), after);
+                if (page.backpressure()) {
+                    if (retries >= 6 && page.routed() == 0) {
+                        try {
+                            session.close(new CloseStatus(1013, "slow consumer"));
+                        } catch (IOException failure) {
+                            log.debug("ws 关闭慢连接失败", failure);
+                        }
+                    } else {
+                        scheduleFlush(session, current, generation, page.nextCursor(), page.routed() > 0 ? 1 : retries + 1);
+                    }
+                } else if (page.nextCursor() != null) {
+                    scheduleFlush(session, current, generation, page.nextCursor(), 0);
+                }
+            } catch (RuntimeException failure) {
+                log.info("ws 重连补收中止 actor={} code={}", tenant.actorId(), failure.getClass().getSimpleName());
+            }
+        }, 25L << retries, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -257,6 +280,10 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         if (tenant == null) {
             return;
         }
+        Object generation = session.getAttributes().get(ATTR_GENERATION);
+        if (generation instanceof Long value) {
+            liveGenerations.remove(tenant.actorId(), value);
+        }
         if (Boolean.TRUE.equals(session.getAttributes().get(ATTR_COUNTED))) {
             AtomicInteger count = connections.get(tenant.actorId());
             if (count != null && count.decrementAndGet() <= 0) {
@@ -270,7 +297,6 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 limiter.release(tenant.actorId());
             }
         }
-        Object generation = session.getAttributes().get(ATTR_GENERATION);
         ChatSessionGateway wired = gateway.getIfAvailable();
         if (generation instanceof Long value && wired != null) {
             wired.unregisterSession(tenant.actorId(), value);
@@ -283,6 +309,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                                 tools.jackson.databind.JsonNode frame) throws IOException {
         String clientMessageId = frame.path("clientMessageId").asText("");
         PublicId conversationId = parseId(frame.path("conversationId").asText(""));
+        PublicId orderId = parseId(frame.path("orderId").asText(""));
         String body = frame.path("body").asText("");
         if (!PublicId.isValid(clientMessageId)) {
             sendError(session, null, ErrorCode.VALIDATION_FAILED, "clientMessageId 必须是 UUIDv7");
@@ -292,6 +319,10 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             sendError(session, clientMessageId, ErrorCode.VALIDATION_FAILED, "conversationId 必须是 UUIDv7");
             return;
         }
+        if (frame.has("orderId") && orderId == null) {
+            sendError(session, clientMessageId, ErrorCode.VALIDATION_FAILED, "orderId 必须是 UUIDv7");
+            return;
+        }
         if (body.isBlank() || body.codePointCount(0, body.length()) > MAX_BODY_CODEPOINTS) {
             sendError(session, clientMessageId, ErrorCode.VALIDATION_FAILED,
                     "body 长度必须在 1~" + MAX_BODY_CODEPOINTS + " 码点");
@@ -299,11 +330,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         }
         try {
             SocialCommandContext commandContext = context(tenant, clientMessageId);
-            ensureSecondhandConversationAllowed(commandContext, conversationId);
-            send(session, ackOf(messages.sendIn(commandContext, conversationId, body, null),
+            send(session, ackOf(messages.sendIn(commandContext, conversationId, body, null, null, orderId),
                     clientMessageId));
         } catch (V2Exception ex) {
-            sendError(session, clientMessageId, ex.errorCode(), ex.detail());
+            var details = switch (ex) {
+                case com.feige.v2.contracts.access.SchoolActionDenied denied -> denied.details();
+                case com.feige.v2.social.application.ConsultationRateLimited limited -> limited.details();
+                default -> Map.<String, Object>of();
+            };
+            sendError(session, clientMessageId, ex.errorCode(), ex.detail(), details);
         } catch (RuntimeException ex) {
             log.warn("ws chat.send 未预期失败 actor={} error={}", tenant.actorId(),
                     ex.getClass().getSimpleName());
@@ -311,29 +346,6 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    /**
-     * 二手商品咨询复用私信会话；WebSocket 与 HTTP 写入口必须共享同一套准入判断，
-     * 否则客户端只需切换传输协议即可绕过认证和商品可见性校验。
-     */
-    private void ensureSecondhandConversationAllowed(SocialCommandContext context, PublicId conversationId) {
-        List<PublicId> linkedListings = listingLinks.listingIdsForConversations(context.tenantId(), List.of(conversationId))
-                .getOrDefault(conversationId, List.of());
-        if (linkedListings.isEmpty()) {
-            return;
-        }
-        secondhandPolicy.requireCertified(context.tenant(), "商品咨询私聊");
-        requirePeerCertified(context, messages.peerIdForConversation(context, conversationId));
-    }
-
-    private void requirePeerCertified(SocialCommandContext context, PublicId peerUserId) {
-        StudentVerificationApplicationService.VerificationSnapshot snapshot =
-                profiles.snapshotFor(peerUserId, context.tenantId());
-        if (!snapshot.status().verified()
-                || snapshot.verificationSchoolId() == null
-                || snapshot.verificationSchoolId() != context.tenantId()) {
-            throw ErrorCode.STUDENT_VERIFICATION_REQUIRED.of("对方尚未完成本校学生认证，暂不可发起咨询");
-        }
-    }
     private SocialCommandContext context(ActiveTenant tenant, String clientMessageId) {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(tenant.actorId(), tenant.tenantId());
@@ -358,18 +370,65 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     private boolean pushTo(WebSocketSession guarded, String payloadText, String eventId) {
         try {
-            guarded.sendMessage(new TextMessage(json.chatPush(payloadText, eventId)));
+            synchronized (guarded) {
+                ActiveTenant original = tenantOf(guarded);
+                ActiveTenant current = original == null ? null : revalidatedTenant(guarded, original);
+                if (current == null) {
+                    guarded.close(CloseStatus.POLICY_VIOLATION.withReason("session revoked"));
+                    return false;
+                }
+                payloadText = currentPayload(current, payloadText);
+                guarded.sendMessage(new TextMessage(json.chatPush(payloadText, eventId)));
+            }
             return true;
+        } catch (ProjectionRejected refused) {
+            throw refused;
         } catch (IOException | RuntimeException ex) {
+            try {
+                guarded.close(CloseStatus.SERVER_ERROR);
+            } catch (IOException closeFailure) {
+                // 对端已断开：关闭失败没有补救动作，但保留诊断线索。
+                log.debug("ws 关闭失败 sessionId={} error={}", guarded.getId(),
+                        closeFailure.getClass().getSimpleName());
+            }
             log.warn("ws 推送失败 sessionId={} error={}", guarded.getId(), ex.getClass().getSimpleName());
             return false;
         }
     }
 
+    private String currentPayload(ActiveTenant tenant, String payloadText) {
+        try {
+            var payload = json.parse(payloadText);
+            if (payload.has("messageId")) {
+                PublicId id = PublicId.parse(payload.path("messageId").asText());
+                return messages.socketPayload(context(tenant, PublicId.random().value()), id,
+                        "READ_RECEIPT".equals(payload.path("kind").asText()));
+            }
+            if (payload.has("notificationId") && payload.path("tenantId").asLong(-1) == tenant.tenantId()
+                    && tenant.actorId().value().equals(payload.path("recipientId").asText())) {
+                var fact = notifications.currentFact(PublicId.parse(payload.path("notificationId").asText()),
+                        tenant.tenantId(), tenant.actorId());
+                var frame = new LinkedHashMap<String, Object>();
+                frame.put("notificationId", fact.id().value());
+                frame.put("tenantId", fact.tenantId());
+                frame.put("recipientId", fact.recipientId().value());
+                frame.put("kind", fact.kind());
+                frame.put("title", fact.title());
+                frame.put("body", fact.body());
+                frame.put("route", fact.route());
+                frame.put("masked", fact.masked());
+                return json.write(frame);
+            }
+        } catch (RuntimeException unavailable) {
+            log.debug("ws 帧投影不可用 actor={} error={}", tenant.actorId(), unavailable.getClass().getSimpleName());
+        }
+        throw new ProjectionRejected();
+    }
+
     private void send(WebSocketSession session, Map<String, Object> fields) throws IOException {
         WebSocketSession target = guardedOf(session);
         try {
-            target.sendMessage(new TextMessage(json.write(fields)));
+            synchronized (target) { target.sendMessage(new TextMessage(json.write(fields))); }
         } catch (IOException ex) {
             log.warn("ws 帧发送失败 sessionId={} error={}", session.getId(), ex.getClass().getSimpleName());
             throw ex;
@@ -377,6 +436,10 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void sendError(WebSocketSession session, String clientMessageId, ErrorCode code, String message) {
+        sendError(session, clientMessageId, code, message, Map.of());
+    }
+
+    private void sendError(WebSocketSession session, String clientMessageId, ErrorCode code, String message, Map<String, Object> details) {
         try {
             Map<String, Object> fields = new LinkedHashMap<>();
             fields.put("type", "chat.error");
@@ -385,6 +448,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             }
             fields.put("code", code.code());
             fields.put("message", message);
+            if (!details.isEmpty()) fields.put("details", details);
             send(session, fields);
         } catch (IOException ex) {
             try {

@@ -18,13 +18,22 @@ const configIndexSource = readFileSync(resolve(process.cwd(), 'config', 'index.t
 
 const sourceRoot = resolve(process.cwd(), 'src')
 
-/** 主包页面：`pages: [...]` 里以 v2/pages/ 开头的条目。 */
-const mainPages = [...appConfigSource.matchAll(/'([\w/-]+)'/g)]
+/**
+ * 主包页面：`pages: [...]` 块内的 v2 条目。
+ * 2026-12-01 起分包 root 也写成 `v2/pages/<page>`（单页分包），不能再对全文做正则，
+ * 否则 root 会被误当成主包页面；这里只切出 defineAppConfig 顶层的 pages 数组。
+ */
+const mainPagesBlock = appConfigSource.match(/\n {2}pages: \[([\s\S]*?)\n {2}\],/)?.[1] ?? ''
+const mainPages = [...mainPagesBlock.matchAll(/'([\w/-]+)'/g)]
   .map((match) => match[1])
   .filter((page) => page.startsWith('v2/pages/'))
 
-/** 分包：`root: 'xxx', pages: [...]` 结构 → 拼出全路径页面集合。 */
-const subPackagePages = [...appConfigSource.matchAll(/root: '([\w/-]+)',\s*\n\s*pages: \[([^\]]*)\]/g)]
+/**
+ * 分包：`root: 'xxx', pages: [...]` 结构 → 拼出全路径页面集合。
+ * 2026-12-01 起支持"单页分包"（root 即页面目录，pages 只有 'index'），写成一行，
+ * 因此 root 与 pages 之间不再强制换行。
+ */
+const subPackagePages = [...appConfigSource.matchAll(/root: '([\w/-]+)',\s*pages: \[([^\]]*)\]/g)]
   .flatMap((block) => {
     const root = block[1]
     return [...block[2].matchAll(/'([\w/-]+)'/g)].map((page) => `${root}/${page[1]}`)

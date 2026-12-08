@@ -14,30 +14,30 @@
       <view class="v2-security__field">
         <text class="v2-security__label">{{ t('mini.security.currentPassword') }}</text>
         <view class="v2-security__control">
-          <input
-          v-model="form.currentPassword"
+          <input v-model="form.currentPassword"
+          cursor-spacing="20"
           class="v2-security__input"
           type="text"
           :password="true"
           :placeholder="t('mini.security.currentPasswordPlaceholder')"
+          placeholder-class="v2-security__ph"
           :disabled="submitting"
         >
-          <text v-if="!form.currentPassword" class="v2-security__ph">{{ t('mini.security.currentPasswordPlaceholder') }}</text>
         </view>
       </view>
 
       <view class="v2-security__field">
         <text class="v2-security__label">{{ t('mini.security.newPassword') }}</text>
         <view class="v2-security__control">
-          <input
-          v-model="form.newPassword"
+          <input v-model="form.newPassword"
+          cursor-spacing="20"
           class="v2-security__input"
           type="text"
           :password="true"
           :placeholder="t('mini.security.newPasswordPlaceholder')"
+          placeholder-class="v2-security__ph"
           :disabled="submitting"
         >
-          <text v-if="!form.newPassword" class="v2-security__ph">{{ t('mini.security.newPasswordPlaceholder') }}</text>
         </view>
       </view>
 
@@ -70,8 +70,8 @@
       <view class="v2-security__field">
         <text class="v2-security__label">{{ t('mini.security.currentPasswordConfirm') }}</text>
         <view class="v2-security__control">
-          <input
-          v-model="sqForm.currentPassword"
+          <input v-model="sqForm.currentPassword" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-security__input"
           type="text"
           :password="true"
@@ -101,8 +101,8 @@
           </view>
         </picker>
         <view class="v2-security__control">
-          <input
-          v-model="sqRows[index].answer"
+          <input v-model="sqRows[index].answer" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-security__input"
           :placeholder="sqRows[index].key ? t('mini.tpl.enter-answer-case-insensitive') : t('mini.tpl.choose-a-question-first')"
           :disabled="sqBusy || !sqRows[index].key"
@@ -220,8 +220,8 @@
         <view v-if="mfaStep === 'password'" class="v2-security__field">
           <text class="v2-security__label">{{ t('mini.security.currentPassword') }}</text>
           <view class="v2-security__control">
-          <input
-            v-model="mfaPassword"
+          <input v-model="mfaPassword" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-security__input"
             type="text"
             :password="true"
@@ -246,8 +246,8 @@
           <text class="v2-security__card-hint">{{ t('mini.security.mfaExpires', { p1: formatDateTime(mfaChallenge?.expiresAt) }) }}</text>
           <text class="v2-security__label">{{ t('mini.security.mfaCode') }}</text>
           <view class="v2-security__control">
-          <input
-            v-model="mfaCode"
+          <input v-model="mfaCode" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-security__input"
             type="text"
             :maxlength="16"
@@ -295,6 +295,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
+import { copyTextWithToast } from '../../shared/clipboard'
 import {
   changePassword,
   enrollMfa,
@@ -643,8 +644,11 @@ async function confirmMfa(): Promise<void> {
 
 async function copyMfaSecret(): Promise<void> {
   if (!mfaSecret.value) return
-  await Taro.setClipboardData({ data: mfaSecret.value }).catch(() => undefined)
-}defineExpose({
+  // J-9：原来 `catch(() => undefined)` 静默吞掉失败——用户点了"复制密钥"却什么都没发生，
+  // 粘贴时拿到旧剪贴板内容。统一出口给成功/失败两种结局，非安全上下文额外给"长按选择"的指引。
+  await copyTextWithToast(mfaSecret.value)
+}
+defineExpose({
   form,
   canSubmit,
   submitting,
@@ -698,6 +702,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-security {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
@@ -719,13 +724,11 @@ onMounted(() => {
   &__field { display: flex; flex-direction: column; gap: 8rpx; }
   &__label { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__control { position: relative; }
+  /* 占位只画原生一层：weapp 走 placeholder-class，H5 走全局 .weui-input::placeholder。
+     自绘层叠在原生的正上方（font 28rpx vs 输入框 28rpx + 8rpx 内边距），两层字一高一低。 */
   &__ph {
-    position: absolute; left: 0; right: 0; top: 0; bottom: 0;
-    display: flex; align-items: center;
     font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.4;
     color: var(--feige-text-placeholder);
-    pointer-events: none;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   &__input {
     min-height: 80rpx;

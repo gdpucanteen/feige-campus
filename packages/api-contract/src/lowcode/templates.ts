@@ -9,8 +9,10 @@
 import type { components } from '../../generated/typescript/schema'
 import { checkSchemaAgainstRegistry } from './component-registry'
 import { validateSchemaDataSources } from './data-source-registry'
-import { validateLowcodePageSchema, type LowcodeSchemaIssue } from './page-schema-v3'
+import { LOWCODE_SCHEMA_LIMITS, validateLowcodePageSchema, type LowcodeSchemaIssue } from './page-schema-v3'
 import { validateSchemaRoutes } from './route-registry'
+import { ERRAND_PUBLISH_SCHEMA } from './templates/errand-publish'
+import { INHERIT_THEME_REF } from './theme-registry'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
@@ -29,7 +31,15 @@ export interface LowcodeTemplateInstantiateOptions {
   routeMiniProgram?: string
 }
 
-const THEME_CAMPUS = 'theme-campus-default-v1'
+/**
+ * 模板默认主题：跟随小程序皮肤。
+ *
+ * 2026-12-01 之前是 `theme-campus-default-v1`（校园蓝）。问题不在模板本身，而在
+ * 模板实例化出的页面会把蓝色写进 `themeRef`：用户把 App 换成明亮黄后，运营发布过的
+ * 低代码区块仍是蓝底灰卡，页面里嵌一块不同色的区域。模板是"默认长什么样"的出处，
+ * 默认就该跟皮肤；确实需要固定配色的页面由运营在页面设置里显式选一套主题。
+ */
+const THEME_DEFAULT = INHERIT_THEME_REF
 
 const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
   schemaVersion: '3.0',
@@ -41,7 +51,7 @@ const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/home', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'campus-home-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'header-region',
@@ -106,7 +116,7 @@ const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
   actions: [
     { id: 'go-activity', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { from: { type: 'literal', value: 'home' } } } },
     { id: 'go-activity-item', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { activityId: { type: 'item', value: 'id' }, from: { type: 'literal', value: 'home' } } } },
-    { id: 'go-campus', actionType: 'navigate', config: { target: 'h5-route', route: '/campus' } },
+    { id: 'go-campus', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'campus' } },
     { id: 'share-home', actionType: 'share', config: { title: '飞鸽校园' } },
     { id: 'call-service', actionType: 'call-phone', config: { phoneNumber: '0755-1234567' } },
     { id: 'native-publish', actionType: 'native-business-action', config: { nativeActionKey: 'content:post:create' } },
@@ -114,7 +124,7 @@ const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-activity-list', targetNodeId: 'activity-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '页面暂时无法加载' },
   releaseMeta: { createdBy: 'template:campus-home-v1', createdAt: '2026-09-30T00:00:00Z' },
 }
@@ -129,7 +139,7 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/activity', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'activity-detail-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'cover-region',
@@ -147,14 +157,13 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
       layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
       nodes: [
         { id: 'activity-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '活动标题（点击编辑）', contentI18nKey: 'mini.lcTxt.event-title-tap-to-edit', lines: 2 }, style: { fontSize: 36, fontWeight: 'bold' }, events: [], visibleWhen: null },
-        { id: 'activity-badge', componentType: 'badge', componentVersion: '1.0.0', props: { text: '报名中', textI18nKey: 'mini.lcTxt.registration-open', tone: 'primary' }, style: {}, events: [], visibleWhen: null },
       ],
     },
     {
       id: 'time-region',
       layout: { type: 'stack', gap: { value: 8, unit: 'rpx' } },
       nodes: [
-        { id: 'activity-time', componentType: 'text', componentVersion: '1.0.0', props: { content: '时间：2026-10-01 09:00 - 18:00', lines: 1 }, style: { color: 'token:text-secondary' }, events: [], visibleWhen: null },
+        { id: 'activity-time', componentType: 'text', componentVersion: '1.0.0', props: { content: '时间：2026-10-01\n09:00 - 18:00', lines: 2 }, style: { color: 'token:text-secondary' }, events: [], visibleWhen: null },
         {
           id: 'activity-countdown', componentType: 'activity-countdown', componentVersion: '1.0.0',
           props: { endsAt: '2026-10-01T18:00:00+08:00', prefixText: '距报名截止', prefixTextI18nKey: 'mini.lcTxt.time-left-to-register' },
@@ -180,7 +189,7 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
         },
         {
           id: 'activity-signup', componentType: 'signup-entry', componentVersion: '1.0.0',
-          props: { label: '立即报名', labelI18nKey: 'mini.lcTxt.register-now', signupActionKey: 'activity:signup:open', requireVerified: true },
+          props: { label: '活动入口', labelI18nKey: 'mini.lcTxt.activity-entry', signupActionKey: 'activity:signup:open', requireVerified: true },
           style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'signup-activity' }], visibleWhen: null,
         },
       ],
@@ -209,7 +218,7 @@ const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-activity-detail', targetNodeId: 'activity-countdown', fieldMapping: [{ from: 'endsAt', to: 'props.endsAt' }] },
     { sourceId: 'ds-activity-list', targetNodeId: 'recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '活动详情暂时无法加载' },
   releaseMeta: { createdBy: 'template:activity-detail-v1', createdAt: '2026-09-30T00:00:00Z' },
 }
@@ -224,7 +233,7 @@ const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/product', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'product-detail-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'gallery-region',
@@ -300,7 +309,7 @@ const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-product-summary', targetNodeId: 'product-info-node', fieldMapping: [{ from: 'title', to: 'props.title' }] },
     { sourceId: 'ds-product-list', targetNodeId: 'recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '商品详情暂时无法加载' },
   releaseMeta: { createdBy: 'template:product-detail-v1', createdAt: '2026-09-30T00:00:00Z' },
 }
@@ -321,7 +330,7 @@ const GENERIC_LIST_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/list', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'generic-list-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'header-region',
@@ -368,7 +377,7 @@ const GENERIC_LIST_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-activity-list', targetNodeId: 'list-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '列表页暂时无法加载' },
   releaseMeta: { createdBy: 'template:generic-list-v1', createdAt: '2026-10-14T00:00:00Z' },
 }
@@ -386,7 +395,7 @@ const CONTENT_ARTICLE_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/article', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'content-article-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'cover-region',
@@ -440,7 +449,7 @@ const CONTENT_ARTICLE_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-activity-list', targetNodeId: 'article-recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '内容页暂时无法加载' },
   releaseMeta: { createdBy: 'template:content-article-v1', createdAt: '2026-10-14T00:00:00Z' },
 }
@@ -458,7 +467,7 @@ const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/profile', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'profile-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'header-region',
@@ -535,7 +544,7 @@ const PROFILE_SCHEMA: LowcodePageSchemaV3 = {
     { id: 'go-settings', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'settings' } },
   ],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '个人中心暂时无法加载' },
   releaseMeta: { createdBy: 'template:profile-v1', createdAt: '2026-10-14T00:00:00Z' },
 }
@@ -555,7 +564,7 @@ const FORUM_HOME_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/forum', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'forum-home-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'header-region',
@@ -611,92 +620,16 @@ const FORUM_HOME_SCHEMA: LowcodePageSchemaV3 = {
     { id: 'go-feed', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'feed' } },
   ],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '论坛首页暂时无法加载' },
   releaseMeta: { createdBy: 'template:forum-home-v1', createdAt: '2026-10-24T00:00:00Z' },
 }
 
 /**
- * 跑腿下单页：取件/送货地址选择器 + 物品描述/期望费用输入 + 价格标签 + 下单按钮。
+ * 跑腿下单页：取件/送货地址选择器 + 物品描述/费用说明 + 下单按钮。
  * 下单按钮走登记的原生业务动作（trade:errand:order-create），在低代码页定制完外观后
- * 仍能直达真实跑腿下单流程；边框/地址选项/价格颜色等全部可编辑。
+ * 仍能直达真实跑腿下单流程；未接报价时明确提示下一步按本校规则报价。
  */
-const ERRAND_PUBLISH_SCHEMA: LowcodePageSchemaV3 = {
-  schemaVersion: '3.0',
-  pageKey: 'errand-publish',
-  target: ['h5', 'mini-program'],
-  pageMeta: {
-    title: '跑腿下单',
-    titleI18nKey: 'mini.lcTpl.errandPublish.title',
-    route: { h5: '/errand', miniProgram: '/v2/pages/lowcode/index' },
-    templateKey: 'errand-publish-v1',
-  },
-  themeRef: THEME_CAMPUS,
-  regions: [
-    {
-      id: 'header-region',
-      layout: { type: 'stack', gap: { value: 8, unit: 'rpx' } },
-      nodes: [
-        { id: 'errand-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '校园跑腿', contentI18nKey: 'mini.lcTxt.campus-errands', lines: 1 }, style: { fontSize: 40, fontWeight: 'bold', margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
-        { id: 'errand-lead', componentType: 'text', componentVersion: '1.0.0', props: { content: '校内取送 · 全程可追踪', contentI18nKey: 'mini.lcTxt.campus-pickup-and-delivery-fully-trackable', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24, margin: { value: 24, unit: 'rpx' } }, events: [], visibleWhen: null },
-      ],
-    },
-    {
-      id: 'form-region',
-      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
-      nodes: [
-        {
-          id: 'errand-form-card', componentType: 'card', componentVersion: '1.0.0', props: { padded: true, headerTitle: '下单信息', headerTitleI18nKey: 'mini.lcTxt.order-details' }, style: { borderRadius: 16 }, events: [], visibleWhen: null,
-          nodes: [
-            { id: 'errand-pickup', componentType: 'address-picker', componentVersion: '1.0.0', props: { label: '取件地址', labelI18nKey: 'mini.lcTxt.pickup-address', placeholder: '请选择取件地址', placeholderI18nKey: 'mini.lcTxt.select-pickup-address', fieldKey: 'errandPickupPoint', options: [{ value: 'dorm-a', label: '宿舍楼 A 栋', labelI18nKey: 'mini.lcTxt.dormitory-a' }, { value: 'dorm-b', label: '宿舍楼 B 栋', labelI18nKey: 'mini.lcTxt.dormitory-b' }, { value: 'lib', label: '图书馆', labelI18nKey: 'mini.lcTxt.library' }, { value: 'canteen', label: '第一食堂', labelI18nKey: 'mini.lcTxt.canteen-1' }, { value: 'express', label: '快递站', labelI18nKey: 'mini.lcTxt.parcel-station' }], borderColor: 'token:primary', borderWidth: 1, radius: 12, height: 88, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
-            { id: 'errand-dropoff', componentType: 'address-picker', componentVersion: '1.0.0', props: { label: '送货地址', labelI18nKey: 'mini.lcTxt.delivery-address', placeholder: '请选择送货地址', placeholderI18nKey: 'mini.lcTxt.select-delivery-address', fieldKey: 'errandDeliverToPoint', options: [{ value: 'dorm-a', label: '宿舍楼 A 栋', labelI18nKey: 'mini.lcTxt.dormitory-a' }, { value: 'dorm-b', label: '宿舍楼 B 栋', labelI18nKey: 'mini.lcTxt.dormitory-b' }, { value: 'lib', label: '图书馆', labelI18nKey: 'mini.lcTxt.library' }, { value: 'canteen', label: '第一食堂', labelI18nKey: 'mini.lcTxt.canteen-1' }, { value: 'express', label: '快递站', labelI18nKey: 'mini.lcTxt.parcel-station' }], borderColor: 'token:primary', borderWidth: 1, radius: 12, height: 88, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
-            { id: 'errand-desc', componentType: 'form-input', componentVersion: '1.0.0', props: { placeholder: '物品名称/规格（可选）', placeholderI18nKey: 'mini.lcTxt.item-name-specs-optional', type: 'text', fieldKey: 'errandItemDescription', borderColor: 'token:border', borderWidth: 1, radius: 12, height: 96, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
-            { id: 'errand-fee', componentType: 'form-input', componentVersion: '1.0.0', props: { placeholder: '期望配送费（元）', placeholderI18nKey: 'mini.lcTxt.expected-delivery-fee-cny', type: 'number', fieldKey: 'errandTipYuan', borderColor: 'token:border', borderWidth: 1, radius: 12, height: 96, fontSize: 28 }, style: {}, events: [], visibleWhen: null },
-          ],
-        },
-        {
-          id: 'errand-price-row', componentType: 'row', componentVersion: '1.0.0', props: { gap: 12 }, style: {}, events: [], visibleWhen: null,
-          nodes: [
-            { id: 'errand-price', componentType: 'price-tag', componentVersion: '1.0.0', props: { price: 3, unit: ' 起', unitI18nKey: 'mini.lcTxt.from', priceColor: 'token:warning', priceSize: 40, priceWeight: 700 }, style: {}, events: [], visibleWhen: null },
-            { id: 'errand-price-note', componentType: 'text', componentVersion: '1.0.0', props: { content: '基础配送费，实际以接单页为准', contentI18nKey: 'mini.lcTxt.base-fee-the-final-amount-is-shown-on', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 22 }, events: [], visibleWhen: null },
-          ],
-        },
-      ],
-    },
-    {
-      id: 'cta-region',
-      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
-      nodes: [
-        {
-          id: 'errand-submit', componentType: 'form-button', componentVersion: '1.0.0',
-          props: { label: '立即下单', labelI18nKey: 'mini.lcTxt.place-order', bgColor: 'token:cta', textColor: '#ffffff', radius: 16, height: 96, fontSize: 32, fontWeight: '600' },
-          style: {}, events: [{ event: 'tap', actionId: 'go-errand-form' }], visibleWhen: null,
-        },
-        { id: 'errand-tip', componentType: 'text', componentVersion: '1.0.0', props: { content: '发布后由校内跑腿员接单配送', contentI18nKey: 'mini.lcTxt.a-campus-rider-will-accept-and-deliver-after', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 22, textAlign: 'center' }, events: [], visibleWhen: null },
-      ],
-    },
-  ],
-  actions: [
-    {
-      id: 'go-errand-form',
-      actionType: 'form-submit',
-      config: {
-        nativeActionKey: 'trade:errand:order-create',
-        fieldMapping: {
-          pickupPoint: 'errandPickupPoint',
-          deliverToPoint: 'errandDeliverToPoint',
-          itemDescription: 'errandItemDescription',
-          tipYuanText: 'errandTipYuan',
-        },
-      },
-    },
-    { id: 'track-errand', actionType: 'track-event', config: { eventKey: 'errand.submit.tap' } },
-  ],
-  dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
-  fallback: { mode: 'page-safe-fallback', message: '跑腿下单页暂时无法加载' },
-  releaseMeta: { createdBy: 'template:errand-publish-v1', createdAt: '2026-10-24T00:00:00Z' },
-}
 
 /**
  * 二手闲置列表：标题 + 搜索入口 + 分类选项卡 + 闲置卡片流 + 发布入口（绑定 ds-product-list 真实契约数据源）。
@@ -712,7 +645,7 @@ const SECONDHAND_LIST_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/secondhand', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'secondhand-list-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'header-region',
@@ -767,7 +700,7 @@ const SECONDHAND_LIST_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-product-list', targetNodeId: 'sh-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '二手闲置页暂时无法加载' },
   releaseMeta: { createdBy: 'template:secondhand-list-v1', createdAt: '2026-10-24T00:00:00Z' },
 }
@@ -782,7 +715,7 @@ const FEED_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/feed-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'feed-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'feed-header-region',
@@ -837,7 +770,7 @@ const FEED_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-content-feed', targetNodeId: 'feed-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '信息流暂时无法加载' },
   releaseMeta: { createdBy: 'template:feed-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -852,7 +785,7 @@ const PUBLISH_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/publish-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'publish-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'publish-header-region',
@@ -886,7 +819,7 @@ const PUBLISH_SCHEMA: LowcodePageSchemaV3 = {
     { id: 'native-publish', actionType: 'native-business-action', config: { nativeActionKey: 'content:post:create' } },
   ],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '发布入口暂时无法加载' },
   releaseMeta: { createdBy: 'template:publish-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -901,7 +834,7 @@ const CONTENT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/content-detail-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'content-detail-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'content-header-region',
@@ -955,7 +888,7 @@ const CONTENT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-content-detail', targetNodeId: 'content-body', fieldMapping: [{ from: 'body', to: 'props.markdown' }] },
     { sourceId: 'ds-content-comments', targetNodeId: 'content-comments', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '帖子暂时无法加载' },
   releaseMeta: { createdBy: 'template:content-detail-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -970,7 +903,7 @@ const DM_LIST_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/dm-list-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'dm-list-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'dm-header-region',
@@ -1010,7 +943,7 @@ const DM_LIST_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-dm-conversations', targetNodeId: 'dm-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '消息列表暂时无法加载' },
   releaseMeta: { createdBy: 'template:dm-list-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1025,7 +958,7 @@ const CHAT_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/chat-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'chat-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'chat-header-region',
@@ -1065,7 +998,7 @@ const CHAT_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-dm-messages', targetNodeId: 'chat-messages', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '会话暂时无法加载' },
   releaseMeta: { createdBy: 'template:chat-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1080,7 +1013,7 @@ const SEARCH_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/search-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'search-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'search-header-region',
@@ -1124,7 +1057,7 @@ const SEARCH_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-search-contents', targetNodeId: 'search-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '搜索暂时不可用' },
   releaseMeta: { createdBy: 'template:search-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1146,7 +1079,7 @@ const SEARCH_ALL_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/search-all-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'search-all-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'search-all-header-region',
@@ -1231,7 +1164,7 @@ const SEARCH_ALL_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-search-users', targetNodeId: 'search-all-users', fieldMapping: [{ from: 'items', to: 'props.items' }] },
     { sourceId: 'ds-search-goods', targetNodeId: 'search-all-goods', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '全站搜索暂时不可用' },
   releaseMeta: { createdBy: 'template:search-all-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1246,7 +1179,7 @@ const NOTIFICATIONS_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/notifications-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'notifications-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'notifications-header-region',
@@ -1278,7 +1211,7 @@ const NOTIFICATIONS_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-notifications', targetNodeId: 'notifications-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '通知暂时无法加载' },
   releaseMeta: { createdBy: 'template:notifications-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1293,7 +1226,7 @@ const SETTINGS_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/settings-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'settings-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'settings-header-region',
@@ -1470,7 +1403,7 @@ const SETTINGS_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-profile-privacy', targetNodeId: 'settings-search-indexing', fieldMapping: [{ from: 'allowSearchIndexing', to: 'props.value' }] },
     { sourceId: 'ds-profile-privacy', targetNodeId: 'settings-campus-badge', fieldMapping: [{ from: 'showCampusBadge', to: 'props.value' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '设置暂时无法加载' },
   releaseMeta: { createdBy: 'template:settings-v1', createdAt: '2026-11-10T00:00:00Z' },
 }
@@ -1485,7 +1418,7 @@ const FAVORITES_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/favorites-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'favorites-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'favorites-header-region',
@@ -1517,7 +1450,7 @@ const FAVORITES_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-favorite-folders', targetNodeId: 'favorites-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '收藏夹暂时无法加载' },
   releaseMeta: { createdBy: 'template:favorites-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1532,7 +1465,7 @@ const ADDRESS_BOOK_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/address-book-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'address-book-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'address-header-region',
@@ -1569,7 +1502,7 @@ const ADDRESS_BOOK_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-address-book', targetNodeId: 'address-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '地址簿暂时无法加载' },
   releaseMeta: { createdBy: 'template:address-book-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1584,7 +1517,7 @@ const TOPICS_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/topics-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'topics-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'topics-header-region',
@@ -1609,7 +1542,7 @@ const TOPICS_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-topics', targetNodeId: 'topics-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '话题广场暂时无法加载' },
   releaseMeta: { createdBy: 'template:topics-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1624,7 +1557,7 @@ const TOPIC_FEED_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/topic-feed-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'topic-feed-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'topic-feed-header-region',
@@ -1649,7 +1582,7 @@ const TOPIC_FEED_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-topic-feed', targetNodeId: 'topic-feed-items', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '话题内容暂时无法加载' },
   releaseMeta: { createdBy: 'template:topic-feed-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1664,7 +1597,7 @@ const USER_PROFILE_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/user-profile-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'user-profile-public-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'user-profile-header-region',
@@ -1719,7 +1652,7 @@ const USER_PROFILE_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-user-contents', targetNodeId: 'user-profile-contents', fieldMapping: [{ from: 'items', to: 'props.items' }] },
     { sourceId: 'ds-user-listings', targetNodeId: 'user-profile-listings', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '个人主页暂时无法加载' },
   releaseMeta: { createdBy: 'template:user-profile-public-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1729,7 +1662,7 @@ const CONTENT_DETAIL_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   pageKey: 'content-detail-shell',
   target: ['mini-program'],
   pageMeta: { title: '帖子详情运营位', titleI18nKey: 'mini.lcTpl.contentDetailShell.title', route: { miniProgram: '/v2/pages/content-detail/index' }, templateKey: 'content-detail-shell-v1' },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'content-detail-shell-region',
@@ -1745,7 +1678,7 @@ const CONTENT_DETAIL_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   ],
   actions: [],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '运营位暂时无法加载' },
   releaseMeta: { createdBy: 'template:content-detail-shell-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1755,7 +1688,7 @@ const DM_LIST_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   pageKey: 'dm-list-shell',
   target: ['mini-program'],
   pageMeta: { title: '消息页头', titleI18nKey: 'mini.lcTpl.dmListShell.title', route: { miniProgram: '/v2/pages/dm-list/index' }, templateKey: 'dm-list-shell-v1' },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'dm-list-shell-region',
@@ -1773,7 +1706,7 @@ const DM_LIST_SHELL_SCHEMA: LowcodePageSchemaV3 = {
     { id: 'shell-dm-new', actionType: 'native-business-action', config: { nativeActionKey: 'social:dm:new' } },
   ],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '页头暂时无法加载' },
   releaseMeta: { createdBy: 'template:dm-list-shell-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1783,7 +1716,7 @@ const CHAT_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   pageKey: 'chat-shell',
   target: ['mini-program'],
   pageMeta: { title: '聊天运营位', titleI18nKey: 'mini.lcTpl.chatShell.title', route: { miniProgram: '/v2/pages/chat/index' }, templateKey: 'chat-shell-v1' },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'chat-shell-region',
@@ -1799,7 +1732,7 @@ const CHAT_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   ],
   actions: [],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '运营位暂时无法加载' },
   releaseMeta: { createdBy: 'template:chat-shell-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1809,7 +1742,7 @@ const SEARCH_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   pageKey: 'search-shell',
   target: ['mini-program'],
   pageMeta: { title: '搜索页提示位', titleI18nKey: 'mini.lcTpl.searchShell.title', route: { miniProgram: '/v2/pages-trade/search/index' }, templateKey: 'search-shell-v1' },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'search-shell-region',
@@ -1825,7 +1758,7 @@ const SEARCH_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   ],
   actions: [],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '搜索页提示位暂时无法加载' },
   releaseMeta: { createdBy: 'template:search-shell-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1835,7 +1768,7 @@ const USER_PROFILE_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   pageKey: 'user-profile-shell',
   target: ['mini-program'],
   pageMeta: { title: '个人主页运营位', titleI18nKey: 'mini.lcTpl.userProfileShell.title', route: { miniProgram: '/v2/pages/user-profile/index' }, templateKey: 'user-profile-shell-v1' },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'user-profile-shell-region',
@@ -1851,7 +1784,7 @@ const USER_PROFILE_SHELL_SCHEMA: LowcodePageSchemaV3 = {
   ],
   actions: [],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '个人主页运营位暂时无法加载' },
   releaseMeta: { createdBy: 'template:user-profile-shell-v1', createdAt: '2026-11-09T00:00:00Z' },
 }
@@ -1866,7 +1799,7 @@ const WALLET_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/wallet-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'wallet-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'wallet-header-region',
@@ -1933,7 +1866,7 @@ const WALLET_SCHEMA: LowcodePageSchemaV3 = {
     { sourceId: 'ds-wallet-ledger', targetNodeId: 'wallet-ledger', fieldMapping: [{ from: 'items', to: 'props.items' }] },
     { sourceId: 'ds-withdrawal-capability', targetNodeId: 'wallet-withdraw', fieldMapping: [{ from: 'disabled', to: 'props.disabled' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '钱包暂时无法加载' },
   releaseMeta: { createdBy: 'template:wallet-v1', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -1948,7 +1881,7 @@ const INVITE_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/invite-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'invite-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'invite-header-region',
@@ -1997,7 +1930,7 @@ const INVITE_SCHEMA: LowcodePageSchemaV3 = {
       ],
     },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '邀请信息暂时无法加载' },
   releaseMeta: { createdBy: 'template:invite-v1', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -2012,7 +1945,7 @@ const FEEDBACK_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/feedback-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'feedback-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'feedback-header-region',
@@ -2063,7 +1996,7 @@ const FEEDBACK_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-feedback-list', targetNodeId: 'feedback-thread', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '反馈记录暂时无法加载' },
   releaseMeta: { createdBy: 'template:feedback-v1', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -2088,7 +2021,7 @@ const HELP_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/help-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'help-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'help-header-region',
@@ -2142,7 +2075,7 @@ const HELP_SCHEMA: LowcodePageSchemaV3 = {
     { id: 'open-native-help', actionType: 'navigate', config: { target: 'mini-program-route', route: '/v2/pages/help/index' } },
   ],
   dataBindings: [],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '帮助内容暂时无法加载' },
   releaseMeta: { createdBy: 'template:help-v1', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -2183,7 +2116,7 @@ const RIDER_ONBOARDING_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/rider-onboarding-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'rider-onboarding-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'rider-onboarding-header-region',
@@ -2251,7 +2184,7 @@ const RIDER_ONBOARDING_SCHEMA: LowcodePageSchemaV3 = {
       ],
     },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '骑手入驻信息暂时无法加载' },
   releaseMeta: { createdBy: 'template-team', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -2266,7 +2199,7 @@ const SECONDHAND_ORDER_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/secondhand-order-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'secondhand-order-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'secondhand-order-header-region',
@@ -2383,7 +2316,7 @@ const SECONDHAND_ORDER_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-secondhand-orders', targetNodeId: 'secondhand-orders', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '二手订单暂时无法加载' },
   releaseMeta: { createdBy: 'template-team', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -2398,7 +2331,7 @@ const ERRAND_ORDER_SCHEMA: LowcodePageSchemaV3 = {
     route: { h5: '/errand-order-lowcode', miniProgram: '/v2/pages/lowcode/index' },
     templateKey: 'errand-order-v1',
   },
-  themeRef: THEME_CAMPUS,
+  themeRef: THEME_DEFAULT,
   regions: [
     {
       id: 'errand-order-header-region',
@@ -2499,7 +2432,7 @@ const ERRAND_ORDER_SCHEMA: LowcodePageSchemaV3 = {
   dataBindings: [
     { sourceId: 'ds-errand-orders', targetNodeId: 'errand-orders', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
-  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
   fallback: { mode: 'page-safe-fallback', message: '跑腿订单暂时无法加载' },
   releaseMeta: { createdBy: 'template:errand-order-v1', createdAt: '2026-11-11T00:00:00Z' },
 }
@@ -2523,7 +2456,7 @@ function topNoticeShellSchema(opts: {
     pageKey: opts.pageKey,
     target: ['mini-program'],
     pageMeta: { title: opts.title, titleI18nKey: opts.titleI18nKey, route: { miniProgram: opts.miniProgram }, templateKey: opts.templateKey },
-    themeRef: THEME_CAMPUS,
+    themeRef: THEME_DEFAULT,
     regions: [
       {
         id: `${opts.pageKey}-region`,
@@ -2545,7 +2478,7 @@ function topNoticeShellSchema(opts: {
     ],
     actions: [],
     dataBindings: [],
-    compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+    compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['mini-program'], maxNodes: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL, maxSchemaBytes: LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES },
     fallback: { mode: 'page-safe-fallback', message: '页面提示位暂时无法加载' },
     releaseMeta: { createdBy: `template:${opts.templateKey}`, createdAt: '2026-11-09T00:00:00Z' },
   }
@@ -2628,12 +2561,23 @@ const RIDER_ONBOARDING_SHELL_SCHEMA = topNoticeShellSchema({
   icon: '🏍️',
 })
 
+const RIDER_INVITES_SHELL_SCHEMA = topNoticeShellSchema({
+  pageKey: 'rider-invites-shell',
+  templateKey: 'rider-invites-shell-v1',
+  title: '跑腿邀约·顶部提示位',
+  titleI18nKey: 'mini.lcTpl.riderInvitesShell.title',
+  miniProgram: '/v2/pages-trade/rider-invites/index',
+  text: '接受邀约前请核对取货点、费用和截止时间；接单与拒绝仍在原生页面完成。',
+  textI18nKey: 'mini.riderInvites.acceptHint',
+  icon: '📨',
+})
+
 /** 壳模板：不单独成页，发布后替换/插入原生页的顶部壳槽位。 */
 export interface LowcodeShellTemplate extends LowcodePageTemplate {
   /** 承载该壳的原生页 pageKey（documentation / 后台展示用）。 */
   shellFor:
     | 'content-detail' | 'dm-list' | 'chat' | 'settings' | 'search' | 'user-profile'
-    | 'wallet' | 'invite' | 'feedback' | 'help' | 'errand-order' | 'secondhand-order' | 'rider-onboarding'
+    | 'wallet' | 'invite' | 'feedback' | 'help' | 'errand-order' | 'secondhand-order' | 'rider-onboarding' | 'rider-invites'
 }
 
 export const LOWCODE_SHELL_TEMPLATES: readonly LowcodeShellTemplate[] = [
@@ -2721,6 +2665,13 @@ export const LOWCODE_SHELL_TEMPLATES: readonly LowcodeShellTemplate[] = [
     shellFor: 'rider-onboarding',
     schema: RIDER_ONBOARDING_SHELL_SCHEMA,
   },
+  {
+    templateKey: 'rider-invites-shell-v1',
+    displayName: '跑腿邀约·顶部提示位',
+    description: '只配置邀约页顶部说明；接受、拒绝与接单状态保持原生校验',
+    shellFor: 'rider-invites',
+    schema: RIDER_INVITES_SHELL_SCHEMA,
+  },
 ]
 
 export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
@@ -2769,7 +2720,7 @@ export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
   {
     templateKey: 'errand-publish-v1',
     displayName: '跑腿下单页',
-    description: '取件/送货地址选择器、费用输入、价格标签、下单按钮，边框与配色可自定义',
+    description: '取件/送货地址选择器、费用输入与本校报价说明、下单按钮，边框与配色可自定义',
     schema: ERRAND_PUBLISH_SCHEMA,
   },
   {

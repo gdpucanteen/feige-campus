@@ -18,6 +18,13 @@ public interface SecondhandErrandPricingRepository {
     /** 没配过返回空（由服务层回落 {@link SecondhandErrandPricing#DEFAULTS}，不编造"关闭"）。 */
     Optional<Stored> find(long tenantId);
 
+    default boolean upsertVersioned(long tenantId, Stored stored, long expectedVersion) {
+        int current = find(tenantId).map(row -> Math.max(0, row.revision())).orElse(0);
+        if (current != expectedVersion) { return false; }
+        upsert(tenantId, stored);
+        return true;
+    }
+
     /** 整份覆盖：设置行 upsert + 档位表全量替换，必须在调用方的事务里。 */
     void upsert(long tenantId, Stored stored);
 

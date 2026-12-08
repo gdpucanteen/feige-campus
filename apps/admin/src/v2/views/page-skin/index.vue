@@ -13,7 +13,7 @@
           <el-input v-model="reason" maxlength="200" show-word-limit class="v2-page-skin__reason"
                     :placeholder="t('admin.v2.pageSkin.reasonPlaceholder')" />
           <el-button :disabled="loading" @click="load">{{ t('admin.v2.pageSkin.refresh') }}</el-button>
-          <el-button type="primary" :loading="saving" :disabled="loading || saving" @click="save">
+          <el-button type="primary" :loading="saving" :disabled="loading || saving || loadError !== ''" @click="save">
             {{ saving ? t('admin.v2.pageSkin.saving') : t('admin.v2.pageSkin.save') }}
           </el-button>
         </div>
@@ -21,6 +21,17 @@
 
       <el-alert type="info" :closable="false" class="v2-page-skin__note"
                 :title="t('admin.v2.pageSkin.note')" />
+
+      <!-- 初次加载失败 fail-visible（与 nav-config 同款思路）：不再让空目录上的表单
+           照常可编辑、保存时谎报"没有需要保存的改动"。失败原因 + 重试入口就地给出。 -->
+      <div v-if="loadError" class="v2-page-skin__load-error" data-test="page-skin-load-error">
+        <el-alert type="error" :closable="false" show-icon class="v2-page-skin__note">
+          {{ loadError }}
+        </el-alert>
+        <el-button :loading="loading" data-test="page-skin-reload" @click="load">
+          {{ t('admin.v2.common.retry') }}
+        </el-button>
+      </div>
 
       <div class="v2-page-skin__layout">
         <aside class="v2-page-skin__pages">
@@ -57,7 +68,7 @@
             </div>
             <div class="v2-page-skin__editor-actions">
               <el-dropdown trigger="click" @command="copyFrom">
-                <el-button size="small">{{ t('admin.v2.pageSkin.copyFrom') }}</el-button>
+                <el-button size="small" :disabled="loadError !== ''">{{ t('admin.v2.pageSkin.copyFrom') }}</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item v-for="page in configuredOtherPages" :key="page.key" :command="page.key">
@@ -69,7 +80,7 @@
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
-              <el-button size="small" :disabled="!hasOverrides" @click="resetPage">
+              <el-button size="small" :disabled="!hasOverrides || loadError !== ''" @click="resetPage">
                 {{ t('admin.v2.pageSkin.resetPage') }}
               </el-button>
             </div>
@@ -203,8 +214,9 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getPageSkins, updatePageSkins, type AdminPageSkinCatalog } from '../../api/admin'
+import { getPageSkins, updatePageSkins, type AdminPageSkinCatalog, type AdminPageSkinUpdateRequest } from '../../api/admin'
 import { formatRfc3339 } from '../shared/format'
+import { presentError, describeLoadFailure } from '../shared/errors'
 import { SKIN_PAGES, SKIN_PAGE_GROUPS, pageLabel, type SkinPageEntry } from './page-catalog'
 import { SKIN_TOKEN_GROUPS, SKIN_TOKEN_DEFS, type SkinTokenDef } from './token-groups'
 
@@ -217,6 +229,8 @@ type SkinMap = Record<string, Record<string, string>>
 
 const loading = ref(false)
 const saving = ref(false)
+/** 初次/手动加载失败的原因：非空时编辑面按住（保存/恢复/复制禁用 + 顶部错误条），不再静默半空目录。 */
+const loadError = ref('')
 const reason = ref('')
 const version = ref(0)
 const catalog = ref<AdminPageSkinCatalog | null>(null)
@@ -323,22 +337,54 @@ function clearToken(key: string): void {
   if (skins[selectedKey.value]) delete skins[selectedKey.value]![key]
 }
 
-function resetPage(): void {
+/** 恢复本页缺省 = 丢弃该页的全部本地覆盖；已有覆盖时先确认，取消则原样保留。 */
+async function resetPage(): Promise<void> {
+  const count = overrideCountOf(selectedKey.value)
+  if (count > 0) {
+    const confirmed = await ElMessageBox.confirm(
+      t('admin.v2.pageSkin.resetConfirm', {
+        page: pageLabel(selectedKey.value), n: count, action: t('admin.v2.pageSkin.resetPage'),
+      }),
+      t('admin.v2.pageSkin.resetPage'),
+      { type: 'warning' },
+    ).then(() => true).catch(() => false)
+    if (!confirmed) return
+  }
   delete skins[selectedKey.value]
   ElMessage.success(t('admin.v2.pageSkin.resetDone'))
 }
 
-function copyFrom(sourceKey: string): void {
+/** 从其他页复制 = 整页替换当前选中页的覆盖；已有覆盖时先确认，取消则原样保留。 */
+async function copyFrom(sourceKey: string): Promise<void> {
   const source = skins[sourceKey]
   if (!source) return
+  const count = overrideCountOf(selectedKey.value)
+  if (count > 0) {
+    const confirmed = await ElMessageBox.confirm(
+      t('admin.v2.pageSkin.copyConfirm', {
+        page: pageLabel(selectedKey.value), n: count, action: t('admin.v2.pageSkin.copyFrom'),
+      }),
+      t('admin.v2.pageSkin.copyFrom'),
+      { type: 'warning' },
+    ).then(() => true).catch(() => false)
+    if (!confirmed) return
+  }
   skins[selectedKey.value] = { ...source }
   ElMessage.success(t('admin.v2.pageSkin.copyDone', { page: pageLabel(sourceKey) }))
 }
 
-function copyPath(): void {
+async function copyPath(): Promise<void> {
   const path = selectedPage.value?.route ?? ''
-  void navigator.clipboard?.writeText(path)
-  ElMessage.success(t('admin.v2.pageSkin.copied'))
+  if (!navigator.clipboard) {
+    ElMessage.error(t('admin.v2.pageSkin.copyUnavailable'))
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(path)
+    ElMessage.success(t('admin.v2.pageSkin.copied'))
+  } catch {
+    ElMessage.error(t('admin.v2.pageSkin.copyFailed'))
+  }
 }
 
 // ---------------- 预览 ----------------
@@ -367,10 +413,14 @@ function applyCatalog(data: AdminPageSkinCatalog): void {
 
 async function load(): Promise<void> {
   loading.value = true
+  loadError.value = ''
   try {
     applyCatalog(await getPageSkins())
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : String(error))
+    // 加载失败必须 fail-visible：只弹 toast 的话错误一闪而过，表单留在空目录上
+    // 照常可编辑，点保存还被告知"没有需要保存的改动"。错误条 + 重试就地常驻。
+    loadError.value = describeLoadFailure(error)
+    ElMessage.error(loadError.value)
   } finally {
     loading.value = false
   }
@@ -396,6 +446,26 @@ function collectPayload(): SkinMap {
   return payload
 }
 
+/**
+ * 线上格式：契约 PageSkinTokens 声明长度令牌是 integer、颜色令牌是 string。
+ * 草稿统一存字符串（输入过程友好），发请求前按白名单定义换型——此前整包 JSON 字符串
+ * 靠 `as never` 绕过了类型检查，服务端 Jackson 宽容才没炸；现在按契约发 number。
+ */
+function toWirePayload(payload: SkinMap): AdminPageSkinUpdateRequest['skins'] {
+  const wire: Record<string, Record<string, string | number>> = {}
+  for (const [page, tokens] of Object.entries(payload)) {
+    const pageTokens: Record<string, string | number> = {}
+    for (const [key, value] of Object.entries(tokens)) {
+      const def = SKIN_TOKEN_DEFS.find((d) => d.key === key)
+      pageTokens[key] = def?.kind === 'length' ? Number(value) : value
+    }
+    wire[page] = pageTokens
+  }
+  // 收窄 cast：键集来自服务端对齐的令牌白名单（token-groups.ts），值类型已与契约逐项一致；
+  // 契约类型是逐键显式可选字段、无索引签名，泛型 Record 对不上属结构差异，不是形状分歧。
+  return wire as AdminPageSkinUpdateRequest['skins']
+}
+
 async function save(): Promise<void> {
   if (reason.value.trim().length < 2) {
     ElMessage.warning(t('admin.v2.pageSkin.reasonRequired'))
@@ -417,19 +487,18 @@ async function save(): Promise<void> {
     applyCatalog(await updatePageSkins({
       expectedVersion: version.value,
       reason: reason.value.trim(),
-      skins: payload as never,
+      skins: toWirePayload(payload),
     }))
     ElMessage.success(t('admin.v2.pageSkin.saved'))
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    // 冲突用正则而不是 includes('冲突')：这里的三个标记是**错误码/协议词**，不是要展示的文案，
-    // 写成字符串字面量会被 BUG-4（硬编码用户可见文案）判成 ui 命中——判据本身分不清用途。
-    const conflict = /409|冲突|CONFLICT/.test(message)
-    if (conflict) {
+    // 冲突只按契约码映射的 kind 判定（presentError 同源），绝不按 message 文案/正则匹配：
+    // message 允许随文案调整，按"冲突/409/CONFLICT"字样会被用户文案误触发。
+    const info = presentError(error)
+    if (info.kind === 'conflict') {
       await ElMessageBox.alert(t('admin.v2.pageSkin.conflict'), t('admin.v2.pageSkin.conflictTitle'), { type: 'warning' })
       await load()
     } else {
-      ElMessage.error(message)
+      ElMessage.error(info.text)
     }
   } finally {
     saving.value = false
@@ -447,6 +516,8 @@ onMounted(load)
 .v2-page-skin__meta { color: var(--el-text-color-secondary); font-size: 12px; }
 .v2-page-skin__reason { width: 280px; }
 .v2-page-skin__note { margin-bottom: 16px; }
+.v2-page-skin__load-error { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.v2-page-skin__load-error .v2-page-skin__note { margin-bottom: 0; flex: 1; }
 .v2-page-skin__layout { display: grid; grid-template-columns: 300px minmax(420px, 1fr) 340px; gap: 20px; align-items: start; }
 .v2-page-skin__pages { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 12px; max-height: 78vh; overflow: auto; }
 .v2-page-skin__tabs :deep(.el-tabs__header) { margin-bottom: 8px; }

@@ -78,10 +78,11 @@ public class V2AdminVerificationController {
     public VerificationListView queue(@RequestParam(required = false) String cursor,
                                       @RequestParam(defaultValue = "20") int limit,
                                       @RequestParam(required = false) VerificationStatus status,
+                                      @RequestParam(required = false) StudentVerification.Progress evidenceProgress,
                                       HttpServletRequest request) {
         ActiveTenant reviewer = V2AdminRequests.administrator(request);
         ReviewQueueQuery query = new ReviewQueueQuery(status == null ? VerificationStatus.PENDING : status, null,
-                parseCursor(cursor), limit);
+                parseCursor(cursor), limit, evidenceProgress);
         CursorPage<StudentVerification> page = verifications.reviewQueue(reviewer,
                 V2Requests.context(request), query);
         return new VerificationListView(page.items().stream().map(V2AdminVerificationController::toView).toList(),
@@ -102,7 +103,8 @@ public class V2AdminVerificationController {
                                    Instant submittedAt, Instant reviewDeadlineAt, Instant reviewedAt,
                                    String reviewerId, String reviewNote,
                                    String rejectReason, String revokeReason, long version, boolean hasEvidence,
-                                   Instant expiresAt) {
+                                   Instant expiresAt, String evidenceProgress, long evidenceVersion, Long currentEvidenceVersion,
+                                   Long reviewedEvidenceVersion) {
     }
 
     /**
@@ -112,16 +114,17 @@ public class V2AdminVerificationController {
      * {@code url} 是 bearer 凭证，只在本响应出现，绝不进日志。
      */
     @GetMapping("/verifications/{id}/evidence-url")
-    public EvidenceUrlView evidenceUrl(@PathVariable String id, HttpServletRequest request) {
+    public EvidenceUrlView evidenceUrl(@PathVariable String id, @RequestParam long evidenceVersion, HttpServletRequest request) {
         ActiveTenant reviewer = V2AdminRequests.administrator(request);
         var signed = verifications.openEvidence(reviewer, V2Requests.context(request),
                 new com.feige.v2.identity.application.StudentVerificationApplicationService.EvidenceQueryCommand(
-                        parseId(id), "ADMIN_REVIEW"))
+                        parseId(id), "ADMIN_REVIEW", evidenceVersion))
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("该认证记录没有可读的凭证材料"));
-        return new EvidenceUrlView(signed.url(), signed.expiresAt());
+        return new EvidenceUrlView(signed.url(), signed.expiresAt(), signed.applicationVersion(), signed.evidenceVersion(), signed.reviewEvidenceToken());
     }
 
-    public record EvidenceUrlView(String url, Instant expiresAt) {
+    public record EvidenceUrlView(String url, Instant expiresAt, long applicationVersion, long evidenceVersion, String reviewEvidenceToken) {
+        @Override public String toString() { return "EvidenceUrlView{redacted}"; }
     }
 
     @PostMapping("/verifications/{id}/approve")
@@ -132,12 +135,12 @@ public class V2AdminVerificationController {
         StudentVerification decided = verifications.review(reviewer, V2Requests.context(request),
                 new ReviewCommand(parseId(id), ReviewDecision.APPROVE, body.note(),
                         requireVersion(body.expectedVersion()), body.otpCode(),
-                        AdminDateOnly.endOfDay(body.expiresAt())));
-        adminAudit.record(reviewer, SensitiveAction.VERIFICATION_APPROVE, TARGET_VERIFICATION,
-                decided.verificationId(), body.note(), null, null,
-                "认证状态 " + decided.status() + (decided.expiresAt() == null ? ""
-                        : "；有效期至 " + decided.expiresAt()),
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+                        AdminDateOnly.endOfDay(body.expiresAt()), body.expectedEvidenceVersion(), body.reviewEvidenceToken()),
+                saved -> adminAudit.record(reviewer, SensitiveAction.VERIFICATION_APPROVE, TARGET_VERIFICATION,
+                saved.verificationId(), body.note(), null, null,
+                "认证状态 " + saved.status() + (saved.expiresAt() == null ? ""
+                        : "；有效期至 " + saved.expiresAt()),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request)));
         return toView(decided);
     }
 
@@ -149,10 +152,10 @@ public class V2AdminVerificationController {
         String reason = decisionReason(body.reason(), body.note());
         StudentVerification decided = verifications.review(reviewer, V2Requests.context(request),
                 new ReviewCommand(parseId(id), ReviewDecision.REJECT, reason, requireVersion(body.expectedVersion()),
-                        body.otpCode()));
-        adminAudit.record(reviewer, SensitiveAction.VERIFICATION_REJECT, TARGET_VERIFICATION,
-                decided.verificationId(), reason, null, null, "认证状态 " + decided.status(),
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+                        body.otpCode(), null, body.expectedEvidenceVersion(), body.reviewEvidenceToken()),
+                saved -> adminAudit.record(reviewer, SensitiveAction.VERIFICATION_REJECT, TARGET_VERIFICATION,
+                saved.verificationId(), reason, null, null, "认证状态 " + saved.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request)));
         return toView(decided);
     }
 
@@ -199,14 +202,11 @@ public class V2AdminVerificationController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         V2AdminRequests.requireSchoolInScope(admin, schoolId);
         SchoolAccessPolicy updated = verifications.changePolicy(admin, V2Requests.context(request),
-                new ChangePolicyCommand(schoolId, body.mode(),
-                        body.mode() != SchoolAccessPolicyMode.OFF, body.reason(), body.otpCode()));
-        // 策略没有 PublicId（主键是学校的 BIGINT）：targetId 留空，学校与版本写进 after_summary，
-        // 免得为了填这一格把学校 id 铸成一个假 UUID。
-        adminAudit.record(admin, SensitiveAction.SCHOOL_ACCESS_POLICY_CHANGE, TARGET_ACCESS_POLICY, null,
-                body.reason(), null, null,
-                "学校 " + schoolId + " 模式 " + updated.mode() + " v" + updated.policyVersion(),
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+                new ChangePolicyCommand(schoolId, body.mode(), body.studentVerificationEnabled(),
+                        requireVersion(body.expectedVersion()), body.reason(), body.otpCode()),
+                saved -> adminAudit.record(admin, SensitiveAction.SCHOOL_ACCESS_POLICY_CHANGE, TARGET_ACCESS_POLICY, null,
+                        body.reason(), null, null, "学校 " + schoolId + " 模式 " + saved.mode() + " v" + saved.policyVersion(),
+                        V2AdminRequests.clientIp(request), TraceIdFilter.of(request)));
         return toView(updated);
     }
 
@@ -214,21 +214,8 @@ public class V2AdminVerificationController {
                                    long policyVersion, String updatedBy, Instant updatedAt) {
     }
 
-    /**
-     * 契约 {@code SchoolAccessPolicyUpdateRequest}。
-     *
-     * <p>本操作真正的输入只有三格：{@code mode}、{@code reason}、{@code otpCode}。
-     * {@code expectedVersion} 保留声明只为不制造新的漂移——{@code ChangePolicyCommand} 没有这一格，
-     * {@code changePolicy} 是从库里读出行再按 {@code before.policyVersion()} CAS，客户端传什么都不参与判定。
-     *
-     * <p><b>2026-10-12 删除了两个幽灵分量</b>：曾经声明的 {@code anonymousPublishAllowed} /
-     * {@code externalViewerAllowed} 在身份域 {@code SchoolAccessPolicy} 记录里根本不存在——
-     * 请求体收下后无人读取、响应侧 {@code AccessPolicyView} 也从不下发。留着的效果是给管理端两个
-     * "点得动、提交 200、什么都没变"的开关，比不给更糟。既然契约侧已删除（客户端按生成类型
-     * 就编不出来），这里也一并删掉：谁再发这两个字段，按全局 fail-on-unknown-properties 收 400，
-     * 比静默丢弃更容易定位。登记与取舍见 docs/operations/V2-OPERATIONS.md §1.7。
-     */
-    public record AccessPolicyUpdateRequest(@NotNull SchoolAccessPolicyMode mode, Long expectedVersion,
+    public record AccessPolicyUpdateRequest(@NotNull SchoolAccessPolicyMode mode, @NotNull Long expectedVersion,
+                                            Boolean studentVerificationEnabled,
                                             @NotBlank @Size(max = 512) String reason, String otpCode) {
     }
 
@@ -240,11 +227,14 @@ public class V2AdminVerificationController {
      * 缺版本的请求在进入领域前就被拒绝，而不是带着必然失败的 409 去撞状态机。
      */
     public record ReviewRequest(@NotBlank @Size(min = 2, max = 512) String note, String expiresAt,
-                                Long expectedVersion, String otpCode) {
+                                @NotNull Long expectedVersion, String otpCode, @NotNull Long expectedEvidenceVersion,
+                                @NotBlank String reviewEvidenceToken) {
+        @Override public String toString() { return "ReviewRequest{redacted}"; }
     }
 
     public record RejectRequest(RejectReason reason, @Size(max = 512) String note, Long expectedVersion,
-                                String otpCode) {
+                                String otpCode, Long expectedEvidenceVersion, @Size(max = 512) String reviewEvidenceToken) {
+        @Override public String toString() { return "RejectRequest{redacted}"; }
 
         public enum RejectReason {
             MATERIAL_UNCLEAR, NOT_STUDENT_OF_SCHOOL, DUPLICATED, STALE_PROOF, OTHER
@@ -267,7 +257,8 @@ public class V2AdminVerificationController {
                         v.verificationType() == null ? null : v.verificationType().name()),
                 V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewDeadlineAt(), v.reviewedAt(),
                 v.reviewerId() == null ? null : v.reviewerId().value(), v.reviewReason(), null,
-                v.revokeReason(), v.version(), v.evidenceRef() != null, v.expiresAt());
+                v.revokeReason(), v.version(), v.material().ready(), v.expiresAt(), AdminStateVocabulary.requireEmitted("StudentVerification.evidenceProgress", v.material().progress().name(), v.verificationId()),
+                v.material().latestVersion(), v.material().currentVersion(), v.material().reviewedVersion());
     }
 
     private static AccessPolicyView toView(SchoolAccessPolicy policy) {

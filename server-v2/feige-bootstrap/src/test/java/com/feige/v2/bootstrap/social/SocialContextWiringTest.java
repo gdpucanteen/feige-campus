@@ -9,12 +9,13 @@ import java.util.Base64;
 import com.feige.v2.bootstrap.config.V2InfrastructureConfiguration;
 import com.feige.v2.bootstrap.config.V2Secrets;
 import com.feige.v2.bootstrap.config.V2SocialConfiguration;
+import com.feige.v2.commerce.application.SecondhandSettingsApplicationService;
 import com.feige.v2.content.application.ContentAccessPolicy;
 import com.feige.v2.content.domain.AccessPolicyEngine;
 import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
-import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
+import com.feige.v2.infrastructure.db.social.JooqConsultationFirstContactRepository;
 import com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.social.application.CommentApplicationService;
@@ -26,6 +27,7 @@ import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
 import com.feige.v2.social.port.CommentRepository;
+import com.feige.v2.social.port.ConsultationFirstContactRepository;
 import com.feige.v2.social.port.ContentModerationPort;
 import com.feige.v2.social.port.DomainEventPublisher;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
@@ -90,6 +92,41 @@ class SocialContextWiringTest {
         com.feige.v2.content.port.MediaAccessPort mediaAccessPort() {
             return new com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter();
         }
+
+        /** A7b 桥接依赖占位：举报联动治理桥要拿 ContentApplicationService；装配测试给 mock 占位。 */
+        @Bean
+        com.feige.v2.content.application.ContentApplicationService contentApplicationService() {
+            return Mockito.mock(com.feige.v2.content.application.ContentApplicationService.class);
+        }
+
+        /**
+         * 私信装配依赖占位：生产由 commerce 配置提供（JooqConversationListingLinkPort），
+         * 社交切片单独起上下文时用替身满足构造参数；端口行为在 infrastructure 侧测试。
+         */
+        @Bean
+        com.feige.v2.social.port.ConversationListingLinkPort conversationListingLinkPort() {
+            return Mockito.mock(com.feige.v2.social.port.ConversationListingLinkPort.class);
+        }
+
+        /** 生产从二手配置读取学校设置，独立社交上下文由替身提供该跨域依赖。 */
+        @Bean
+        SecondhandSettingsApplicationService secondhandSettingsApplicationService() {
+            return Mockito.mock(SecondhandSettingsApplicationService.class);
+        }
+
+        /**
+         * 咨询会话学生身份校验依赖占位：生产由 identity 配置提供；社交切片单独起上下文时用替身。
+         */
+        @Bean
+        com.feige.v2.identity.application.StudentVerificationApplicationService studentVerificationApplicationService() {
+            return Mockito.mock(com.feige.v2.identity.application.StudentVerificationApplicationService.class);
+        }
+
+        /** 校规工作流决策端口（V196）：生产由 identity 配置提供，社交切片测试用替身。 */
+        @Bean
+        com.feige.v2.contracts.access.ActionDecisionPort actionDecisionPort() {
+            return Mockito.mock(com.feige.v2.contracts.access.ActionDecisionPort.class);
+        }
     }
 
     private ApplicationContextRunner runner() {
@@ -139,13 +176,16 @@ class SocialContextWiringTest {
     }
 
     @Test
-    @DisplayName("仓储与治理端口落到 jOOQ 适配器（防静默换成内存实现）")
+    @DisplayName("仓储与治理端口落到 jOOQ 适配器/聚合链桥（防静默换成内存实现）")
     void repositoriesAndGovernanceWireJooqAdapters() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context.getBean(CommentRepository.class)).isInstanceOf(JooqCommentRepository.class);
+            assertThat(context.getBean(ConsultationFirstContactRepository.class))
+                    .isInstanceOf(JooqConsultationFirstContactRepository.class);
+            // A7b：举报联动治理改走聚合链桥（委托 ContentApplicationService.moderate），不再 SQL 直改。
             assertThat(context.getBean(ContentModerationPort.class))
-                    .isInstanceOf(JooqContentModerationAdapter.class);
+                    .isInstanceOf(com.feige.v2.bootstrap.config.ReportModerationBridge.class);
         });
     }
 
@@ -172,6 +212,10 @@ class SocialContextWiringTest {
                                 Duration.ofMinutes(15), Duration.ofDays(30)),
                         new V2Secrets.Crypto(AES_B64, HMAC_B64)))
                 .withBean(org.jooq.DSLContext.class, () -> Mockito.mock(org.jooq.DSLContext.class))
+                // A7b 桥接与申诉用例的依赖占位：不给它们新的"缺 bean"噪音，
+                // 让本测试的失败原因仍然唯一落在 ContentAccessPolicy 上（fail-closed 原意）。
+                .withBean(com.feige.v2.content.application.ContentApplicationService.class,
+                        () -> Mockito.mock(com.feige.v2.content.application.ContentApplicationService.class))
                 .withUserConfiguration(V2InfrastructureConfiguration.class, V2SocialConfiguration.class)
                 .run(context -> {
                     assertThat(context).hasFailed();

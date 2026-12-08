@@ -3,7 +3,11 @@ package com.feige.v2.web.rest.commerce;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandApplicationService.AdminComplete;
@@ -11,7 +15,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
 import com.feige.v2.commerce.application.ErrandApplicationService.ListErrands;
 import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
-import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
+import com.feige.v2.commerce.application.ErrandApplicationService.PlacementRequest;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
 import com.feige.v2.commerce.application.ErrandApplicationService.ReleaseErrand;
@@ -97,6 +101,18 @@ public class V2ErrandOrderController {
     private final LedgerApplicationService ledger;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
     private final com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+    private volatile com.feige.v2.commerce.application.ErrandRiderInviteService riderInvites;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRiderInvites(com.feige.v2.commerce.application.ErrandRiderInviteService riderInvites) {
+        this.riderInvites = Objects.requireNonNull(riderInvites, "riderInvites");
+    }
 
     public V2ErrandOrderController(ErrandApplicationService errands,
                                    ErrandEvidenceService evidence,
@@ -127,13 +143,27 @@ public class V2ErrandOrderController {
     public ErrandOrderPage listErrandOrders(@RequestParam(required = false) String cursor,
                                             @RequestParam(defaultValue = "20") int limit,
                                             @RequestParam(required = false) String role,
-                                            @RequestParam(required = false) String state,
+                                            @RequestParam(required = false) ErrandOrderState state,
                                             HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         CursorPage<ErrandOrder> page = errands.listMine(actor,
-                new ListErrands(partyRole(role), requireCursor(cursor), limit));
-        return new ErrandOrderPage(page.items().stream().map(this::viewOf).toList(),
+                new ListErrands(partyRole(role), requireCursor(cursor), limit, state));
+        return new ErrandOrderPage(viewsOf(page.items()),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /** 本人订单页按当前页参与者集合批量加载资料，避免每条订单分别查账号与认证事实。 */
+    private List<ErrandOrderView> viewsOf(List<ErrandOrder> orders) {
+        List<PublicId> partyIds = orders.stream()
+                .flatMap(order -> Stream.of(order.publisherId(), order.riderId()))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<PublicId, com.feige.v2.contracts.identity.AuthorSnapshot> parties = authors.findAuthors(partyIds)
+                .stream()
+                .collect(Collectors.toMap(com.feige.v2.contracts.identity.AuthorSnapshot::authorId,
+                        Function.identity(), (first, ignored) -> first));
+        return orders.stream().map(order -> viewOf(order, true, id -> PartyView.of(parties, id))).toList();
     }
 
     /** 骑手接单广场：本校 {@code PAID 且无骑手} 的订单池。**不下发收件地址**（见 {@link #viewOf(ErrandOrder, boolean)}）。 */
@@ -185,7 +215,20 @@ public class V2ErrandOrderController {
     public ErrandOrderView createErrandOrder(@RequestBody @Valid ErrandOrderCreateRequest body,
                                              HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
+        requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.ERRAND_ORDER_PLACE);
         IdempotencyKey key = requireIdempotencyKey(request);
+        var placement = new PlacementRequest(actor.tenantId(),
+                requireCampusId(actor, body.campusId()),
+                body.requiredRiderTier() == null ? 1 : body.requiredRiderTier(),
+                body.distanceMeters() == null ? 0 : body.distanceMeters(),
+                body.serviceWindowStart(), body.serviceWindowEnd(),
+                body.pickUpPoint().trim(), body.deliverToPoint().trim(),
+                requireItemType(body.itemType()), body.itemDescription(), body.itemValueMinor(),
+                Money.ofMinor(body.feeAmountMinor(), body.currency()),
+                body.source() == null ? null : body.source().kind(),
+                body.source() == null ? null : requireId(body.source().id()));
+        var previous = errands.completedPlacement(placement, actor, key);
+        if (previous.isPresent()) return viewOf(previous.get());
         ErrandFulfillmentPolicy policy = fulfillmentConfigs.publishedPolicy(actor.tenantId())
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
         // 费用闸门与策略同源同行（V98）：起送价/上限来自本校当前发布配置，不再用平台常量。
@@ -194,17 +237,8 @@ public class V2ErrandOrderController {
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能发单"));
         // 价值声明上限与费用区间同源同行（V147）：本校当前发布配置，平台上限由 DTO 与领域兜底。
         long itemValueCeiling = fulfillmentConfigs.operationsOf(actor.tenantId()).itemValueCeilingMinor();
-        ErrandOrder placed = errands.placeOrder(new PlaceErrandOrder(actor.tenantId(),
-                requireCampusId(actor, body.campusId()),
-                body.requiredRiderTier() == null ? 1 : body.requiredRiderTier(),
-                body.distanceMeters() == null ? 0 : body.distanceMeters(),
-                body.serviceWindowStart(), body.serviceWindowEnd(),
-                body.pickUpPoint().trim(), body.deliverToPoint().trim(),
-                requireItemType(body.itemType()), body.itemDescription(), body.itemValueMinor(),
-                Money.ofMinor(body.feeAmountMinor(), body.currency()), policy, TraceIdFilter.of(request),
-                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor(), itemValueCeiling,
-                body.source() == null ? null : body.source().kind(),
-                body.source() == null ? null : requireId(body.source().id())), actor, key);
+        ErrandOrder placed = errands.placeOrder(placement.withPolicy(policy, TraceIdFilter.of(request),
+                feeBounds.minFeeMinor(), feeBounds.maxFeeMinor(), itemValueCeiling), actor, key);
         return viewOf(placed);
     }
 
@@ -255,10 +289,16 @@ public class V2ErrandOrderController {
         if (!order.publisherId().equals(actor.actorId())) {
             throw ErrorCode.ACCESS_DENIED.of("支付意图只能由发布者发起");
         }
+        var previous = payments.completedTradePayment(actor.tenantId(), actor.actorId(),
+                com.feige.v2.contracts.money.PaymentBizType.ERRAND, order.orderId(), key);
+        if (previous.isPresent()) {
+            return com.feige.v2.web.rest.money.V2PaymentController.viewOf(previous.get());
+        }
         if (order.orderState() != ErrandOrderState.UNPAID) {
             throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("订单当前不可支付: " + order.orderState()
                     + "（仅待支付的订单可以发起）");
         }
+        requireAction(actor, order.orderId(), com.feige.v2.contracts.access.BusinessAction.ERRAND_ORDER_PAY);
         // 收单渠道按租户解析（学校收款账号可挂天阙收单），付款人 openid 缺绑定即拒绝建单。
         com.feige.v2.money.domain.payment.PaymentChannel channel =
                 channelSupport.channelOf(actor.tenantId(), com.feige.v2.money.domain.payment.PaymentChannel.WECHAT);
@@ -272,9 +312,14 @@ public class V2ErrandOrderController {
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
                         wallet.accountId(), escrow.accountId(), merchantId, channel, amount,
                         com.feige.v2.contracts.money.PaymentBizType.ERRAND.name(), order.orderId(), key,
-                        TraceIdFilter.of(request), payerOpenid));
+                        TraceIdFilter.of(request), payerOpenid, actor));
         return com.feige.v2.web.rest.money.V2PaymentController.viewOf(
                 payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
+    }
+
+    private void requireAction(ActiveTenant actor, PublicId objectId,
+                               com.feige.v2.contracts.access.BusinessAction action) {
+        if (actionDecisions != null) actionDecisions.require(actor, objectId, null, action);
     }
 
     /** 平台担保户按"缺才开"解析，币种必须与跑腿费一致（与二手同口径）。 */
@@ -293,10 +338,16 @@ public class V2ErrandOrderController {
                                              HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        var consent = locations.buildConsentForAccept(actor.tenantId(), requireId(id), body.consentVersion(),
+        PublicId orderId = requireId(id);
+        boolean invited = riderInvites != null && riderInvites.hasActiveInvite(actor.tenantId(), orderId,
+                actor.actorId());
+        requireAction(actor, orderId, invited
+                ? com.feige.v2.contracts.access.BusinessAction.ERRAND_ACCEPT_INVITE
+                : com.feige.v2.contracts.access.BusinessAction.ERRAND_ACCEPT_POOL);
+        var consent = locations.buildConsentForAccept(actor.tenantId(), orderId, body.consentVersion(),
                 body.consentTextVersion(), body.latitude(), body.longitude(), body.accuracyMeters(),
                 body.capturedAt());
-        return viewOf(errands.acceptOwnOrder(requireId(id), consent, actor, TraceIdFilter.of(request)));
+        return viewOf(errands.acceptOwnOrder(orderId, consent, actor, TraceIdFilter.of(request)));
     }
 
     /**
@@ -529,13 +580,15 @@ public class V2ErrandOrderController {
     public record ErrandOrderView(PublicId id, PartyView publisher, PartyView rider, String serviceType,
                                   ErrandOrderState state, String pickupLocation, String dropoffLocation,
                                   String itemType, String itemDescription, Long itemValueMinor,
-                                  Long rewardAmountMinor, Long riderEarningAmountMinor, String currency,
+                                  Long rewardAmountMinor, Long riderEarningAmountMinor,
+                                  String riderEarningSettlementState, String currency,
                                   Instant autoCompleteDeadlineAt, String autoCompletionBlockReason,
                                   String riskLevel, String closeKind, String disputeStatus,
                                   Instant expectedWindowStart, Instant expectedWindowEnd, Long version,
                                   Instant createdAt, Instant acceptedAt, Instant pickedUpAt, Instant deliveredAt,
                                   Instant completedAt, Instant cancelledAt, Instant serverNow,
                                   ErrandOrderSourceView source,
+                                  ErrandOrderEvidencePolicyView evidencePolicy,
                                   /**
                                    * 接单截止：付款时刻 + 接单窗口。到点无人接单 → 超时扫描自动过期并全额退款，
                                    * 所以发布者必须看得到（否则"我的单怎么突然退了"）。未付款为 {@code null}。
@@ -568,6 +621,14 @@ public class V2ErrandOrderController {
     public record ErrandOrderSourceView(String kind, PublicId sourceOrderId) {
     }
 
+    /** 订单创建时冻结、供骑手界面执行的取送证据策略。 */
+    public record ErrandOrderEvidencePolicyView(ErrandEvidencePolicyView pickup,
+                                               ErrandEvidencePolicyView delivery) {
+    }
+
+    public record ErrandEvidencePolicyView(String requirement, int minCount, int maxCount) {
+    }
+
     /** 契约 {@code ErrandLocationReportResponse}。 */
     public record LocationReportView(String status, String anomalyReason, Instant lastPointCapturedAt,
                                      Instant serverNow) {
@@ -586,6 +647,13 @@ public class V2ErrandOrderController {
             return authors.findAuthor(accountId)
                     .map(snapshot -> new PartyView(accountId, snapshot.handle(), snapshot.verification().name()))
                     .orElseGet(() -> new PartyView(accountId, null, null));
+        }
+
+        private static PartyView of(
+                Map<PublicId, com.feige.v2.contracts.identity.AuthorSnapshot> parties, PublicId accountId) {
+            var snapshot = parties.get(accountId);
+            return snapshot == null ? new PartyView(accountId, null, null)
+                    : new PartyView(accountId, snapshot.handle(), snapshot.verification().name());
         }
     }
 
@@ -607,12 +675,18 @@ public class V2ErrandOrderController {
      * 客户端，等于没有——客户端是攻击者可以完全控制的。
      */
     ErrandOrderView viewOf(ErrandOrder order, boolean includeDropoff) {
-        return new ErrandOrderView(order.orderId(), PartyView.of(authors, order.publisherId()),
-                order.riderId() == null ? null : PartyView.of(authors, order.riderId()), null,
+        return viewOf(order, includeDropoff, id -> PartyView.of(authors, id));
+    }
+
+    private ErrandOrderView viewOf(ErrandOrder order, boolean includeDropoff,
+                                   Function<PublicId, PartyView> partyViewOf) {
+        return new ErrandOrderView(order.orderId(), partyViewOf.apply(order.publisherId()),
+                order.riderId() == null ? null : partyViewOf.apply(order.riderId()), null,
                 order.orderState(), order.pickUpPoint(), includeDropoff ? order.deliverToPoint() : null,
                 order.itemType(), order.itemDescription(), order.itemValueMinor(),
                 order.fee().minor(),
-                order.riderEarning() == null ? null : order.riderEarning().minor(), order.fee().currency(),
+                order.riderEarning() == null ? null : order.riderEarning().minor(),
+                order.settlementState().name(), order.fee().currency(),
                 order.autoCompleteDeadlineAt(), order.blockReason().name(), order.riskLevel().name(),
                 order.closeKind() == null ? null : order.closeKind().name(), order.dispute().status().name(),
                 order.serviceWindowStart(), order.serviceWindowEnd(), order.version(), order.createdAt(),
@@ -620,8 +694,15 @@ public class V2ErrandOrderController {
                 order.cancelledAt(), java.time.Instant.now(),
                 order.source() == null ? null
                         : new ErrandOrderSourceView(order.source().kind(), order.source().sourceOrderId()),
+                new ErrandOrderEvidencePolicyView(evidencePolicyOf(order.policy().pickupEvidence()),
+                        evidencePolicyOf(order.policy().deliveryEvidence())),
                 order.acceptanceDeadline(), order.pickupDeadline(), order.deliveryDeadline(),
                 order.postSaleDeadline(), errands.paymentDeadline(order).orElse(null));
+    }
+
+    private static ErrandEvidencePolicyView evidencePolicyOf(
+            com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy policy) {
+        return new ErrandEvidencePolicyView(policy.requirement().name(), policy.minCount(), policy.maxCount());
     }
 
     // ------------------------------------------------------------------ 私有

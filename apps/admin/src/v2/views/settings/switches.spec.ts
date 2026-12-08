@@ -129,4 +129,41 @@ describe('功能开关总览：交易时限输入框', () => {
     expect(payload.reason).toBe('调整发货时限')
     expect(payload.expectedVersion).toBe(3)
   })
+
+  it('保存撞 409：重拉最新基线并提示核对重试，不把 409 当普通失败上屏', async () => {
+    const { wrapper, vm } = await mountPage()
+    const { V2ApiError } = await import('../../api/client')
+    mockAdminApi.updateForumSettings.mockRejectedValueOnce(new V2ApiError({
+      code: 'VERSION_CONFLICT', number: 40_901, httpStatus: 409,
+      message: '设置已被他人修改', traceId: 'tr-409', retryable: false, details: {}, envelope: true,
+    }))
+    // 他人已改：服务端基线前进到 version 7、时限变 48
+    const latest = { ...settingsBody(), values: { ...settingsBody().values, 'commerce.trade.shipDeadlineHours': 48 }, version: 7 }
+    mockAdminApi.getForumSettings.mockResolvedValueOnce(latest)
+
+    vm.draft['commerce.trade.shipDeadlineHours'] = 24
+    vm.reason = '调整发货时限'
+    await vm.save()
+    await flushPromises()
+
+    expect(mockAdminApi.getForumSettings).toHaveBeenCalledTimes(2) // 挂载 1 次 + 冲突后重拉 1 次
+    expect(vm.version).toBe(7)
+    expect(vm.draft['commerce.trade.shipDeadlineHours']).toBe(48) // draft 已被最新版本覆盖
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    expect(mockElMessage.error).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('非 409 失败仍按普通失败原话上屏，不触发重拉', async () => {
+    const { wrapper, vm } = await mountPage()
+    mockAdminApi.updateForumSettings.mockRejectedValueOnce(new Error('网络断开'))
+    vm.draft['commerce.trade.shipDeadlineHours'] = 24
+    vm.reason = '调整发货时限'
+    await vm.save()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalled()
+    expect(mockAdminApi.getForumSettings).toHaveBeenCalledTimes(1) // 只有挂载那一次
+    expect(vm.version).toBe(3)
+    wrapper.unmount()
+  })
 })

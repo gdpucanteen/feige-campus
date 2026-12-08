@@ -23,6 +23,10 @@ const mockAdminApi = {
   listAdminContentComments: vi.fn(),
   muteUser: vi.fn(),
   blacklistUser: vi.fn(),
+  batchModerateContents: vi.fn(),
+  adminDeleteComment: vi.fn(),
+  getContentReactionAdjustment: vi.fn(),
+  setContentReactionAdjustment: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -35,7 +39,8 @@ const mockRoute = { query: {} as Record<string, string> }
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockRouterPush }), useRoute: () => mockRoute }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
-vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+const mockElMessageBox = { prompt: vi.fn(), confirm: vi.fn(), alert: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: mockElMessageBox }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 
@@ -177,6 +182,14 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row()]))
   mockAdminApi.moderateContent.mockResolvedValue(receipt())
+  mockAdminApi.getContentReactionAdjustment.mockResolvedValue({
+    targetId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', actualReactionCount: 4,
+    adjustment: 1, reactionCount: 5, revision: 2,
+  })
+  mockAdminApi.setContentReactionAdjustment.mockResolvedValue({
+    targetId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', actualReactionCount: 4,
+    adjustment: 3, reactionCount: 7, revision: 3, auditLogId: 'audit-content',
+  })
   mockAdminApi.getAdminContent.mockResolvedValue({
     id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
     kind: 'POST',
@@ -189,6 +202,27 @@ beforeEach(() => {
 })
 
 describe('内容审核与处置页（V2）', () => {
+  it('已发布帖子从更多操作打开计数修正，理由必填并按快照 revision 提交', async () => {
+    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: 'PUBLISHED' })]))
+    const wrapper = await mountPage()
+    const target = wrapper.vm.list.rows.value[0]
+    wrapper.vm.rowCommand(target)('__ENGAGEMENT_ADJUST')
+    await flushPromises()
+    expect(mockAdminApi.getContentReactionAdjustment).toHaveBeenCalledWith(target.contentId)
+    expect(wrapper.vm.engagementAdjustmentVisible).toBe(true)
+    expect(wrapper.vm.engagementForm.actualReactionCount).toBe(4)
+    expect(wrapper.vm.engagementForm.revision).toBe(2)
+
+    wrapper.vm.engagementForm.adjustment = 3
+    wrapper.vm.engagementReason = '核对校园活动历史宣传数据'
+    await wrapper.vm.confirmEngagementAdjustment()
+    expect(mockAdminApi.setContentReactionAdjustment).toHaveBeenCalledWith(target.contentId, {
+      adjustment: 3, expectedRevision: 2, reason: '核对校园活动历史宣传数据',
+    })
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('audit-content'))
+    wrapper.unmount()
+  })
+
   it('概况深链 ?state=UNDER_REVIEW：首屏那一次请求就带上它（打在真实调用点上，不只断下拉值）', async () => {
     mockRoute.query.state = 'UNDER_REVIEW'
     try {
@@ -292,10 +326,10 @@ describe('内容审核与处置页（V2）', () => {
   it('首屏：查询参数按服务端事实发出，不再有本地筛选口径那句话', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
-      state: undefined, reviewOnly: undefined, limit: 20,
+      state: undefined, limit: 20, pinned: undefined, kind: undefined, machine: undefined, authorId: undefined,
     })
-    // 台账 §69：state/reviewOnly 已进 SQL，登记条目整条删除 ⇒ 这两枚不再挂本地谓词。
-    // 置顶筛选（2026-10-17）是唯一仍在浏览器里筛的一枚：localNote 只许说置顶这一枚，不许提 state。
+    // 台账 §69：state 已进 SQL ⇒ 不挂本地谓词；reviewOnly 复选框已退役（≡ state=UNDER_REVIEW）。
+    // 置顶/类型/机审三维是仍在浏览器里筛的本地谓词：localNote 只许说明，不许提 state。
     expect(wrapper.vm.list.localNote.value).toContain('置顶')
     expect(wrapper.vm.list.localNote.value).not.toContain('state')
     expect(wrapper.vm.notifyAuthor).toBe(true)
@@ -437,7 +471,7 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('换筛选就是换查询：state 与 reviewOnly 各自触发一次带参请求，且不沿用旧游标', async () => {
+  it('换筛选就是换查询：state 按钮与作者筛选各自触发一次带参请求，且不沿用旧游标', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([
       row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', state: 'PUBLISHED' }),
       row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'UNDER_REVIEW' }),
@@ -450,16 +484,22 @@ describe('内容审核与处置页（V2）', () => {
     // 一次改条件只打一次服务端：没有"本地再过一遍 + 顺手 reload"的双跳
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledTimes(1)
     expect(mockAdminApi.listAdminContents).toHaveBeenLastCalledWith({
-      state: 'UNDER_REVIEW', reviewOnly: undefined, limit: 20,
+      state: 'UNDER_REVIEW', limit: 20, pinned: undefined, kind: undefined, machine: undefined, authorId: undefined,
     })
     // 页面拿到几行就显示几行：行数由服务端决定，不再有本地谓词把已加载行筛掉
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
 
     mockAdminApi.listAdminContents.mockClear()
-    wrapper.vm.reviewOnly = true
+    // 作者筛选是「草稿 + 显式确认」两段式：输入不触发查询，确认才触发
+    wrapper.vm.authorFilter = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
     await flushPromises()
+    expect(mockAdminApi.listAdminContents).not.toHaveBeenCalled()
+    wrapper.vm.applyAuthorFilter()
+    await flushPromises()
+    expect(mockAdminApi.listAdminContents).toHaveBeenCalledTimes(1)
     expect(mockAdminApi.listAdminContents).toHaveBeenLastCalledWith({
-      state: 'UNDER_REVIEW', reviewOnly: true, limit: 20,
+      state: 'UNDER_REVIEW', limit: 20, pinned: undefined, kind: undefined, machine: undefined,
+      authorId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
     })
     expect(mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0])
       .not.toHaveProperty('cursor', '换条件还带上旧游标 = 从旧条件下排出来的位置接着翻')
@@ -490,7 +530,8 @@ describe('内容审核与处置页（V2）', () => {
   it('回执：message 与审计 ID 各自如实拼接', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.receiptText(receipt({ message: '已提交复核队列' })))
-      .toBe('已受理（APPLIED）；已提交复核队列；审计日志 ID 未回填（管理端审计矩阵待接入）')
+      .toBe('已受理（已执行）；已提交复核队列；审计日志 ID 未回填（管理端审计矩阵待接入）')
+    expect(wrapper.vm.receiptText(receipt({ state: 'REJECTED' }))).toContain('已受理（被拒绝）')
     expect(wrapper.vm.receiptText(receipt({ auditLogId: '0197eeee' }))).toContain('审计 0197eeee')
     wrapper.unmount()
   })
@@ -504,14 +545,17 @@ describe('内容审核与处置页（V2）', () => {
 
   // ---------- V69：机审 / SLA / 可见性 / 作者联动 ----------
 
-  it('机审列：PASS/REVIEW/BLOCK/null 各自的文案与颜色（machineReason 只进 tooltip，不进列）', async () => {
+  it('机审列：内容域词表 PASS/RISKY/ERROR 各自的文案与颜色；媒体域词汇不混用（machineReason 只进 tooltip）', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.machineText('PASS')).toBe('机审自动结案')
+    expect(wrapper.vm.machineText('PASS')).toBe('机审通过')
     expect(wrapper.vm.machineTag('PASS')).toBe('success')
-    expect(wrapper.vm.machineText('REVIEW')).toBe('疑似待复核')
-    expect(wrapper.vm.machineTag('REVIEW')).toBe('warning')
-    expect(wrapper.vm.machineText('BLOCK')).toBe('机审命中')
-    expect(wrapper.vm.machineTag('BLOCK')).toBe('danger')
+    expect(wrapper.vm.machineText('RISKY')).toBe('疑似待复核')
+    expect(wrapper.vm.machineTag('RISKY')).toBe('warning')
+    expect(wrapper.vm.machineText('ERROR')).toBe('机审降级人工')
+    expect(wrapper.vm.machineTag('ERROR')).toBe('info')
+    // 媒体域词汇（PASS/REVIEW/BLOCK 的 REVIEW/BLOCK）不属于内容域：原样透出，绝不冒充内容域结论
+    expect(wrapper.vm.machineText('REVIEW')).toBe('REVIEW')
+    expect(wrapper.vm.machineText('BLOCK')).toBe('BLOCK')
     // 机审未接入（null/缺席）＝一个事实，显示 — 不补值
     expect(wrapper.vm.machineText(undefined)).toBe('—')
     wrapper.unmount()
@@ -819,6 +863,115 @@ describe('匿名 persona 展示与揭示后一键处置（匿名功能 D 组）'
     wrapper.vm.openSanction('MUTE')
     expect(wrapper.vm.sanctionVisible).toBe(false)
     expect(mockAdminApi.muteUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('P1 回归：下拉命令必须转发给 rowCommand 生成的闭包（原实现 @command 内联调用丢弃返回闭包，DELETE/RESTORE 不可达）', async () => {
+    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: 'PUBLISHED' })]))
+    // 让表格 stub 渲染真实行：通用 ElTable/ElTableColumn stub 只吐一份罐头行数据，
+    // 模板级断言需要列插槽拿到上面这一行真实数据。
+    const targetRow = row({ state: 'PUBLISHED' })
+    // selection 列（type="selection"）没有默认插槽：stub 必须兜底返回 null，
+    // 否则整个表格子树因 render-returned-undefined 被丢弃（挂载后连列都渲染不出来）。
+    const RowSlot = defineComponent({
+      setup(_, { slots }) {
+        return () => slots.default?.({ row: targetRow, index: 0 }) ?? null
+      },
+    })
+    const ForwardingDropdown = defineComponent({
+      emits: ['command'],
+      template: '<div class="dropdown-stub" @click="$emit(\'command\', \'DELETE\')"><slot /><slot name="dropdown" /></div>',
+    })
+    const wrapper = await mountPage({
+      ElDropdown: ForwardingDropdown,
+      ElTable: RowSlot,
+      ElTableColumn: RowSlot,
+    })
+    // PUBLISHED 行：inline=FOLD/TOP，DELETE 落在「更多操作」下拉里
+    await wrapper.find('.dropdown-stub').trigger('click')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(wrapper.vm.activeAction).toBe('DELETE')
+    wrapper.unmount()
+  })
+
+  it('P1 回归：揭示响应在切行后到达 → 真实身份（PII）不得挂到新行，处置不得对着别人的 authorId', async () => {
+    const slowIdentity = deferred<Schemas['AdminContentAuthorIdentity']>()
+    mockAdminApi.revealContentAuthorIdentity.mockImplementationOnce(() => slowIdentity.promise)
+    const wrapper = await mountPage()
+    await wrapper.vm.openBody({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001' })
+    await flushPromises()
+    const reveal = wrapper.vm.revealRealIdentity()
+    // 揭示在途时切到另一行：bodyRequestSeq 已 +1
+    mockAdminApi.getAdminContent.mockResolvedValue({
+      id: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0009',
+      kind: 'POST',
+      moderationState: 'UNDER_REVIEW',
+      title: '另一行',
+      body: '另一行正文',
+      media: [],
+      createdAt: '2026-09-18T02:30:00Z',
+    })
+    await wrapper.vm.openBody({ contentId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0009' })
+    await flushPromises()
+    slowIdentity.resolve({
+      authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+      displayName: '张三',
+      studentNumberMasked: '2021****',
+      auditLogId: 'audit-1',
+    } as unknown as Schemas['AdminContentAuthorIdentity'])
+    await reveal
+    expect(wrapper.vm.realIdentity).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('内容域机审词表：RISKY/ERROR 落到中文文案与颜色（原实现只有媒体域 PASS/REVIEW/BLOCK，RISKY/ERROR 显示英文原文）', async () => {
+    const wrapper = await mountPage()
+    const texts = [ 'PASS', 'RISKY', 'ERROR' ].map((v) => wrapper.vm.machineText(v))
+    expect(texts[0]).not.toBe('PASS')
+    expect(texts[1]).not.toBe('RISKY')
+    expect(texts[2]).not.toBe('ERROR')
+    expect(wrapper.vm.machineTag('RISKY')).toBe('warning')
+    expect(wrapper.vm.machineTag('ERROR')).toBe('info')
+    wrapper.unmount()
+  })
+
+  it('批量处置：选区超过契约上限 100 时在客户端把住，不发注定 400 的请求', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.selectedRows = Array.from({ length: 101 }, (_, i) => row({ contentId: `id-${i}` }))
+    wrapper.vm.batchReason = '批量下架违规内容'
+    await wrapper.vm.confirmBatch()
+    expect(mockAdminApi.batchModerateContents).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('评论删除：prompt 边界 2..500（含换行）在配置里把住，失败透传服务端原话（原 window.prompt 无边界、吞错误）', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.listAdminContentComments.mockResolvedValue({
+      items: [{ commentId: 'c1', authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', anonymous: false, status: 'VISIBLE', createdAt: '2026-09-18T02:30:00Z', body: '评论正文' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    await wrapper.vm.openBody({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001' })
+    await flushPromises()
+    expect(wrapper.vm.comments.length).toBe(1)
+    // 失败分支先行（成功后行状态变 DELETED，错误条不再渲染，断言会失真）
+    mockElMessageBox.prompt.mockResolvedValueOnce({ value: '重复刷屏，屡教不改' })
+    mockAdminApi.adminDeleteComment.mockRejectedValueOnce(failure('AUTH_LOGIC', '评论已被人处置'))
+    await wrapper.vm.onDeleteComment(wrapper.vm.comments[0])
+    expect(wrapper.text()).toContain('评论已被人处置')
+    // 成功路径：行置 DELETED 并提示完成
+    mockElMessageBox.prompt.mockResolvedValueOnce({ value: '重复刷屏，屡教不改' })
+    mockAdminApi.adminDeleteComment.mockResolvedValueOnce({ receiptId: 'r1', action: 'DELETE_COMMENT' })
+    await wrapper.vm.onDeleteComment(wrapper.vm.comments[0])
+    expect(mockAdminApi.adminDeleteComment).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('[评论已删除]')
+    // 配置里携带 2..500 边界正则（含换行）
+    const cfg = mockElMessageBox.prompt.mock.calls.at(-1)![2] as { inputPattern: RegExp }
+    expect(cfg.inputPattern.test('ab')).toBe(true)
+    expect(cfg.inputPattern.test('a')).toBe(false)
+    expect(cfg.inputPattern.test('x'.repeat(501))).toBe(false)
+    expect(cfg.inputPattern.test('x'.repeat(497) + '\n尾行')).toBe(true)
     wrapper.unmount()
   })
 })

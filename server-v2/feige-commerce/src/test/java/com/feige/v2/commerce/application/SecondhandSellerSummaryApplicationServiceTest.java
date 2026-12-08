@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -14,7 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * 卖家成交与评价概览用例（V65 批次）：两个只读聚合（卖家侧 COMPLETED 数 + 买家评卖家均值），
+ * 卖家公开成交概览用例：只返回卖家侧 COMPLETED 数，
  * 租户闸在应用服务裁决——用户不存在 404、归属学校与查看者不等（含缺失）403。
  */
 class SecondhandSellerSummaryApplicationServiceTest {
@@ -24,8 +25,9 @@ class SecondhandSellerSummaryApplicationServiceTest {
 
     private final CommerceFakes.SecondhandSellerSummaries summaries = new CommerceFakes.SecondhandSellerSummaries();
     private final CommerceFakes.SecondhandSellerDirectory directory = new CommerceFakes.SecondhandSellerDirectory();
+    private final CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
     private final SecondhandSellerSummaryApplicationService service =
-            new SecondhandSellerSummaryApplicationService(summaries, directory);
+            new SecondhandSellerSummaryApplicationService(summaries, directory, settings);
 
     private final PublicId seller = PublicId.random();
     private ActiveTenant viewer;
@@ -37,7 +39,7 @@ class SecondhandSellerSummaryApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("聚合：成交件数 + 评分均值四舍五入取整 + 评价条数")
+    @DisplayName("公开概览只返回完成卖单数")
     void aggregatesSoldCountAndRoundedAverage() {
         summaries.putSold(TENANT, seller, 7L);
         summaries.putRating(TENANT, seller, 90);
@@ -47,19 +49,39 @@ class SecondhandSellerSummaryApplicationServiceTest {
 
         assertThat(summary.sellerUserId()).isEqualTo(seller);
         assertThat(summary.soldCount()).isEqualTo(7L);
-        assertThat(summary.ratingCount()).isEqualTo(2L);
-        // (90 + 85) / 2 = 87.5 → ROUND 半分位进位到 88，与 SQL ROUND 同口径
-        assertThat(summary.ratingAverage()).isEqualTo(88);
     }
 
     @Test
-    @DisplayName("无评分：ratingAverage 为 null（不编造默认分），ratingCount 为 0；无成交卖出 0")
+    void usesCurrentSchoolSellerCountPolicy() {
+        var defaults = SecondhandGlobalSettings.defaults();
+        var ops = defaults.operational();
+        var custom = new SecondhandGlobalSettings.SellerCountPolicy(true, false, false);
+        settings.put(1L, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(),
+                defaults.expiryHandling(), defaults.notificationTemplates(), defaults.feePolicy(),
+                new SecondhandGlobalSettings.OperationalSettings(ops.creditRewards(), ops.wantControls(),
+                        ops.reviewSla(), ops.publishBounds(), custom)));
+        service.summaryOf(viewer, seller);
+        assertThat(summaries.lastPolicy()).isEqualTo(custom);
+    }
+
+    @Test
+    @DisplayName("无成交时公开完成卖单数为零")
     void missingRatingsYieldNullAverageNotFabricatedDefault() {
         var summary = service.summaryOf(viewer, seller);
 
         assertThat(summary.soldCount()).isZero();
-        assertThat(summary.ratingCount()).isZero();
-        assertThat(summary.ratingAverage()).isNull();
+    }
+
+    @Test
+    @DisplayName("学校策略拒绝卖家概览时不查询聚合")
+    void actionDecisionDeniesSummaryBeforeAggregation() {
+        service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().unverified, 4L));
+
+        assertThat(catchThrowable(() -> service.summaryOf(viewer, seller)))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
     }
 
     @Test

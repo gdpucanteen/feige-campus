@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { defineComponent, inject, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { LOWCODE_PENDING_ACTIONS_KEY } from '../../lowcode/render/pending-actions'
 
 const mocks = vi.hoisted(() => ({
   route: { path: '/home', params: {} as Record<string, string> },
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   resolveLowcodeAsset: vi.fn((): unknown => undefined),
   setNavigationBarColor: vi.fn(() => Promise.resolve()),
   setNavigationBarTitle: vi.fn(() => Promise.resolve()),
+  pageMock: undefined as Record<string, unknown> | undefined,
 }))
 
 vi.mock('@tarojs/taro', () => ({
@@ -32,11 +34,15 @@ vi.mock('../../services/api/lowcode', () => ({
     (mocks.resolveLowcodeAsset as unknown as (...a: unknown[]) => unknown)(...args),
 }))
 
-const LowcodeNodeStub = {
+const LowcodeNodeStub = defineComponent({
   name: 'LowcodeNode',
   emits: ['action', 'render-issue', 'form-field'],
-  template: '<view />',
-}
+  setup() {
+    const pending = inject(LOWCODE_PENDING_ACTIONS_KEY, null)
+    return { pendingReady: pending !== null }
+  },
+  template: '<view :data-pending="String(pendingReady)" />',
+})
 
 async function mountHost() {
   const mod = await import('./index.vue')
@@ -53,7 +59,7 @@ beforeEach(() => {
   mocks.didShow = undefined
   mocks.shareFactory = undefined
   mocks.useLowcodePage.mockReset()
-  mocks.useLowcodePage.mockReturnValue({
+  const pageMock = {
     status: ref('loaded'),
     theme: ref({}),
     regions: ref([]),
@@ -65,10 +71,25 @@ beforeEach(() => {
     reportRenderIssue: vi.fn(),
     formValues: ref({}),
     setFormField: vi.fn(),
-  })
+    pendingActionIds: ref(new Set<string>()),
+  }
+  mocks.pageMock = pageMock
+  mocks.useLowcodePage.mockReturnValue(pageMock)
 })
 
 describe('lowcode page host', () => {
+  it('运行时宿主把 pendingActionIds 注入每个 LowcodeNode（不经过 LowcodeShell）', async () => {
+    const page = mocks.pageMock as { regions: { value: unknown[] } }
+    page.regions.value = [{ id: 'r1', layout: {}, nodes: [{ node: { id: 'n1' } }] }]
+
+    const wrapper = await mountHost()
+    const node = wrapper.findComponent(LowcodeNodeStub)
+
+    expect(node.exists()).toBe(true)
+    expect(node.attributes('data-pending')).toBe('true')
+    wrapper.unmount()
+  })
+
   // 页面宿主挂载重（拉主题+注册表），全量并行时 5s 默认超时会被 CPU 争用误杀，放宽到 15s。
   it('maps the public H5 activity route to activity-detail and passes route context', async () => {
     mocks.route.path = '/activity?activityId=a1'
@@ -289,6 +310,72 @@ describe('lowcode page host', () => {
     await flushPromises()
     // 缺键不能被显示成 key 字符串：回退原始标题字面值
     expect(mocks.shareFactory!().title).toBe('分享标题')
+    wrapper.unmount()
+  })
+
+  /** 兜底态（fallback-safe）必须提供重试入口：点击重新触发 refresh，而不是只能切页重进。 */
+  it('兜底态提供重试入口，点击重新触发 refresh', async () => {
+    const refresh = vi.fn()
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('fallback-safe'),
+      theme: ref({}),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: ref(null),
+      refresh,
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    const retry = wrapper.find('.lowcode-page__retry')
+    expect(retry.exists()).toBe(true)
+    await retry.trigger('tap')
+    expect(refresh).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  /** 原始数据源错误含 sourceId、租户/用户 ID：页面只显示可读提示，不把诊断串印给用户。 */
+  it('数据源错误只显示可读提示，不泄露 sourceId 与用户 ID', async () => {
+    const page = mocks.pageMock as {
+      dataErrors: { value: string[] }
+      regions: { value: unknown[] }
+    }
+    page.dataErrors.value = ['ds-wallet: [RESOURCE_NOT_FOUND] 租户 1 用户 01a22532-2fae-7000-a4e5-446204787666 尚无钱包读模型']
+    page.regions.value = [{
+      id: 'r1',
+      layout: {},
+      nodes: [{
+        node: {
+          id: 'n1', componentType: 'text', componentVersion: '1.0.0',
+          props: {}, style: {}, events: [], visibleWhen: null,
+        },
+      }],
+    }]
+
+    const wrapper = await mountHost()
+    const notice = wrapper.find('.lowcode-page__data-error')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).not.toContain('ds-wallet')
+    expect(notice.text()).not.toContain('01a22532')
+    wrapper.unmount()
+  })
+
+  /** loaded 但 regions 全空：渲染内置空态兜底，不裸整屏空白（防御纵深，契约层已拦零节点发布）。 */
+  it('loaded 但无可渲染节点时渲染空态兜底', async () => {
+    mocks.useLowcodePage.mockReturnValue({
+      status: ref('loaded'),
+      theme: ref({}),
+      regions: ref([]),
+      dataErrors: ref([]),
+      page: ref({ pageMeta: { title: 'x' } }),
+      refresh: vi.fn(),
+      runAction: vi.fn(),
+      reportRenderIssue: vi.fn(),
+    })
+
+    const wrapper = await mountHost()
+    expect(wrapper.find('.lowcode-page__state-title').text()).toBe('页面暂无内容')
     wrapper.unmount()
   })
 

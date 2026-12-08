@@ -1,0 +1,134 @@
+/* 主题 · 明亮黄（Huang）
+   依据用户提供的参考：https://mp.weixin.qq.com/s/14TPXY2pf64Tg97na7sM3Q
+   四条要点落到令牌：明黄底 + 白卡 + 黑标题；橙/绿只做按钮与进度；
+   圆角分组、密集信息回白底；主按钮靠色块和尺寸取胜。 */
+:root {
+  /* 墨阶：标题用真黑，和明黄底拉满对比（参考文章第 1 条） */
+  --ink: #1a1a1a;
+  --ink-2: #5d5344;
+  --ink-3: #9a8f7c;
+  --ink-4: #c3b9a4;
+
+  /* 面：明亮黄底 + 纯白卡 */
+  --bg: #fff7de;
+  --bg-top: #ffde59;
+  --surface: #ffffff;
+  --surface-2: #fffcf2;
+  --line: #f2e6c2;
+  --line-soft: #f8efd6;
+
+  /* 品牌：美团黄。黄只做面，不做字——黄字在白底不可读 */
+  --brand: #ffd43b;
+  --brand-deep: #f0b400;
+  --brand-soft: #fff0c9;
+  --brand-mist: #fffaeb;
+
+  /* 语义：橙=价格与紧迫，绿=进度与成功，红=角标 */
+  --price: #ff5a1f;
+  --warn: #f5a623;
+  --green: #17a05e;
+  --green-soft: #e8f7ee;
+  --danger: #e5484d;
+  --info: #3d7bf7;
+
+  /* 圆角：卡大、控件中、标签极小（参考文章第 3 条） */
+  --r-xl: 28px;
+  --r-lg: 22px;
+  --r-md: 16px;
+  --r-sm: 12px;
+  --r-pill: 999px;
+
+  /* 投影：暖黄调，不用中性灰，否则黄底上会发脏 */
+  --sh-1: 0 2px 4px rgba(176, 128, 0, 0.05), 0 10px 24px rgba(176, 128, 0, 0.10);
+  --sh-2: 0 4px 10px rgba(176, 128, 0, 0.08), 0 20px 44px rgba(176, 128, 0, 0.14);
+  --sh-fab: 0 10px 22px rgba(255, 180, 0, 0.42);
+
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 28px;
+
+  --t-hero: 25px;
+  --t-h1: 20px;
+  --t-h2: 17px;
+  --t-body: 15px;
+  --t-cap: 13px;
+  --t-mini: 11px;
+}
+
+* { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+
+body {
+  margin: 0;
+  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+/* ---------- 基础原子 ---------- */
+.card {
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-1);
+}
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  border: 1px solid transparent;
+  box-shadow: 0 2px 6px rgba(176, 128, 0, .08);
+  font-size: var(--t-cap); color: var(--ink-2);
+  white-space: nowrap;
+}
+/* 选中态：黑底黄字。整屏都是黄的时候，只有黑能压得住 */
+.pill--on { background: var(--ink); color: var(--brand); box-shadow: 0 6px 14px rgba(26, 26, 26, .18); }
+.pill--brand { background: var(--brand-soft); color: #6b4b00; }
+.pill--line { background: transparent; border-color: rgba(26, 26, 26, .12); box-shadow: none; color: var(--ink-2); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 50px; padding: 0 22px; border-radius: var(--r-pill);
+  font-size: var(--t-body); font-weight: 700; letter-spacing: .2px;
+  border: none;
+}
+.btn--primary { background: var(--brand); color: var(--ink); box-shadow: var(--sh-fab); }
+.btn--ink { background: var(--ink); color: var(--brand); }
+.btn--ghost { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+
+.muted { color: var(--ink-3); }
+.price { color: var(--price); font-variant-numeric: tabular-nums; }
+.price__sym { font-size: .68em; margin-right: 1px; }
+
+/* 占位图：暖黄抽象面，不允许露出破图灰块 */
+.ph {
+  position: relative; overflow: hidden; background: #ffe08a;
+  background-image:
+    radial-gradient(120% 90% at 12% 8%, rgba(255, 255, 255, .9), transparent 58%),
+    radial-gradient(90% 80% at 92% 18%, rgba(255, 152, 0, .38), transparent 62%),
+    radial-gradient(120% 110% at 78% 96%, rgba(255, 212, 59, .55), transparent 62%),
+    linear-gradient(160deg, #fff4d0 0%, #ffe29a 52%, #ffcf5c 100%);
+}
+.ph::after {
+  content: ""; position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, .6) 1px, transparent 1px);
+  background-size: 6px 6px; opacity: .32; mix-blend-mode: overlay;
+}
+.ph--warm {
+  background-image:
+    radial-gradient(120% 90% at 10% 0%, rgba(255, 255, 255, .92), transparent 60%),
+    radial-gradient(100% 90% at 90% 20%, rgba(255, 106, 26, .42), transparent 60%),
+    radial-gradient(120% 110% at 70% 100%, rgba(255, 196, 0, .55), transparent 60%),
+    linear-gradient(160deg, #ffeede 0%, #ffd6b0 55%, #ffc07a 100%);
+}
+.ph--mint {
+  background-image:
+    radial-gradient(120% 90% at 14% 6%, rgba(255, 255, 255, .92), transparent 58%),
+    radial-gradient(100% 90% at 88% 24%, rgba(23, 160, 94, .28), transparent 62%),
+    radial-gradient(120% 110% at 62% 100%, rgba(255, 212, 59, .5), transparent 60%),
+    linear-gradient(160deg, #f1fbf4 0%, #dcf3e6 55%, #c3e8d3 100%);
+}
+
+.ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ph:has(img)::after { display: none; }
+
+/* 图标统一 1.8 描边，端点圆头 */
+.ic { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }

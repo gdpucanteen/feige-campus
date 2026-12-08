@@ -20,8 +20,13 @@
             {{ t('mini.verification.reviewDeadline', { time: formatDateTime(current.reviewDeadlineAt) }) }}
           </text>
         </view>
+        <view v-if="intake !== true" class="v2-vfy__hero-note">
+          <text>{{ intake === false ? t('mini.verification.intakeClosed') : t('mini.verification.intakeUnknown') }}</text>
+          <view v-if="intake === null" class="v2-vfy__hero-action feige-press" @tap="load">{{ t('mini.common.retry') }}</view>
+          <view data-testid="verification-help" class="v2-vfy__hero-action feige-press" @tap="goHelp">{{ t('mini.verification.schoolHelp') }}</view>
+        </view>
         <view v-if="canSubmit" class="v2-vfy__hero-action feige-press" @tap="goAuth">
-          {{ current ? t('mini.verification.resubmit') : t('mini.verification.submit') }}
+          {{ current?.status === 'PENDING' ? t('mini.verification.replaceMaterial') : current ? t('mini.verification.resubmit') : t('mini.verification.submit') }}
         </view>
       </view>
 
@@ -66,10 +71,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import Taro, { useReachBottom } from '@tarojs/taro'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { forumDraftScope, forumWriteOptions } from '../../stores/forum-draft-owner'
+import Taro, { useDidShow, useReachBottom } from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
-import { listMyVerifications, myVerification, type StudentVerification } from '../../services/api/identity'
+import { listMyVerifications, myEffectiveActions, myVerification, type StudentVerification } from '../../services/api/identity'
 import { V2ApiError } from '../../services/api/client'
 import { errorTextOf, formatDateTime, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
@@ -94,6 +100,7 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 type VerificationStatus = StudentVerification['status']
 
 const state = ref<PagePhase>('loading')
+const intake = ref<boolean | null>(null)
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
 const current = ref<StudentVerification | null>(null)
@@ -114,11 +121,12 @@ const TONES: Record<string, string> = {
 
 const tone = computed(() => TONES[current.value?.status ?? 'UNVERIFIED'] ?? 'neutral')
 const glyph = computed(() => ({ ok: '✓', waiting: '⏳', bad: '!', neutral: '·' })[tone.value] ?? '·')
-const statusLabel = computed(() => statusText(current.value?.status ?? 'UNVERIFIED'))
+const statusLabel = computed(() => current.value?.status === 'PENDING' && current.value.evidenceProgress !== 'READY'
+  ? t('mini.verification.materialMissing') : statusText(current.value?.status ?? 'UNVERIFIED'))
 
 const statusNote = computed(() => {
   switch (current.value?.status) {
-    case 'PENDING': return t('mini.verification.notePending')
+    case 'PENDING': return current.value?.evidenceProgress === 'READY' ? t('mini.verification.notePending') : t('mini.verification.materialMissing')
     case 'VERIFIED': return t('mini.verification.noteVerified')
     case 'REJECTED': return t('mini.verification.noteRejected')
     case 'EXPIRED': return t('mini.verification.noteExpired')
@@ -129,7 +137,8 @@ const statusNote = computed(() => {
 
 const canSubmit = computed(() => {
   const status = current.value?.status
-  return !status || status === 'UNVERIFIED' || status === 'REJECTED' || status === 'EXPIRED'
+  if (status !== 'PENDING' && intake.value !== true) return false
+  return !status || status === 'UNVERIFIED' || status === 'REJECTED' || status === 'EXPIRED' || status === 'REVOKED' || status === 'PENDING'
 })
 
 function statusText(status: VerificationStatus | undefined): string {
@@ -144,22 +153,38 @@ function typeLabel(type: StudentVerification['verificationType']): string {
   return type ? t(`mini.verification.type.${type}`) : t('mini.verification.typeUnknown')
 }
 
+let epoch = 0
+function guardRead() {
+  const session = forumDraftScope().session
+  const captured = epoch
+  return () => captured === epoch && session === forumDraftScope().session
+}
+onBeforeUnmount(() => { epoch++ })
+
 async function load(): Promise<void> {
+  epoch++
+  const currentRead = guardRead()
+  current.value = null
+  history.value = []
+  loadingMore.value = false
   state.value = 'loading'
   moreError.value = ''
   cursor = undefined
   exhausted.value = true
 
-  const currentTask = myVerification().then(
+  intake.value = null
+  const intakeTask = myEffectiveActions({ ...forumWriteOptions(currentRead) }).then(result => result.studentVerificationEnabled, () => null)
+  const currentTask = myVerification({ skipCache: true, ...forumWriteOptions(currentRead) }).then(
     (value) => ({ ok: true as const, value }),
     (cause: unknown) => ({ ok: false as const, cause }),
   )
-  const historyTask = listMyVerifications({ limit: 20 }).then(
+  const historyTask = listMyVerifications({ limit: 20 }, { skipCache: true, ...forumWriteOptions(currentRead) }).then(
     (value) => ({ ok: true as const, value }),
     (cause: unknown) => ({ ok: false as const, cause }),
   )
-  const [currentResult, historyResult] = await Promise.all([currentTask, historyTask])
+  const [currentResult, historyResult, intakeResult] = await Promise.all([currentTask, historyTask, intakeTask])
 
+  if (!currentRead()) return
   // 两个查询都是"查一下我有没有"，404 在两边语义相同：没有那条记录。
   // 原来 current 404 当空态、history 404 当整页错误，同一个状态两种解释，用户能看到
   // "没认证过"与"加载失败 + 重试键"同时存在——而那个重试键对 404 永远失败。
@@ -180,6 +205,7 @@ async function load(): Promise<void> {
     errorText.value = errorTextOf(currentResult.cause, t('mini.verification.loadFailed'))
     return
   }
+  intake.value = intakeResult
   current.value = currentResult.ok ? currentResult.value : null
   history.value = historyResult.ok ? historyResult.value.items : []
   cursor = historyResult.ok ? historyResult.value.nextCursor ?? undefined : undefined
@@ -189,33 +215,41 @@ async function load(): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!cursor || loadingMore.value) return
+  const currentRead = guardRead()
   loadingMore.value = true
   moreError.value = ''
   try {
-    const page = await listMyVerifications({ cursor, limit: 20 })
+    const page = await listMyVerifications({ cursor, limit: 20 }, { skipCache: true, ...forumWriteOptions(currentRead) })
+    if (!currentRead()) return
     history.value = [...history.value, ...page.items]
     cursor = page.nextCursor ?? undefined
     exhausted.value = !cursor
   } catch (cause) {
+    if (!currentRead()) return
     moreError.value = errorTextOf(cause, t('mini.verification.loadMoreFailed'))
   } finally {
-    loadingMore.value = false
+    if (currentRead()) loadingMore.value = false
   }
 }
 
 useReachBottom(() => { void loadMore() })
 
+function goHelp(): void {
+  Taro.navigateTo({ url: '/v2/pages/help/index' }).catch(() => undefined)
+}
+
 function goAuth(): void {
   Taro.navigateTo({ url: '/v2/pages/auth/index' }).catch(() => undefined)
 }
 
-void load()
+useDidShow(() => { void load() })
 </script>
 
 <style lang="scss">
 /* 页头统一走 FeigeTopbar；页面留白对齐 28rpx（此前 24rpx，全站实测 28rpx = 361 宽） */
 .v2-vfy {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx 80rpx;

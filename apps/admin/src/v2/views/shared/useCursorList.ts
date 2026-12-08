@@ -12,6 +12,7 @@
  * 服务端补上过滤后，删掉登记条目即可切回服务端筛选，页面无需二次改查询串。
  */
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import type { CursorPage } from '../../api/client'
 import { describeLoadFailure } from './errors'
 
@@ -53,6 +54,19 @@ export interface CursorList<T> {
   runAction: <R>(action: () => Promise<R>) => Promise<{ ok: true; value: R } | { ok: false; cause: unknown }>
   /** 动作成功后统一收口：关弹窗 + 重拉列表。 */
   settleAfterAction: () => ListPhase
+  // ---- 页码式翻页（2026-11-28，可选启用）----
+  /** 当前页（1 起）。翻页只是内存切片；越过已加载末端才向后端续拉。 */
+  page: Ref<number>
+  /** 每页行数（10~100）。 */
+  limit: Ref<number>
+  /** 当前页应显示的行（本地筛选之后切片）。 */
+  pagedRows: ComputedRef<T[]>
+  /** 已加载总行数（本地筛选后）。 */
+  loadedCount: ComputedRef<number>
+  /** 翻页：越过已加载末端时自动续拉（代次闸沿用 loadMore）。 */
+  setPage: (next: number) => Promise<void>
+  /** 换每页行数：回到第 1 页并重拉。 */
+  setLimit: (next: number) => Promise<void>
 }
 
 const DEFAULT_LIMIT = 20
@@ -65,7 +79,7 @@ function mergeQuery<F>(filter: F, limit: number, cursor?: string): F & { cursor?
 }
 
 export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorList<T> {
-  const limit = options.limit ?? DEFAULT_LIMIT
+  const limit = ref(options.limit ?? DEFAULT_LIMIT)
   const phase = ref<ListPhase>('loading')
   const errorText = ref('')
   /** 行是只读展示数据：shallowRef 既保住 `T[]` 的原类型（不被 UnwrapRef 改写），也不给每行建代理。 */
@@ -73,6 +87,8 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
   const hasMore = ref(false)
   const nextCursor = ref<string | null>(null)
   const loadingMore = ref(false)
+  // ---- 页码式翻页状态（向后兼容：不接 pagedRows 的页面行为完全不变）----
+  const page = ref(1)
 
   const local = options.local
   if (local && !options.localLabel) {
@@ -85,6 +101,42 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
     const snapshot = options.filter()
     return loaded.value.filter((row) => local(row, snapshot))
   })
+
+  /** 当前页切片：本地筛选之后的行再按页大小切。页码越界时钳回最后一页。 */
+  const pagedRows = computed<T[]>(() => {
+    const size = Math.max(1, limit.value)
+    const maxPage = Math.max(1, Math.ceil(rows.value.length / size))
+    const current = Math.min(page.value, maxPage)
+    const start = (current - 1) * size
+    return rows.value.slice(start, start + size)
+  })
+
+  const loadedCount = computed(() => rows.value.length)
+
+  /**
+   * 翻页：目标页范围在内存里就直接切；越过已加载末端时用游标续拉（沿用 loadMore 的
+   * 代次闸与失败语义）。连续续拉有 50 页护栏——游标链异常时宁可停在缺数据的页，
+   * 也不能无限打服务端。
+   */
+  async function setPage(next: number): Promise<void> {
+    const target = Math.max(1, Math.floor(next))
+    if (target === page.value) return
+    let guard = 0
+    while (loaded.value.length < target * limit.value && hasMore.value && guard < 50) {
+      guard += 1
+      await loadMore()
+    }
+    page.value = target
+  }
+
+  /** 换每页行数：页码回 1 并重拉（游标分页下旧页码没有意义）。 */
+  async function setLimit(next: number): Promise<void> {
+    const bounded = Math.min(100, Math.max(10, Math.floor(next)))
+    if (bounded === limit.value) return
+    limit.value = bounded
+    page.value = 1
+    await reload()
+  }
 
   const localNote = computed(() => {
     if (!local || !options.localLabel) return ''
@@ -123,11 +175,13 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
     errorText.value = ''
     nextCursor.value = null
     hasMore.value = false
+    // 换条件重拉后旧页码没有意义（游标链是按旧条件排的）：页码回 1。
+    page.value = 1
     // 在途的 loadMore 结果马上会被代次判定丢掉，这里的按钮加载态也随之作废；
     // 不清掉的话它永远停在下一次 loadMore 的 finally 里（那个 finally 属于旧代次，不该再动状态）。
     loadingMore.value = false
     try {
-      const page = await options.fetchPage(mergeQuery(options.filter(), limit))
+      const page = await options.fetchPage(mergeQuery(options.filter(), limit.value))
       // 已被更新的请求取代（又一次 reload）：整页丢弃，绝不覆盖新结果与新游标。
       if (gen !== generation) return
       loaded.value = page.items
@@ -149,7 +203,7 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
     phase.value = 'loading'
     loadingMore.value = true
     try {
-      const page = await options.fetchPage(mergeQuery(options.filter(), limit, cursor))
+      const page = await options.fetchPage(mergeQuery(options.filter(), limit.value, cursor))
       // 在途期间有 reload 触发（代次已 +1）⇒ 这一页属于**旧筛选条件 + 旧游标**：整页丢弃，
       // 既不追加到 loaded，也**不碰 nextCursor**（否则旧游标会把新条件的翻页链带错）。
       if (gen !== generation) return
@@ -158,8 +212,12 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
       restorePhaseAfterLoad(page)
     } catch (cause) {
       if (gen !== generation) return
-      // 追加失败不能把已经看到的行清空：保留原列表，只在顶部提示
-      errorText.value = describeLoadFailure(cause)
+      // 追加失败不能把已经看到的行清空：保留原列表，只在顶部提示。
+      // 这里必须主动 toast：所有页面的 errorText 只在 phase === 'error' 分支渲染，
+      // 而本分支刻意不进 error 相位（保住已有行），不提示的话“加载更多”失败完全不可见。
+      const message = describeLoadFailure(cause)
+      errorText.value = message
+      ElMessage.warning(message)
       phase.value = previous === 'empty' ? 'empty' : 'success'
       hasMore.value = nextCursor.value !== null && hasMore.value
     } finally {
@@ -201,5 +259,11 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
     loadMore,
     runAction,
     settleAfterAction,
+    page,
+    limit,
+    pagedRows,
+    loadedCount,
+    setPage,
+    setLimit,
   }
 }

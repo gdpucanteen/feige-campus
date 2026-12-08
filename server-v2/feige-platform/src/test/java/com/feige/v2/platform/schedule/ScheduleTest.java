@@ -53,7 +53,8 @@ class ScheduleTest {
                 new FixedScanner(), new V2PlatformTestFakes.FakeModerationQueue(),
                 new TestDoubles.InMemoryJobs(), new V2PlatformTestFakes.FakeAccessGateway(),
                 MediaPolicy.defaults(), TimeProvider.fixed(T0), new V2PlatformTestFakes.FakeMediaIdempotencyLog());
-        service = new ScheduleApplicationService(schedule, media, TimeProvider.fixed(T0));
+        service = new ScheduleApplicationService(schedule, media, TimeProvider.fixed(T0),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         tenant = new ActiveTenant(V2PlatformTestFakes.id(), V2PlatformTestFakes.SCHOOL_A,
                 V2PlatformTestFakes.SCHOOL_A, ActorRole.STUDENT, 1L, java.util.Set.of());
     }
@@ -482,7 +483,8 @@ class ScheduleTest {
         @Override
         public boolean insert(com.feige.v2.platform.media.MediaObject object) {
             boolean duplicate = rows.values().stream()
-                    .anyMatch(row -> row.objectKey().equals(object.objectKey()));
+                    .anyMatch(row -> com.feige.v2.platform.media.MediaObject.logicalKeyOf(row.objectKey())
+                            .equals(com.feige.v2.platform.media.MediaObject.logicalKeyOf(object.objectKey())));
             if (duplicate) {
                 return false;
             }
@@ -496,8 +498,20 @@ class ScheduleTest {
         }
 
         @Override
+        public Optional<com.feige.v2.platform.media.MediaObject> findByIdForUpdate(PublicId id) {
+            return findById(id);
+        }
+
+        @Override
         public Optional<com.feige.v2.platform.media.MediaObject> findByObjectKey(String objectKey) {
             return rows.values().stream().filter(row -> row.objectKey().equals(objectKey)).findFirst();
+        }
+
+        @Override
+        public Optional<com.feige.v2.platform.media.MediaObject> findByLogicalKey(String logicalKey) {
+            return rows.values().stream()
+                    .filter(row -> com.feige.v2.platform.media.MediaObject.logicalKeyOf(row.objectKey()).equals(logicalKey))
+                    .findFirst();
         }
 
         @Override

@@ -63,6 +63,37 @@ class V2ContentFeedControllerTest {
     private AggregateSearchService aggregateSearch;
     private MockMvc mvc;
 
+    @Test
+    void deniedGoodsGroupPreservesOtherSearchResults() throws Exception {
+        var action = com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_SEARCH;
+        var denied = new com.feige.v2.contracts.access.SchoolActionDenied(
+                new com.feige.v2.contracts.access.ActionDecision(action.key,
+                        com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, action.verified, 8),
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                com.feige.v2.contracts.access.SchoolActionDenied.Recovery.SCHOOL_HELP);
+        org.mockito.Mockito.doThrow(denied).when(outlets).requireActions(any(), isNull(), eq(action));
+        when(aggregateSearch.searchContents(any(), eq("bike"), isNull(), anyInt())).thenReturn(
+                new CursorPage<>(List.of(item(CONTENT, ContentType.POST, ContentStatus.PUBLISHED, realAuthor())), null, false));
+        mvc.perform(get("/api/v2/search").param("q", "bike").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contents.items[0].id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.users.items").isArray())
+                .andExpect(jsonPath("$.goods.items").isEmpty())
+                .andExpect(jsonPath("$.restrictions.goods.action").value(action.key))
+                .andExpect(jsonPath("$.restrictions.goods.recovery").value("SCHOOL_HELP"));
+        verify(aggregateSearch).searchUsers(any(), eq("bike"), isNull(), anyInt());
+        verify(aggregateSearch, org.mockito.Mockito.never()).searchGoods(anyLong(), any(), any(), anyInt());
+    }
+
+    @Test
+    void disablingSuggestionsStopsTheHotWordRead() throws Exception {
+        org.mockito.Mockito.doThrow(com.feige.v2.kernel.error.ErrorCode.SCHOOL_ACTION_DENIED.of("本校暂停联想"))
+                .when(outlets).requireActions(any(), isNull(), eq(com.feige.v2.contracts.access.BusinessAction.DISCOVERY_SUGGEST));
+        mvc.perform(get("/api/v2/search/hot").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("SCHOOL_ACTION_DENIED"));
+        verifyNoInteractions(aggregateSearch);
+    }
+
     @BeforeEach
     void setUp() {
         contents = mock(ContentApplicationService.class);

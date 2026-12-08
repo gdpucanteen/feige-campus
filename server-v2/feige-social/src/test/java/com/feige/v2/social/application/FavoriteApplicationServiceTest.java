@@ -11,6 +11,10 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.SocialFixtures;
 import com.feige.v2.social.domain.FavoriteFolder;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.social.domain.Reaction;
+import com.feige.v2.social.domain.ReactionKind;
 import com.feige.v2.social.domain.ReactionTargetType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -238,6 +242,28 @@ class FavoriteApplicationServiceTest {
         CursorPage<FavoriteApplicationService.FavoriteItemView> afterDelete = world.favoriteService.items(
                 world.verifiedViewer(), folderId, null, 20);
         assertThat(afterDelete.items()).as("已删内容的条目不占位（返回条数可以少于 limit）").isEmpty();
+    }
+
+    @Test
+    @DisplayName("历史收藏夹不得回显历史匿名评论或挂在匿名根下的旧回复")
+    void itemsHideLegacyAnonymousCommentThreads() {
+        var ctx = world.verifiedCommenter("legacy-favorites");
+        PublicId folderId = world.favoriteService.create(ctx, "旧收藏").folderId();
+        var anonymousRoot = Comment.post(PublicId.random(), contentId, SocialFixtures.SCHOOL_A,
+                SocialFixtures.CONTENT_OWNER, true, PublicId.random(), VerificationStatus.VERIFIED,
+                "历史匿名评论", java.time.Instant.EPOCH, java.util.List.of(), "秋天的木", "fox");
+        var legacyReply = Comment.reply(anonymousRoot, PublicId.random(), SocialFixtures.VERIFIED_COMMENTER,
+                false, null, VerificationStatus.VERIFIED, "旧回复", java.time.Instant.EPOCH);
+        world.comments.insert(anonymousRoot);
+        world.comments.insert(legacyReply);
+        world.reactions.insertIfNew(Reaction.apply(PublicId.random(), anonymousRoot.id(), ReactionTargetType.COMMENT,
+                ctx.tenant(), SocialFixtures.SCHOOL_A, ctx.actorId(), ReactionKind.FAVORITE, folderId,
+                "legacy-anon-favorite-root", world.time.now()));
+        world.reactions.insertIfNew(Reaction.apply(PublicId.random(), legacyReply.id(), ReactionTargetType.COMMENT,
+                ctx.tenant(), SocialFixtures.SCHOOL_A, ctx.actorId(), ReactionKind.FAVORITE, folderId,
+                "legacy-anon-favorite-reply", world.time.now()));
+
+        assertThat(world.favoriteService.items(world.verifiedViewer(), folderId, null, 20).items()).isEmpty();
     }
 
     @Test

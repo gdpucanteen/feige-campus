@@ -270,6 +270,8 @@ class PaymentCallbackWiringTest {
         @Override public void contentReview(String result) { }
         @Override public void commentCreate(String result, boolean anonymous) { }
         @Override public void reaction(String kind, String result) { }
+        @Override public void reactionDisplayAdjustment(String targetType, String outcome) { }
+        @Override public void commentPin(String source, String action, String outcome) { }
         @Override public void refundRequest(String result) { }
         @Override public void notificationSend(String type, String result) { }
         @Override public void followAction(String action, String result) { }

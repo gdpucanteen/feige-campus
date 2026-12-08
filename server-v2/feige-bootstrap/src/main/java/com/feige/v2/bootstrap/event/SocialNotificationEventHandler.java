@@ -80,12 +80,17 @@ public final class SocialNotificationEventHandler {
             throw ErrorCode.VALIDATION_FAILED.of("notification.issued 携带未登记的动作: " + action);
         }
         ScopedKey scoped = scopedKeyOf(scopedKey, recipientId, action, targetId);
+        if ("DIRECT_MESSAGE".equals(action)) {
+            // 私信正文与到达由 DirectMessageApplicationService 按会话权限单独投递。
+            // 再复制一条平台通知并异步 WS 广播，会在权限撤销后仍暴露“该会话有新消息”的活动事实。
+            return "notification-issued:DM_DIRECT_DELIVERY";
+        }
 
         // 微信订阅消息仅接"需要用户及时处理"的动作：评论/回复/举报结果。
         // 点赞/收藏/转发/关注/提及/私信不挤占订阅消息配额（微信订阅消息是一次性配额，
         // 用户每点一次"允许"才能下发一条，必须留给高价值通知）。
         String kind = kindOf(action);
-        String route = routeOf(action, targetId);
+        String route = routeOf(action, targetId, payload);
         java.util.Set<NotificationDelivery.Channel> channels =
                 WECHAT_ACTIONS.contains(action)
                         ? java.util.Set.of(NotificationDelivery.Channel.WEBSOCKET,
@@ -114,17 +119,22 @@ public final class SocialNotificationEventHandler {
         };
     }
 
-    /**
-     * 跳转路由：评论/回复/举报结果 → 内容详情页带 targetId；其余不提供路由（前端按 targetType 推导）。
-     * 路径必须是 V2 真实注册页（NT-06）：route 会被微信订阅消息/服务号当作落地页 page 参数，
-     * 站内信面板对 {@code /v2/} 前缀直接信任、对旧 {@code /pages/} 形状才做兜底映射——
-     * 这里发出 V1 路径等于让订阅消息点击进无效页。
-     */
-    private static String routeOf(String action, PublicId targetId) {
-        if (WECHAT_ACTIONS.contains(action)) {
-            return "/v2/pages/content-detail/index?id=" + targetId.value();
+    /** Reuse the producer's exact post/root/comment route. Legacy events can still identify their post. */
+    private static String routeOf(String action, PublicId targetId, JsonNode payload) {
+        if (action.equals("REPORT")) return "/v2/pages/reports/index";
+        if (!Set.of("COMMENT", "REPLY", "MENTION").contains(action)) return null;
+        String content = EventPayloads.optionalText(payload, "contentId");
+        if (content == null) return "/v2/pages-trade/notifications/index";
+        String post = "/v2/pages/content-detail/index?id=" + EventPayloads.parsePublicId(content, "contentId").value();
+        String route = EventPayloads.optionalText(payload, "route");
+        String prefix = post + "&rootCommentId=";
+        String suffix = "&commentId=" + targetId.value();
+        if (route != null && route.startsWith(prefix) && route.endsWith(suffix)
+                && route.length() == prefix.length() + 36 + suffix.length()) {
+            String root = route.substring(prefix.length(), prefix.length() + 36);
+            return prefix + EventPayloads.parsePublicId(root, "rootCommentId").value() + suffix;
         }
-        return null;
+        return post;
     }
 
     /** 解析产物：操作者 + 可选去重令牌（逐消息口径，仅 DM 携带）。 */

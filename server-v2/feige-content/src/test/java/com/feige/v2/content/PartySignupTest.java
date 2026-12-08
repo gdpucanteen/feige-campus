@@ -24,6 +24,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** 组局报名/退出的边界：作者自报名、容量、截止、重复与重报。 */
 @DisplayName("组局报名边界（V83）")
 class PartySignupTest {
+    @Test
+    void schoolCanPauseNewSignups() {
+        var world = worldWithParties();
+        var id = publishParty(world, PublicId.random(), 4, null);
+        world.service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().verified, 4));
+        assertThatThrownBy(() -> world.service.joinParty(joiner(world, PublicId.random()).context(), id))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+    }
 
     /** 组局时间取相对真实时钟的未来（服务端校验 partyAt 晚于当前时刻）。 */
     private static final Instant PARTY_AT = Instant.now().plusSeconds(7 * 86_400L);
@@ -88,17 +97,20 @@ class PartySignupTest {
         assertThat(joined.signedUpCount()).isEqualTo(1);
         assertThat(joined.viewerJoined()).isTrue();
 
-        // 重复报名幂等
+        // 重复报名幂等：同键 = 同一命令重放，早退返回当前报名态（A5 口径）
         ContentPartyState again = world.service.joinParty(joiner.context(), contentId);
         assertThat(again.signedUpCount()).isEqualTo(1);
 
-        // 退出后计数回落、viewerJoined 翻 false
-        ContentPartyState quit = world.service.quitParty(joiner.context(), contentId);
+        // 退出后计数回落、viewerJoined 翻 false（退出是用户的新动作：生产客户端每动作生成新键，这里同口径换键）
+        ContentPartyState quit = world.service.quitParty(
+                joiner.withIdempotencyKey("quit-" + joiner.actorId().value().substring(28)).context(), contentId);
         assertThat(quit.signedUpCount()).isEqualTo(0);
         assertThat(quit.viewerJoined()).isFalse();
 
-        // 重新报名（REJOINED）
-        ContentPartyState rejoined = world.service.joinParty(joiner.context(), contentId);
+        // 重新报名（REJOINED）：同样新动作新键——仓储层按 (actor,target) 唯一键判 REJOINED，
+        // 与命令幂等（同键重放早退）两层各司其职
+        ContentPartyState rejoined = world.service.joinParty(
+                joiner.withIdempotencyKey("rejoin-" + joiner.actorId().value().substring(28)).context(), contentId);
         assertThat(rejoined.signedUpCount()).isEqualTo(1);
         assertThat(rejoined.viewerJoined()).isTrue();
     }

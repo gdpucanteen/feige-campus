@@ -1,5 +1,15 @@
 package com.feige.v2.social.application;
 
+import java.time.Duration;
+import java.time.ZoneId;
+import java.util.function.LongFunction;
+
+import com.feige.v2.contracts.access.BusinessAction;
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.SchoolActionDenied;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.social.port.ConversationListingLinkPort;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +37,7 @@ import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.domain.RealtimeRouteToken;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.ConsultationFirstContactRepository;
 import com.feige.v2.social.port.ConversationParticipantPrefRepository;
 import com.feige.v2.social.port.ConversationRepository;
 import com.feige.v2.social.port.DirectMessageRepository;
@@ -48,6 +59,10 @@ import com.feige.v2.social.port.SocialActorQueryPort;
  * </ol>
  */
 public final class DirectMessageApplicationService {
+    private static final int SEARCH_SCAN_BATCH = 100;
+    private static final int SEARCH_SCAN_BUDGET = 500;
+    private static final ZoneId CONSULTATION_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final ConsultationRatePolicy UNLIMITED_CONSULTATION = new ConsultationRatePolicy(0, 0);
 
     private final ConversationRepository conversations;
     private final DirectMessageRepository messages;
@@ -73,6 +88,82 @@ public final class DirectMessageApplicationService {
      * 不阻断发送；装配后命中即拒，绝不静默放行（私信没有人工审核队列，"转人工"等于不送达=假成功）。
      */
     private volatile com.feige.v2.social.port.SensitiveWordScanPort sensitiveWords;
+
+    private ActionDecisionPort actionDecisions;
+    private ConversationListingLinkPort listingLinks;
+    private LongFunction<ConsultationRatePolicy> consultationRatesBySchool = school -> UNLIMITED_CONSULTATION;
+    private ConsultationFirstContactRepository firstContactUsage;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort decisions) {
+        actionDecisions = Objects.requireNonNull(decisions);
+    }
+
+    public void setListingLinks(ConversationListingLinkPort links) {
+        listingLinks = Objects.requireNonNull(links);
+    }
+
+    public record ConsultationRatePolicy(int followUpSeconds, int firstContactDailyLimit) { }
+
+    public void setConsultationRates(LongFunction<ConsultationRatePolicy> ratesBySchool,
+                                     ConsultationFirstContactRepository firstContactUsage) {
+        consultationRatesBySchool = Objects.requireNonNull(ratesBySchool);
+        this.firstContactUsage = Objects.requireNonNull(firstContactUsage);
+    }
+
+    private boolean consultation(Conversation conversation) {
+        return conversation.listingId() != null;
+    }
+
+    private void requireActions(ActiveTenant actor, PublicId id, PublicId peer, BusinessAction... actions) {
+        if (actionDecisions != null) actionDecisions.require(actor, id, peer, actions);
+    }
+
+    private void requireRecipient(long school, PublicId recipient, PublicId id, PublicId sender, BusinessAction... actions) {
+        try {
+            requireActions(ActiveTenant.of(school, recipient), id, sender, actions);
+        } catch (SchoolActionDenied denied) {
+            throw ErrorCode.CONTACT_UNAVAILABLE.of("当前无法向此联系人投递消息");
+        }
+    }
+
+    private void requireHistory(ActiveTenant actor, Conversation conversation) {
+        PublicId peer = conversation.otherParticipant(actor.actorId());
+        requireActions(actor, conversation.id(), peer, consultation(conversation)
+                ? BusinessAction.SECONDHAND_DM_HISTORY : BusinessAction.DM_HISTORY_READ);
+    }
+
+    /**
+     * 举报具体私信前校验该消息仍属于举报人的可读历史。举报记录本身不复制正文；
+     * 持久化侧还会在写举报的事务中再次校验消息租户、参与关系、发送方向及销毁/撤回状态。
+     */
+    public void requireReportableMessage(ActiveTenant actor, PublicId messageId) {
+        DirectMessage message = load(messageId);
+        Conversation conversation = loadConversation(message.conversationId());
+        if (conversation.tenantId() != actor.tenantId() || !conversation.hasParticipant(actor.actorId())) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("私信不存在或不可举报");
+        }
+        if (actionDecisions == null) {
+            throw ErrorCode.ACCESS_DENIED.of("当前无法验证私信历史访问权限");
+        }
+        if (message.tenantId() != actor.tenantId()
+                || !message.recipientId().equals(actor.actorId())
+                || message.senderId().equals(actor.actorId())
+                || message.revoked() || message.destroyed()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("私信不存在或不可举报");
+        }
+        requireHistory(actor, conversation);
+    }
+
+    /** 通知只引用会话，不需要为判断读权解密和分页查询消息。 */
+    public void requireHistoryReference(ViewerAccess viewer, PublicId id, ActionDecisionPort.Reader reader) {
+        var actor = viewer.actionActor();
+        var conversation = loadConversation(id);
+        actor.requireSameTenant(conversation.tenantId());
+        conversation.requireParticipant(actor.actorId());
+        var listing = consultation(conversation);
+        reader.require(id, conversation.otherParticipant(actor.actorId()),
+                listing ? BusinessAction.SECONDHAND_DM_HISTORY : BusinessAction.DM_HISTORY_READ);
+    }
 
     public void setSensitiveWordScanPort(com.feige.v2.social.port.SensitiveWordScanPort port) {
         this.sensitiveWords = port;
@@ -118,7 +209,7 @@ public final class DirectMessageApplicationService {
                            java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
                            boolean quotedDenied) {
             this(messageId, conversationId, senderId, recipientId, body, revoked, createdAt, revokedAt,
-                    quotedContentId, quotedText, quotedDenied, null, revoked ? "READ" : "UNREAD", null, null);
+                    quotedContentId, quotedText, quotedDenied, null, "UNREAD", null, null);
         }
 
         /** 兼容 V113 及更早的 14 参构造（不引用消息）。 */
@@ -151,7 +242,10 @@ public final class DirectMessageApplicationService {
                                      String lastMessagePreview, java.time.Instant lastMessageAt, long unreadCount,
                                      boolean blocked, boolean pendingRequest,
                                      boolean pinned, boolean muted,
-                                     java.time.Instant createdAt) {
+                                     java.time.Instant createdAt, Map<String, Object> historyRestriction) {
+        public DmConversationView {
+            historyRestriction = historyRestriction == null ? Map.of() : Map.copyOf(historyRestriction);
+        }
     }
 
     /**
@@ -163,7 +257,7 @@ public final class DirectMessageApplicationService {
      * @param unreadByPeer     我发的、对方尚未读的消息数（未撤回）
      */
     public record ReadStateView(PublicId conversationId, PublicId peerUserId, java.time.Instant peerReadAt,
-                                long readMessageCount, long unreadByPeer) {
+                                long readMessageCount, long unreadByPeer, PublicId readThrough) {
     }
 
     /** 契约 {@code DmMessage} 发送结果：REST 出口需要完整消息事实而不是回执摘要。 */
@@ -177,17 +271,28 @@ public final class DirectMessageApplicationService {
 
     // ------------------------------------------------------------------ 会话
 
-    /**
-     * 管理端按参与对查会话（V86 二手订单聊天接线）：只读，不改未读位点；
-     * 租户收窄由 findBetween 的 tenantId 谓词承担。查无 = 空 Optional。
-     */
-    public java.util.Optional<Conversation> findBetweenForAdmin(long tenantId, PublicId first, PublicId second) {
-        return conversations.findBetween(first, second, tenantId);
+    /** 管理端按订单商品及双方只读查询，不回退到普通论坛会话。 */
+    public java.util.Optional<Conversation> findBetweenForAdmin(long tenantId, PublicId first, PublicId second,
+                                                               PublicId listingId) {
+        return conversations.findBetween(first, second, tenantId, listingId);
+    }
+
+    /** Order evidence resolves only through the immutable order/conversation mapping. */
+    public java.util.Optional<Conversation> findForOrderAdmin(long tenantId, PublicId orderId) {
+        if (listingLinks == null) return java.util.Optional.empty();
+        return listingLinks.conversationIdForOrder(tenantId, orderId)
+                .flatMap(conversations::findById)
+                .filter(conversation -> conversation.tenantId() == tenantId);
+    }
+
+    public boolean hasMultipleOrdersForConversation(long tenantId, PublicId conversationId) {
+        return Objects.requireNonNull(listingLinks, "listingLinks")
+                .hasMultipleOrdersForConversation(tenantId, conversationId);
     }
 
     public Conversation open(SocialCommandContext ctx, PublicId recipientId) {
         requireDmEnabled();
-        return unitOfWork.inTransaction(() -> openInTx(ctx, recipientId));
+        return unitOfWork.inTransaction(() -> openInTx(ctx, recipientId, true, null));
     }
 
     /**
@@ -200,7 +305,7 @@ public final class DirectMessageApplicationService {
         }
     }
 
-    private Conversation openInTx(SocialCommandContext ctx, PublicId recipientId) {
+    private Conversation openInTx(SocialCommandContext ctx, PublicId recipientId, boolean explicitOpen, PublicId listingId) {
         if (ctx.actorId().equals(recipientId)) {
             throw ErrorCode.VALIDATION_FAILED.of("不能给自己开私信会话");
         }
@@ -214,15 +319,29 @@ public final class DirectMessageApplicationService {
         // 准入判定放在"复用已有会话"之前：收件人后来关掉私信时，老会话也必须立刻停止投递，
         // 否则"不接受任何私信"只对陌生人有效、对聊过的人无效，而设置页写的是无例外。
         privacySettings.requireDirectMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), recipientId);
+        if (listingId != null && listingLinks != null) {
+            // Same lock order as order creation: listing before conversation/order association.
+            // This closes the race where both transactions snapshot the other side as absent.
+            listingLinks.lockListingScope(ctx.tenantId(), listingId);
+        }
         // 锁读（IM 打磨 2026-10-24）：同一对用户的并发开聊/发送在会话行上串行化——
         // 3 条请求硬闸的 COUNT-then-INSERT 从此没有竞态窗口，并发首开也由唯一键兜底。
-        return conversations.findBetweenForUpdate(ctx.actorId(), recipientId, ctx.tenantId())
-                .orElseGet(() -> {
+        var existing = conversations.findBetweenForUpdate(ctx.actorId(), recipientId, ctx.tenantId(), listingId);
+        boolean listing = listingId != null;
+        if (explicitOpen || existing.isEmpty()) {
+            requireActions(ctx.tenant(), listingId, recipientId, listing ? BusinessAction.SECONDHAND_DM_OPEN : BusinessAction.DM_OPEN);
+        }
+        if (listing && explicitOpen) {
+            requireRecipient(ctx.tenantId(), recipientId, listingId, ctx.actorId(), BusinessAction.SECONDHAND_DM_RECEIVE);
+        }
+        Conversation opened = existing.orElseGet(() -> {
                     // 陌生消息请求态（Threads requests 同型）：对方未关注发起方 → 请求态，
                     // 落接收方的 scope=REQUESTS；接收方回复或显式接受后转常规。互关/被关注 → 直接常规。
                     boolean pending = !follows.findActive(recipientId, ctx.actorId()).isPresent();
+                    if (pending && !(listing && explicitOpen)) requireRecipient(ctx.tenantId(), recipientId, listingId, ctx.actorId(),
+                            listing ? BusinessAction.SECONDHAND_DM_RECEIVE : BusinessAction.DM_REQUEST_RECEIVE);
                     Conversation fresh = Conversation.open(PublicId.random(), ctx.tenantId(), ctx.actorId(),
-                            recipientId, time.now(), pending);
+                            recipientId, time.now(), pending, listingId);
                     try {
                         conversations.insert(fresh);
                         return fresh;
@@ -233,10 +352,12 @@ public final class DirectMessageApplicationService {
                         if (raced.errorCode() != ErrorCode.CONFLICT) {
                             throw raced;
                         }
-                        return conversations.findBetweenForUpdate(ctx.actorId(), recipientId, ctx.tenantId())
+                        return conversations.findBetweenForUpdate(ctx.actorId(), recipientId, ctx.tenantId(), listingId)
                                 .orElseThrow(() -> raced);
                     }
                 });
+        if (listingId != null) listingLinks.bind(ctx.tenantId(), opened.id(), listingId);
+        return opened;
     }
 
     public CursorPage<Conversation> listConversations(SocialCommandContext ctx, ConversationListScope scope,
@@ -265,9 +386,21 @@ public final class DirectMessageApplicationService {
         }
         Map<PublicId, ConversationParticipantPrefRepository.Pref> prefsByConversation =
                 prefs.findAllForParticipant(ctx.actorId(), ctx.tenantId(), ids);
+        var targets = page.items().stream().map(c -> new ActionDecisionPort.Target(c.id(),
+                c.otherParticipant(ctx.actorId()), c.listingId() != null
+                        ? BusinessAction.SECONDHAND_DM_HISTORY : BusinessAction.DM_HISTORY_READ)).toList();
+        var denials = actionDecisions == null ? Map.<PublicId, SchoolActionDenied>of()
+                : actionDecisions.deniedTargets(ctx.tenant(), targets);
         List<DmConversationView> views = new ArrayList<>(page.items().size());
         for (Conversation conversation : page.items()) {
-            views.add(conversationView(ctx, conversation, prefsByConversation.get(conversation.id())));
+            try {
+                views.add(conversationView(ctx, conversation, prefsByConversation.get(conversation.id()),
+                        denials.get(conversation.id())));
+            } catch (V2Exception denied) {
+                if (denied.errorCode() != ErrorCode.CONTACT_UNAVAILABLE) {
+                    throw denied;
+                }
+            }
         }
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
@@ -279,19 +412,103 @@ public final class DirectMessageApplicationService {
 
     private DmConversationView conversationView(SocialCommandContext ctx, Conversation conversation,
                                                   ConversationParticipantPrefRepository.Pref pref) {
+        SchoolActionDenied denied = null;
+        try {
+            requireHistory(ctx.tenant(), conversation);
+        } catch (SchoolActionDenied failure) {
+            denied = failure;
+        }
+        return conversationView(ctx, conversation, pref, denied);
+    }
+
+    private DmConversationView conversationView(SocialCommandContext ctx, Conversation conversation,
+                                               ConversationParticipantPrefRepository.Pref pref, SchoolActionDenied denied) {
         PublicId peer = conversation.otherParticipant(ctx.actorId());
         String peerHandle = actors.findActor(peer).map(actor -> actor.handle())
                 .orElse(peer.value().substring(0, 8));
-        long unread = messages.unreadCount(conversation.id(), ctx.actorId(), null);
-        String preview = messages.latestFor(conversation.id())
-                .map(message -> previewOf(message.renderedBody()))
-                .orElse(null);
+        long unread = denied == null ? messages.unreadCount(conversation.id(), ctx.actorId(), null) : 0L;
+        String preview = denied == null ? messages.latestFor(conversation.id())
+                .map(message -> previewOf(message.renderedBody())).orElse(null) : null;
         boolean blocked = userBlocks.blockedBetween(conversation.tenantId(), ctx.actorId(), peer);
         boolean pinned = pref != null && pref.pinned();
         boolean muted = pref != null && pref.mutedNow(time.now());
         return new DmConversationView(conversation.id(), peer, peerHandle, preview,
                 conversation.lastMessageAt(), unread, blocked, conversation.pendingRequest(),
-                pinned, muted, conversation.createdAt());
+                pinned, muted, conversation.createdAt(), denied == null ? null : denied.details());
+    }
+
+    public record ConversationDetail(DmConversationView view, String role, Integer remaining, List<String> actions,
+                                     boolean restrictedByMe, boolean hidden) {
+        public ConversationDetail {
+            actions = List.copyOf(actions);
+        }
+    }
+
+    public ConversationDetail detail(SocialCommandContext ctx, PublicId id) {
+        Conversation conversation = authorizedConversation(ctx, id);
+        var view = conversationView(ctx, conversation);
+        boolean opener = conversation.pendingRequest() && conversation.isOpener(ctx.actorId());
+        String role = !conversation.pendingRequest() ? "NONE" : opener ? "OPENER" : "RECIPIENT";
+        Integer remaining = opener ? (int) Math.max(0, Conversation.REQUEST_MESSAGE_LIMIT
+                - messages.countActiveBySender(id, ctx.actorId())) : null;
+        List<String> actions = new ArrayList<>(List.of("block", "restrict",
+                view.pinned() ? "unpin" : "pin", view.muted() ? "unmute" : "mute"));
+        if (view.historyRestriction().isEmpty()) actions.add("readHistory");
+        if (!view.blocked() && (remaining == null || remaining > 0) && settings.get().dmEnabled() == 1
+                && actors.findActor(ctx.actorId()).filter(actor -> !actor.mutedNow(time.now())).isPresent()
+                && privacySettings.directMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), view.peerUserId())) {
+            actions.add("send");
+        }
+        if (role.equals("RECIPIENT")) {
+            actions.add("accept");
+            actions.add(conversation.requestHidden() ? "unhide" : "hide");
+        }
+        return new ConversationDetail(view, role, remaining, List.copyOf(actions),
+                userRestricts.restrictedBy(ctx.tenantId(), ctx.actorId(), view.peerUserId()), conversation.requestHidden());
+    }
+
+    public record MessageContext(MessageView target, String targetState, List<MessageView> items, PublicId olderCursor,
+                                 PublicId newerCursor, boolean hasOlder, boolean hasNewer) {
+        public MessageContext {
+            items = List.copyOf(items);
+        }
+    }
+
+    public MessageContext context(SocialCommandContext ctx, PublicId conversationId, PublicId messageId,
+                                  int before, int after, PublicId olderCursor, PublicId newerCursor) {
+        requireHistory(ctx.tenant(), authorizedConversation(ctx, conversationId));
+        if (before < 0 || after < 0 || before > 20 || after > 20) {
+            throw ErrorCode.VALIDATION_FAILED.of("消息上下文每侧范围为 0 至 20");
+        }
+        DirectMessage target = load(messageId);
+        if (!target.conversationId().equals(conversationId) || target.tenantId() != ctx.tenantId()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("消息不存在");
+        }
+        if (olderCursor != null && newerCursor != null) throw ErrorCode.VALIDATION_FAILED.of("只支持一侧游标");
+        PublicId cursor = olderCursor == null ? newerCursor : olderCursor;
+        if (cursor != null) {
+            DirectMessage boundary = load(cursor);
+            if (!boundary.conversationId().equals(conversationId) || boundary.tenantId() != ctx.tenantId()
+                    || (olderCursor != null && PublicId.compare(cursor, messageId) > 0)
+                    || (newerCursor != null && PublicId.compare(cursor, messageId) < 0)) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("消息位置不存在");
+            }
+        }
+        var older = newerCursor == null ? messages.neighbours(conversationId, olderCursor == null ? messageId : olderCursor,
+                true, before + 1) : List.<DirectMessage>of();
+        var newer = olderCursor == null ? messages.neighbours(conversationId, newerCursor == null ? messageId : newerCursor,
+                false, after + 1) : List.<DirectMessage>of();
+        var rows = new ArrayList<>(older.subList(0, Math.min(older.size(), before)).reversed());
+        if (cursor == null) rows.add(target);
+        rows.addAll(newer.subList(0, Math.min(newer.size(), after)));
+        var viewer = ctx.viewerAccess();
+        var reader = quoteReader(viewer, target.carriesContent() || rows.stream().anyMatch(DirectMessage::carriesContent));
+        var items = rows.stream().map(m -> toView(viewer, m, reader)).toList();
+        return new MessageContext(toView(viewer, target, reader),
+                target.destroyed() ? "DESTROYED" : target.revoked() ? "RECALLED" : "VISIBLE", items,
+                older.size() > before ? (rows.isEmpty() ? messageId : rows.getFirst().id()) : null,
+                newer.size() > after ? (rows.isEmpty() ? messageId : rows.getLast().id()) : null,
+                older.size() > before, newer.size() > after);
     }
 
     /** 列表预览码点截断（契约 DmConversation.lastMessagePreview maxLength=200）：119 + 省略号。 */
@@ -312,14 +529,21 @@ public final class DirectMessageApplicationService {
         return conversationView(ctx, conversation);
     }
 
+    /** 仅由已按商品校验当事人的入口调用，与开会话一起提交可信商品绑定。 */
+    public DmConversationView openListingView(SocialCommandContext ctx, PublicId recipientId, PublicId listingId) {
+        requireDmEnabled();
+        Objects.requireNonNull(listingId);
+        return unitOfWork.inTransaction(() -> conversationView(ctx, openInTx(ctx, recipientId, true, listingId)));
+    }
+
     // ------------------------------------------------------------------ 陌生消息请求
 
     /** 接受请求（契约 {@code POST /dm/conversations/{id}/request-accept}）：幂等，仅参与者可调。 */
     public DmConversationView acceptRequest(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
+            requireActions(ctx.tenant(), conversation.id(), conversation.otherParticipant(ctx.actorId()),
+                    consultation(conversation) ? BusinessAction.SECONDHAND_DM_RECEIVE : BusinessAction.DM_REQUEST_ACCEPT);
             long expected = conversation.lockVersion();
             conversation.acceptRequest(ctx.actorId(), time.now());
             conversations.update(conversation, expected);
@@ -330,9 +554,7 @@ public final class DirectMessageApplicationService {
     /** 隐藏请求（契约 {@code POST /dm/conversations/{id}/request-hide}）：仅接收方可调，幂等。 */
     public DmConversationView hideRequest(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
             long expected = conversation.lockVersion();
             conversation.hideRequest(ctx.actorId(), time.now());
             conversations.update(conversation, expected);
@@ -343,9 +565,7 @@ public final class DirectMessageApplicationService {
     /** 取消隐藏（契约 {@code POST /dm/conversations/{id}/request-unhide}）：仅接收方可调，幂等。 */
     public DmConversationView unhideRequest(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
             long expected = conversation.lockVersion();
             conversation.unhideRequest(ctx.actorId(), time.now());
             conversations.update(conversation, expected);
@@ -358,9 +578,7 @@ public final class DirectMessageApplicationService {
     /** 置顶会话（契约 {@code POST /dm/conversations/{id}/pin}）：幂等，重复置顶刷新置顶时刻。 */
     public DmConversationView pinConversation(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
             prefs.setPinnedAt(conversationId, ctx.actorId(), conversation.tenantId(), time.now());
             return conversationView(ctx, conversation,
                     new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
@@ -371,9 +589,7 @@ public final class DirectMessageApplicationService {
     /** 取消置顶（契约 {@code POST /dm/conversations/{id}/unpin}）：幂等。 */
     public DmConversationView unpinConversation(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
             prefs.setPinnedAt(conversationId, ctx.actorId(), conversation.tenantId(), null);
             return conversationView(ctx, conversation,
                     new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
@@ -387,9 +603,7 @@ public final class DirectMessageApplicationService {
     /** 开启免打扰（契约 {@code POST /dm/conversations/{id}/mute}）：新消息不弹红点/不发通知，列表仍可见。 */
     public DmConversationView muteConversation(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
             prefs.setMutedUntil(conversationId, ctx.actorId(), conversation.tenantId(), MUTED_FOREVER);
             return conversationView(ctx, conversation,
                     new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
@@ -400,9 +614,7 @@ public final class DirectMessageApplicationService {
     /** 取消免打扰（契约 {@code POST /dm/conversations/{id}/unmute}）：幂等。 */
     public DmConversationView unmuteConversation(SocialCommandContext ctx, PublicId conversationId) {
         return unitOfWork.inTransaction(() -> {
-            Conversation conversation = loadConversation(conversationId);
-            conversation.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(conversation.tenantId());
+            Conversation conversation = authorizedConversation(ctx, conversationId);
             prefs.setMutedUntil(conversationId, ctx.actorId(), conversation.tenantId(), null);
             return conversationView(ctx, conversation,
                     new ConversationParticipantPrefRepository.Pref(conversationId, ctx.actorId(),
@@ -415,23 +627,19 @@ public final class DirectMessageApplicationService {
      * 1:1 会话里"对方读没读我发的消息、读到哪条了"。参与者闸 + 租户闸与 thread 同口径。
      */
     public ReadStateView readState(SocialCommandContext ctx, PublicId conversationId) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        Conversation conversation = authorizedConversation(ctx, conversationId);
+        requireHistory(ctx.tenant(), conversation);
         PublicId peer = conversation.otherParticipant(ctx.actorId());
         // 我发的消息 = sender = 我；对方已读 = read_at 非空（未撤回）。
         DirectMessageRepository.ReadStateAggregate aggregate =
                 messages.readStateOfMine(conversationId, ctx.actorId());
         return new ReadStateView(conversationId, peer, aggregate.latestReadAt(),
-                aggregate.readCount(), aggregate.unreadCount());
+                aggregate.readCount(), aggregate.unreadCount(), aggregate.readThrough());
     }
 
     /** 定位会话对端（IM 收件人）：参与者双方中非当前操作者的一方。 */
     public PublicId peerIdForConversation(SocialCommandContext ctx, PublicId conversationId) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸：同 thread/revoke/markRead（D-FA-020 的逐处补闸漏掉了本方法，论坛审查 2026-10-12 P3-10）
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        Conversation conversation = authorizedConversation(ctx, conversationId);
         return conversation.otherParticipant(ctx.actorId());
     }
 
@@ -447,11 +655,13 @@ public final class DirectMessageApplicationService {
                             PublicId quotedContentId, PublicId replyToMessageId) {
         requireDmEnabled();
         // 发送整链（消息 + 会话位点 + 实时投递 + 事件 + 通知）一个工作单元。
-        return unitOfWork.inTransaction(() -> sendInTx(ctx, recipientId, body, quotedContentId, replyToMessageId));
+        return unitOfWork.inTransaction(() -> sendInTx(ctx, recipientId, body, quotedContentId, replyToMessageId,
+                null, null, null, UNLIMITED_CONSULTATION));
     }
 
     private SendReceipt sendInTx(SocialCommandContext ctx, PublicId recipientId, String body,
-                                 PublicId quotedContentId, PublicId replyToMessageId) {
+                                 PublicId quotedContentId, PublicId replyToMessageId, PublicId forwardedFrom,
+                                 PublicId targetConversationId, PublicId orderId, ConsultationRatePolicy limits) {
         // 禁言守卫（V92）：被禁言账号不能发私信。在任何写之前拒绝——不开会话、不落消息。
         AuthorSnapshot sender = actors.findActor(ctx.actorId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发送者不存在"));
@@ -460,7 +670,42 @@ public final class DirectMessageApplicationService {
         }
         // 拉黑守卫（V55 双向静默）：任何写之前拒绝——不开会话、不落消息、不投递、不发通知
         userBlocks.requireNotBlocked(ctx.tenantId(), ctx.actorId(), recipientId);
-        Conversation conversation = open(ctx, recipientId);
+        if (targetConversationId != null) {
+            privacySettings.requireDirectMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), recipientId);
+        }
+        Conversation conversation = targetConversationId == null
+                ? openInTx(ctx, recipientId, false, null)
+                : lockAuthorizedConversation(ctx, targetConversationId);
+        if (!conversation.otherParticipant(ctx.actorId()).equals(recipientId)) {
+            throw ErrorCode.ACCESS_DENIED.of("会话收件人与参与者不一致");
+        }
+        boolean listing = consultation(conversation);
+        if (orderId != null && (listingLinks == null
+                || !listingLinks.isOrderConversation(ctx.tenantId(), orderId, conversation.id()))) {
+            throw ErrorCode.ACCESS_DENIED.of("订单不属于当前商品会话");
+        }
+        var actions = new ArrayList<BusinessAction>();
+        actions.add(listing ? BusinessAction.SECONDHAND_DM_SEND : BusinessAction.DM_MESSAGE_SEND);
+        if (replyToMessageId != null) {
+            if (!listing) actions.add(BusinessAction.DM_MESSAGE_REPLY);
+            actions.add(listing ? BusinessAction.SECONDHAND_DM_HISTORY : BusinessAction.DM_HISTORY_READ);
+        }
+        if (forwardedFrom != null) actions.add(listing ? BusinessAction.SECONDHAND_DM_HISTORY : BusinessAction.DM_MESSAGE_FORWARD);
+        if (actionDecisions != null) actionDecisions.require(ctx.tenant(), conversation.id(), recipientId, actions);
+        requireRecipient(ctx.tenantId(), recipientId, conversation.id(), ctx.actorId(),
+                listing ? BusinessAction.SECONDHAND_DM_RECEIVE : BusinessAction.DM_MESSAGE_RECEIVE);
+        String scope = forwardedFrom == null ? "dm:" + ctx.scopedKey("dm.send:" + conversation.id().value())
+                : "dm:fwd:" + ctx.scopedKey("dm.forward:" + conversation.id().value());
+        var existing = messages.findByScope(scope);
+        if (existing.isEmpty() && forwardedFrom != null) {
+            String legacyScope = "dm:fwd:" + ctx.scopedKey("dm.forward:" + conversation.id().value()
+                    + ":" + forwardedFrom.value());
+            existing = messages.findByScope(legacyScope);
+        }
+        if (existing.isPresent()) {
+            requireIdempotentOrderScope(ctx.tenantId(), existing.get().id(), orderId);
+            return replay(existing.get(), ctx, conversation, body, quotedContentId, replyToMessageId, forwardedFrom);
+        }
         // 限制静默闸（V68）先于 3 条闸判定：接收方限制了发送方 → 消息仍落库并进请求视角、
         // 不产生推送通知，对方全程无感知。被限制者若在此之后撞"最多 3 条"显性错误，会反向暴露
         // 名额限制的存在（被限制者本应感觉不到任何拦截），因此先算 restricted 再决定是否过闸。
@@ -473,13 +718,19 @@ public final class DirectMessageApplicationService {
                         >= Conversation.REQUEST_MESSAGE_LIMIT) {
             throw ErrorCode.DM_REQUEST_LIMIT.of("对方接受前最多发送 3 条私信");
         }
+        if (listing && orderId == null) {
+            applyConsultationRatePolicy(conversation, ctx.actorId(), recipientId, limits);
+        }
         if (conversation.pendingRequest() && !conversation.isOpener(ctx.actorId()) && !restrictedByRecipient) {
+            requireActions(ctx.tenant(), conversation.id(), recipientId,
+                    listing ? BusinessAction.SECONDHAND_DM_RECEIVE : BusinessAction.DM_REQUEST_ACCEPT);
             // 接收方回复即接受（同 Threads）：请求态摘除，双方回到正常收发。
             long versionBeforeAccept = conversation.lockVersion();
             conversation.acceptRequest(ctx.actorId(), time.now());
             conversations.update(conversation, versionBeforeAccept);
         }
         if (quotedContentId != null) {
+            requireActions(ctx.tenant(), quotedContentId, null, BusinessAction.FORUM_DETAIL);
             AccessDecision senderDecision = contentAccess.decideInteract(ctx.viewerAccess(), quotedContentId,
                     ContentInteractionVerb.SHARE);
             if (!senderDecision.allowed()) {
@@ -508,17 +759,20 @@ public final class DirectMessageApplicationService {
                 throw ErrorCode.VALIDATION_FAILED.of("已撤回或已销毁的消息不能被引用");
             }
         }
-        String scope = "dm:" + ctx.scopedKey("dm.send:" + conversation.id().value());
         DirectMessage candidate = DirectMessage.send(PublicId.random(), conversation.id(), ctx.actorId(),
-                recipientId, conversation.tenantId(), quotedContentId, null, replyToMessageId, body, scope,
+                recipientId, conversation.tenantId(), quotedContentId, forwardedFrom, replyToMessageId, body, scope,
                 time.now());
 
         DirectMessage stored = messages.insertIfNew(candidate).orElse(null);
         if (stored == null) {
             DirectMessage original = messages.findByScope(scope)
                     .orElseThrow(() -> ErrorCode.CONFLICT.of("私信幂等状态异常"));
+            requireIdempotentOrderScope(ctx.tenantId(), original.id(), orderId);
             // 重放不再投递：outcome 为 null 表示"这次没有产生任何投递动作"。
-            return new SendReceipt(original.id(), conversation.id(), null, true);
+            return replay(original, ctx, conversation, body, quotedContentId, replyToMessageId, forwardedFrom);
+        }
+        if (orderId != null) {
+            listingLinks.bindMessageToOrder(ctx.tenantId(), orderId, conversation.id(), stored.id());
         }
         // 位点单调推进（B2）：此前对会话行做 version CAS，两人同时发送时后提交者整事务回滚
         // （连已插入的消息行）——位点真源是消息行，会话行只是列表排序投影，改单调 UPDATE。
@@ -530,7 +784,13 @@ public final class DirectMessageApplicationService {
         // （本副本连接 → DELIVERED_LOCAL 计划；其它副本 → ROUTED_REMOTE；离线 → OFFLINE_QUEUED），
         // 不再恒写 ROUTED_REMOTE——实际投递结果由 RealtimeDeliveryPort（含 R-1 跨副本扇出）落地。
         RealtimeDeliveryPort.Outcome plan = realtime.planFor(recipientId);
-        unitOfWork.afterCommit(() -> deliverToRecipient(recipientId, conversation, stored));
+        unitOfWork.afterCommit(() -> {
+            try {
+                deliverToRecipient(recipientId, conversation, stored);
+            } catch (SchoolActionDenied deniedAfterCommit) {
+                // 收件人在事务提交后失去实时读取资格；已提交的发送回执仍然有效。
+            }
+        });
         events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
                 stored.id().value(), conversation.tenantId(), time.now(), ctx.traceId(),
                 new RoutedPayload(conversation.id().value(), stored.id().value(),
@@ -552,7 +812,57 @@ public final class DirectMessageApplicationService {
         return new SendReceipt(stored.id(), conversation.id(), plan, false);
     }
 
+    private void requireIdempotentOrderScope(long tenantId, PublicId messageId, PublicId requestedOrderId) {
+        if (listingLinks == null) {
+            if (requestedOrderId != null) throw ErrorCode.ACCESS_DENIED.of("订单沟通范围未配置");
+            return;
+        }
+        PublicId storedOrderId = listingLinks.orderIdForMessage(tenantId, messageId).orElse(null);
+        if (!Objects.equals(storedOrderId, requestedOrderId)) {
+            throw ErrorCode.CONFLICT.of("消息幂等键已用于其他沟通范围");
+        }
+    }
+
     // ------------------------------------------------------------------ 撤回 / 已读
+
+    private boolean isPotentialFirstContact(Conversation conversation, PublicId sender) {
+        return consultation(conversation) && conversation.lastMessageAt() == null
+                && conversation.pendingRequest() && conversation.isOpener(sender);
+    }
+
+    private ConsultationRatePolicy lockConsultationQuota(SocialCommandContext ctx, List<Conversation> targets) {
+        if (targets.stream().noneMatch(this::consultation)) return UNLIMITED_CONSULTATION;
+        var limits = consultationRatesBySchool.apply(ctx.tenantId());
+        // Reserve the lock before the first conversation write lock. Batch forwarding may visit many
+        // conversation rows, and all of them must follow the same buyer-before-conversation order.
+        if (limits.firstContactDailyLimit() > 0
+                && targets.stream().anyMatch(conversation -> isPotentialFirstContact(conversation, ctx.actorId()))) {
+            firstContactUsage.lockBuyer(ctx.tenantId(), ctx.actorId(), time.now().atZone(CONSULTATION_ZONE).toLocalDate());
+        }
+        return limits;
+    }
+
+    private void applyConsultationRatePolicy(Conversation conversation, PublicId sender, PublicId recipient,
+                                             ConsultationRatePolicy limits) {
+        var now = time.now();
+        if (limits.firstContactDailyLimit() > 0 && isPotentialFirstContact(conversation, sender)
+                && listingLinks.isListingSeller(conversation.tenantId(), conversation.listingId(), recipient)) {
+            var day = now.atZone(CONSULTATION_ZONE).toLocalDate();
+            var exhaustedDay = firstContactUsage.reserve(conversation.tenantId(), sender, day, limits.firstContactDailyLimit());
+            if (exhaustedDay.isPresent()) {
+                var reset = exhaustedDay.orElseThrow().plusDays(1).atStartOfDay(CONSULTATION_ZONE).toInstant();
+                throw ConsultationRateLimited.firstContact(Duration.between(now, reset));
+            }
+        }
+        int seconds = limits.followUpSeconds();
+        if (seconds > 0 && conversation.lastMessageAt() != null) {
+            var lastSend = messages.latestUnansweredConsultationAt(conversation.tenantId(), conversation.id(),
+                    conversation.listingId(), sender, recipient, now.minusSeconds(seconds));
+            if (lastSend.isPresent()) {
+                throw ConsultationRateLimited.followUp(Duration.between(now, lastSend.orElseThrow().plusSeconds(seconds)));
+            }
+        }
+    }
 
     /**
      * REST 发送入口（契约 {@code POST /api/v2/dm/conversations/{id}/messages}）：
@@ -567,15 +877,19 @@ public final class DirectMessageApplicationService {
     /** 发送入口（V130）：在指定会话内引用一条消息。 */
     public SentMessage sendIn(SocialCommandContext ctx, PublicId conversationId, String body,
                               PublicId quotedContentId, PublicId replyToMessageId) {
+        return sendIn(ctx, conversationId, body, quotedContentId, replyToMessageId, null);
+    }
+
+    /** 发送订单沟通；订单 ID 由服务端校验并与消息同事务形成不可变归属。 */
+    public SentMessage sendIn(SocialCommandContext ctx, PublicId conversationId, String body,
+                              PublicId quotedContentId, PublicId replyToMessageId, PublicId orderId) {
         requireDmEnabled();
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸（SEC-P1-3）：路径上的 conversationId 只用于定位，写入必须绑定到当前令牌租户。
-        // 与 markRead/revoke 同一口径（D-FA-020）：切校后的合法双校学生持新校令牌时，
-        // 不能用旧校 conversationId 让 send() 按新租户重新 open 另一条会话（语义漂移/越租户写）。
-        ctx.tenant().requireSameTenant(conversation.tenantId());
-        SendReceipt receipt = send(ctx, conversation.otherParticipant(ctx.actorId()), body, quotedContentId,
-                replyToMessageId);
+        SendReceipt receipt = unitOfWork.inTransaction(() -> {
+            Conversation conversation = authorizedConversation(ctx, conversationId);
+            var limits = orderId == null ? lockConsultationQuota(ctx, List.of(conversation)) : UNLIMITED_CONSULTATION;
+            return sendInTx(ctx, conversation.otherParticipant(ctx.actorId()), body, quotedContentId,
+                    replyToMessageId, null, conversationId, orderId, limits);
+        });
         DirectMessage stored = load(receipt.messageId());
         return new SentMessage(receipt.conversationId(), toView(ctx.viewerAccess(), stored), receipt.replay());
     }
@@ -599,18 +913,20 @@ public final class DirectMessageApplicationService {
 
     private ReadReceiptView markMessageReadInTx(SocialCommandContext ctx, PublicId messageId) {
         DirectMessage message = load(messageId);
-        Conversation conversation = loadConversation(message.conversationId());
-        conversation.requireParticipant(ctx.actorId());
-        // 参与者只保证"人是这条会话的人"，不保证令牌还属于会话租户：切校后的合法双校学生
-        // 持新校令牌仍能读/撤/置读旧校会话（fullaudit-20261006 D-FA-020）。
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        Conversation conversation = authorizedConversation(ctx, message.conversationId());
+        requireHistory(ctx.tenant(), conversation);
+        if (!message.recipientId().equals(ctx.actorId()) || message.revoked() || message.destroyed()) {
+            throw ErrorCode.VALIDATION_FAILED.of("已读位置必须是收到的有效消息");
+        }
         java.time.Instant readAt = time.now();
-        // 已读真源是消息行的 READ_AT（markConversationRead 一次置读）。会话行不再被回执触碰：
-        // 此前对会话行做"纯版本自增"CAS（位点根本不落库，jOOQ update 只写 last_message_at+version），
-        // 一边发消息一边回执时后提交者整事务回滚（论坛审查 2026-10-01 P1-N7）。
-        messages.markConversationRead(conversation.id(), ctx.actorId(), readAt);
+        int updated = messages.markReadThrough(conversation.id(), ctx.actorId(), message.id(), readAt);
+        notifications.markDirectMessageReadThrough(ctx, conversation.id(), message.id(), readAt);
+        if (updated > 0) {
+            unitOfWork.afterCommit(() -> realtime.deliver(new RealtimeDeliveryPort.Receipt(message.senderId(),
+                    conversation.id(), message.id(), readReceiptPayload(message), "read:" + message.id().value())));
+        }
         long unread = messages.unreadCount(conversation.id(), ctx.actorId(), null);
-        return new ReadReceiptView(message.id(), conversation.id(), readAt, unread);
+        return new ReadReceiptView(message.id(), conversation.id(), load(message.id()).readAt(), unread);
     }
 
     /** 撤回保留事实：正文仍在表里，只是对所有参与者呈现占位。 */
@@ -623,17 +939,14 @@ public final class DirectMessageApplicationService {
 
     private void revokeInTx(SocialCommandContext ctx, PublicId messageId) {
         DirectMessage message = load(messageId);
-        Conversation conversation = loadConversation(message.conversationId());
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸：同 markMessageReadInTx（D-FA-020）
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        authorizedConversation(ctx, message.conversationId());
         long expected = message.lockVersion();
         message.revoke(ctx.actorId(), time.now(), settings.get().revokeWindow());
         messages.update(message, expected);
         // 撤回占位的 WS 替换同样移出事务（B2 尾巴）：回滚不能让收件人看到幽灵撤回
         unitOfWork.afterCommit(() -> realtime.replaceDelivered(new RealtimeDeliveryPort.Receipt(
                 message.recipientId(), message.conversationId(), message.id(),
-                RealtimePayloads.recall(message.id().value()), eventIdOf(message))));
+                RealtimePayloads.recall(message.id().value()), "recall:" + eventIdOf(message))));
     }
 
     public int markRead(SocialCommandContext ctx, PublicId conversationId) {
@@ -641,19 +954,13 @@ public final class DirectMessageApplicationService {
     }
 
     private int markReadInTx(SocialCommandContext ctx, PublicId conversationId) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸：同 markMessageReadInTx（D-FA-020）
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        requireHistory(ctx.tenant(), authorizedConversation(ctx, conversationId));
         // 会话行 CAS 移除，理由同 markMessageReadInTx（论坛审查 2026-10-01 P1-N7）
         return messages.markConversationRead(conversationId, ctx.actorId(), time.now());
     }
 
     public long unreadCount(SocialCommandContext ctx, PublicId conversationId) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸：同 markMessageReadInTx（D-FA-020）
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        requireHistory(ctx.tenant(), authorizedConversation(ctx, conversationId));
         return messages.unreadCount(conversationId, ctx.actorId(), null);
     }
 
@@ -668,21 +975,44 @@ public final class DirectMessageApplicationService {
                 ctx.tenantId());
         DirectMessageRepository.UnreadSummary summary =
                 messages.unreadSummaryOf(ctx.tenantId(), ctx.actorId(), restrictedPeers);
+        var unreadContributions = actionDecisions == null
+                ? java.util.List.<DirectMessageRepository.UnreadConversationContribution>of()
+                : messages.unreadConversationContributions(ctx.tenantId(), ctx.actorId(), restrictedPeers);
+        java.util.Set<PublicId> deniedHistory = actionDecisions == null ? java.util.Set.of()
+                : actionDecisions.deniedTargets(ctx.tenant(), unreadContributions.stream()
+                        .map(row -> new ActionDecisionPort.Target(row.conversationId(), row.peerId(),
+                                row.consultation() ? BusinessAction.SECONDHAND_DM_HISTORY
+                                        : BusinessAction.DM_HISTORY_READ)).toList()).keySet();
         // V125 免打扰：免打扰会话的未读数不进 tabBar 红点总览（列表行内未读数仍在，打开会话可见）。
         java.util.Set<PublicId> muted = prefs.mutedConversationIds(ctx.actorId(), ctx.tenantId(), time.now());
-        long total = summary.totalUnread();
+        long deniedUnread = unreadContributions.stream()
+                .filter(row -> deniedHistory.contains(row.conversationId()))
+                .mapToLong(DirectMessageRepository.UnreadConversationContribution::unreadCount).sum();
+        long deniedConversations = unreadContributions.stream()
+                .filter(row -> row.unreadCount() > 0 && deniedHistory.contains(row.conversationId())).count();
+        long deniedPending = unreadContributions.stream()
+                .filter(row -> row.pendingRequest() && deniedHistory.contains(row.conversationId())).count();
+        long total = Math.max(0L, summary.totalUnread() - deniedUnread);
+        long conversationCount = Math.max(0L, summary.unreadConversations() - deniedConversations);
         if (!muted.isEmpty()) {
             long mutedUnread = 0L;
             for (PublicId conversationId : muted) {
-                mutedUnread += messages.unreadCount(conversationId, ctx.actorId(), null);
+                if (deniedHistory.contains(conversationId)) continue;
+                var conversation = loadConversation(conversationId);
+                if (restrictedPeers.contains(conversation.otherParticipant(ctx.actorId()))
+                        || (conversation.pendingRequest() && conversation.requestHidden() && !conversation.isOpener(ctx.actorId()))) continue;
+                long count = messages.unreadCount(conversationId, ctx.actorId(), null);
+                mutedUnread += count;
+                if (count > 0) conversationCount--;
             }
             total = Math.max(0L, total - mutedUnread);
         }
-        return new UnreadSummaryView(total, summary.pendingRequests());
+        return new UnreadSummaryView(total, Math.max(0L, summary.pendingRequests() - deniedPending),
+                Math.max(0, conversationCount));
     }
 
     /** 契约 {@code DmUnreadSummary}。 */
-    public record UnreadSummaryView(long totalUnread, long pendingRequests) {
+    public record UnreadSummaryView(long totalUnread, long pendingRequests, long unreadConversations) {
     }
 
     // ------------------------------------------------------------------ 读取与投递
@@ -695,30 +1025,25 @@ public final class DirectMessageApplicationService {
      */
     public CursorPage<MessageView> thread(SocialCommandContext ctx, PublicId conversationId, String cursor,
                                           int limit) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸：同 markMessageReadInTx（D-FA-020）
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        Conversation conversation = authorizedConversation(ctx, conversationId);
+        requireHistory(ctx.tenant(), conversation);
         // 已读真源在 direct_message.read_at，不维护会话级位点；after 传 null，按"最新优先"游标分页。
         CursorPage<DirectMessage> page = messages.pageOf(conversationId, null,
                 cursor, settings.get().clamp(limit, 100));
-        List<MessageView> views = new ArrayList<>(page.items().size());
-        for (DirectMessage message : page.items()) {
-            views.add(toView(ctx.viewerAccess(), message));
-        }
-        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+        return messagePage(ctx.viewerAccess(), page);
     }
 
     /**
-     * 会话内消息搜索（V113，契约 {@code GET /dm/conversations/{id}/search}）：
-     * 按 body_search（小写归一化正文副本）做 LIKE，最新优先；参与者与租户闸与 {@link #thread} 同口径。
-     * 撤回/销毁消息由仓储层排除；关键词归一化在交付层完成（小写 + trim），这里只做非空校验。
+     * 会话内消息搜索：只读取当前会话密文消息，在服务端内存解密后匹配，不保存正文搜索副本。
+     * 每次请求最多扫描 500 条；预算用尽后返回扫描游标，客户端继续请求即可搜索更早历史。
      */
     public CursorPage<MessageView> searchThread(SocialCommandContext ctx, PublicId conversationId, String keyword,
                                                 String cursor, int limit) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        Conversation conversation = authorizedConversation(ctx, conversationId);
+        requireHistory(ctx.tenant(), conversation);
+        if (!consultation(conversation)) {
+            requireActions(ctx.tenant(), conversationId, conversation.otherParticipant(ctx.actorId()), BusinessAction.DM_HISTORY_SEARCH);
+        }
         if (keyword == null || keyword.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("搜索关键词不能为空");
         }
@@ -726,13 +1051,41 @@ public final class DirectMessageApplicationService {
         if (normalized.length() > 100) {
             throw ErrorCode.VALIDATION_FAILED.of("搜索关键词过长");
         }
-        CursorPage<DirectMessage> page = messages.searchInConversation(conversationId, normalized, cursor,
-                settings.get().clamp(limit, 50));
-        List<MessageView> views = new ArrayList<>(page.items().size());
-        for (DirectMessage message : page.items()) {
-            views.add(toView(ctx.viewerAccess(), message));
+        int resultLimit = settings.get().clamp(limit, 50);
+        List<DirectMessage> matches = new ArrayList<>(resultLimit);
+        String scanCursor = cursor;
+        int scanned = 0;
+        while (scanned < SEARCH_SCAN_BUDGET) {
+            int batchSize = Math.min(SEARCH_SCAN_BATCH, SEARCH_SCAN_BUDGET - scanned);
+            CursorPage<DirectMessage> candidates = messages.searchCandidatesInConversation(
+                    conversationId, scanCursor, batchSize);
+            if (candidates.items().isEmpty()) {
+                // 历史页可能在两次扫描之间被保留期销毁；保留本次已经找到的命中，停止续扫。
+                return messagePage(ctx.viewerAccess(), new CursorPage<>(matches, null, false));
+            }
+            for (int i = 0; i < candidates.items().size(); i++) {
+                DirectMessage candidate = candidates.items().get(i);
+                scanned++;
+                scanCursor = candidate.id().value();
+                String body = candidate.renderedBody();
+                if (!candidate.revoked() && !candidate.destroyed() && body != null
+                        && body.toLowerCase(java.util.Locale.ROOT).contains(normalized)) {
+                    matches.add(candidate);
+                    if (matches.size() == resultLimit) {
+                        boolean more = i + 1 < candidates.items().size() || candidates.hasMore();
+                        return messagePage(ctx.viewerAccess(), new CursorPage<>(matches,
+                                more ? scanCursor : null, more));
+                    }
+                }
+            }
+            if (!candidates.hasMore()) {
+                return messagePage(ctx.viewerAccess(), new CursorPage<>(matches, null, false));
+            }
+            if (scanned >= SEARCH_SCAN_BUDGET) {
+                return messagePage(ctx.viewerAccess(), new CursorPage<>(matches, scanCursor, true));
+            }
         }
-        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+        return messagePage(ctx.viewerAccess(), new CursorPage<>(matches, scanCursor, true));
     }
 
     /**
@@ -763,9 +1116,8 @@ public final class DirectMessageApplicationService {
         // 不得成为私信总开关的旁路。收件人准入策略在 forwardInTx 内按对端各判一次。
         requireDmEnabled();
         DirectMessage source = load(sourceMessageId);
-        Conversation sourceConversation = loadConversation(source.conversationId());
-        sourceConversation.requireParticipant(ctx.actorId());
-        ctx.tenant().requireSameTenant(sourceConversation.tenantId());
+        Conversation sourceConversation = authorizedConversation(ctx, source.conversationId());
+        requireHistory(ctx.tenant(), sourceConversation);
         if (source.revoked()) {
             throw ErrorCode.VALIDATION_FAILED.of("已撤回的消息不可转发");
         }
@@ -773,87 +1125,33 @@ public final class DirectMessageApplicationService {
         if (body == null || body.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("该消息无可转发的文本内容");
         }
-        List<MessageView> results = new ArrayList<>(targetConversationIds.size());
-        for (PublicId targetConversationId : targetConversationIds) {
-            Conversation target = loadConversation(targetConversationId);
-            target.requireParticipant(ctx.actorId());
-            ctx.tenant().requireSameTenant(target.tenantId());
-            // 在目标会话发送：复用 send 链路的禁言/拉黑/敏感词/请求态闸；
-            // forwarded_from_message_id 由 sendIn 下方的专用入口注入。
-            SentMessage sent = forwardInTx(ctx, target, body, sourceMessageId);
-            results.add(sent.message());
-        }
-        return results;
+        return unitOfWork.inTransaction(() -> {
+            Map<PublicId, MessageView> byTarget = new java.util.HashMap<>();
+            var targets = targetConversationIds.stream().distinct().sorted(PublicId::compare)
+                    .map(id -> authorizedConversation(ctx, id)).toList();
+            var limits = lockConsultationQuota(ctx, targets);
+            for (Conversation target : targets) {
+                SendReceipt sent = sendInTx(ctx, target.otherParticipant(ctx.actorId()), body,
+                        null, null, sourceMessageId, target.id(), null, limits);
+                byTarget.put(target.id(), toView(ctx.viewerAccess(), load(sent.messageId())));
+            }
+            return targetConversationIds.stream().map(byTarget::get).toList();
+        });
     }
 
-    /**
-     * 转发专用发送：与 {@link #sendIn} 同口径，但在目标会话里以"转发"身份落库
-     * （{@code forwarded_from_message_id} 非空）。复用 sendInTx 的全部闸门与投递路径。
-     */
-    private SentMessage forwardInTx(SocialCommandContext ctx, Conversation target, String body,
-                                    PublicId sourceMessageId) {
-        // 转发 = 在目标会话给对端发一条消息；复用 open/send 链路的全部闸门
-        PublicId recipient = target.otherParticipant(ctx.actorId());
-        // P1-7：收件人私信准入策略与 openInTx 同口径——目标对端收紧策略时，转发进既有会话
-        // 同样拒绝；"不接受任何私信"不再存在转发旁路（策略变化对老会话即时生效的承诺一致）。
-        privacySettings.requireDirectMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), recipient);
-        SendReceipt receipt = unitOfWork.inTransaction(() -> forwardSendInTx(ctx, target, recipient, body,
-                sourceMessageId));
-        DirectMessage stored = load(receipt.messageId());
-        return new SentMessage(receipt.conversationId(), toView(ctx.viewerAccess(), stored), receipt.replay());
-    }
-
-    private SendReceipt forwardSendInTx(SocialCommandContext ctx, Conversation target, PublicId recipient,
-                                        String body, PublicId sourceMessageId) {
-        // 禁言/拉黑/敏感词闸：与 sendInTx 同口径，抽不出来这里就复制最小必要集
-        AuthorSnapshot sender = actors.findActor(ctx.actorId())
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发送者不存在"));
-        if (sender.mutedNow(time.now())) {
-            throw new V2Exception(ErrorCode.ACCOUNT_MUTED, sender.mutedMessage(time.now()));
+    private static SendReceipt replay(DirectMessage original, SocialCommandContext ctx, Conversation conversation,
+                                      String body, PublicId quote, PublicId reply, PublicId forwardedFrom) {
+        if (!original.conversationId().equals(conversation.id()) || original.tenantId() != ctx.tenantId()
+                || !original.senderId().equals(ctx.actorId())) {
+            throw ErrorCode.CONFLICT.of("私信幂等范围不一致");
         }
-        userBlocks.requireNotBlocked(ctx.tenantId(), ctx.actorId(), recipient);
-        // 目标会话已存在，直接在其中发送；请求态 3 条闸由 sendInTx 的等价判定覆盖
-        boolean restrictedByRecipient = userRestricts.restrictedBy(target.tenantId(), recipient, ctx.actorId());
-        if (!restrictedByRecipient && target.pendingRequest() && target.isOpener(ctx.actorId())
-                && messages.countActiveBySender(target.id(), ctx.actorId())
-                        >= Conversation.REQUEST_MESSAGE_LIMIT) {
-            throw ErrorCode.DM_REQUEST_LIMIT.of("对方接受前最多发送 3 条私信");
+        if (!original.destroyed() && (!Objects.equals(original.persistedBodyForStorage(), body)
+                || !Objects.equals(original.quotedContentId(), quote)
+                || !Objects.equals(original.replyToMessageId(), reply)
+                || !Objects.equals(original.forwardedFromMessageId(), forwardedFrom))) {
+            throw ErrorCode.CONFLICT.of("同一私信发送键不能更改消息内容");
         }
-        if (target.pendingRequest() && !target.isOpener(ctx.actorId()) && !restrictedByRecipient) {
-            long versionBeforeAccept = target.lockVersion();
-            target.acceptRequest(ctx.actorId(), time.now());
-            conversations.update(target, versionBeforeAccept);
-        }
-        com.feige.v2.social.port.SensitiveWordScanPort words = this.sensitiveWords;
-        if (words != null && body != null && !body.isBlank()
-                && words.firstHit(target.tenantId(), body).isPresent()) {
-            throw ErrorCode.DM_SENSITIVE_WORD_REJECTED.of("消息内容包含敏感词，发送已拦截，请修改后重试");
-        }
-        String scope = "dm:fwd:" + ctx.scopedKey("dm.forward:" + target.id().value() + ":" + sourceMessageId.value());
-        DirectMessage candidate = DirectMessage.send(PublicId.random(), target.id(), ctx.actorId(),
-                recipient, target.tenantId(), null, sourceMessageId, body, scope, time.now());
-        DirectMessage stored = messages.insertIfNew(candidate).orElse(null);
-        if (stored == null) {
-            DirectMessage original = messages.findByScope(scope)
-                    .orElseThrow(() -> ErrorCode.CONFLICT.of("私信幂等状态异常"));
-            return new SendReceipt(original.id(), target.id(), null, true);
-        }
-        conversations.touchLastMessageAt(target.id(), time.now());
-        RealtimeDeliveryPort.Outcome plan = realtime.planFor(recipient);
-        unitOfWork.afterCommit(() -> deliverToRecipient(recipient, target, stored));
-        events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
-                stored.id().value(), target.tenantId(), time.now(), ctx.traceId(),
-                new RoutedPayload(target.id().value(), stored.id().value(), plan.name(), true)));
-        boolean recipientMutedFwd = prefs.find(target.id(), recipient)
-                .map(pref -> pref.mutedNow(time.now()))
-                .orElse(false);
-        if (!restrictedByRecipient && !recipientMutedFwd) {
-            notifications.issue(new NotificationApplicationService.Issuance(recipient,
-                    ctx.actorId(), Notification.NotificationAction.DIRECT_MESSAGE,
-                    Notification.NotificationTargetType.CONVERSATION, target.id(), null, target.tenantId(),
-                    "dm:" + stored.id().value(), ctx.actorId(), stored.id().value()));
-        }
-        return new SendReceipt(stored.id(), target.id(), plan, false);
+        return new SendReceipt(original.id(), conversation.id(), null, true);
     }
 
     /**
@@ -870,12 +1168,7 @@ public final class DirectMessageApplicationService {
 
     /** 离线补发：逐条重新判定后再推送，撤回或被撤权的内容在补发时也不会泄漏。 */
     public int flushUndelivered(SocialCommandContext ctx, PublicId conversationId) {
-        Conversation conversation = loadConversation(conversationId);
-        conversation.requireParticipant(ctx.actorId());
-        // 租户闸：同 thread/revoke/markRead（D-FA-020 的逐处补闸漏掉了本方法，论坛审查 2026-10-12 P3-10）——
-        // 该方法此前生产无入口（仅测试调用），此闸是防御性收口，避免未来接线（重连补发端点）时
-        // 出现"切校令牌读旧校会话"的越权面。
-        ctx.tenant().requireSameTenant(conversation.tenantId());
+        Conversation conversation = authorizedConversation(ctx, conversationId);
         // 直接按会话拉未投递消息（P4），不再拉全用户跨会话未投递再内存过滤。
         List<DirectMessage> pending = messages.undeliveredInConversation(conversationId, ctx.actorId(),
                 settings.get().undeliveredFlushBatch());
@@ -902,56 +1195,66 @@ public final class DirectMessageApplicationService {
      * 下次重连/下一条消息的补发路径继续消化——不在连接线程上无界拉取。
      */
     public int flushAllUndelivered(SocialCommandContext ctx) {
-        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(),
-                settings.get().undeliveredFlushBatch());
-        int delivered = 0;
-        for (DirectMessage message : pending) {
-            Conversation conversation = conversations.findById(message.conversationId())
-                    .orElse(null);
-            if (conversation == null || !conversation.hasParticipant(ctx.actorId())) {
-                continue;
+        return flushUndeliveredPage(ctx, null).routed();
+    }
+
+    public record FlushPage(int routed, PublicId nextCursor, boolean backpressure) { }
+
+    public FlushPage flushUndeliveredPage(SocialCommandContext ctx, PublicId after) {
+        int limit = settings.get().undeliveredFlushBatch();
+        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(), ctx.tenantId(), after, limit + 1);
+        int routed = 0;
+        PublicId cursor = after;
+        for (DirectMessage candidate : pending.stream().limit(limit).toList()) {
+            DirectMessage message = messages.findById(candidate.id()).orElse(null);
+            if (message != null && !message.revoked() && !message.destroyed() && message.deliveredAt() == null) {
+                Conversation conversation = loadConversation(message.conversationId());
+                conversation.requireParticipant(ctx.actorId());
+                ctx.tenant().requireSameTenant(conversation.tenantId());
+                RealtimeDeliveryPort.Outcome outcome;
+                try {
+                    outcome = deliverToRecipient(ctx.actorId(), conversation, message);
+                } catch (V2Exception denied) {
+                    if (denied.errorCode() != ErrorCode.STUDENT_VERIFICATION_REQUIRED
+                            && denied.errorCode() != ErrorCode.SCHOOL_ACTION_DENIED) {
+                        throw denied;
+                    }
+                    cursor = candidate.id();
+                    continue;
+                }
+                if (outcome == RealtimeDeliveryPort.Outcome.BACKPRESSURE) {
+                    return new FlushPage(routed, cursor, true);
+                }
+                if (outcome == RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED
+                        || outcome == RealtimeDeliveryPort.Outcome.NO_SESSION) {
+                    return new FlushPage(routed, null, false);
+                }
+                routed++;
             }
-            // 租户闸：补发按当前令牌租户收口，切校令牌不补旧校会话（同 flushUndelivered 的 D-FA-020 口径）
-            if (conversation.tenantId() != ctx.tenantId()) {
-                continue;
-            }
-            RealtimeDeliveryPort.Outcome outcome = deliverToRecipient(ctx.actorId(), conversation, message);
-            if (outcome == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL
-                    || outcome == RealtimeDeliveryPort.Outcome.ROUTED_REMOTE) {
-                delivered++;
-            }
+            cursor = candidate.id();
         }
-        return delivered;
+        return new FlushPage(routed, pending.size() > limit ? cursor : null, false);
     }
 
     // ------------------------------------------------------------------ 内部
 
     private RealtimeDeliveryPort.Outcome deliverToRecipient(PublicId recipientId, Conversation conversation,
                                                             DirectMessage message) {
-        ViewerAccess recipientViewer = viewerOf(recipientId, conversation.tenantId());
-        MessageView view = toView(recipientViewer, message);
+        boolean listing = consultation(conversation);
+        if (listing) requireRecipient(conversation.tenantId(), recipientId, conversation.id(), message.senderId(),
+                BusinessAction.SECONDHAND_DM_RECEIVE);
+        requireActions(ActiveTenant.of(conversation.tenantId(), recipientId), conversation.id(), message.senderId(),
+                listing ? BusinessAction.SECONDHAND_DM_HISTORY : BusinessAction.DM_HISTORY_READ,
+                listing ? BusinessAction.SECONDHAND_DM_RECEIVE : BusinessAction.DM_MESSAGE_RECEIVE);
+        MessageView view = toView(viewerOf(recipientId, conversation.tenantId()), message);
         // 推送载荷 = chat.messageRouted 契约对象（合法 JSON）——web 层 chatPush 原样嵌进
         // {"type":"chat.message"} 信封；此前传裸文本正文，chatPush 的 readTree 必拒，
         // 纯文本消息的 WS 推送永远进离线队列无限重试（2026-10-08 E2E 修复的回归点）。
-        String pushedText = view.body() + (view.quotedText() == null ? ""
-                : "\n引用：" + view.quotedText());
         RealtimeDeliveryPort.Result result = realtime.deliver(new RealtimeDeliveryPort.Receipt(recipientId,
-                conversation.id(), message.id(),
-                RealtimePayloads.chatMessage(message.id().value(), conversation.id().value(),
-                        message.senderId().value(), pushedText, message.createdAt()),
-                eventIdOf(message)));
+                conversation.id(), message.id(), payloadOf(view), eventIdOf(message)));
         if (result.outcome() == RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED
                 || result.outcome() == RealtimeDeliveryPort.Outcome.NO_SESSION) {
             conversation.recordUndelivered(recipientId);
-        }
-        if (result.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL) {
-            // 投递事实落库（IM 打磨 2026-10-24 R-2）：delivered_at 是离线补发真源，本地送达即置位。
-            // 发送链的本方法在 afterCommit 里跑（原事务已提交），这里开新事务只写消息行；
-            // 置位失败不反推推送结果——漏置位只影响补发多推一次（eventId 客户端去重兜住）。
-            unitOfWork.inTransaction(() -> {
-                messages.markConversationDelivered(conversation.id(), recipientId, time.now());
-                return null;
-            });
         }
         return result.outcome();
     }
@@ -987,14 +1290,71 @@ public final class DirectMessageApplicationService {
             return;
         }
         unitOfWork.inTransaction(() -> {
-            messages.markConversationDelivered(receipt.conversationId(), receipt.recipientId(), time.now());
+            messages.findById(receipt.messageId())
+                    .filter(m -> m.conversationId().equals(receipt.conversationId())
+                            && m.recipientId().equals(receipt.recipientId()))
+                    .ifPresent(m -> messages.markDelivered(m.id(), m.conversationId(), m.tenantId(),
+                            m.recipientId(), time.now()));
             return null;
         });
     }
 
+    /** 在实际写入连接前按握手身份重新读取，排队期间的撤回、商品撤权和切校都会在此生效。 */
+    public String socketPayload(SocialCommandContext ctx, PublicId messageId, boolean readReceipt) {
+        DirectMessage message = load(messageId);
+        Conversation conversation = authorizedConversation(ctx, message.conversationId());
+        requireHistory(ctx.tenant(), conversation);
+        if (readReceipt) {
+            if (!message.senderId().equals(ctx.actorId()) || message.readAt() == null) {
+                throw ErrorCode.ACCESS_DENIED.of("读回执不属于此连接");
+            }
+            return readReceiptPayload(message);
+        }
+        if (!message.recipientId().equals(ctx.actorId())) throw ErrorCode.ACCESS_DENIED.of("消息不属于此连接");
+        requireActions(ctx.tenant(), conversation.id(), message.senderId(), consultation(conversation)
+                ? BusinessAction.SECONDHAND_DM_RECEIVE : BusinessAction.DM_MESSAGE_RECEIVE);
+        return payloadOf(toView(ctx.viewerAccess(), message));
+    }
+
+    private static String readReceiptPayload(DirectMessage m) {
+        return "{\"kind\":\"READ_RECEIPT\",\"conversationId\":\"" + m.conversationId().value()
+                + "\",\"messageId\":\"" + m.id().value() + "\"}";
+    }
+
+    private static String payloadOf(MessageView view) {
+        String text = view.body() + (view.quotedText() == null ? "" : "\n引用：" + view.quotedText());
+        return RealtimePayloads.chatMessage(view.messageId().value(), view.conversationId().value(),
+                view.senderId().value(), text, view.createdAt());
+    }
+
+    private CursorPage<MessageView> messagePage(ViewerAccess viewer, CursorPage<DirectMessage> page) {
+        var reader = quoteReader(viewer, page.items().stream().anyMatch(DirectMessage::carriesContent));
+        var views = page.items().stream().map(message -> toView(viewer, message, reader)).toList();
+        return new CursorPage<>(views, page.nextCursor(), page.hasMore());
+    }
+
+    private ActionDecisionPort.Reader quoteReader(ViewerAccess viewer, boolean hasQuote) {
+        return hasQuote && actionDecisions != null ? actionDecisions.forReadPage(viewer.actionActor()) : null;
+    }
+
     private MessageView toView(ViewerAccess viewer, DirectMessage message) {
+        return toView(viewer, message, quoteReader(viewer, message.carriesContent()));
+    }
+
+    private MessageView toView(ViewerAccess viewer, DirectMessage message, ActionDecisionPort.Reader reader) {
+        if (message.revoked() || message.destroyed()) {
+            return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
+                    message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(), null, null,
+                    false, null, readStatus(viewer, message), message.readAt(), null);
+        }
         if (message.carriesContent()) {
-            AccessDecision decision = contentAccess.decideReadSafely(viewer, message.quotedContentId());
+            AccessDecision decision;
+            try {
+                if (reader != null) reader.require(message.quotedContentId(), null, BusinessAction.FORUM_DETAIL);
+                decision = contentAccess.decideReadSafely(viewer, message.quotedContentId());
+            } catch (SchoolActionDenied denied) {
+                decision = AccessDecision.deny(denied.errorCode());
+            }
             if (!decision.allowed()) {
                 return new MessageView(message.id(), message.conversationId(), message.senderId(),
                         message.recipientId(), message.renderedBody(), message.revoked(), message.createdAt(),
@@ -1019,11 +1379,7 @@ public final class DirectMessageApplicationService {
     static String readStatus(ViewerAccess viewer, DirectMessage message) {
         // readStatus is an unread/read projection only. Message lifecycle states such as
         // SENT and REVOKED are represented by the message fields, not this contract enum.
-        if (message.revoked() || message.readAt() != null
-                || Objects.equals(viewer.actorId(), message.senderId())) {
-            return "READ";
-        }
-        return "UNREAD";
+        return message.readAt() == null ? "UNREAD" : "READ";
     }
 
     private ViewerAccess viewerOf(PublicId userId, long tenantId) {
@@ -1036,6 +1392,32 @@ public final class DirectMessageApplicationService {
     private DirectMessage load(PublicId messageId) {
         return messages.findById(messageId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("消息不存在"));
+    }
+
+    private Conversation authorizedConversation(SocialCommandContext ctx, PublicId id) {
+        Conversation conversation = loadConversation(id);
+        conversation.requireParticipant(ctx.actorId());
+        ctx.tenant().requireSameTenant(conversation.tenantId());
+        return conversation;
+    }
+
+    /**
+     * 会话内发送必须在同一行锁上串行化请求态 3 条硬闸。
+     *
+     * <p>{@code sendIn} 带会话 ID 的入口原先只按 ID 读取，COUNT 活跃消息与 INSERT 之间会留下竞态：
+     * 最后一个名额被两个并发事务同时读到，两条消息都落库。先按已授权会话的参与者、租户和商品范围锁读，
+     * 再从锁定行继续状态判定，和新建/复用会话的发送路径使用同一把锁。
+     */
+    private Conversation lockAuthorizedConversation(SocialCommandContext ctx, PublicId conversationId) {
+        Conversation observed = authorizedConversation(ctx, conversationId);
+        PublicId peerId = observed.otherParticipant(ctx.actorId());
+        Conversation locked = conversations.findBetweenForUpdate(ctx.actorId(), peerId, ctx.tenantId(),
+                        observed.listingId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("会话不存在"));
+        if (!locked.id().equals(conversationId)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("会话不存在");
+        }
+        return locked;
     }
 
     private Conversation loadConversation(PublicId conversationId) {

@@ -70,16 +70,16 @@ class InviteApplicationServiceTest {
     void ensureCodeReusesAndRotates() {
         PublicId inviter = PublicId.random();
 
-        InviteApplicationService.InviteCodeView first = service.ensureCode(SCHOOL, inviter);
+        InviteApplicationService.InviteCodeView first = service.ensureCode(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, inviter));
         assertThat(first.code()).hasSize(8).matches(InviteCode.CODE_SHAPE.pattern());
-        assertThat(service.ensureCode(SCHOOL, inviter).code()).isEqualTo(first.code());
+        assertThat(service.ensureCode(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, inviter)).code()).isEqualTo(first.code());
 
         InviteCode old = invites.findActiveByInviter(SCHOOL, inviter).orElseThrow();
         invites.codes.put(old.id(), new InviteCode(old.id(), old.tenantId(), old.inviterId(), old.code(),
                 InviteCode.ACTIVE, old.maxUses(), old.maxUses(), old.expiresAt(), old.createdAt(), old.updatedAt(),
                 old.version()));
 
-        InviteApplicationService.InviteCodeView rotated = service.ensureCode(SCHOOL, inviter);
+        InviteApplicationService.InviteCodeView rotated = service.ensureCode(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, inviter));
         assertThat(rotated.code()).isNotEqualTo(first.code());
         assertThat(invites.codes.get(old.id()).state()).isEqualTo(InviteCode.DISABLED);
     }
@@ -91,7 +91,7 @@ class InviteApplicationServiceTest {
         PublicId invitee = PublicId.random();
         seedCode(inviter, "ABCD2345", 20, 0, null);
 
-        InviteApplicationService.RedeemResult result = service.redeem(SCHOOL, invitee, " abcd2345 ");
+        InviteApplicationService.RedeemResult result = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, invitee), " abcd2345 ");
 
         assertThat(result.code()).isEqualTo("ABCD2345");
         assertThat(result.inviterRewardPoints()).isEqualTo(30);
@@ -111,14 +111,14 @@ class InviteApplicationServiceTest {
         PublicId invitee = PublicId.random();
         seedCode(inviter, "ABCD2345", 20, 0, null);
         seedCode(inviter, "WXYZ6789", 20, 0, null);
-        service.redeem(SCHOOL, invitee, "ABCD2345");
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, invitee), "ABCD2345");
 
-        InviteApplicationService.RedeemResult replay = service.redeem(SCHOOL, invitee, "ABCD2345");
+        InviteApplicationService.RedeemResult replay = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, invitee), "ABCD2345");
         assertThat(replay.alreadyRedeemed()).isTrue();
         assertThat(replay.inviteeRewardPoints()).isEqualTo(10);
         assertThat(growth.awards).hasSize(2);
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, invitee, "WXYZ6789"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, invitee), "WXYZ6789"))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.CONFLICT))
                 .hasMessageContaining("已使用过邀请码");
@@ -131,21 +131,21 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         seedCode(inviter, "ABCD2345", 1, 0, null);
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, inviter, "ABCD2345"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, inviter), "ABCD2345"))
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("自己的邀请码");
 
         seedCode(OTHER_SCHOOL, PublicId.random(), "EFGH2345", 5, 0, null);
-        assertThatThrownBy(() -> service.redeem(SCHOOL, PublicId.random(), "EFGH2345"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "EFGH2345"))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
 
         seedCode(PublicId.random(), "JKM23456", 5, 0, T0.minusSeconds(1));
-        assertThatThrownBy(() -> service.redeem(SCHOOL, PublicId.random(), "JKM23456"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "JKM23456"))
                 .hasMessageContaining("过期");
 
         seedCode(PublicId.random(), "NPQR2345", 1, 1, null);
-        assertThatThrownBy(() -> service.redeem(SCHOOL, PublicId.random(), "NPQR2345"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "NPQR2345"))
                 .hasMessageContaining("次数");
     }
 
@@ -155,11 +155,11 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         seedCode(inviter, "ABC01234", 5, 0, null);
 
-        assertThat(service.redeem(SCHOOL, PublicId.random(), "abcoi234").code()).isEqualTo("ABC01234");
-        assertThatThrownBy(() -> service.redeem(SCHOOL, PublicId.random(), "短码"))
+        assertThat(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "abcoi234").code()).isEqualTo("ABC01234");
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "短码"))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
-        assertThatThrownBy(() -> service.redeem(SCHOOL, PublicId.random(), "ABCD234U"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "ABCD234U"))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
     }
@@ -175,7 +175,7 @@ class InviteApplicationServiceTest {
         assertThat(empty.invitedCount()).isZero();
 
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
-        service.redeem(SCHOOL, invitee, code.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, invitee), code.code());
 
         InviteApplicationService.InviteSummaryView after = service.summary(SCHOOL, inviter);
         assertThat(after.invitedCount()).isEqualTo(1);
@@ -196,8 +196,8 @@ class InviteApplicationServiceTest {
 
         assertThat(service.listInviteeProgress(SCHOOL, inviter)).as("没人被邀请时空列表").isEmpty();
 
-        service.redeem(SCHOOL, first, code.code());
-        service.redeem(SCHOOL, second, code.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, first), code.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, second), code.code());
 
         List<InviteApplicationService.InviteeProgressView> rows = service.listInviteeProgress(SCHOOL, inviter);
         assertThat(rows).hasSize(2);
@@ -220,12 +220,12 @@ class InviteApplicationServiceTest {
         InviteCode mine = seedCode(inviter, "ABCD2345", 20, 0, null);
         InviteCode stranger = seedCode(OTHER_SCHOOL, PublicId.random(), "EFGH2345", 20, 0, null);
 
-        service.redeem(SCHOOL, invitee, mine.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, invitee), mine.code());
         // 被邀请人今天发了一帖并领了 POST 奖励（动作已发生 = 当日流水已有该 reason 行）
         growth.seedAction(invitee, "POST");
         taskClaims.seedClaim(invitee, "POST");
         // 异校受邀人在别校的兑换事实绝不进本校视图
-        service.redeem(OTHER_SCHOOL, PublicId.random(), stranger.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(OTHER_SCHOOL, PublicId.random()), stranger.code());
 
         List<InviteApplicationService.InviteeProgressView> rows = service.listInviteeProgress(SCHOOL, inviter);
         assertThat(rows).hasSize(1);
@@ -246,7 +246,7 @@ class InviteApplicationServiceTest {
         // 领域层保证 displayName 非空（Account 聚合校验），所以空掩码只会出现在
         // 账号行查不到的一致性异常场景——视图不掩盖事实，也不在这里编造文案。
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
-        service.redeem(SCHOOL, ghost, code.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, ghost), code.code());
 
         List<InviteApplicationService.InviteeProgressView> rows = service.listInviteeProgress(SCHOOL, inviter);
         assertThat(rows).hasSize(1);
@@ -261,19 +261,19 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
 
-        assertThat(service.redeem(SCHOOL, PublicId.random(), code.code()).tierBonusPoints())
+        assertThat(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code()).tierBonusPoints())
                 .as("1 人未达任何门槛").isZero();
-        assertThat(service.redeem(SCHOOL, PublicId.random(), code.code()).tierBonusPoints())
+        assertThat(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code()).tierBonusPoints())
                 .as("2 人仍未达门槛").isZero();
 
-        InviteApplicationService.RedeemResult third = service.redeem(SCHOOL, PublicId.random(), code.code());
+        InviteApplicationService.RedeemResult third = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
         assertThat(third.tierBonusPoints()).isEqualTo(30);
         assertThat(third.tiersAchieved()).containsExactly(1);
 
-        assertThat(service.redeem(SCHOOL, PublicId.random(), code.code()).tierBonusPoints())
+        assertThat(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code()).tierBonusPoints())
                 .as("第 4 位：第一档已达成，唯一键挡住重发").isZero();
 
-        InviteApplicationService.RedeemResult fifth = service.redeem(SCHOOL, PublicId.random(), code.code());
+        InviteApplicationService.RedeemResult fifth = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
         assertThat(fifth.tiersAchieved()).as("第 5 位只跨第二档").containsExactly(2);
         assertThat(fifth.tierBonusPoints()).isEqualTo(60);
 
@@ -287,11 +287,11 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
         for (int i = 0; i < 3; i++) {
-            service.redeem(SCHOOL, PublicId.random(), code.code());
+            service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
         }
         growth.awards.clear();
 
-        InviteApplicationService.RedeemResult fourth = service.redeem(SCHOOL, PublicId.random(), code.code());
+        InviteApplicationService.RedeemResult fourth = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
 
         assertThat(fourth.tierBonusPoints()).isZero();
         assertThat(fourth.tiersAchieved()).isEmpty();
@@ -304,12 +304,12 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
         for (int i = 0; i < 4; i++) {
-            service.redeem(SCHOOL, PublicId.random(), code.code());
+            service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
         }
         invites.tierAwards.clear();
         growth.awards.clear();
 
-        InviteApplicationService.RedeemResult fifth = service.redeem(SCHOOL, PublicId.random(), code.code());
+        InviteApplicationService.RedeemResult fifth = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
 
         assertThat(fifth.tiersAchieved()).as("第 5 人：一次补齐第一、第二档").containsExactly(1, 2);
         assertThat(tierDeltas(growth)).containsExactly("30", "60");
@@ -321,14 +321,14 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
         for (int i = 0; i < 2; i++) {
-            service.redeem(SCHOOL, PublicId.random(), code.code());
+            service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
         }
         PublicId third = PublicId.random();
-        service.redeem(SCHOOL, third, code.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, third), code.code());
         int awardsBefore = growth.awards.size();
         int tiersBefore = invites.tierAwards.size();
 
-        InviteApplicationService.RedeemResult replay = service.redeem(SCHOOL, third, code.code());
+        InviteApplicationService.RedeemResult replay = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, third), code.code());
 
         assertThat(replay.alreadyRedeemed()).isTrue();
         assertThat(replay.tierBonusPoints()).isZero();
@@ -343,7 +343,7 @@ class InviteApplicationServiceTest {
         PublicId inviter = PublicId.random();
         InviteCode code = seedCode(inviter, "ABCD2345", 20, 0, null);
 
-        service.redeem(SCHOOL, PublicId.random(), code.code());
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
 
         assertThat(invites.lockCalls).isEqualTo(1);
     }
@@ -360,7 +360,7 @@ class InviteApplicationServiceTest {
         assertThat(before.tiers().get(0).threshold()).isEqualTo(3);
 
         for (int i = 0; i < 3; i++) {
-            service.redeem(SCHOOL, PublicId.random(), code.code());
+            service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), code.code());
         }
         InviteApplicationService.InviteSummaryView after = service.summary(SCHOOL, inviter);
         assertThat(after.tiers().get(0).achieved()).isTrue();

@@ -6,7 +6,6 @@ import java.util.Objects;
 
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
-import com.feige.v2.commerce.port.SecondhandCreditRepository;
 import com.feige.v2.commerce.port.SecondhandAdminProfileReadPort;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
@@ -23,7 +22,7 @@ import com.feige.v2.kernel.time.TimeProvider;
  *
  * <p>口径：
  * <ul>
- *   <li>档案本体<b>不落库</b>：认证快照、商品/订单统计、信用分、最近商品全部实时聚合——
+ *   <li>档案本体<b>不落库</b>：认证快照、商品/订单统计、最近商品全部实时聚合——
  *       落库就是会过期的抄本；</li>
  *   <li>每次查看写一行 append-only 访问审计（谁、何时、看了谁、为什么）；
  *       理由必填（契约 minLength 4 与 AdminAuditService 口径一致），不存在无理由查看；</li>
@@ -38,7 +37,6 @@ public class SecondhandUserProfileApplicationService {
 
     private final SecondhandListingRepository listings;
     private final SecondhandOrderRepository orders;
-    private final SecondhandCreditRepository credits;
     private final SecondhandProfileAccessAuditRepository accessAudit;
     private final StudentVerificationSnapshotPort verifications;
     private final TimeProvider time;
@@ -48,28 +46,25 @@ public class SecondhandUserProfileApplicationService {
 
     public SecondhandUserProfileApplicationService(SecondhandListingRepository listings,
                                                    SecondhandOrderRepository orders,
-                                                   SecondhandCreditRepository credits,
                                                    SecondhandProfileAccessAuditRepository accessAudit,
                                                    StudentVerificationSnapshotPort verifications,
                                                    TimeProvider time,
                                                    com.feige.v2.kernel.observability.V2Metrics metrics) {
-        this(listings, orders, credits, accessAudit, verifications, time, metrics, null, null);
+        this(listings, orders, accessAudit, verifications, time, metrics, null, null);
     }
 
     public SecondhandUserProfileApplicationService(SecondhandListingRepository listings,
                                                    SecondhandOrderRepository orders,
-                                                   SecondhandCreditRepository credits,
                                                    SecondhandProfileAccessAuditRepository accessAudit,
                                                    StudentVerificationSnapshotPort verifications,
                                                    TimeProvider time,
                                                    com.feige.v2.kernel.observability.V2Metrics metrics,
                                                    SecondhandUserDirectoryPort directory) {
-        this(listings, orders, credits, accessAudit, verifications, time, metrics, directory, null);
+        this(listings, orders, accessAudit, verifications, time, metrics, directory, null);
     }
 
     public SecondhandUserProfileApplicationService(SecondhandListingRepository listings,
                                                    SecondhandOrderRepository orders,
-                                                   SecondhandCreditRepository credits,
                                                    SecondhandProfileAccessAuditRepository accessAudit,
                                                    StudentVerificationSnapshotPort verifications,
                                                    TimeProvider time,
@@ -78,7 +73,6 @@ public class SecondhandUserProfileApplicationService {
                                                    SecondhandAdminProfileReadPort profileRead) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.orders = Objects.requireNonNull(orders, "orders");
-        this.credits = Objects.requireNonNull(credits, "credits");
         this.accessAudit = Objects.requireNonNull(accessAudit, "accessAudit");
         this.verifications = Objects.requireNonNull(verifications, "verifications");
         this.time = Objects.requireNonNull(time, "time");
@@ -135,9 +129,6 @@ public class SecondhandUserProfileApplicationService {
         SecondhandListingRepository.ListingStats listingStats = listings.listingStatsFor(admin.tenantId(),
                 subjectId);
         SecondhandOrderRepository.OrderStats orderStats = orders.orderStatsFor(admin.tenantId(), subjectId);
-        SecondhandCreditRepository.Score credit = credits.find(admin.tenantId(), subjectId)
-                .orElseGet(() -> SecondhandCreditRepository.Score.initial(subjectId));
-        long creditEvents = credits.countEvents(admin.tenantId(), subjectId);
         List<SecondhandListing> recent = listings
                 .findPageBySeller(admin.tenantId(), subjectId, null, RECENT_LIMIT).items();
 
@@ -150,7 +141,6 @@ public class SecondhandUserProfileApplicationService {
                 ? SecondhandAdminProfileReadPort.Snapshot.empty()
                 : profileRead.read(admin.tenantId(), subjectId);
         return new Profile(subjectId, identity, verification.status(), listingStats, orderStats,
-                new CreditView(credit.score(), creditEvents > 0),
                 recent.stream().map(listing -> new RecentListing(listing.listingId(), listing.title(),
                         listing.state(), listing.createdAt())).toList(), detail, now);
     }
@@ -160,7 +150,7 @@ public class SecondhandUserProfileApplicationService {
                           com.feige.v2.contracts.access.VerificationStatus verification,
                           SecondhandListingRepository.ListingStats listingStats,
                           SecondhandOrderRepository.OrderStats orderStats,
-                          CreditView credit, List<RecentListing> recentListings, SecondhandAdminProfileReadPort.Snapshot detail, Instant auditedAt) {
+                          List<RecentListing> recentListings, SecondhandAdminProfileReadPort.Snapshot detail, Instant auditedAt) {
 
         public Profile {
             Objects.requireNonNull(userId, "userId");
@@ -168,15 +158,11 @@ public class SecondhandUserProfileApplicationService {
             Objects.requireNonNull(verification, "verification");
             Objects.requireNonNull(listingStats, "listingStats");
             Objects.requireNonNull(orderStats, "orderStats");
-            Objects.requireNonNull(credit, "credit");
             Objects.requireNonNull(recentListings, "recentListings");
             Objects.requireNonNull(detail, "detail");
             recentListings = List.copyOf(recentListings);
             Objects.requireNonNull(auditedAt, "auditedAt");
         }
-    }
-
-    public record CreditView(int score, boolean sufficientData) {
     }
 
     public record UserLookup(PublicId userId, String displayName, String phone, Instant auditedAt) {

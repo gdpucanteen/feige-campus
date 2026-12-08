@@ -73,7 +73,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>{@code kind}：契约 ContentKind 4 值（POST/QUESTION/PHOTO/REPOST）与领域 ContentType
  *       同名直映；POLL 已随存量核验摘除（2026-10-05），未知 kind 在 Jackson 绑定层 400；
- *       响应里的 LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在契约里没有枚举位，并入语义最近的
+ *       响应里的 ANNOUNCEMENT/DRAFT 在契约里没有枚举位，并入语义最近的
  *       {@code POST}——前端因此无法区分"草稿"与"帖子"，需契约补枚举；</li>
  *   <li>{@code state}：契约 ContentState 5 值缺 DRAFT/ARCHIVED。UNDER_REVIEW→PENDING_REVIEW、
  *       DRAFT→PENDING_REVIEW、HIDDEN→REMOVED、ARCHIVED→REMOVED，其余同名；</li>
@@ -178,6 +178,16 @@ public class V2ContentController {
                 page.nextCursor(), page.hasMore());
     }
 
+    /** 本人全文读取独立于公共详情；可信账号/租户的归属检查由应用服务统一执行。 */
+    @GetMapping("/mine/{id}")
+    public MyContentDetailView getMyContent(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        ContentRecord record = contents.myContent(actor.tenantId(), actor.actorId(), requireId(id));
+        var review = record.review();
+        return new MyContentDetailView(record.id().value(), record.status().name(), record.title(),
+                record.body(), review != null && !review.approved() ? review.reason() : null, record.revision());
+    }
+
     /**
      * 内容详情（契约 {@code GET /api/v2/contents/{id}}）。
      *
@@ -208,7 +218,7 @@ public class V2ContentController {
         ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
                 typeOf(body.kind()), body.boardId(), body.title(), body.topicIds(), body.body(),
                 attachableMedia(ctx, body.mediaIds()),
-                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null,
+                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), lostFactsOf(body),
                 body.scheduledAt(), body.pollOptions(), body.threadRootId(), partyFactsOf(body.party())));
         return readBack(ctx, posted);
     }
@@ -269,13 +279,13 @@ public class V2ContentController {
 
     /**
      * 重新提交审核（契约 {@code submitMyContent}）：仅 DRAFT 可提交，状态机在领域内裁决。
-     * 成功后恒为 UNDER_REVIEW（审核不通过会回到 DRAFT，作者改完再走这里）。
+     * 成功后按真实状态回执（机审可已发布；未到预约时刻仍为 UNDER_REVIEW）。
      */
     @PostMapping("/{id}/submit")
     public MyContentSubmitReceipt submitMyContent(@PathVariable String id, HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
         ContentOperationResult result = contents.submitForReview(ctx, requireId(id));
-        return new MyContentSubmitReceipt(result.contentId().value(), "UNDER_REVIEW");
+        return new MyContentSubmitReceipt(result.contentId().value(), result.status().name());
     }
 
     /**
@@ -314,7 +324,7 @@ public class V2ContentController {
                                        @Size(max = 4) List<@Size(max = 64) String> pollOptions,
                                        PublicId threadRootId,
                                        Visibility visibility, Boolean anonymous,
-                                       Instant scheduledAt, PartyFactsRequest party) {
+                                       Instant scheduledAt, @Valid PartyFactsRequest party, @Valid LostAndFoundInput lostAndFound) {
     }
 
     /**
@@ -325,6 +335,20 @@ public class V2ContentController {
     public record PartyFactsRequest(@NotNull Instant partyAt, Instant signupDeadlineAt,
                                     @NotBlank @Size(max = 128) String location,
                                     @NotNull Integer capacity) {
+    }
+
+    public record LostAndFoundInput(@NotNull com.feige.v2.content.domain.LostAndFoundInfo.Orientation orientation,
+                                    @NotBlank @Size(max = 80) String itemCategory, @NotNull Instant occurredAt) {}
+
+    public record LostAndFoundView(String orientation, String itemCategory, Instant occurredAt, boolean resolved) {}
+
+    private static com.feige.v2.content.domain.LostAndFoundInfo lostFactsOf(ContentCreateRequest body) {
+        var facts = body.lostAndFound();
+        if ((body.kind() == ContentKind.LOST_AND_FOUND) != (facts != null)) {
+            throw ErrorCode.VALIDATION_FAILED.of("失物招领类型与失物信息必须同时提供");
+        }
+        return facts == null ? null : new com.feige.v2.content.domain.LostAndFoundInfo(facts.orientation(),
+                facts.itemCategory().strip(), body.body(), body.boardId(), facts.occurredAt(), false, null, null);
     }
 
     /** 契约 {@code PollVoteRequest}：投票/改票共用（一人一票，重复投同一选项幂等）。 */
@@ -351,7 +375,7 @@ public class V2ContentController {
      * POLL 已随存量核验摘除（2026-10-05）后又随 V57 投票机制回归；PARTY 为组局 v1（2026-10-14）。
      */
     public enum ContentKind {
-        POST, QUESTION, PHOTO, REPOST, POLL, PARTY
+        POST, QUESTION, VENT, PHOTO, LOST_AND_FOUND, REPOST, POLL, PARTY
     }
 
     /** 契约 {@code Visibility}。 */
@@ -382,7 +406,8 @@ public class V2ContentController {
         return new MyContentView(record.id().value(), record.type().name(), record.status().name(),
                 record.title(), summaryOf(record.body()), rejectReason, record.createdAt(),
                 record.publishedAt(), record.revision(), record.status() == ContentStatus.DRAFT,
-                record.visibility().anonymous());
+                record.visibility().anonymous(), record.reviewDueAt(), record.scheduledAt(), record.publishAt(),
+                review == null ? null : review.approved());
     }
 
     private static String summaryOf(String body) {
@@ -395,14 +420,20 @@ public class V2ContentController {
     /** 契约 {@code MyContent}：作者中心列表项。 */
     public record MyContentView(String id, String kind, String status, String title, String summary,
                                 String rejectReason, Instant createdAt, Instant publishedAt, long revision,
-                                boolean canResubmit, boolean anonymous) {
+                                boolean canResubmit, boolean anonymous, Instant reviewDueAt, Instant scheduledAt,
+                                Instant publishAt, Boolean reviewApproved) {
+    }
+
+    /** 本人编辑必要投影：不含作者标识、内部机审详情或其他业务字段。 */
+    public record MyContentDetailView(String id, String status, String title, String body,
+                                      String rejectReason, long revision) {
     }
 
     /** 契约 {@code MyContentListResponse}。 */
     public record MyContentPage(List<MyContentView> items, String nextCursor, boolean hasMore) {
     }
 
-    /** 契约 {@code MyContentSubmitReceipt}：提交成功后的状态（只可能是审核中）。 */
+    /** 契约 {@code MyContentSubmitReceipt}：提交后的实际状态（审核中或机审已发布）。 */
     public record MyContentSubmitReceipt(String id, String state) {
     }
 
@@ -411,15 +442,16 @@ public class V2ContentController {
                               List<TopicView> topics, ContentPollView poll, ContentPartyView party,
                               StatsView stats, String threadRootId,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
-                              Instant createdAt, Long hotScore, Boolean ownedByViewer) {
+                              Instant createdAt, Long hotScore, Boolean ownedByViewer, LostAndFoundView lostAndFound) {
     }
 
     /**
      * 契约 {@code ContentStats}：五格真实计数，仅详情出口下发（口径与降级边界见类注释）。
      * primitive long 保证 stats 对象一旦出现，五个格子都如实出现（无事实即 0，不缺席）。
      */
-    public record StatsView(long viewCount, long commentCount, long reactionCount, long repostCount,
-                            long favoriteCount, long viewerCount, long newViewerCount) {
+    public record StatsView(Long viewCount, Long commentCount, Long reactionCount, Long repostCount,
+                            Long favoriteCount, Long viewerCount, Long newViewerCount,
+                            Long actualReactionCount) {
     }
 
     /** 契约 {@code TopicRef}：内容挂载话题的对外投影（话题系统 v1）。 */
@@ -495,6 +527,7 @@ public class V2ContentController {
         OutletProjection projection = detail.body();
         boolean granted = projection != null && projection.allowed();
         String projected = projection == null ? null : projection.text();
+        var lost = granted ? detail.lostAndFound() : null;
         return new ContentView(text(detail.contentId()), kindOf(detail.type()), stateOf(detail.status()),
                 nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
@@ -504,7 +537,8 @@ public class V2ContentController {
                 text(detail.threadRootId()),
                 text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt(), null,
-                detail.ownedByViewer() ? Boolean.TRUE : null);
+                detail.ownedByViewer() ? Boolean.TRUE : null, lost == null ? null : new LostAndFoundView(
+                        lost.orientation().name(), lost.itemCategory(), lost.occurredAt(), lost.resolved()));
     }
 
     /**
@@ -518,10 +552,10 @@ public class V2ContentController {
                 nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
                 null, excerpt == null ? null : excerpt.text(),
                 item.mediaIds().isEmpty() ? null : item.mediaIds(), topicsOf(item.topics()), null,
-                partyViewOf(item.party(), false), null,
+                partyViewOf(item.party(), false), statsViewOf(item),
                 null,
                 null, excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt(),
-                item.hotScore(), null);
+                item.hotScore(), null, null);
     }
 
     /** 五格计数 → 契约形状：降级/缺席（null）时整个 stats 对象缺席，一旦出现则五格齐全（无事实即 0）。 */
@@ -531,7 +565,12 @@ public class V2ContentController {
         }
         return new StatsView(stats.viewCount(), stats.commentCount(), stats.reactionCount(),
                 stats.repostCount(), stats.favoriteCount(),
-                stats.viewerCount(), stats.newViewerCount());
+                stats.viewerCount(), stats.newViewerCount(), stats.actualReactionCount());
+    }
+
+    private static StatsView statsViewOf(ContentListItem item) {
+        if (item.actualReactionCount() == null || item.reactionCount() == null) return null;
+        return new StatsView(null, null, item.reactionCount(), null, null, null, null, item.actualReactionCount());
     }
 
     /** 话题投影 → 契约形状：空列表省略字段（无话题内容不带空数组噪音）。 */
@@ -555,7 +594,7 @@ public class V2ContentController {
         if (mediaIds == null || mediaIds.isEmpty()) {
             return List.of();
         }
-        return mediaAccess.requireAttachableImages(ctx.tenantId(), ctx.actorId(), mediaIds);
+        return mediaAccess.requireForumImages(ctx.tenantId(), ctx.actorId(), mediaIds);
     }
 
     /**
@@ -607,9 +646,11 @@ public class V2ContentController {
             return null;
         }
         return switch (type) {
-            // LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 契约仍无这三个枚举位；并入 POST 是"少披露"而非"错披露"。
-            case POST, LOST_AND_FOUND, ANNOUNCEMENT, DRAFT -> "POST";
+            // ANNOUNCEMENT/DRAFT 契约仍无这两个枚举位；并入 POST 是"少披露"而非"错披露"。
+            case POST, ANNOUNCEMENT, DRAFT -> "POST";
+            case LOST_AND_FOUND -> "LOST_AND_FOUND";
             case QUESTION -> "QUESTION";
+            case VENT -> "VENT";
             case PHOTO -> "PHOTO";
             case REPOST -> "REPOST";
             case POLL -> "POLL";
@@ -639,6 +680,8 @@ public class V2ContentController {
         return switch (kind) {
             case POST -> ContentType.POST;
             case QUESTION -> ContentType.QUESTION;
+            case VENT -> ContentType.VENT;
+            case LOST_AND_FOUND -> ContentType.LOST_AND_FOUND;
             case PHOTO -> ContentType.PHOTO;
             case REPOST -> ContentType.REPOST;
             case POLL -> ContentType.POLL;

@@ -110,7 +110,7 @@ public class StatementApplicationService {
         PublicId batchId = ids.next();
         return unitOfWork.inTransaction(() -> {
             store.upsertAll(lines);
-            int queued = scheduleReconciles(tenantId, statementDate, lines, now, traceId);
+            int queued = scheduleReconciles(tenantId, channel, merchantId, statementDate, lines, now, traceId);
             audit.record(AuditTrailPort.AuditFact.system(batchId, tenantId, "CHANNEL_STATEMENT_IMPORTED",
                     "channel_statement_row", batchId, "OK",
                     "channel=" + channel + " merchant=" + merchantId + " date=" + statementDate
@@ -144,20 +144,27 @@ public class StatementApplicationService {
      * <p>本地侧必须按 {@code (paid_at, id)} keyset 分页拉全：单租户单日收款单数没有业务上限，
      * 截断会让超出 limit 的订单永远不排对账——而"渠道漏单"这类差异只有本地兜底能发现。
      */
-    private int scheduleReconciles(long tenantId, LocalDate statementDate,
+    private int scheduleReconciles(long tenantId, PaymentChannel channel, String merchantId,
+                                   LocalDate statementDate,
                                    List<ReconciliationPort.ChannelStatementLine> lines, Instant now,
                                    String traceId) {
         Set<PublicId> subjects = new LinkedHashSet<>();
         for (ReconciliationPort.ChannelStatementLine line : lines) {
-            if (line.paymentOrderId() != null) {
-                subjects.add(line.paymentOrderId());
+            if (line.channel() == channel && Objects.equals(line.merchantId(), merchantId)
+                    && line.paymentOrderId() != null) {
+                orders.findById(line.paymentOrderId())
+                        .filter(order -> order.tenantId() == tenantId
+                                && order.channel() == channel
+                                && Objects.equals(order.merchantId(), merchantId))
+                        .map(PaymentOrder::orderId)
+                        .ifPresent(subjects::add);
             }
         }
         // 账单日是渠道口径（北京时间）的自然日：起止必须显式按该时区换算成 Instant，
         // 不能按 UTC 切日，否则跨日窗口错位 8 小时（见 CHANNEL_BILLING_ZONE 的说明）。
         Instant dayStart = statementDate.atStartOfDay(CHANNEL_BILLING_ZONE).toInstant();
         Instant dayEnd = statementDate.plusDays(1).atStartOfDay(CHANNEL_BILLING_ZONE).toInstant();
-        addLocalPaidOrderSubjects(tenantId, dayStart, dayEnd, subjects);
+        addLocalPaidOrderSubjects(tenantId, channel, merchantId, dayStart, dayEnd, subjects);
         int queued = 0;
         for (PublicId orderId : subjects) {
             // RECONCILE 的主体是订单（subjectId），账单日是参数（params）：两者都必须在任务上，
@@ -180,7 +187,8 @@ public class StatementApplicationService {
      * <p>游标 = 上一页最后一条的 {@code (paidAt, orderId)}。用 offset 分页在"导入期间仍有收款
      * 落库"时会漏行，所以刻意不用 offset。
      */
-    private void addLocalPaidOrderSubjects(long tenantId, Instant dayStart, Instant dayEnd,
+    private void addLocalPaidOrderSubjects(long tenantId, PaymentChannel channel, String merchantId,
+                                           Instant dayStart, Instant dayEnd,
                                            Set<PublicId> subjects) {
         int pageSize = policy.statementPageSize();
         Instant afterPaidAt = null;
@@ -194,7 +202,9 @@ public class StatementApplicationService {
             List<PaymentOrder> ordersInPage = orders.findPaidBetween(tenantId, dayStart, dayEnd,
                     afterPaidAt, afterOrderId, pageSize);
             for (PaymentOrder order : ordersInPage) {
-                subjects.add(order.orderId());
+                if (order.channel() == channel && Objects.equals(order.merchantId(), merchantId)) {
+                    subjects.add(order.orderId());
+                }
             }
             if (ordersInPage.size() < pageSize) {
                 return;

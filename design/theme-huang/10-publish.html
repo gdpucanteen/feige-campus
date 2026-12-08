@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>发布中心 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .head { padding: 4px 0 14px; }
+  .head h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.4px; }
+  .head p { margin: 6px 0 0; font-size: 12px; color: var(--ink-2); }
+
+  .entry { display: flex; align-items: center; gap: 14px; padding: 16px; margin-bottom: 12px; }
+  .entry__ic { width: 52px; height: 52px; border-radius: 17px; display: grid; place-items: center; flex: 0 0 52px; }
+  .entry__ic .ic { width: 26px; height: 26px; }
+  .entry--main .entry__ic { background: var(--brand); color: var(--ink); box-shadow: 0 8px 18px rgba(255, 180, 0, .34); }
+  .entry--mint .entry__ic { background: var(--green-soft); color: var(--green); }
+  .entry--ink .entry__ic { background: var(--ink); color: var(--brand); }
+  .entry__t { font-size: 16px; font-weight: 800; }
+  .entry__d { font-size: 11.5px; color: var(--ink-3); margin-top: 4px; }
+  .entry .chev { color: var(--ink-4); }
+
+  .tip { padding: 13px 15px; margin-top: 2px; background: var(--brand-soft); border-radius: var(--r-md); }
+  .tip b { font-size: 11.5px; color: #6b4b00; }
+  .tip p { margin: 5px 0 0; font-size: 11px; line-height: 1.6; color: #8a6400; }
+
+  .draft { display: flex; align-items: center; gap: 10px; padding: 13px 14px; margin-top: 12px; }
+  .draft__t { font-size: 12.5px; font-weight: 700; }
+  .draft__m { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; }
+  .draft__go { margin-left: auto; font-size: 11px; font-weight: 700; color: #6b4b00; background: var(--brand-mist); padding: 5px 10px; border-radius: var(--r-pill); }
+
+  .tab--create .create {
+    background: linear-gradient(150deg, #fff0a8 0%, var(--brand) 46%, var(--brand-deep) 100%);
+    box-shadow: 0 0 0 6px #fff, 0 10px 22px rgba(255, 180, 0, .45);
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page" style="padding-top:6px">
+    <div class="head">
+      <h1>发布</h1>
+      <p>三分钟发一条，同校同学就能看到</p>
+    </div>
+
+    <div class="card entry entry--main">
+      <div class="entry__ic">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>
+      </div>
+      <div class="grow">
+        <div class="entry__t">卖闲置</div>
+        <div class="entry__d">二手书、电器、自行车，最快当天出手</div>
+      </div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+
+    <div class="card entry entry--mint">
+      <div class="entry__ic">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg>
+      </div>
+      <div class="grow">
+        <div class="entry__t">发跑腿</div>
+        <div class="entry__d">取快递、带饭、送文件，写个赏金就有人接</div>
+      </div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+
+    <div class="card entry entry--ink">
+      <div class="entry__ic">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      </div>
+      <div class="grow">
+        <div class="entry__t">发帖子</div>
+        <div class="entry__d">失物招领、求助、吐槽，发到校园圈</div>
+      </div>
+      <div class="chev"><svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+    </div>
+
+    <div class="tip">
+      <b>发布小提示</b>
+      <p>闲置建议 3 张实拍图 + 成色说明；跑腿把取件码写清楚，接单快一倍。</p>
+    </div>
+
+    <div class="card draft">
+      <div class="entry__ic" style="width:34px;height:34px;border-radius:11px;background:var(--brand-mist);color:#6b4b00;flex:0 0 34px">
+        <svg class="ic" style="width:17px;height:17px" viewBox="0 0 24 24"><path d="M4 4h11l5 5v11H4z"/><path d="M8 12h8M8 16h5"/></svg>
+      </div>
+      <div class="grow">
+        <div class="draft__t">继续编辑草稿</div>
+        <div class="draft__m">「宿舍小冰箱」· 保存于 2 小时前</div>
+      </div>
+      <span class="draft__go">继续</span>
+    </div>
+
+    <div class="sec" style="padding:16px 0 8px"><h2 style="font-size:15px">最近发布</h2><a>全部 ›</a></div>
+
+    <div class="card chat" style="display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:8px">
+      <div style="width:44px;height:44px;border-radius:12px;overflow:hidden;flex:0 0 44px"><img src="img/cart.jpg" style="width:100%;height:100%;object-fit:cover;display:block" alt="" /></div>
+      <div class="grow">
+        <div style="font-size:13px;font-weight:700">宜家小推车 · ¥45</div>
+        <div style="font-size:10.5px;color:var(--ink-3);margin-top:3px">今天 10:24 发布 · 128 浏览</div>
+      </div>
+      <span style="font-size:10px;font-weight:700;color:var(--green);background:var(--green-soft);padding:4px 8px;border-radius:999px">在售</span>
+    </div>
+
+    <div class="card chat" style="display:flex;align-items:center;gap:12px;padding:12px 14px">
+      <div style="width:44px;height:44px;border-radius:12px;overflow:hidden;flex:0 0 44px"><img src="img/books.jpg" style="width:100%;height:100%;object-fit:cover;display:block" alt="" /></div>
+      <div class="grow">
+        <div style="font-size:13px;font-weight:700">考研英语真题 · ¥32</div>
+        <div style="font-size:10.5px;color:var(--ink-3);margin-top:3px">昨天 09:12 售出 · 待买家确认</div>
+      </div>
+      <span style="font-size:10px;font-weight:700;color:var(--ink-2);background:#f3ead2;padding:4px 8px;border-radius:999px">已售</span>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+      <i class="tab__badge">3</i>
+    </div>
+    <div class="tab tab--create">
+      <div class="create">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

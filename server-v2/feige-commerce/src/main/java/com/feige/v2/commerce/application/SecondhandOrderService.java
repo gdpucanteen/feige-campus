@@ -2,8 +2,10 @@ package com.feige.v2.commerce.application;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.commerce.application.TradeApplicationService.ApproveRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.CancelOrder;
@@ -26,10 +28,14 @@ import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.ShippedPayload;
 import com.feige.v2.commerce.application.TradeApplicationService.TimeoutTask;
 import com.feige.v2.commerce.application.TradeApplicationService.WithdrawRefund;
+import com.feige.v2.commerce.domain.policy.SecondhandCampaignSubsidyBudget.ReservationState;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeBreakdown;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeCalculator;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
+import com.feige.v2.commerce.domain.policy.SecondhandChannelFeeEstimate;
+import com.feige.v2.commerce.domain.policy.SecondhandPaymentRoute;
+import com.feige.v2.commerce.domain.policy.SecondhandOrderImageRetentionSettings;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
@@ -39,6 +45,7 @@ import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.domain.trade.PriceChange;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOffer;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeEscrowState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
@@ -55,6 +62,8 @@ import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
+import com.feige.v2.commerce.port.SecondhandOrderTermsPort;
+import com.feige.v2.commerce.port.SecondhandOrderListingSnapshotRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
@@ -117,6 +126,11 @@ final class SecondhandOrderService {
     private final SecondhandMembershipEntitlementRepository memberships;
     private final SecondhandFeeSnapshotRepository feeSnapshots;
     private final SecondhandListingRepository listings;
+    private SecondhandOrderTermsPort orderTerms;
+    private SecondhandOrderListingSnapshotRepository listingSnapshots;
+    private java.util.function.LongFunction<SecondhandOrderImageRetentionSettings> imageRetentionSettings =
+            tenantId -> SecondhandOrderImageRetentionSettings.DEFAULTS;
+    private SecondhandMeetingService meetings;
 
     /**
      * 平台垫付查询（V172，可空后置注入）：卖家包邮时平台已经替卖家把这一趟运费付给骑手了，
@@ -130,6 +144,44 @@ final class SecondhandOrderService {
     /** 生产装配后置注入：{@code null} 会让"卖家包邮"的垫付永远收不回来，所以必须显式给。 */
     void setErrandAdvances(com.feige.v2.commerce.port.ErrandAdvancePort port) {
         this.errandAdvances = port;
+    }
+
+    private com.feige.v2.commerce.port.SecondhandOfferRepository offers;
+
+    void setSecondhandOffers(com.feige.v2.commerce.port.SecondhandOfferRepository offers) {
+        this.offers = Objects.requireNonNull(offers, "offers");
+    }
+
+    void setOrderTerms(SecondhandOrderTermsPort orderTerms) {
+        this.orderTerms = Objects.requireNonNull(orderTerms, "orderTerms");
+    }
+
+    void setListingSnapshots(SecondhandOrderListingSnapshotRepository listingSnapshots) {
+        this.listingSnapshots = Objects.requireNonNull(listingSnapshots, "listingSnapshots");
+    }
+
+    void setImageRetentionSettings(
+            java.util.function.LongFunction<SecondhandOrderImageRetentionSettings> settings) {
+        this.imageRetentionSettings = Objects.requireNonNull(settings, "settings");
+    }
+
+    void setSecondhandMeetings(SecondhandMeetingService meetings) {
+        this.meetings = Objects.requireNonNull(meetings, "meetings");
+    }
+
+    List<SecondhandOrderTermsPort.Evidence> currentOrderTerms() {
+        if (orderTerms == null) throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("订单条款未装配");
+        return orderTerms.currentOrderTerms().stream().map(term -> new SecondhandOrderTermsPort.Evidence(
+                term, orderTerms.currentTermsContent(term), null, null)).toList();
+    }
+
+    List<SecondhandOrderTermsPort.Evidence> orderTerms(SecondhandOrder order) {
+        if (orderTerms == null) throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("订单条款未装配");
+        return orderTerms.findForOrder(order.tenantId(), order.orderId());
+    }
+
+    Optional<SecondhandOrderListingSnapshotRepository.Snapshot> listingSnapshot(SecondhandOrder order) {
+        return listingSnapshots == null ? Optional.empty() : listingSnapshots.find(order.tenantId(), order.orderId());
     }
 
     /** 卖家售后欠款台账（V177）：退款被拒时记账，退款成交时冲销。未接线 = 不记账（旧行为）。 */
@@ -148,6 +200,16 @@ final class SecondhandOrderService {
      * 保证既有装配与单测行为不变。
      */
     volatile SecondhandTradeNodeSettingsService nodeSettings;
+    private volatile SecondhandCheckoutQuoteSigner checkoutQuoteSigner;
+    private volatile SecondhandCampaignSubsidyService campaignSubsidies;
+
+    void setCampaignSubsidies(SecondhandCampaignSubsidyService service) {
+        this.campaignSubsidies = Objects.requireNonNull(service, "service");
+    }
+
+    void setCheckoutQuoteSigner(SecondhandCheckoutQuoteSigner signer) {
+        this.checkoutQuoteSigner = Objects.requireNonNull(signer, "signer");
+    }
 
     void setTradeNodeSettings(SecondhandTradeNodeSettingsService service) {
         this.nodeSettings = service;
@@ -210,17 +272,22 @@ final class SecondhandOrderService {
     }
 
     /**
-     * 售后退款的出款账户（V176）：货款已落进卖家钱包的单 → 卖家收款钱包；其余 → {@code null}（仍走担保户）。
-     *
-     * <p>判据只有一条：<b>结算已成功（{@code SETTLED}）并且冻结台账里记着这单的钱包</b>。不能只看台账——
-     * 台账在"放款命令已投递"时就写了，命令失败/在途时钱还在担保户，那时按钱包出款会把一条本来能退的
-     * 退款卡成余额不足。也不能只看结算态——钱包账户只记在台账里，没有台账就拼不出出款账户。
+     * 售后退款的出款账户：放款腿实际到账后只能从卖家钱包回冲。0 天冻结不会写台账，
+     * 因此台账缺失时严格读取既有卖家钱包，不能再把已放款订单误判为担保户出款。
      */
     PublicId refundFundingAccount(SecondhandOrder order) {
-        if (payoutHolds == null || order.settlementState() != SettlementState.SETTLED) {
+        boolean payoutArrived = order.settlementState() == SettlementState.SETTLED
+                || settlementLegSucceeded(order, SettlementCommand.SettlementKind.ESCROW_RELEASE);
+        if (!payoutArrived) {
             return null;
         }
-        return payoutHolds.releasedWalletOf(order.tenantId(), order.orderId()).orElse(null);
+        if (payoutHolds != null) {
+            Optional<PublicId> heldWallet = payoutHolds.releasedWalletOf(order.tenantId(), order.orderId());
+            if (heldWallet.isPresent()) {
+                return heldWallet.get();
+            }
+        }
+        return payments.settlementAccountOf(order.tenantId(), order.sellerId());
     }
 
     /**
@@ -260,6 +327,8 @@ final class SecondhandOrderService {
     // 成长体系积分/信用分接线（2026-10-25）：默认 noop，纯交易单测零感知；装配期由门面转发注入。
     volatile com.feige.v2.kernel.growth.GrowthEventPort growth =
             com.feige.v2.kernel.growth.GrowthEventPort.NOOP;
+    private volatile com.feige.v2.commerce.port.SecondhandOrderConversationLinkPort orderConversationLinks =
+            com.feige.v2.commerce.port.SecondhandOrderConversationLinkPort.NOOP;
 
     SecondhandOrderService(SecondhandOrderRepository orders,
                            ReservationRepository reservations,
@@ -299,6 +368,12 @@ final class SecondhandOrderService {
         this.metrics = metrics == null ? V2Metrics.noop() : metrics;
     }
 
+    void setOrderConversationLinks(
+            com.feige.v2.commerce.port.SecondhandOrderConversationLinkPort links) {
+        this.orderConversationLinks = links == null
+                ? com.feige.v2.commerce.port.SecondhandOrderConversationLinkPort.NOOP : links;
+    }
+
     /**
      * 来源失效联动（V155）：默认 {@link ErrandSourceInvalidationPort#NOOP}，交易单测零感知；
      * 装配期由 {@code CommerceConfiguration} 用跑腿应用服务的 {@code invalidateSource} 注入。
@@ -315,22 +390,158 @@ final class SecondhandOrderService {
         SecondhandCertificationGuard.requireCertifiedBuyer(verifications, actor, "buying secondhand item");
     }
 
+    TradeApplicationService.CheckoutQuote quoteCheckout(ActiveTenant buyer, SecondhandListing listing,
+            SecondhandOffer offer, Money errandFee, Integer errandPricingRevision, SecondhandPaymentRoute paymentRoute) {
+        Invariant.check(listing.purchasable() && !listing.anonymous(), ErrorCode.CONFLICT, "商品当前不可下单");
+        Invariant.check(!listing.sellerId().equals(buyer.actorId()), ErrorCode.VALIDATION_FAILED,
+                "不能购买自己发布的商品");
+        Instant now = time.now();
+        if (offer != null) {
+            Invariant.check(offer.tenantId() == buyer.tenantId() && offer.listingId().equals(listing.listingId())
+                            && offer.buyerId().equals(buyer.actorId()) && offer.sellerId().equals(listing.sellerId()),
+                    ErrorCode.VALIDATION_FAILED, "还价与本次下单的商品/买家不一致");
+            Invariant.check(offer.state() == SecondhandOffer.State.ACCEPTED && !offer.expired(now),
+                    ErrorCode.CONFLICT, "还价当前不可用于下单，请刷新");
+        }
+        int convertingUnits = exclusiveForCheckout(listing, buyer.actorId(), offer, 1, now) != null ? 1 : 0;
+        Money price = offer == null ? listing.price() : offer.amount();
+        var config = checkoutSettings(buyer.tenantId());
+        if (config.isPresent()) {
+            var policy = config.get().settings().operational();
+            if (price.isZero()) policy.freeGiftPolicy().requireAllowed(listing.category());
+            SecondhandBuyerReservations.requireCapacity(orders, offers, buyer.tenantId(), buyer.actorId(),
+                    1 - convertingUnits, policy.buyerReservationLimit(), now);
+            SecondhandBuyerReservations.requireCooldown(orders, offers, buyer.tenantId(), buyer.actorId(),
+                    listing.listingId(), policy.buyerCancellationCooldownMinutes(), now);
+        }
+        var pricing = withCampaignSubsidy(checkoutPricing(price, buyer.tenantId(), buyer.actorId(), now,
+                errandFee, paymentRoute, config), listing, buyer.tenantId(), buyer.actorId(), now, config);
+        var fees = pricing.fees();
+        String facts = checkoutFacts(buyer.tenantId(), buyer.actorId(), listing.listingId(),
+                listing.version(), offer == null ? null : offer.id(), errandPricingRevision, pricing, paymentRoute);
+        Instant expiresAt = now.plus(tradeNodeSettings(buyer.tenantId()).checkoutQuoteWindow());
+        if (offer != null && offer.expiresAt().isBefore(expiresAt)) expiresAt = offer.expiresAt();
+        expiresAt = Instant.ofEpochSecond(expiresAt.getEpochSecond());
+        Invariant.check(time.now().isBefore(expiresAt), ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                "下单报价已过期，请重新确认");
+        return new TradeApplicationService.CheckoutQuote(listing.version(), fees.itemAmount(),
+                fees.buyerServiceFee(), fees.errandFee(), fees.buyerTotal(),
+                requireCheckoutQuoteSigner().sign(facts, expiresAt), expiresAt,
+                pricing.campaignKey(), fees.subsidyDiscount(), pricing.subsidySettingsRevision());
+    }
+
     /** 下单整链（幂等占有 + 订单 + 库存预占 + 两次 CAS + 审计）一个工作单元。 */
     SecondhandOrder placeOrderInTx(PlaceSecondhandOrder command, ActiveTenant actor,
                                    IdempotencyKey idempotencyKey) {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PLACE);
-        // 只取客户端提交的字段：卖家/标题/价格是服务端按商品事实派生的快照，
-        // 卖家改标题不应让同一把幂等键的弱网重试变成 409。
-        String fingerprint = RequestFingerprint.of(command.tenantId(), command.listingId(),
-                command.buyerId(), command.price(), command.quantity(),
-                command.pickupAddress(), command.remark());
+        String fingerprint = orderFingerprint(command.tenantId(), command.listingId(), command.buyerId(),
+                command.price(), command.quantity(), command.pickupAddress(), command.remark(),
+                command.consentedAgreementRevisionIds(), command.confirmedListingVersion(), command.offerId(),
+                command.quoteFingerprint(), command.meeting());
         Instant now = time.now();
-        Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
-        if (existing.isPresent()) {
-            Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
-                    "同一幂等键的下单仍在执行中，请稍后以同一键重试");
-            RequestFingerprint.requireSame(existing.get(), fingerprint);
-            return load(existing.get().tenantId(), existing.get().resultId());
+        var existing = lookupPlacedOrder(scopedKey, command.tenantId(), fingerprint);
+        if (existing.isPresent()) return existing.get();
+        var config = command.price().isZero() && secondhandSettings != null
+                ? secondhandSettings.findForShare(command.tenantId()) : checkoutSettings(command.tenantId());
+        int reservationLimit = config.map(row -> row.settings().operational().buyerReservationLimit()).orElse(0);
+        int cooldownMinutes = config.map(row -> row.settings().operational().buyerCancellationCooldownMinutes()).orElse(0);
+        if (reservationLimit > 0 || cooldownMinutes > 0) {
+            orders.lockBuyerReservations(command.tenantId(), command.buyerId());
+            // 等待买家锁期间，另一个实例可能已提交同一幂等请求。
+            var replay = lookupPlacedOrder(scopedKey, command.tenantId(), fingerprint);
+            if (replay.isPresent()) return replay.get();
+        }
+        String category = null;
+        SecondhandListing listing = null;
+        SecondhandOffer exclusive = null;
+        if (listings != null) {
+            var lockedListing = listings.findByIdInTenantForUpdate(command.listingId(), command.tenantId());
+            if (offers != null || lockedListing.isEmpty() || !lockedListing.get().purchasable()) {
+                // 同键首单可能刚在商品锁释放之前提交，优先返回已成立的订单。
+                var replay = lookupPlacedOrder(scopedKey, command.tenantId(), fingerprint);
+                if (replay.isPresent()) return replay.get();
+            }
+            listing = lockedListing.orElseThrow(
+                    () -> ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在"));
+            Invariant.check(listing.sellerId().equals(command.sellerId()), ErrorCode.CONFLICT,
+                    "订单卖家与商品归属不一致");
+            now = time.now();
+            category = listing.category();
+            Invariant.check(!listing.anonymous(), ErrorCode.CONFLICT,
+                    "历史匿名商品不可下单，请卖家重新实名发布");
+            Invariant.check(listing.state() != SecondhandListing.State.LOCKED, ErrorCode.QUOTA_EXCEEDED,
+                    "商品库存已被抢完，请稍后重试");
+            Invariant.check(listing.purchasable(), ErrorCode.CONFLICT, "商品当前不可下单: " + listing.state());
+            if (listing.categoryDisclosure().templateVersion() > 0 && command.confirmedListingVersion() == null) {
+                var replay = lookupPlacedOrder(scopedKey, command.tenantId(), fingerprint);
+                if (replay.isPresent()) return replay.get();
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下单前请查看并确认当前商品披露");
+            }
+            // HTTP 适配器有读到的商品版本，覆盖议价与交付条件。直接下单的调用方须核对货款价。
+            Long expectedVersion = command.confirmedListingVersion() != null
+                    ? command.confirmedListingVersion() : command.observedListingVersion();
+            boolean unchanged = expectedVersion == null
+                    ? listing.price().equals(command.price())
+                    : listing.version() == expectedVersion;
+            if (!unchanged) {
+                var replay = lookupPlacedOrder(scopedKey, command.tenantId(), fingerprint);
+                if (replay.isPresent()) return replay.get();
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("商品信息已更新，请刷新并重新确认");
+            }
+            SecondhandOffer selected = offers == null || command.offerId() == null ? null
+                    : offers.findById(command.tenantId(), command.offerId())
+                            .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("还价不存在"));
+            if (selected != null) {
+                Invariant.check(selected.amount().equals(command.price())
+                                && selected.buyerId().equals(command.buyerId())
+                                && selected.sellerId().equals(command.sellerId())
+                                && selected.listingId().equals(command.listingId()),
+                        ErrorCode.VALIDATION_FAILED, "还价与本次下单不一致");
+                if (command.quoteFingerprint() != null && selected.expired(now)) {
+                    throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下单报价已过期，请重新确认");
+                }
+                Invariant.check(selected.state() == SecondhandOffer.State.ACCEPTED && !selected.expired(now),
+                        ErrorCode.CONFLICT, "还价当前不可用于下单，请刷新");
+            }
+            exclusive = exclusiveForCheckout(listing, command.buyerId(), selected, command.quantity(), now);
+        }
+        SecondhandBuyerReservations.requireCapacity(orders, offers, command.tenantId(), command.buyerId(),
+                command.quantity() - (exclusive == null ? 0 : 1), reservationLimit, now);
+        if (command.price().isZero() && config.isPresent()) {
+            config.get().settings().operational().freeGiftPolicy().requireAllowed(category);
+        }
+        SecondhandBuyerReservations.requireCooldown(orders, offers, command.tenantId(), command.buyerId(),
+                command.listingId(), cooldownMinutes, now);
+        List<SecondhandOrderTermsPort.Term> applicableTerms =
+                orderTerms == null ? List.of() : orderTerms.lockCurrentOrderTerms();
+        Set<String> acceptedAgreementRevisions =
+                SecondhandOrderAgreementGuard.validate(applicableTerms, command.consentedAgreementRevisionIds());
+        Invariant.check(acceptedAgreementRevisions.isEmpty() || actor.actorId().equals(command.buyerId()),
+                ErrorCode.ACCESS_DENIED, "只能以本人身份同意订单条款");
+        var pricing = checkoutPricing(command.price(), command.tenantId(), command.buyerId(), now,
+                command.errandFee(), command.paymentRoute(), config);
+        if (listing != null) {
+            pricing = withCampaignSubsidy(pricing, listing, command.tenantId(), command.buyerId(), now, config);
+        }
+        var fees = pricing.fees();
+        if (pricing.subsidyDiscount().isPositive()) {
+            Invariant.check(command.quoteFingerprint() != null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                    "订单含校园专题优惠，请先获取并确认最新报价");
+        }
+        com.feige.v2.commerce.domain.trade.SecondhandMeetingPolicy.Snapshot meeting = null;
+        if (command.meeting() != null) {
+            Invariant.check(meetings != null && listing != null, ErrorCode.CAPABILITY_NOT_CONFIGURED,
+                    "面交预约服务尚未接入");
+            Invariant.check(command.pickupAddress() == null || command.pickupAddress().isBlank(), ErrorCode.VALIDATION_FAILED,
+                    "请选择公共面交地点或填写自取地点其中一种");
+            meeting = meetings.prepare(command.tenantId(), listing, command.meeting());
+        }
+        if (command.quoteFingerprint() != null) {
+            String currentFacts = checkoutFacts(command.tenantId(), command.buyerId(), command.listingId(),
+                    command.observedListingVersion(), command.offerId(), command.errandPricingRevision(), pricing,
+                    command.paymentRoute());
+            Invariant.check(requireCheckoutQuoteSigner().valid(command.quoteFingerprint(), currentFacts, time.now()),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "下单报价已过期或计价条件已变化，请重新确认");
         }
         PublicId orderId = identifiers.nextPublicId();
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
@@ -339,11 +550,13 @@ final class SecondhandOrderService {
 
         // 合票（owner 2026-11-09）：买家承担时把预估跑腿费并进"这张票"的买家实付，
         // 于是 order.price()（= buyerTotal）就是支付意图金额，下单页"商品 + 预估运费"一次付清。
-        SecondhandFeeBreakdown fees = calculateFees(command, now).withErrandFee(command.errandFee());
         SecondhandOrder created = SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, command.tenantId(),
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.SECONDHAND, now),
-                command.listingId(), command.sellerId(), command.buyerId(), command.itemTitle(),
-                fees.buyerTotal(), now, command.pickupAddress(), command.remark()));
+                command.listingId(), command.sellerId(), command.buyerId(),
+                listing == null ? command.itemTitle() : listing.title(),
+                fees.buyerTotal(), now, command.pickupAddress(), command.remark(),
+                fees.itemAmount().isZero(),
+                fees.itemAmount().isZero() ? now.plus(giftClaimWindow(command.tenantId())) : null));
         Supervision buyer = Supervision.byParty(actor.actorId(), actor.role(), "买家下单", now);
         if (!orders.insert(created)) {
             // 唯一键冲突说明同一订单已被其他实例落库，直接返回既有事实而不是重复执行。
@@ -351,8 +564,29 @@ final class SecondhandOrderService {
             idempotency.complete(scopedKey, concurrent.orderId(), time.now());
             return concurrent;
         }
+        if (listingSnapshots != null) {
+            SecondhandOrderImageRetentionSettings imageRetention = imageRetentionSettings.apply(created.tenantId());
+            listingSnapshots.freeze(created.orderId(), Objects.requireNonNull(listing, "locked listing"),
+                    imageRetention.releaseAfter(created.createdAt()));
+        }
+        if (meeting != null) meetings.attach(created, meeting);
+        if (orderTerms != null) {
+            orderTerms.bindToOrder(created.tenantId(), created.orderId(), created.buyerId(), applicableTerms,
+                    List.copyOf(acceptedAgreementRevisions), now);
+        }
+        orderConversationLinks.bindOrderToExistingConversation(command.tenantId(), created.orderId());
         audit.record(StateMove.of(ACTION_PLACE, created, created, buyer, command.traceId()));
-        freezeFees(command.tenantId(), created.orderId(), fees, now);
+        if (pricing.subsidyDiscount().isPositive()) {
+            SecondhandCampaignSubsidyService subsidyService = requireCampaignSubsidies();
+            subsidyService.reserve(command.tenantId(), pricing.campaignKey(), pricing.subsidySettingsRevision(),
+                    orderId, command.buyerId(), pricing.subsidyDiscount(),
+                    pricing.campaign().subsidy().perBuyerCapMinor() == 0 ? Money.ZERO_CNY
+                            : Money.ofCnyMinor(pricing.campaign().subsidy().perBuyerCapMinor()),
+                    "secondhand.subsidy.reserve:" + orderId.value());
+        }
+        freezeFees(command.tenantId(), created.orderId(), fees, now, command.errandPricingRevision(),
+                command.paymentRoute(), pricing.channelFeeEstimate(), pricing.campaignKey(),
+                pricing.subsidySettingsRevision());
 
         Optional<ReservationRepository.Reservation> held = reservations.hold(new ReservationRepository.Ticket(
                 command.listingId(), orderId, command.tenantId(), command.quantity(), scopedKey));
@@ -363,6 +597,10 @@ final class SecondhandOrderService {
             idempotency.abandon(scopedKey);
             throw ErrorCode.QUOTA_EXCEEDED.of("商品库存已被抢完，请稍后重试");
         }
+        if (exclusive != null) {
+            Invariant.check(offers.update(exclusive.consume(orderId, time.now()), exclusive.version(),
+                    SecondhandOffer.State.ACCEPTED), ErrorCode.CONFLICT, "独占购买窗口已释放，请刷新后重试");
+        }
         SecondhandOrder reserved = created.reserve(TradeOrderState.CREATED, created.version(), now);
         commit(created, reserved, ACTION_RESERVE, buyer, command.traceId());
         idempotency.complete(scopedKey, reserved.orderId(), time.now());
@@ -371,9 +609,64 @@ final class SecondhandOrderService {
         return reserved;
     }
 
+    Optional<SecondhandOrder> replayPlacedOrder(ActiveTenant actor, IdempotencyKey key, PublicId listingId,
+            Money submittedPrice, String pickupAddress, String remark, List<String> consentedRevisionIds,
+            Long confirmedListingVersion, PublicId offerId, String quoteFingerprint,
+            com.feige.v2.commerce.domain.trade.SecondhandMeetingPolicy.Selection meeting) {
+        String fingerprint = orderFingerprint(actor.tenantId(), listingId, actor.actorId(), submittedPrice,
+                1, pickupAddress, remark, consentedRevisionIds, confirmedListingVersion, offerId, quoteFingerprint, meeting);
+        return lookupPlacedOrder(key.scopedTo(actor.actorId(), ACTION_PLACE), actor.tenantId(), fingerprint);
+    }
+
+    private Optional<SecondhandOrder> lookupPlacedOrder(String scopedKey, long tenantId, String fingerprint) {
+        return idempotency.lookup(scopedKey).map(claim -> {
+            Invariant.check(claim.tenantId() == tenantId, ErrorCode.IDEMPOTENT_KEY_REUSED, "同一幂等键不能跨学校复用");
+            Invariant.check(claim.completed(), ErrorCode.CONFLICT,
+                    "同一幂等键的下单仍在执行中，请稍后以同一键重试");
+            RequestFingerprint.requireSame(claim, fingerprint);
+            return load(tenantId, claim.resultId());
+        });
+    }
+
+    private static String orderFingerprint(long tenantId, PublicId listingId, PublicId buyerId, Money price,
+            int quantity, String pickupAddress, String remark, List<String> consentedRevisionIds,
+            Long confirmedListingVersion, PublicId offerId, String quoteFingerprint,
+            com.feige.v2.commerce.domain.trade.SecondhandMeetingPolicy.Selection meeting) {
+        String base = RequestFingerprint.of(tenantId, listingId, buyerId, price, quantity, pickupAddress, remark);
+        if (consentedRevisionIds != null && !consentedRevisionIds.isEmpty()) {
+            base = RequestFingerprint.of(base, consentedRevisionIds.stream().sorted().toList());
+        }
+        if (confirmedListingVersion != null) {
+            base = RequestFingerprint.of(base, confirmedListingVersion);
+        }
+        if (quoteFingerprint != null) base = RequestFingerprint.of(base, offerId, quoteFingerprint);
+        return meeting == null ? base : RequestFingerprint.of(base, meeting.placeCode(), meeting.policyVersion(), meeting.at());
+    }
+
+    private SecondhandCheckoutQuoteSigner requireCheckoutQuoteSigner() {
+        var signer = checkoutQuoteSigner;
+        if (signer == null) throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("下单报价服务未装配");
+        return signer;
+    }
+
+    private static String checkoutFacts(long tenantId, PublicId buyerId, PublicId listingId, Long listingVersion,
+                                           PublicId offerId, Integer errandPricingRevision,
+                                           CheckoutPricing pricing, SecondhandPaymentRoute paymentRoute) {
+        var fees = pricing.fees();
+        String fingerprint = RequestFingerprint.of("secondhand-checkout", tenantId, buyerId, listingId, listingVersion,
+                offerId, errandPricingRevision, fees.itemAmount(), fees.buyerServiceFee(), fees.errandFee(),
+                fees.buyerTotal(), fees.sellerNet(), fees.platformRevenue(), fees.subsidyDiscount(),
+                pricing.campaignKey(), pricing.subsidySettingsRevision(), pricing.feePolicyVersion());
+        if (paymentRoute == null) return fingerprint;
+        var estimate = pricing.channelFeeEstimate();
+        return RequestFingerprint.of(fingerprint, paymentRoute.channel(), paymentRoute.merchantId(),
+                estimate == null ? null : estimate.settingsVersion(),
+                estimate == null ? null : estimate.amounts());
+    }
+
     /**
-     * 只登记事实、不迁移任何状态：同一 {@code messageId} 重投不会刷出第二条审计（按 messageId 占键）。
-     * 不在此处自动退款——退款金额与工单口径由运营裁决，回调私自发起退款会绕过退款闸与仲裁态约束。
+     * 孤儿到账先落可查询审计；自动原路退款由支付事件处理器在同一工作单元内调用
+     * {@code RefundApplicationService.initiateRefundInTx}，本类不绕过资金域账本/渠道退款链。
      */
     SecondhandOrder recordOrphanedPayment(PaymentSucceededNotice notice, SecondhandOrder order) {
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
@@ -427,6 +720,7 @@ final class SecondhandOrderService {
                 facts.paidAmount(), facts.payerAccountId(), facts.holdingAccountId(), facts.succeededAt()),
                 channel, order.orderState(), order.version());
         commit(order, paid, ACTION_PAYMENT, channel, notice.traceId());
+        redeemCampaignSubsidy(paid, notice.messageId());
         if (!reservations.consume(order.listingId(), order.orderId())) {
             // 预约已失效：钱到账但不能履约，立刻转入待退款，资金不得悬空。
             // 登记工单并投命令——此前这里只翻标记、没有生成退款命令，钱就此卡在担保户（P0-F 顺带修）。
@@ -434,6 +728,10 @@ final class SecondhandOrderService {
                     channel, TradeOrderState.PAID, paid.version());
             commit(paid, cancelled, ACTION_CANCEL, channel, notice.traceId());
             reservations.release(order.listingId(), order.orderId(), "预约失效转退款");
+            // 库存归还必须与商品放回在售同一出口（returnReservation javadoc 的不变量）：
+            // 此前漏放 LOCKED → ON_SALE，商品停在 LOCKED——浏览不可见、库存已归还，
+            // 卖家不能下架（remove 拒绝 LOCKED）、relist 只收 REMOVED，用户侧无任何恢复路径。
+            releaseListingToOnSale(cancelled);
             submitRefundOfRegisteredTicket(cancelled, notice.traceId());
             idempotency.complete(scopedKey, cancelled.orderId(), time.now());
             return cancelled;
@@ -479,8 +777,7 @@ final class SecondhandOrderService {
                         received.heldBalance().minor()));
         // NT-03 单事件单出口：completed 通知由 secondhand.completed 事件扇出（TradeOrderNotificationHandler）
         // 唯一承担（超时自动确认路径本来就没有直写，两条路径行为对齐），这里不再直写。
-        onSecondhandCompleted(received);
-        return received;
+        return onSecondhandCompleted(received);
     }
 
     /**
@@ -490,8 +787,31 @@ final class SecondhandOrderService {
      * 不在这里做额外幂等键。放款（release）是资金动作不是成交事件，不重复加分。
      * 注：原"二手成交 +1 信用分"随 user_credit（V115）整体下线，这里只保留积分接线。
      */
-    private void onSecondhandCompleted(SecondhandOrder order) {
-        growth.awardPoints(order.sellerId(), "SECONDHAND_DEAL", "secondhand:" + order.orderId().value());
+    private SecondhandOrder onSecondhandCompleted(SecondhandOrder order) {
+        SecondhandOrder completed = order;
+        if (!order.freeGift() && !order.paymentRequired() && hasFrozenSubsidy(order)) {
+            completed = disburseZeroPayCampaignSubsidy(order);
+        }
+        growth.awardPoints(completed.sellerId(), "SECONDHAND_DEAL", "secondhand:" + completed.orderId().value());
+        return completed;
+    }
+
+    /** 全额优惠使商品实付为零时，签收即完成交付，不等待不存在的渠道担保回执。 */
+    private SecondhandOrder disburseZeroPayCampaignSubsidy(SecondhandOrder order) {
+        var reservation = requireCampaignSubsidies().reservationForOrder(order.tenantId(), order.orderId());
+        if (reservation.state() == ReservationState.RESERVED) {
+            campaignSubsidies.redeem(order.tenantId(), reservation.id(),
+                    "secondhand.subsidy.redeem:zero-pay:" + order.orderId().value());
+        }
+        PublicId sellerWallet = payments.ensureSettlementAccount(order.tenantId(), order.sellerId(),
+                PaymentQueryPort.SettlementPurpose.WALLET, Money.CNY);
+        String eventId = orderSubsidyPayoutEventId(order);
+        disburseCampaignSubsidy(order, sellerWallet, "zero-pay:" + order.orderId().value());
+        Supervision accounting = Supervision.bySystem(policy.systemOperatorId(), "全额专题补贴拨付", eventId,
+                time.now());
+        SecondhandOrder settled = order.confirmSubsidySettlement(eventId, accounting, order.orderState(),
+                order.version());
+        return commit(order, settled, "secondhand.subsidy.settled", accounting, eventId);
     }
 
     /** 退货登记整链（CAS + 审计）一个工作单元。 */
@@ -580,7 +900,10 @@ final class SecondhandOrderService {
 
     /** 退款回执整链（幂等占有 + CAS + 审计 + Outbox 事件 + 通知）一个工作单元。 */
     SecondhandOrder confirmRefundInTx(RefundReceipt receipt) {
-        SecondhandOrder order = load(receipt.tenantId(), receipt.orderId());
+        // Source errand placement takes the same source-row lock before checking/creating an
+        // in-flight errand. Keep this lock through the refund CAS and synchronous invalidation.
+        SecondhandOrder order = orders.findByIdInTenantForUpdate(receipt.orderId(), receipt.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + receipt.orderId()));
         if (order.paymentState() != PaymentState.REFUND_REQUESTED) {
             return order;
         }
@@ -600,6 +923,7 @@ final class SecondhandOrderService {
                 "refund.succeeded:" + receipt.messageId(), receipt.messageId(), time.now());
         SecondhandOrder refunded = order.confirmRefund(new SecondhandOrder.RefundTicket(receipt.ticketId(),
                 receipt.refundedAmount(), "退款到账回执"), channel, order.orderState(), order.version());
+        reverseCampaignSubsidy(refunded, receipt.messageId());
         commit(order, refunded, ACTION_REFUND_RECEIPT, channel, receipt.traceId());
         idempotency.complete(scopedKey, refunded.orderId(), time.now());
         // V177：这一笔退款真的到账了 → 之前记的"卖家欠买家"随之冲销（没有台账行是空操作）。
@@ -707,31 +1031,166 @@ final class SecondhandOrderService {
             commit(requested, failed, ACTION_RELEASE, supervision, traceId);
             return new Release(failed, submission);
         }
-        // 放款成功即冻结（V173）：钱进卖家钱包，但在售后窗口内不许提。
-        // 必须放在"资金上下文已接受"之后——被拒的放款指令不能占住卖家的可提现额度。
-        if (payoutHolds != null) {
-            payoutHolds.hold(requested.tenantId(), requested.orderId(), requested.sellerId(), sellerAccount,
-                    payout, time.now());
-        }
+        // 命令 ACCEPTED 只代表入队，不代表资金到账；冻结台账改由放款 APPLIED 回执激活。
         return new Release(requested, submission);
     }
 
-    /** 结算回执（CAS 推进 + 审计）一个工作单元：失败退回可重试态必须与回执同提交。 */
+    /** 结算回执：分腿成功事实、失败回退与整体完成在同一工作单元收敛。 */
     SecondhandOrder recordSettlementResultInTx(SettlementReceipt receipt) {
         SecondhandOrder order = load(receipt.tenantId(), receipt.orderId());
         Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
                 reason(receipt.reason(), "结算回执"), receipt.businessEventId(), time.now());
-        SecondhandOrder next = receipt.success()
-                ? order.confirmSettlement(receipt.businessEventId(), channel, order.orderState(), order.version())
-                : order.failSettlement(receipt.businessEventId(), channel, order.orderState(), order.version());
-        commit(order, next, ACTION_SETTLEMENT_RECEIPT, channel, receipt.traceId());
-        if (receipt.success()) {
-            markListingSold(next);
-            publish(EventKind.SECONDHAND_COMPLETED, next, receipt.traceId(),
-                    new CompletedPayload(next.orderId(), next.buyerId(), next.sellerId(), next.heldBalance().minor()));
+        boolean platformFeeLeg = order.secondhandPlatformFeeEventId().equals(receipt.businessEventId());
+        boolean payoutLeg = order.escrowReleaseEventId().equals(receipt.businessEventId());
+        Invariant.check(platformFeeLeg || payoutLeg, ErrorCode.VALIDATION_FAILED,
+                "结算回执幂等键与订单不匹配: " + receipt.businessEventId());
+        if (!receipt.success()) {
+            SecondhandOrder failed = order.failSettlement(receipt.businessEventId(), channel,
+                    order.orderState(), order.version());
+            commit(order, failed, ACTION_SETTLEMENT_RECEIPT, channel, receipt.traceId());
+            notify(failed.sellerId(), failed, "secondhand.escrow.failed");
+            return failed;
         }
-        notify(next.sellerId(), next, receipt.success() ? "secondhand.escrow.released" : "secondhand.escrow.failed");
-        return next;
+
+        boolean recordedNow = recordSettlementLegSuccess(order, receipt, platformFeeLeg);
+        if (payoutLeg && recordedNow && payoutHolds != null) {
+            Invariant.check(receipt.amount() != null && receipt.payeeAccountId() != null,
+                    ErrorCode.VALIDATION_FAILED, "放款到账回执缺少实际金额或收款账户，拒绝激活冻结");
+            payoutHolds.hold(order.tenantId(), order.orderId(), order.sellerId(), receipt.payeeAccountId(),
+                    receipt.amount(), time.now());
+        }
+        boolean feeRequired = platformFeeLegRequired(order);
+        boolean subsidyRequired = subsidyLegRequired(order);
+        boolean payoutSucceeded = settlementLegSucceeded(order, SettlementCommand.SettlementKind.ESCROW_RELEASE);
+        boolean feeSucceeded = !feeRequired
+                || settlementLegSucceeded(order, SettlementCommand.SettlementKind.SECONDHAND_PLATFORM_FEE);
+        if (payoutSucceeded && feeSucceeded && subsidyRequired) {
+            PublicId sellerWallet = payments.ensureSettlementAccount(order.tenantId(), order.sellerId(),
+                    PaymentQueryPort.SettlementPurpose.WALLET, Money.CNY);
+            disburseCampaignSubsidy(order, sellerWallet, receipt.traceId());
+        }
+        boolean subsidySucceeded = !subsidyRequired || settlementLegSucceeded(orderSubsidyPayoutEventId(order));
+        if (!payoutSucceeded || !feeSucceeded || !subsidySucceeded) {
+            // 单腿成功只落幂等事实；佣金未到时不得提前释放担保/发布完成事件。
+            return order;
+        }
+
+        SecondhandOrder settled = order.confirmSettlement(order.escrowReleaseEventId(), channel,
+                order.orderState(), order.version());
+        commit(order, settled, ACTION_SETTLEMENT_RECEIPT, channel, receipt.traceId());
+        markListingSold(settled);
+        publish(EventKind.SECONDHAND_COMPLETED, settled, receipt.traceId(),
+                new CompletedPayload(settled.orderId(), settled.buyerId(), settled.sellerId(),
+                        settled.heldBalance().minor()));
+        notify(settled.sellerId(), settled, "secondhand.escrow.released");
+        return settled;
+    }
+
+    private static String settlementLegKey(String businessEventId) {
+        return "secondhand.settlement-leg:" + businessEventId;
+    }
+
+    /** 无迁移复用 idempotent_command 固化成功腿；同键不同金额/收款账户显式 409。 */
+    private boolean recordSettlementLegSuccess(SecondhandOrder order, SettlementReceipt receipt,
+            boolean platformFeeLeg) {
+        String kind = platformFeeLeg
+                ? SettlementCommand.SettlementKind.SECONDHAND_PLATFORM_FEE.name()
+                : SettlementCommand.SettlementKind.ESCROW_RELEASE.name();
+        return recordSettlementLegSuccess(order, receipt.businessEventId(), kind, receipt.amount(),
+                receipt.payeeAccountId());
+    }
+
+    private boolean recordSettlementLegSuccess(SecondhandOrder order, String businessEventId,
+            String kind, Money amount, PublicId payeeAccountId) {
+        String scopedKey = settlementLegKey(businessEventId);
+        String fingerprint = RequestFingerprint.of(order.tenantId(), order.orderId(), businessEventId,
+                kind, amount, payeeAccountId);
+        Optional<IdempotentCommandRepository.Claim> seen = idempotency.lookup(scopedKey);
+        if (seen.isPresent()) {
+            RequestFingerprint.requireSame(seen.get(), fingerprint);
+            Invariant.check(seen.get().completed(), ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                        "结算腿成功事实仍在处理中: " + businessEventId);
+            return false;
+        }
+        Instant now = time.now();
+        Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey,
+                        policy.systemOperatorId(), order.tenantId(), "secondhand.settlement-leg-succeeded",
+                        order.orderId(), now, null, fingerprint)),
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "结算腿成功事实正在处理中: " + businessEventId);
+        idempotency.complete(scopedKey, order.orderId(), now);
+        return true;
+    }
+
+    private boolean settlementLegSucceeded(SecondhandOrder order, SettlementCommand.SettlementKind kind) {
+        String eventId = kind == SettlementCommand.SettlementKind.ESCROW_RELEASE
+                ? order.escrowReleaseEventId() : order.secondhandPlatformFeeEventId();
+        return idempotency.lookup(settlementLegKey(eventId))
+                .filter(IdempotentCommandRepository.Claim::completed)
+                .isPresent();
+    }
+
+    private boolean settlementLegSucceeded(String eventId) {
+        return idempotency.lookup(settlementLegKey(eventId))
+                .filter(IdempotentCommandRepository.Claim::completed)
+                .isPresent();
+    }
+
+    private static String orderSubsidyPayoutEventId(SecondhandOrder order) {
+        return order.orderId().value() + ":SECONDHAND_SUBSIDY_PAYOUT";
+    }
+
+    private boolean platformFeeLegRequired(SecondhandOrder order) {
+        return feeSnapshots != null && feeSnapshots.find(order.tenantId(), order.orderId())
+                .map(snapshot -> snapshot.platformFeeOn(order.heldBalance()).isPositive())
+                .orElse(false);
+    }
+
+    private boolean subsidyLegRequired(SecondhandOrder order) {
+        return feeSnapshots != null && feeSnapshots.find(order.tenantId(), order.orderId())
+                .map(snapshot -> snapshot.subsidyPayoutOn(order.heldBalance()).isPositive())
+                .orElse(false);
+    }
+
+    private void redeemCampaignSubsidy(SecondhandOrder order, String paymentEventId) {
+        if (!hasFrozenSubsidy(order)) return;
+        var reservation = requireCampaignSubsidies().reservationForOrder(order.tenantId(), order.orderId());
+        if (reservation.state() == ReservationState.RESERVED) {
+            campaignSubsidies.redeem(order.tenantId(), reservation.id(),
+                    "secondhand.subsidy.redeem:" + paymentEventId);
+        }
+    }
+
+    private void reverseCampaignSubsidy(SecondhandOrder order, String refundEventId) {
+        SecondhandFeeSnapshot snapshot = frozenSubsidy(order);
+        if (snapshot == null) return;
+        Money cumulativeReversal = snapshot.subsidyReversalOn(order.refundedAmount());
+        if (!cumulativeReversal.isPositive()) return;
+        var reservation = requireCampaignSubsidies().reservationForOrder(order.tenantId(), order.orderId());
+        if (cumulativeReversal.isGreaterThan(reservation.reversedAmount())) {
+            campaignSubsidies.reverseRefund(order.tenantId(), reservation.id(), cumulativeReversal,
+                    "secondhand.subsidy.refund:" + refundEventId);
+        }
+    }
+
+    private void disburseCampaignSubsidy(SecondhandOrder order, PublicId sellerWalletId, String traceId) {
+        SecondhandFeeSnapshot snapshot = frozenSubsidy(order);
+        if (snapshot == null) return;
+        Money amount = snapshot.subsidyPayoutOn(order.heldBalance());
+        if (!amount.isPositive()) return;
+        String eventId = orderSubsidyPayoutEventId(order);
+        var reservation = requireCampaignSubsidies().reservationForOrder(order.tenantId(), order.orderId());
+        campaignSubsidies.disburseToSeller(order.tenantId(), reservation.id(), sellerWalletId, amount,
+                "secondhand.subsidy.payout:" + eventId);
+        recordSettlementLegSuccess(order, eventId, "SECONDHAND_SUBSIDY_PAYOUT", amount, sellerWalletId);
+    }
+
+    private boolean hasFrozenSubsidy(SecondhandOrder order) {
+        return frozenSubsidy(order) != null;
+    }
+
+    private SecondhandFeeSnapshot frozenSubsidy(SecondhandOrder order) {
+        return feeSnapshots == null ? null : feeSnapshots.find(order.tenantId(), order.orderId())
+                .filter(snapshot -> snapshot.subsidyDiscount().isPositive()).orElse(null);
     }
 
     // ------------------------------------------------------------------ 取消 / 关闭 / 改价
@@ -739,6 +1198,12 @@ final class SecondhandOrderService {
     /** 取消整链（CAS + 审计 + 库存归还 + 在途退款命令投递）一个工作单元。 */
     SecondhandOrder cancelInTx(CancelOrder command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
+        if (order.orderState().awaitingPayment() && order.buyerId().equals(actor.actorId())
+                && order.tenantId() == actor.tenantId() && !actor.role().administrative()
+                && checkoutSettings(order.tenantId()).map(config ->
+                        config.settings().operational().buyerCancellationCooldownMinutes() > 0).orElse(false)) {
+            orders.lockBuyerReservations(order.tenantId(), order.buyerId());
+        }
         // 取货线（owner 2026-11-14）：骑手一旦取走，取消窗口就关了——哪怕卖家忘了点发货也不能靠
         // shippingState 蒙过去；此时全额退款会把骑手这一趟的成本甩给平台。
         Invariant.check(!goodsHandedOverToRider(order), ErrorCode.TRADE_ALREADY_SHIPPED,
@@ -767,22 +1232,32 @@ final class SecondhandOrderService {
 
     /** 改价整链（CAS + 审计 + 费用快照重算 + 降价通知）一个工作单元。 */
     RepriceResult repriceInTx(Reprice command, ActiveTenant actor) {
-        SecondhandOrder order = load(command.tenantId(), command.orderId());
+        SecondhandOrder order = orders.findByIdInTenantForUpdate(command.orderId(), command.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + command.orderId()));
+        Invariant.check(!payments.hasLiveSecondhandPayment(order.tenantId(), order.orderId()),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已有进行中的支付单，不能降价");
         Instant now = time.now();
         Supervision supervision = supervisionFor(actor, "卖家降价", null);
-        SecondhandOrder reprised = order.reprice(command.newPrice(), supervision, order.orderState(),
+        SecondhandFeeSnapshot previousSnapshot = feeSnapshots == null ? null
+                : feeSnapshots.find(order.tenantId(), order.orderId())
+                        .orElseThrow(() -> ErrorCode.CONFLICT.of("降价缺少原订单费用快照: " + order.orderId()));
+        Invariant.check(previousSnapshot == null || previousSnapshot.channelFeeEstimate() == null,
+                ErrorCode.CONFLICT, "订单已冻结渠道费用估算，请取消未付款订单后重新报价");
+        Invariant.check(previousSnapshot == null || previousSnapshot.subsidyDiscount().isZero(),
+                ErrorCode.CONFLICT, "已冻结专题补贴的订单不可原位改价，请取消后重新报价");
+        Money oldItemPrice = previousSnapshot == null ? order.price() : previousSnapshot.itemAmount();
+        Invariant.check(command.newPrice().isLessThan(oldItemPrice), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "商品价只允许下调: " + oldItemPrice + " → " + command.newPrice());
+        Money errandFee = previousSnapshot == null ? Money.ZERO_CNY : previousSnapshot.errandFee();
+        SecondhandFeeBreakdown fees = calculateFees(command.newPrice(), order.tenantId(),
+                order.buyerId(), now).withErrandFee(errandFee);
+        SecondhandOrder reprised = order.reprice(fees.buyerTotal(), supervision, order.orderState(),
                 order.version());
         commit(order, reprised, ACTION_REPRICE, supervision, command.traceId());
-        // 降价只允许在付款前发生：同事务按新价重算费用快照，否则放款按旧快照比例切款，卖家少收。
+        // 订单价是买家总应付；快照与订单必须在同一事务使用同一个重算结果。
         if (feeSnapshots != null) {
-            // 降价只动商品款：已冻结的跑腿费原样带过去，不能被"按新价重算"顺手抹成 0。
-            Money errandFee = feeSnapshots.find(reprised.tenantId(), reprised.orderId())
-                    .map(SecondhandFeeSnapshot::errandFee)
-                    .orElse(Money.ZERO_CNY);
-            SecondhandFeeBreakdown fees = calculateFees(reprised.price(), reprised.tenantId(),
-                    reprised.buyerId(), now).withErrandFee(errandFee);
             SecondhandFeeSnapshot refreshed = SecondhandFeeSnapshot.of(reprised.tenantId(), reprised.orderId(),
-                    fees, now);
+                    fees, now, previousSnapshot.errandPricingRevision(), previousSnapshot.paymentRoute());
             Invariant.check(feeSnapshots.update(refreshed), ErrorCode.CONFLICT,
                     "降价重算费用快照失败：快照不存在或已被并发改写: " + reprised.orderId());
         }
@@ -808,12 +1283,23 @@ final class SecondhandOrderService {
             // 只有 deadline 为空（历史任务/无热值上下文）才回落静态窗口。此前这里只读静态 policy.timeouts()，
             // 于是后台把支付超时改成 10 分钟时：扫描 10 分钟就把单挑出来，这里按 30 分钟判"还没到"，静默放过，
             // 调度器每轮重试直到 30 分钟才真关——页面播 10 分钟、实际 30 分钟关单（与 V186 跑腿侧同一个毛病）。
-            case PAYMENT_TIMEOUT -> order.orderState().awaitingPayment()
+            case PAYMENT_TIMEOUT -> order.paymentRequired() && order.orderState().awaitingPayment()
                     && (task.deadline() == null
                     ? timeouts.paymentExpired(order.createdAt(), time)
                     : !time.now().isBefore(task.deadline()))
                     ? Optional.of(closeTimeout(order, system, traceId)) : Optional.empty();
+            case FREE_GIFT_CLAIM_TIMEOUT -> order.freeGift() && order.orderState().awaitingPayment()
+                    && order.giftClaimDeadlineAt() != null
+                    && (task.deadline() == null
+                    ? !time.now().isBefore(order.giftClaimDeadlineAt())
+                    : task.deadline().equals(order.giftClaimDeadlineAt())
+                            && !time.now().isBefore(order.giftClaimDeadlineAt()))
+                    ? Optional.of(closeTimeout(order, system, traceId)) : Optional.empty();
             case SHIPMENT_OVERDUE -> order.orderState() == TradeOrderState.PAID
+                    // 与人工取消同源（2026-11-14 取货线口径）：骑手已取货的单不得走超时取消/全额退款，
+                    // 否则货在骑手手上、买家既拿退款又收货，运费这趟成本甩给平台。命中则干净跳过
+                    // （与人工通道的 TRADE_ALREADY_SHIPPED 同一判据），交给跑腿结案或仲裁处置。
+                    && !goodsHandedOverToRider(order)
                     && (task.deadline() == null
                     ? timeouts.shipmentOverdue(order.paidAt(), time)
                     : !time.now().isBefore(task.deadline()))
@@ -828,6 +1314,10 @@ final class SecondhandOrderService {
             // 此前这条只判"申请状态 + 是否已发货"，不看时间：运营把窗口从 10 分钟改成 2 小时后，
             // 扫描确实 2 小时才挑出来，但一条 2 小时前的旧任务进来仍会被立刻通过——两段不同源。
             case REFUND_AUTO_APPROVAL -> !order.shippingState().shippedOrLater() && order.refundApprovable()
+                    // 与人工审批同源（2026-11-14 取货线口径）：骑手已取货后人工同意退款会撞
+                    // TRADE_ALREADY_SHIPPED，超时自动通过不得绕过同一道闸——否则买家在取货前
+                    // 申请的全额退款（含运费）会在取货后被系统自动放行，绕过 refundCeiling 保护。
+                    && !goodsHandedOverToRider(order)
                     && (task.deadline() == null || !time.now().isBefore(task.deadline()))
                     ? Optional.of(approveRefundTimeout(order, system, traceId)) : Optional.empty();
             // 退款在途时放款命令必然被领域层拒绝（毛额会两头出账）：这里必须跳过而不是抛出去，
@@ -860,14 +1350,21 @@ final class SecondhandOrderService {
                 : service.settings(tenantId).autoReleaseGrace();
     }
 
+    private java.time.Duration giftClaimWindow(long tenantId) {
+        return tradeNodeSettings(tenantId).giftClaimWindow();
+    }
+
+    private com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings tradeNodeSettings(long tenantId) {
+        SecondhandTradeNodeSettingsService service = this.nodeSettings;
+        return service == null
+                ? com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings.DEFAULTS
+                : service.settings(tenantId);
+    }
+
     // ------------------------------------------------------------------ 私有辅助
 
     /** 放款结果：推进后的订单与投递结果，供超时任务与 HTTP 适配器分别使用。 */
     record Release(SecondhandOrder order, SettlementSubmission submission) {
-    }
-
-    private SecondhandFeeBreakdown calculateFees(PlaceSecondhandOrder command, Instant now) {
-        return calculateFees(command.price(), command.tenantId(), command.buyerId(), now);
     }
 
     /**
@@ -876,27 +1373,111 @@ final class SecondhandOrderService {
      * 否则后续放款按旧价比例切款，卖家少收、平台多截留。
      */
     private SecondhandFeeBreakdown calculateFees(Money price, long tenantId, PublicId buyerId, Instant now) {
-        if (feeSnapshots == null) {
-            return new SecondhandFeeBreakdown(price, Money.ZERO_CNY, Money.ZERO_CNY,
-                    price, price, Money.ZERO_CNY);
-        }
-        SecondhandGlobalSettings settings = secondhandSettings.find(tenantId)
-                .map(SecondhandGlobalSettingRepository.Saved::settings)
-                .orElseGet(SecondhandGlobalSettings::defaults);
-        boolean member = memberships.findActive(tenantId, buyerId, now).isPresent();
-        return SecondhandFeeCalculator.calculate(price, member, settings.feePolicy());
+        return checkoutPricing(price, tenantId, buyerId, now, Money.ZERO_CNY, null, checkoutSettings(tenantId)).fees();
     }
 
-    private void freezeFees(long tenantId, PublicId orderId, SecondhandFeeBreakdown fees, Instant now) {
+    private record CheckoutPricing(SecondhandFeeBreakdown fees, SecondhandChannelFeeEstimate channelFeeEstimate,
+            long feePolicyVersion, String campaignKey, long subsidySettingsRevision,
+            com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign campaign,
+            Money subsidyDiscount) {
+    }
+
+    private Optional<SecondhandGlobalSettingRepository.Saved> checkoutSettings(long tenantId) {
+        return secondhandSettings == null ? Optional.empty() : secondhandSettings.find(tenantId);
+    }
+
+    private SecondhandOffer exclusiveForCheckout(SecondhandListing listing, PublicId buyerId,
+            SecondhandOffer selected, int quantity, Instant now) {
+        if (offers == null) return null;
+        var active = offers.activeExclusive(listing.tenantId(), listing.listingId(), now).orElse(null);
+        if (selected != null && selected.exclusiveReservation()) {
+            Invariant.check(active != null && active.id().equals(selected.id()) && active.buyerId().equals(buyerId),
+                    ErrorCode.CONFLICT, "独占购买窗口已释放，请刷新后重试");
+            Invariant.check(quantity == 1, ErrorCode.VALIDATION_FAILED, "独占议价仅适用于一件商品");
+            return active;
+        }
+        if (active != null) {
+            Invariant.check(reservations.availableStock(listing.listingId(), listing.tenantId()) > quantity,
+                    ErrorCode.CONFLICT, "最后一件商品正在议价保留中，请稍后再试");
+        }
+        return null;
+    }
+
+    private CheckoutPricing checkoutPricing(Money price, long tenantId, PublicId buyerId, Instant now,
+                                            Money errandFee, SecondhandPaymentRoute route,
+                                            Optional<SecondhandGlobalSettingRepository.Saved> saved) {
+        if (feeSnapshots == null) {
+            Invariant.check(route == null, ErrorCode.CAPABILITY_NOT_CONFIGURED, "订单费用快照未装配");
+            return new CheckoutPricing(new SecondhandFeeBreakdown(price, Money.ZERO_CNY, Money.ZERO_CNY,
+                    price, price, Money.ZERO_CNY).withErrandFee(errandFee), null, 0,
+                    null, 0, null, Money.ZERO_CNY);
+        }
+        var settings = saved.map(SecondhandGlobalSettingRepository.Saved::settings)
+                .orElseGet(SecondhandGlobalSettings::defaults);
+        boolean member = memberships.findActive(tenantId, buyerId, now).isPresent();
+        var fees = SecondhandFeeCalculator.calculate(price, member, settings.feePolicy()).withErrandFee(errandFee);
+        var estimate = route == null || saved.isEmpty() ? null : settings.feePolicy().channelFeeRules().stream()
+                .filter(rule -> rule.enabled() && rule.channel().equals(route.channel()))
+                .findFirst()
+                .map(rule -> SecondhandChannelFeeEstimate.calculate(saved.orElseThrow().version(), rule, fees))
+                .orElse(null);
+        return new CheckoutPricing(fees, estimate, saved.map(SecondhandGlobalSettingRepository.Saved::version)
+                .orElse(0L), null, 0, null, Money.ZERO_CNY);
+    }
+
+    private CheckoutPricing withCampaignSubsidy(CheckoutPricing pricing, SecondhandListing listing,
+            long tenantId, PublicId buyerId, Instant at,
+            Optional<SecondhandGlobalSettingRepository.Saved> saved) {
+        if (saved.isEmpty()) return pricing;
+        var campaign = saved.orElseThrow().settings().campaignSchedule().activeAt(at).stream()
+                .filter(row -> row.subsidy().enabled())
+                .filter(row -> row.acceptsKind(pricing.fees().itemAmount().isZero()))
+                .filter(row -> row.listingIds().contains(listing.listingId())
+                        || listing.category() != null && row.categoryCodes().contains(listing.category()))
+                .sorted(java.util.Comparator
+                        .comparing((com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign row) ->
+                                !row.listingIds().contains(listing.listingId()))
+                        .thenComparing(com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign::key))
+                .findFirst().orElse(null);
+        if (campaign == null) return pricing;
+
+        SecondhandCampaignSubsidyService service = requireCampaignSubsidies();
+        long revision = saved.orElseThrow().version();
+        var budget = service.quoteBudget(tenantId, campaign.key(), buyerId);
+        Money discount = com.feige.v2.commerce.domain.policy.SecondhandCampaignSubsidyQuote.calculate(
+                campaign.subsidy(), pricing.fees().itemAmount(), pricing.fees().sellerNet(), budget);
+        if (discount.isZero()) return pricing;
+        return new CheckoutPricing(pricing.fees().withSubsidyDiscount(discount),
+                pricing.channelFeeEstimate(), pricing.feePolicyVersion(), campaign.key(), revision, campaign,
+                discount);
+    }
+
+    private SecondhandCampaignSubsidyService requireCampaignSubsidies() {
+        SecondhandCampaignSubsidyService service = campaignSubsidies;
+        if (service == null) throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("专题补贴服务尚未装配");
+        return service;
+    }
+
+    private void freezeFees(long tenantId, PublicId orderId, SecondhandFeeBreakdown fees, Instant now,
+            Integer errandPricingRevision, SecondhandPaymentRoute paymentRoute,
+            SecondhandChannelFeeEstimate channelFeeEstimate, String subsidyCampaignKey,
+            long subsidySettingsRevision) {
         if (feeSnapshots == null) {
             return;
         }
-        boolean inserted = feeSnapshots.insert(SecondhandFeeSnapshot.of(tenantId, orderId, fees, now));
+        boolean inserted = feeSnapshots.insert(SecondhandFeeSnapshot.of(tenantId, orderId, fees, now,
+                errandPricingRevision, paymentRoute, channelFeeEstimate, subsidyCampaignKey,
+                subsidySettingsRevision));
         if (!inserted) {
             SecondhandFeeSnapshot existing = feeSnapshots.find(tenantId, orderId)
                     .orElseThrow(() -> ErrorCode.CONFLICT.of("费用快照写入冲突但读取不到既有行: " + orderId));
             Invariant.check(existing.buyerTotal().equals(fees.buyerTotal())
-                    && existing.sellerNet().equals(fees.sellerNet()), ErrorCode.CONFLICT,
+                    && existing.sellerNet().equals(fees.sellerNet())
+                    && existing.subsidyDiscount().equals(fees.subsidyDiscount())
+                    && Objects.equals(existing.subsidyCampaignKey(), subsidyCampaignKey)
+                    && existing.subsidySettingsRevision() == subsidySettingsRevision
+                    && Objects.equals(existing.paymentRoute(), paymentRoute)
+                    && Objects.equals(existing.channelFeeEstimate(), channelFeeEstimate), ErrorCode.CONFLICT,
                     "费用快照与既有记录不一致: " + orderId);
         }
     }
@@ -907,9 +1488,9 @@ final class SecondhandOrderService {
     // 同提交，CAS 失败（并发被卖家下架/另一单抢先）不抛错：订单已经成立/完成，商品展示态的一次
     // 并发漂移不应让资金状态机回滚。幂等——目标态已是终态或非期望态时直接跳过。
 
-    /** 下单预占成功：ON_SALE → LOCKED，把商品从校内浏览收起直到付款/取消。 */
+    /** 最后一件库存预占成功：ON_SALE → LOCKED，等待成交或库存归还。 */
     private void lockListingOnReservation(SecondhandOrder order) {
-        if (listings == null) {
+        if (listings == null || reservations.availableStock(order.listingId(), order.tenantId()) > 0) {
             return;
         }
         listings.findByIdInTenant(order.listingId(), order.tenantId()).ifPresent(listing -> {
@@ -932,6 +1513,15 @@ final class SecondhandOrderService {
         if (!reservations.release(order.listingId(), order.orderId(), reason)) {
             reservations.restoreConsumed(order.listingId(), order.orderId(), reason);
         }
+        SecondhandFeeSnapshot snapshot = frozenSubsidy(order);
+        if (snapshot != null && order.paymentState() != PaymentState.PAID
+                && order.paymentState() != PaymentState.REFUND_REQUESTED) {
+            var subsidyReservation = requireCampaignSubsidies().reservationForOrder(order.tenantId(), order.orderId());
+            if (subsidyReservation.state() == ReservationState.RESERVED) {
+                campaignSubsidies.release(order.tenantId(), subsidyReservation.id(),
+                        "secondhand.subsidy.release:" + reason + ":" + order.orderId().value());
+            }
+        }
     }
 
     /** 订单取消/关闭/未付款超时：LOCKED → ON_SALE，商品重新放回在售列表。 */
@@ -943,6 +1533,7 @@ final class SecondhandOrderService {
             if (listing.state() != SecondhandListing.State.LOCKED) {
                 return;
             }
+            if (reservations.availableStock(order.listingId(), order.tenantId()) <= 0) return;
             SecondhandListing released = listing.releaseToOnSale(listing.state(), listing.version());
             listings.compareAndSet(released, listing.state(), listing.version());
         });
@@ -958,6 +1549,8 @@ final class SecondhandOrderService {
                     && listing.state() != SecondhandListing.State.LOCKED) {
                 return;
             }
+            if (reservations.availableStock(order.listingId(), order.tenantId()) > 0
+                    || reservations.activeReservations(order.listingId(), order.tenantId()) > 0) return;
             SecondhandListing sold = listing.markSold(listing.state(), listing.version());
             listings.compareAndSet(sold, listing.state(), listing.version());
         });
@@ -989,8 +1582,7 @@ final class SecondhandOrderService {
         publish(EventKind.SECONDHAND_COMPLETED, received, traceId,
                 new CompletedPayload(received.orderId(), received.buyerId(), received.sellerId(),
                         received.heldBalance().minor()));
-        onSecondhandCompleted(received);
-        return received;
+        return onSecondhandCompleted(received);
     }
 
     private SecondhandOrder approveRefundTimeout(SecondhandOrder order, Supervision system, String traceId) {
@@ -1039,6 +1631,26 @@ final class SecondhandOrderService {
     SecondhandOrder load(long tenantId, PublicId orderId) {
         return orders.findByIdInTenant(orderId, tenantId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + orderId));
+    }
+
+    /** Serialize new disputes on terminal orders with listing expiry and offline sale. */
+    void lockListingForHistoricalArbitration(SecondhandOrder order) {
+        if (listings != null) {
+            // Keep existing order remedies available after the listing is hidden or deleted.
+            listings.findByIdInTenantForUpdate(order.listingId(), order.tenantId());
+        }
+    }
+
+    void requirePaymentAmountMatchesSnapshot(SecondhandOrder order) {
+        if (!order.paymentRequired()) {
+            return;
+        }
+        Invariant.check(feeSnapshots != null, ErrorCode.CAPABILITY_NOT_CONFIGURED,
+                "二手费用快照仓储未装配，不能创建支付单");
+        SecondhandFeeSnapshot snapshot = feeSnapshots.find(order.tenantId(), order.orderId())
+                .orElseThrow(() -> ErrorCode.CONFLICT.of("订单缺少费用快照，不能创建支付单: " + order.orderId()));
+        Invariant.check(order.price().equals(snapshot.buyerTotal()), ErrorCode.CONFLICT,
+                "订单应付与费用快照不一致，不能创建支付单: " + order.orderId());
     }
 
     /**

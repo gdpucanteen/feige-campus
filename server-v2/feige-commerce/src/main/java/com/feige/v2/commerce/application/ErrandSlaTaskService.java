@@ -72,7 +72,7 @@ public class ErrandSlaTaskService {
         Objects.requireNonNull(layer, "layer");
         return unitOfWork.inTransaction(() -> {
             Optional<SlaTaskRow> existing = tasks.findByDedupe(tenantId, orderId, kind);
-            if (existing.isPresent()) {
+            if (existing.filter(row -> row.status() == SlaTaskStatus.OPEN).isPresent()) {
                 return new Opened(existing.get(), true);
             }
             Instant now = time.now();
@@ -81,6 +81,7 @@ public class ErrandSlaTaskService {
             if (!tasks.insert(row)) {
                 // 并发同告警输家：唯一键已裁决，改读既有行——语义与先到者一致。
                 SlaTaskRow winner = tasks.findByDedupe(tenantId, orderId, kind)
+                        .filter(task -> task.status() == SlaTaskStatus.OPEN)
                         .orElseThrow(() -> ErrorCode.CONFLICT.of("SLA 任务写入冲突且既有行不可见: "
                                 + orderId + "/" + kind));
                 return new Opened(winner, true);
@@ -104,9 +105,94 @@ public class ErrandSlaTaskService {
             SlaTaskRow next = new SlaTaskRow(current.id(), tenantId, current.orderId(), current.kind(),
                     layer, current.owner(), dueAt != null ? dueAt : current.dueAt(), current.status(),
                     current.result(), current.createdBy(), current.createdAt(), time.now(),
-                    current.rowVersion() + 1);
+                    current.rowVersion() + 1, current.firstRespondedAt(), current.nextFollowUpAt());
             Invariant.check(tasks.compareAndSet(next, current.rowVersion()), ErrorCode.CONFLICT,
                     "SLA 任务已被并发修改，请重试");
+            return next;
+        });
+    }
+
+    public Opened openFromAdmin(long tenantId, PublicId orderId, ErrandSlaTaskKind kind, ErrandSlaLayer layer,
+                                Instant dueAt, PublicId owner, PublicId actor,
+                                com.feige.v2.contracts.idempotency.IdempotencyKey key,
+                                com.feige.v2.commerce.port.IdempotentCommandRepository commands) {
+        String action = "errand.sla.open";
+        String scoped = key.scopedTo(actor, action);
+        String fingerprint = RequestFingerprint.of(tenantId, orderId, kind, layer, dueAt, owner);
+        return unitOfWork.inTransaction(() -> {
+            var existing = commands.lookup(scoped);
+            if (existing.isPresent()) {
+                var claim = existing.get();
+                RequestFingerprint.requireSame(claim, fingerprint);
+                Invariant.check(claim.completed(), ErrorCode.CONFLICT, "开单尚在执行");
+                return new Opened(requireTask(tenantId, claim.resultId()), true);
+            }
+            Invariant.check(commands.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
+                    scoped, actor, tenantId, action, orderId, time.now(), null, fingerprint)),
+                    ErrorCode.CONFLICT, "开单正在执行，请用原键重试");
+            var opened = openTask(tenantId, orderId, kind, layer, dueAt, owner, actor);
+            commands.complete(scoped, opened.task().id(), time.now());
+            return opened;
+        });
+    }
+
+    public enum Handling { CLAIM, TRANSFER, FOLLOW_UP, CLOSE, CANCEL }
+
+    public java.util.Map<PublicId, List<SlaTaskRow>> openForOrders(long tenantId, List<PublicId> orders) {
+        return tasks.openForOrders(tenantId, orders).stream().collect(java.util.stream.Collectors.groupingBy(SlaTaskRow::orderId));
+    }
+
+    public com.feige.v2.kernel.pagination.CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit) {
+        return tasks.history(anchor, before, limit);
+    }
+
+    public SlaTaskRow requireTask(long tenantId, PublicId id) {
+        return tasks.find(tenantId, id).orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("救援任务不存在"));
+    }
+
+    public SlaTaskRow requireTaskSummary(long tenantId, PublicId id) {
+        return tasks.findSummary(tenantId, id).orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("救援任务不存在"));
+    }
+
+    public CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit, boolean includeResult) {
+        return tasks.history(anchor, before, limit, includeResult);
+    }
+
+    public CursorPage<SlaTaskRow> list(long tenantId, SlaTaskStatus status, ErrandSlaLayer layer,
+            ErrandSlaTaskKind kind, String cursor, int limit, boolean includeResult) {
+        return tasks.page(tenantId, status, layer, kind, cursor, limit, includeResult);
+    }
+
+    public SlaTaskRow handle(long tenantId, PublicId id, PublicId actor, long version, Handling action,
+                             String reason, PublicId targetOwner, Instant followUp) {
+        Objects.requireNonNull(actor);
+        String text = requireText(reason, "reason");
+        return unitOfWork.inTransaction(() -> {
+            var task = requireTask(tenantId, id);
+            Invariant.check(task.status() == SlaTaskStatus.OPEN && task.rowVersion() == version,
+                    ErrorCode.CONFLICT, "救援任务已变更，请刷新");
+            var now = time.now();
+            var owner = task.owner();
+            if (action == Handling.CLAIM) {
+                Invariant.check(owner == null, ErrorCode.CONFLICT, "任务已认领");
+                owner = actor;
+            } else {
+                Invariant.check(actor.equals(owner) || (owner == null &&
+                        (action == Handling.CLOSE || action == Handling.CANCEL)), ErrorCode.ACCESS_DENIED, "请由当前负责人处置");
+                if (action == Handling.TRANSFER) owner = Objects.requireNonNull(targetOwner);
+                if (action == Handling.FOLLOW_UP) Invariant.check(followUp != null && followUp.isAfter(now),
+                        ErrorCode.VALIDATION_FAILED, "下次跟进必须在未来");
+            }
+            var status = switch (action) {
+                case CLOSE -> SlaTaskStatus.DONE;
+                case CANCEL -> SlaTaskStatus.CANCELLED;
+                default -> SlaTaskStatus.OPEN;
+            };
+            var next = new SlaTaskRow(task.id(), tenantId, task.orderId(), task.kind(), task.layer(), owner,
+                    task.dueAt(), status, status == SlaTaskStatus.OPEN ? task.result() : text, task.createdBy(),
+                    task.createdAt(), now, version + 1, task.firstRespondedAt() == null ? now : task.firstRespondedAt(),
+                    action == Handling.FOLLOW_UP ? followUp : task.nextFollowUpAt());
+            Invariant.check(tasks.compareAndSet(next, version), ErrorCode.CONFLICT, "救援任务已变更，请刷新");
             return next;
         });
     }
@@ -133,7 +219,7 @@ public class ErrandSlaTaskService {
                             + "（当前 " + current.status() + "）");
             SlaTaskRow next = new SlaTaskRow(current.id(), tenantId, current.orderId(), current.kind(),
                     current.layer(), current.owner(), current.dueAt(), target, text, current.createdBy(),
-                    current.createdAt(), time.now(), current.rowVersion() + 1);
+                    current.createdAt(), time.now(), current.rowVersion() + 1, current.firstRespondedAt(), current.nextFollowUpAt());
             Invariant.check(tasks.compareAndSet(next, current.rowVersion()), ErrorCode.CONFLICT,
                     "SLA 任务已被并发修改，请重试");
             return next;
@@ -204,6 +290,10 @@ public class ErrandSlaTaskService {
     /** 后台申诉列表：按状态收窄（null = 全部），提交时间升序。 */
     public List<AppealRow> listAppeals(long tenantId, AppealStatus status) {
         return appeals.list(tenantId, status);
+    }
+
+    public List<com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealSummary> appealSummaries(long tenantId, AppealStatus status) {
+        return appeals.summaries(tenantId, status);
     }
 
     /** 待裁决队列（PENDING），提交时间升序。 */

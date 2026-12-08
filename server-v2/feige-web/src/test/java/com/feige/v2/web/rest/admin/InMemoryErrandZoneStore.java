@@ -52,6 +52,13 @@ final class InMemoryErrandZoneStore implements ErrandCampusZoneRepository {
                 .sorted(Comparator.comparing(ZoneRow::name)).toList();
     }
 
+    @Override
+    public List<ZoneRow> findAllByTenant(long tenantId, int limit) {
+        return store.values().stream().filter(row -> row.tenantId() == tenantId)
+                .sorted(Comparator.comparing((ZoneRow row) -> row.campusId().value())
+                        .thenComparing(row -> row.id().value())).limit(limit).toList();
+    }
+
     /**
      * P3-29 的存在性校验：与生产 SQL {@code EXISTS} 谓词同口径——按"本租户任一校园"判名字，
      * <b>不</b>要求该名字在某个特定校园也存在（骑手档案没有校园列，跨校园同名区域是常见形态）。

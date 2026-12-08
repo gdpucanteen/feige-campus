@@ -54,6 +54,6 @@ public record SecondhandListingComment(
 
     /** 生命周期：只有作者软删一条退场路径（治理走 admin 交易管理面）。 */
     public enum State {
-        PUBLISHED, DELETED
+        PUBLISHED, POLICY_HIDDEN, DELETED
     }
 }

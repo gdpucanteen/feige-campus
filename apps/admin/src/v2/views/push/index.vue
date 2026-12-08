@@ -45,7 +45,7 @@
           </el-checkbox-group>
         </el-form-item>
         <el-form-item>
-          <el-button :loading="previewing" @click="onPreview">{{ t('admin.v2.push.preview') }}</el-button>
+          <el-button :loading="previewing" :disabled="sending" @click="onPreview">{{ t('admin.v2.push.preview') }}</el-button>
           <el-button type="primary" :loading="sending" :disabled="previewing" @click="onSend">{{ t('admin.v2.push.sendNow') }}</el-button>
         </el-form-item>
       </el-form>
@@ -155,6 +155,11 @@ const schoolIdsText = ref('')
 const previewing = ref(false)
 const sending = ref(false)
 const preview = ref<{ estimated: number; failed: boolean; message: string } | null>(null)
+/**
+ * 预览代次计数：发送开始后仍未返回的 dry-run 一律作废——迟到的预估数会把刚清掉的
+ * 预览条又顶回来，让管理员误以为发送动作没生效。
+ */
+let previewGeneration = 0
 
 function parseSchoolIds(): number[] {
   return schoolIdsText.value
@@ -163,6 +168,17 @@ function parseSchoolIds(): number[] {
     .filter(Boolean)
     .map(s => Number(s))
     .filter(n => Number.isInteger(n) && n > 0)
+}
+
+/** 形参非法的校区 ID 原文（非正整数）：不静默丢弃，提交前如实回告。 */
+function invalidSchoolIdTokens(): string[] {
+  return schoolIdsText.value
+    .split(',')
+    .map(s => s.trim())
+    .filter((s) => {
+      const n = Number(s)
+      return !(Number.isInteger(n) && n > 0)
+    })
 }
 
 function buildRequest(dryRun: boolean): PushTaskCreateRequest {
@@ -177,19 +193,23 @@ function buildRequest(dryRun: boolean): PushTaskCreateRequest {
 }
 
 async function onPreview(): Promise<void> {
-  if (!validate()) return
+  if (!validate() || sending.value) return
+  const generation = ++previewGeneration
   previewing.value = true
   preview.value = null
   try {
     const result = await createPushTask(buildRequest(true))
+    if (generation !== previewGeneration) return // 发送已开跑：迟到的 dry-run 结果作废
     preview.value = { estimated: result.totalTargets, failed: false, message: '' }
   } catch (cause) {
+    if (generation !== previewGeneration) return
     preview.value = {
       estimated: 0,
       failed: true,
       message: cause instanceof V2ApiError ? cause.message : String(cause),
     }
   } finally {
+    // previewing 跟着请求本身走（无条件复位）：代次只作废结果，不把 loading 永久卡死
     previewing.value = false
   }
 }
@@ -206,6 +226,7 @@ async function onSend(): Promise<void> {
     return
   }
   sending.value = true
+  previewGeneration += 1 // 作废在途 dry-run：发送开始后预览结果不许再回填
   try {
     await createPushTask(buildRequest(false))
     ElMessage.success(t('admin.v2.push.created'))
@@ -229,9 +250,16 @@ function validate(): boolean {
     ElMessage.warning(t('admin.v2.push.bodyRequired'))
     return false
   }
-  if (form.value.targetType === 'SCHOOLS' && parseSchoolIds().length === 0) {
-    ElMessage.warning(t('admin.v2.push.schoolsRequired'))
-    return false
+  if (form.value.targetType === 'SCHOOLS') {
+    const invalid = invalidSchoolIdTokens()
+    if (invalid.length > 0) {
+      ElMessage.warning(t('admin.v2.push.schoolIdsInvalid', { count: invalid.length }))
+      return false
+    }
+    if (parseSchoolIds().length === 0) {
+      ElMessage.warning(t('admin.v2.push.schoolsRequired'))
+      return false
+    }
   }
   if (form.value.targetType === 'TIER' && form.value.tiers.length === 0) {
     ElMessage.warning(t('admin.v2.push.tiersRequired'))

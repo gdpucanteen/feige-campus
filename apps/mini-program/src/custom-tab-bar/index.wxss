@@ -18,7 +18,8 @@
 
 @media (prefers-color-scheme: dark) {
   .tabbar {
-    background: #141414;
+    /* 与页面底 --feige-bg 同值（#101010）：原 #141414 亮一档，底部会留一条色带 */
+    background: #101010;
     border-top-color: rgba(255, 255, 255, 0.08);
   }
 }
@@ -32,6 +33,7 @@
   gap: 4rpx;
   min-width: 96rpx;
   position: relative;
+  box-sizing: border-box;
 }
 
 /* 发布键：中央凸起浅底胶囊（Threads mobile 口径）；深色主题随系统翻转 */
@@ -50,30 +52,32 @@
   }
 }
 
+/* 内置图标不再强制反色：发布键底色现在取本槽选中色（浅色是深底浅字、深色是深底浅字），
+   继续 invert 会让深色主题的白色加号翻成黑色，压在同一块深底上。实际图标色由 JS 按状态渲染。 */
 .tabbar__icon {
   width: 52rpx;
   height: 52rpx;
   background-repeat: no-repeat;
   background-position: center;
   background-size: 100% 100%;
-}
-
-/* 内置图标在凸起胶囊上做反色（白加号压深底）；自定义图标是运营上传的成品图，
-   不做反色（否则彩色图会被翻成负片）——由 JS 挂 customIcon 类豁免 */
-.tabbar__item--raised .tabbar__icon {
-  filter: invert(1);
-}
-
-.tabbar__item--raised-custom .tabbar__icon {
-  filter: none;
+  transform-origin: center center;
+  transition: transform 180ms ease;
 }
 
 .tabbar__label {
   font-size: 20rpx;
-  color: #9aa3b5;
+  /* 渲染后由 JS 用主题 tertiary 色覆盖（浅 #767676 / 深 #878787）；
+     这里只做首帧兜底，取同一档灰，避免首帧闪一版偏蓝的 #9aa3b5。 */
+  color: #767676;
   font-weight: 600;
   line-height: 1.2;
 }
+@media (prefers-color-scheme: dark) {
+  .tabbar__label { color: #878787; }
+}
+
+/* 逐项选中态：inherit/underline 用文字下划线；pill/glow/none 由 JS 的 itemStyle 控制。
+   形状色取该槽位自己的 selectedColor，允许首页和消息各用一套。 */
 
 /* 未读红点（Threads 对齐：有未读即亮；状态由应用层写回 setData({ notifDot })）
    或消息槽（feige_dm_badge_v1 驱动） */

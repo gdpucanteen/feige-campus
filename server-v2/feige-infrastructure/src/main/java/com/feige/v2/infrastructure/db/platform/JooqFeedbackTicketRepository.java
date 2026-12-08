@@ -189,6 +189,32 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
     }
 
     @Override
+    public Optional<FeedbackTicket> findByIdInTenant(long tenantId, PublicId id) {
+        return dsl.select(LIST_COLUMNS).from(TICKET).where(ID.eq(bytes(id)).and(TENANT_ID.eq(tenantId)))
+                .fetchOptional(row -> map(row, false));
+    }
+
+    @Override
+    public Optional<FeedbackTicket> findByIdInTenantForUpdate(long tenantId, PublicId id) {
+        return dsl.select(LIST_COLUMNS).from(TICKET).where(ID.eq(bytes(id)).and(TENANT_ID.eq(tenantId)))
+                .forUpdate().fetchOptional(row -> map(row, false));
+    }
+
+    @Override
+    public Optional<FeedbackTicket> findByIdForUpdate(long tenantId, PublicId id) {
+        return dsl.select(FULL_COLUMNS)
+                .from(TICKET)
+                .where(ID.eq(bytes(id)))
+                .and(TENANT_ID.eq(tenantId))
+                .orderBy(ID)
+                .limit(1)
+                .forUpdate()
+                .fetch(row -> map(row, true))
+                .stream()
+                .findFirst();
+    }
+
+    @Override
     public boolean update(FeedbackTicket ticket, long expectedVersion) {
         Objects.requireNonNull(ticket, "ticket");
         requireNextVersion(ticket.version(), expectedVersion + 1, "FeedbackTicket", ticket.id());

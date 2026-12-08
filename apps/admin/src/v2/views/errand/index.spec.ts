@@ -1,11 +1,12 @@
 /**
  * 跑腿工作台（V2）交互测试——钉子钉在"不伪造敏感操作"上：
- * 六枚筛选全部服务端化、救援队列按需加载且不提供必然空页的 NONE 选项、
- * 重置收货码缺审批单不发请求、码值永远不出现在界面、联系方式查看的 auditLogId 必须回显、
- * phone 缺席按事实呈现而不是伪装成功。
+ * 七枚筛选全部服务端化、救援队列按需加载且不提供必然空页的 NONE 选项、
+ * 重置收货码 approvalId 可选透传（D2）但形状非法拦下、码值永远不出现在界面、
+ * 联系方式查看的 auditLogId 必须回显、phone 缺席按事实呈现而不是伪装成功。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import {
@@ -23,6 +24,7 @@ type ErrandDetail = Schemas['AdminErrandOrderDetail']
 const mockAdminApi = {
   listAdminErrandOrders: vi.fn(),
   getAdminErrandOrder: vi.fn(),
+  getAdminErrandHandoffHistory: vi.fn(),
   getAdminErrandOrderRating: vi.fn(),
   resetErrandReceiptCode: vi.fn(),
   viewAdminErrandContact: vi.fn(),
@@ -35,6 +37,8 @@ const mockAdminApi = {
   // V175 定向邀约：详情打开时会并行拉「已请名单」，可接单态还会拉骑手候选池
   listErrandRiderInvites: vi.fn(),
   listAdminRiders: vi.fn(),
+  listErrandRiderCandidates: vi.fn(),
+  getErrandCampus: vi.fn(),
   inviteErrandRider: vi.fn(),
 }
 
@@ -62,6 +66,8 @@ const ORDER_ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 const RIDER_ID = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'
 const PUBLISHER_ID = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2'
 
+const candidate = { riderId: RIDER_ID, displayName: '骑手小李', qualification: 'VERIFIED', invitable: true, eligibilityReason: 'ELIGIBLE' } as const
+
 function row(overrides: Partial<ErrandRow> = {}): ErrandRow {
   return {
     id: ORDER_ID,
@@ -84,6 +90,7 @@ function row(overrides: Partial<ErrandRow> = {}): ErrandRow {
 function detail(overrides: Partial<ErrandDetail> = {}): ErrandDetail {
   return {
     ...row(),
+    capabilities: [],
     evidence: [
       {
         evidenceId: '0197eeee-7bbb-7ccc-8ddd-eeeeffff0e01',
@@ -112,8 +119,8 @@ function detail(overrides: Partial<ErrandDetail> = {}): ErrandDetail {
   }
 }
 
-function pageBody(items: ErrandRow[], extra: { nextCursor?: string | null; hasMore?: boolean } = {}) {
-  return { items, nextCursor: extra.nextCursor ?? null, hasMore: extra.hasMore ?? false }
+function pageBody(items: ErrandRow[], extra: { nextCursor?: string | null; hasMore?: boolean; serverNow?: string } = {}) {
+  return { items, nextCursor: extra.nextCursor ?? null, hasMore: extra.hasMore ?? false, ...extra }
 }
 
 function failure(code: string, message: string, httpStatus = 409): V2ApiError {
@@ -122,21 +129,29 @@ function failure(code: string, message: string, httpStatus = 409): V2ApiError {
   })
 }
 
-async function mountPage() {
+async function mountPage(config = createGlobalConfig()) {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default, createGlobalConfig())
+  const wrapper = mount(mod.default, config)
   await flushPromises()
   return wrapper
 }
 
 beforeEach(() => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_name: string, callback: () => unknown) => callback() } })
+  localStorage.clear()
+  sessionStorage.setItem('v2_access_token', 'errand-test-session')
   vi.resetAllMocks()
   mockAdminApi.listAdminErrandOrders.mockResolvedValue(pageBody([row()]))
   mockAdminApi.listErrandRescueQueue.mockResolvedValue(pageBody([]))
+  mockAdminApi.getErrandCampus.mockResolvedValue({
+    campusId: '018f0000-0000-7000-8000-000000000001',
+    name: '本校',
+  })
   mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail())
+  mockAdminApi.getAdminErrandHandoffHistory.mockResolvedValue({ items: [], serverNow: '2026-09-20T02:30:00Z' })
   mockAdminApi.getAdminErrandOrderRating.mockResolvedValue([])
   mockAdminApi.listErrandRiderInvites.mockResolvedValue({ items: [] })
-  mockAdminApi.listAdminRiders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  mockAdminApi.listErrandRiderCandidates.mockResolvedValue({ items: [candidate], nextCursor: null, hasMore: false })
   mockAdminApi.resetErrandReceiptCode.mockResolvedValue({
     receiptId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00aa',
     action: 'RECEIPT_CODE_RESET',
@@ -160,6 +175,61 @@ beforeEach(() => {
 })
 
 describe('跑腿工作台（V2）', () => {
+  it('按跑腿单号、来源单号、骑手、校区与日期组合筛选服务器列表', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.campusIdFilter = '018f0000-0000-7000-8000-000000000001'
+    await flushPromises()
+    mockAdminApi.listAdminErrandOrders.mockClear()
+    wrapper.vm.orderNoDraft = 'ER-1001'
+    wrapper.vm.sourceOrderNoDraft = 'SH-1001'
+    wrapper.vm.riderIdDraft = RIDER_ID
+    await flushPromises()
+    expect(mockAdminApi.listAdminErrandOrders).not.toHaveBeenCalled()
+    wrapper.vm.applyTextSearch()
+    await flushPromises()
+    expect(mockAdminApi.listAdminErrandOrders).toHaveBeenCalledTimes(1)
+    wrapper.vm.createdFromFilter = '2026-09-18'
+    await flushPromises()
+    wrapper.vm.createdToFilter = '2026-09-20'
+    await flushPromises()
+    expect(mockAdminApi.listAdminErrandOrders).toHaveBeenLastCalledWith(expect.objectContaining({
+      orderNo: 'ER-1001',
+      sourceOrderNo: 'SH-1001',
+      riderId: RIDER_ID,
+      campusId: '018f0000-0000-7000-8000-000000000001',
+      createdFrom: expect.any(String),
+      createdTo: expect.any(String),
+    }))
+    const request = mockAdminApi.listAdminErrandOrders.mock.lastCall?.[0]
+    expect(Date.parse(request.createdTo) - Date.parse(request.createdFrom)).toBe(3 * 24 * 60 * 60 * 1000)
+    wrapper.unmount()
+  })
+
+  it('用列表返回的服务端时刻校正救援截止提示时钟', async () => {
+    const serverNow = '2026-09-20T02:30:00Z'
+    mockAdminApi.listAdminErrandOrders.mockResolvedValueOnce(pageBody([row()], { serverNow }))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.nowTick).toBe(Date.parse(serverNow))
+    wrapper.unmount()
+  })
+
+  it('救援行显示由阻断事实推导的下一步原因', async () => {
+    const rescueRow = {
+      ...row({ blockReason: 'EVIDENCE_INCOMPLETE' }),
+      nextStepReason: 'REVIEW_EVIDENCE',
+    } as unknown as ErrandRow
+    mockAdminApi.listErrandRescueQueue.mockResolvedValueOnce(pageBody([rescueRow]))
+    const wrapper = await mountPage()
+    wrapper.vm.activeTab = 'rescue'
+    await flushPromises()
+
+    expect(mockAdminApi.listErrandRescueQueue).toHaveBeenCalledTimes(1)
+    expect(wrapper.vm.queue.loaded.value[0]?.nextStepReason).toBe('REVIEW_EVIDENCE')
+    expect(wrapper.vm.activeTab).toBe('rescue')
+    expect(wrapper.vm.nextStepReasonText('REVIEW_EVIDENCE')).toBe('核验履约证据')
+    wrapper.unmount()
+  })
+
   it('首屏只打订单列表，查询参数全是契约枚举；没有本地筛选口径', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminErrandOrders).toHaveBeenCalledTimes(1)
@@ -190,6 +260,13 @@ describe('跑腿工作台（V2）', () => {
       riskLevel: 'HIGH',
       disputeOpen: true,
       pendingConfirmation: true,
+    }))
+
+    // closeKind 同样必须进 watcher：改它不重打服务端 = 筛选条件换了、表格还是旧条件
+    wrapper.vm.closeKindFilter = 'COMPLETED_MANUAL'
+    await flushPromises()
+    expect(mockAdminApi.listAdminErrandOrders).toHaveBeenLastCalledWith(expect.objectContaining({
+      closeKind: 'COMPLETED_MANUAL',
     }))
     wrapper.unmount()
   })
@@ -238,6 +315,174 @@ describe('跑腿工作台（V2）', () => {
     expect(elapsedText(undefined, now)).toBe('—')
   })
 
+  it('保活订单页跳到任务历史时不会后台拉取订单详情', async () => {
+    const { createRouter, createMemoryHistory, RouterView } = await import('vue-router')
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/orders', name: 'V2Errand', component: (await import('./index.vue')).default },
+      { path: '/tasks', name: 'V2ErrandSlaTasks', component: defineComponent({ template: '<div>tasks</div>' }) },
+    ] })
+    await router.push('/orders')
+    const options = createGlobalConfig()
+    const wrapper = mount(defineComponent({ components: { RouterView },
+      template: '<RouterView v-slot="{ Component }"><KeepAlive><component :is="Component" /></KeepAlive></RouterView>',
+    }), { global: { ...options.global, plugins: [...(options.global?.plugins ?? []), router],
+      stubs: { ...options.global?.stubs, RouterView: false } } })
+    await flushPromises()
+    expect(mockAdminApi.listAdminErrandOrders).toHaveBeenCalled()
+    const orderId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0099'
+    await router.push({ name: 'V2ErrandSlaTasks', query: { orderId } })
+    await flushPromises()
+    expect(mockAdminApi.getAdminErrandOrder).not.toHaveBeenCalled()
+    await router.push({ name: 'V2Errand', query: { orderId } })
+    await flushPromises()
+    expect(mockAdminApi.getAdminErrandOrder).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('已关闭任务的退款风险仍可见，回执状态准确且未知值受控', async () => {
+    const wrapper = await mountPage(createGlobalConfig({ stubs: {
+      ElTableColumn: defineComponent({
+        data: () => ({ row: { ...row({}), openSlaTasks: [], riskSignals:
+          ['APPLIED', 'REJECTED', 'INTERNAL_RAW'].map(factState => ({
+            kind: 'REFUND_UNCONFIRMED', layer: 'WARN', factState, factUpdatedAt: '2026-09-19T02:30:00Z',
+          })) } }),
+        template: '<div><slot :row="row" :index="0" /></div>',
+      }),
+    } }))
+    expect(wrapper.text()).toContain('资金命令已应用，等待订单状态回写')
+    expect(wrapper.text()).toContain('资金命令被拒绝')
+    expect(wrapper.text()).toContain('事实待核验')
+    expect(wrapper.text()).toContain('最近处理活动')
+    expect(wrapper.text()).not.toContain('INTERNAL_RAW')
+    wrapper.unmount()
+  })
+
+  it('订单与救援表格保留时间字段并提示局部横向滚动', async () => {
+    mockAdminApi.listErrandRescueQueue.mockResolvedValue(pageBody([row({
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0099',
+      blockReason: 'EVIDENCE_INCOMPLETE',
+      nextStepReason: 'REVIEW_EVIDENCE',
+    }) as unknown as ErrandRow]))
+    // 通用列替身使用固定假行；此处用救援事实渲染 scoped slot。
+    // 实际列裁切和滚动由 1280/1440 浏览器验收验证。
+    const wrapper = await mountPage(createGlobalConfig({ stubs: {
+      ElTableColumn: defineComponent({
+        data: () => ({ row: { ...row({ blockReason: 'EVIDENCE_INCOMPLETE' }), nextStepReason: 'REVIEW_EVIDENCE' } }),
+        template: '<div class="el-table-column"><slot :row="row" :index="0" /></div>',
+      }),
+    } }))
+    const orderCreatedColumn = wrapper.findAll('.el-table-column')
+      .find((column) => column.attributes('label') === '创建时间')
+    expect(orderCreatedColumn?.attributes('min-width')).toBe('155')
+    expect(wrapper.vm.timeParts('2026-09-18T02:30:00Z')).toEqual({ date: '2026-09-18', time: '10:30' })
+    expect(wrapper.find('.v2-errand__table-scroll-note').exists()).toBe(true)
+    expect(wrapper.find('.v2-errand__table--orders').exists()).toBe(true)
+    const sourceColumn = wrapper.findAll('.el-table-column')
+      .find((column) => column.attributes('label') === '来源')
+    expect(sourceColumn?.attributes('min-width')).toBe('90')
+    wrapper.vm.activeTab = 'rescue'
+    await flushPromises()
+    expect(mockAdminApi.listErrandRescueQueue).toHaveBeenCalledTimes(1)
+    const deadlineColumn = wrapper.findAll('.el-table-column')
+      .find((column) => column.attributes('label') === '最晚处理时间')
+    expect(deadlineColumn?.attributes('min-width')).toBe('170')
+    expect(wrapper.find('.v2-errand__table--rescue').exists()).toBe(true)
+    expect(wrapper.find('.v2-errand__table-scroll-note').text()).toContain('横向滚动')
+    expect(wrapper.find('.v2-errand__next-step').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('重置首响应丢失后重试沿用同一请求体和幂等键', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.openReset()
+    wrapper.vm.resetReason = '重新核验'
+    mockAdminApi.resetErrandReceiptCode.mockRejectedValueOnce(new Error('lost response'))
+    await wrapper.vm.confirmReset()
+    await wrapper.vm.confirmReset()
+    const [first, second] = mockAdminApi.resetErrandReceiptCode.mock.calls
+    expect(first![2]).toEqual({ idempotencyKey: expect.any(String) })
+    expect(second).toEqual(first)
+    wrapper.unmount()
+  })
+
+  it('切换订单后忽略旧单联系回执', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    let resolve!: (value: unknown) => void
+    mockAdminApi.viewAdminErrandContact.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    wrapper.vm.openContact()
+    wrapper.vm.contactReason = '履约核验'
+    const pending = wrapper.vm.confirmContact()
+    await flushPromises()
+    const other = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c1'
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ id: other }))
+    wrapper.vm.openDetail(row({ id: other }))
+    await flushPromises()
+    resolve({ phone: 'synthetic-contact', auditLogId: 'audit' })
+    await pending
+    expect(wrapper.vm.contactResult).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('基础详情刷新后可再次主动加载证据分区', async () => {
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ capabilities: ['errand.sensitive.evidence'] }))
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    await wrapper.get('[data-test="load-evidence"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="load-evidence"]').exists()).toBe(false)
+    wrapper.vm.openReset()
+    wrapper.vm.resetReason = '重新核验'
+    await wrapper.vm.confirmReset()
+    await flushPromises()
+    expect(wrapper.find('[data-test="load-evidence"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('确认框仍打开时切换订单不会向新订单提交旧联系人', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    let confirm!: () => void
+    mockConfirm.mockImplementationOnce(() => new Promise<void>(done => { confirm = done }))
+    wrapper.vm.openContact()
+    wrapper.vm.contactReason = '履约核验'
+    const pending = wrapper.vm.confirmContact()
+    await flushPromises()
+    const other = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c1'
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ id: other }))
+    wrapper.vm.openDetail(row({ id: other }))
+    await flushPromises()
+    confirm()
+    await pending
+    expect(mockAdminApi.viewAdminErrandContact).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('动作后的详情刷新迟到时保留用户当前选择的订单', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    let finish!: (value: ErrandDetail) => void
+    mockAdminApi.getAdminErrandOrder.mockImplementationOnce(() => new Promise<ErrandDetail>(done => { finish = done }))
+    wrapper.vm.openReset()
+    wrapper.vm.resetReason = '重新核验'
+    const pending = wrapper.vm.confirmReset()
+    await flushPromises()
+    const other = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00c1'
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ id: other }))
+    wrapper.vm.openDetail(row({ id: other }))
+    await flushPromises()
+    finish(detail())
+    await pending
+    expect(wrapper.vm.detail?.id).toBe(other)
+    wrapper.unmount()
+  })
+
   it('行点击打开详情抽屉：按行 id 拉详情，证据按阶段分组', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openDetail(row())
@@ -251,6 +496,41 @@ describe('跑腿工作台（V2）', () => {
     expect(groups[0].items[0].status).toBe('ACCEPTED')
     expect(groups[1].stage).toBe('DELIVERY')
     expect(groups[1].items[0].rejectReason).toContain('照片模糊')
+    wrapper.unmount()
+  })
+
+  it('详情抽屉展示当前物品保管人和只读交接历史，不显示坐标', async () => {
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ capabilities: ['errand.sensitive.location'] }))
+    mockAdminApi.getAdminErrandHandoffHistory.mockResolvedValue({
+      items: [{
+        handoffId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0a01',
+        fromRider: RIDER_ID,
+        toRider: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b3',
+        stage: 'PICKED_UP',
+        handoffAt: '2026-09-19T03:00:00Z',
+        fromConsentVersion: 1,
+        fromConsentTextVersion: 'consent-v1',
+        fromConsentedAt: '2026-09-18T02:45:00Z',
+        fromFirstCapturedAt: '2026-09-18T02:45:00Z',
+        fromLastCapturedAt: '2026-09-19T02:59:00Z',
+        toConsentVersion: 2,
+        toConsentTextVersion: 'consent-v2',
+        toConsentedAt: '2026-09-19T02:59:30Z',
+        toFirstCapturedAt: '2026-09-19T02:59:30Z',
+        coordinatesExpiresAt: '2026-09-26T03:00:00Z',
+      }],
+      serverNow: '2026-09-20T02:30:00Z',
+    })
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(mockAdminApi.getAdminErrandHandoffHistory).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="load-handoff-history"]').trigger('click')
+    await flushPromises()
+    expect(mockAdminApi.getAdminErrandHandoffHistory).toHaveBeenCalledWith(ORDER_ID)
+    expect(wrapper.text()).toContain(RIDER_ID)
+    expect(wrapper.text()).toContain('consent-v2')
+    expect(wrapper.text()).not.toContain('30.6586')
     wrapper.unmount()
   })
 
@@ -294,22 +574,35 @@ describe('跑腿工作台（V2）', () => {
     wrapper.unmount()
   })
 
-  it('重置收货码：缺审批单或理由过短都不发请求', async () => {
+  it('重置收货码：approvalId 可选透传（D2），形状非法或理由过短都不发请求', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openDetail(row())
     await flushPromises()
     wrapper.vm.openReset()
 
+    // 缺审批单不再拦截：非资金动作 D2 后 approvalId 是可选审计备注，缺位按 undefined 透传
     wrapper.vm.resetApprovalId = '   '
     wrapper.vm.resetReason = '用户申请，仲裁成立'
     await wrapper.vm.confirmReset()
-    expect(mockAdminApi.resetErrandReceiptCode).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('审批单'))
+    await flushPromises()
+    expect(mockAdminApi.resetErrandReceiptCode).toHaveBeenCalledWith(ORDER_ID, {
+      reason: '用户申请，仲裁成立',
+      approvalId: undefined,
+    }, { idempotencyKey: expect.any(String) })
 
+    // 填了但形状非法：服务端必 400，先拦下
+    wrapper.vm.openReset()
+    wrapper.vm.resetApprovalId = 'not-a-uuid'
+    wrapper.vm.resetReason = '用户申请，仲裁成立'
+    await wrapper.vm.confirmReset()
+    expect(mockAdminApi.resetErrandReceiptCode).toHaveBeenCalledTimes(1)
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('格式不正确'))
+
+    wrapper.vm.openReset()
     wrapper.vm.resetApprovalId = APPROVAL
     wrapper.vm.resetReason = '重'
     await wrapper.vm.confirmReset()
-    expect(mockAdminApi.resetErrandReceiptCode).not.toHaveBeenCalled()
+    expect(mockAdminApi.resetErrandReceiptCode).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.submitting).toBe(false)
     wrapper.unmount()
   })
@@ -328,7 +621,7 @@ describe('跑腿工作台（V2）', () => {
     expect(mockAdminApi.resetErrandReceiptCode).toHaveBeenCalledWith(ORDER_ID, {
       reason: '用户申请，仲裁成立',
       approvalId: APPROVAL,
-    })
+    }, { idempotencyKey: expect.any(String) })
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('审计'))
     // 详情就地重拉 + 列表刷新
     expect(mockAdminApi.getAdminErrandOrder).toHaveBeenCalledTimes(2)
@@ -377,7 +670,7 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.resetApprovalId = APPROVAL
     wrapper.vm.resetReason = '仲裁成立'
     await wrapper.vm.confirmReset()
-    expect(mockAdminApi.resetErrandReceiptCode).toHaveBeenCalledWith(ORDER_ID, { reason: '仲裁成立', approvalId: APPROVAL })
+    expect(mockAdminApi.resetErrandReceiptCode).toHaveBeenCalledWith(ORDER_ID, { reason: '仲裁成立', approvalId: APPROVAL }, { idempotencyKey: expect.any(String) })
     wrapper.unmount()
   })
 
@@ -540,6 +833,9 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.disputeApprovalId = APPROVAL
     wrapper.vm.disputeReason = '核实后支持用户'
     await wrapper.vm.confirmDispute()
+    expect(mockAdminApi.resolveErrandDispute).not.toHaveBeenCalled()
+    wrapper.vm.disputeOtp = '123456'
+    await wrapper.vm.confirmDispute()
     await flushPromises()
 
     expect(mockAdminApi.resolveErrandDispute).toHaveBeenCalledWith(ORDER_ID, {
@@ -547,7 +843,7 @@ describe('跑腿工作台（V2）', () => {
       resolutionNote: '证据显示骑手超时',
       approvalId: APPROVAL,
       reason: '核实后支持用户',
-    })
+    }, '123456', expect.objectContaining({ idempotencyKey: expect.any(String) }))
     expect(mockAdminApi.resolveErrandPostCompletionDispute).not.toHaveBeenCalled()
 
     mockAdminApi.getAdminErrandOrder.mockResolvedValue(
@@ -558,13 +854,14 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.disputeNote = '售后成立'
     wrapper.vm.disputeApprovalId = APPROVAL
     wrapper.vm.disputeReason = '客户举证成功'
+    wrapper.vm.disputeOtp = '123456'
     await wrapper.vm.confirmDispute()
     await flushPromises()
     expect(mockAdminApi.resolveErrandPostCompletionDispute).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
-  it('登记风险：缺审批单不发请求；确认后按契约 body 提交', async () => {
+  it('登记风险：approvalId 可选透传（D2），形状非法拦下；确认后按契约 body 提交', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openDetail(row())
     await flushPromises()
@@ -574,18 +871,57 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.riskApprovalId = ''
     wrapper.vm.riskReason = '轨迹异常，疑似刷单'
     await wrapper.vm.confirmRisk()
-    expect(mockAdminApi.markErrandRisk).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('审批单'))
+    await flushPromises()
+    // 非资金动作 D2 后缺审批单也放行：服务端 `approvalId() == null ? null` 透传
+    expect(mockAdminApi.markErrandRisk).toHaveBeenCalledWith(ORDER_ID, {
+      risk: 'HIGH',
+      approvalId: undefined,
+      reason: '轨迹异常，疑似刷单',
+    })
+
+    wrapper.vm.openRisk()
+    wrapper.vm.riskTarget = 'HIGH'
+    wrapper.vm.riskApprovalId = 'not-a-uuid'
+    wrapper.vm.riskReason = '轨迹异常，疑似刷单'
+    await wrapper.vm.confirmRisk()
+    expect(mockAdminApi.markErrandRisk).toHaveBeenCalledTimes(1)
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('格式不正确'))
 
     wrapper.vm.riskApprovalId = APPROVAL
     await wrapper.vm.confirmRisk()
     await flushPromises()
-    expect(mockAdminApi.markErrandRisk).toHaveBeenCalledWith(ORDER_ID, {
+    expect(mockAdminApi.markErrandRisk).toHaveBeenLastCalledWith(ORDER_ID, {
       risk: 'HIGH',
       approvalId: APPROVAL,
       reason: '轨迹异常，疑似刷单',
     })
     wrapper.unmount()
+  })
+
+  it('违约回退超时后重新打开页面，保留原请求和原键', async () => {
+    mockAdminApi.declareErrandRiderDefault.mockRejectedValueOnce(new Error('timeout'))
+    const first = await mountPage()
+    first.vm.openDetail(row())
+    await flushPromises()
+    first.vm.openDefault()
+    first.vm.defaultApprovalId = APPROVAL
+    first.vm.defaultReason = '核实骑手违约'
+    first.vm.defaultOtp = '123456'
+    await first.vm.confirmDefault()
+    const original = mockAdminApi.declareErrandRiderDefault.mock.calls[0]!
+    first.unmount()
+
+    const second = await mountPage()
+    second.vm.openDetail(row())
+    await flushPromises()
+    second.vm.openDefault()
+    expect(second.vm.defaultReason).toBe('核实骑手违约')
+    second.vm.defaultReason = '改写后的理由'
+    await second.vm.confirmDefault()
+    expect(mockAdminApi.declareErrandRiderDefault).toHaveBeenLastCalledWith(
+      ORDER_ID, original[1], undefined, expect.objectContaining({ idempotencyKey: original[3].idempotencyKey }),
+    )
+    second.unmount()
   })
 
   it('违约回退：无骑手事实不发请求；有骑手且带审批单才提交', async () => {
@@ -596,6 +932,7 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.openDefault()
     wrapper.vm.defaultApprovalId = APPROVAL
     wrapper.vm.defaultReason = '骑手失联未送达'
+    wrapper.vm.defaultOtp = '123456'
     await wrapper.vm.confirmDefault()
     expect(mockAdminApi.declareErrandRiderDefault).not.toHaveBeenCalled()
     expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('骑手'))
@@ -606,25 +943,27 @@ describe('跑腿工作台（V2）', () => {
     wrapper.vm.openDefault()
     wrapper.vm.defaultApprovalId = APPROVAL
     wrapper.vm.defaultReason = '骑手失联未送达'
+    wrapper.vm.defaultOtp = '123456'
     await wrapper.vm.confirmDefault()
     await flushPromises()
     expect(mockAdminApi.declareErrandRiderDefault).toHaveBeenCalledWith(ORDER_ID, {
       approvalId: APPROVAL,
       reason: '骑手失联未送达',
-    })
+    }, '123456', expect.objectContaining({ idempotencyKey: expect.any(String) }))
     wrapper.unmount()
   })
 
   it('定向邀约：只有"已付款且没人接"才挂入口；选了 6 小时档就按 360 分钟提交，名单就地插入不整表重拉', async () => {
     const wrapper = await mountPage()
     mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
-    mockAdminApi.listAdminRiders.mockResolvedValue({
-      items: [{ userId: RIDER_ID, handle: '骑手小李', state: 'ACTIVE', qualificationLevel: 'VERIFIED' }],
+    mockAdminApi.listErrandRiderCandidates.mockResolvedValue({
+      items: [candidate],
       nextCursor: null, hasMore: false,
     })
     mockAdminApi.inviteErrandRider.mockResolvedValue({
       inviteId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00i1', riderId: RIDER_ID, state: 'PENDING',
       expired: false, expiresAt: '2026-09-18T12:00:00Z', updatedAt: '2026-09-18T06:00:00Z',
+      events: [],
     })
 
     wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
@@ -633,7 +972,8 @@ describe('跑腿工作台（V2）', () => {
     // 入口只在"待接单"出现；有骑手的那一刻就不该再出现
     expect(wrapper.vm.inviteOpenable).toBe(true)
     expect(mockAdminApi.listErrandRiderInvites).toHaveBeenCalledWith(ORDER_ID)
-    expect(mockAdminApi.listAdminRiders).toHaveBeenCalledWith({ limit: 50, state: 'ACTIVE' })
+    expect(mockAdminApi.listAdminRiders).not.toHaveBeenCalled()
+    expect(mockAdminApi.listErrandRiderCandidates).toHaveBeenCalledWith(ORDER_ID, { limit: 50 })
 
     wrapper.vm.inviteRiderId = RIDER_ID
     wrapper.vm.inviteTtlMinutes = 360
@@ -641,7 +981,7 @@ describe('跑腿工作台（V2）', () => {
     await flushPromises()
     expect(mockAdminApi.inviteErrandRider).toHaveBeenCalledWith(ORDER_ID, {
       riderId: RIDER_ID, ttlMinutes: 360,
-    })
+    }, { idempotencyKey: expect.any(String) })
     expect(wrapper.vm.invites.map((invite) => invite.riderId)).toEqual([RIDER_ID])
     expect(wrapper.vm.inviteRiderId).toBe('')
     expect(mockElMessage.success).toHaveBeenCalled()
@@ -660,6 +1000,7 @@ describe('跑腿工作台（V2）', () => {
     mockAdminApi.inviteErrandRider.mockResolvedValue({
       inviteId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00i2', riderId: RIDER_ID, state: 'PENDING',
       expired: false, expiresAt: '2026-09-18T10:00:00Z', updatedAt: '2026-09-18T08:00:00Z',
+      events: [],
     })
     wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
     await flushPromises()
@@ -668,7 +1009,262 @@ describe('跑腿工作台（V2）', () => {
     await flushPromises()
     expect(mockAdminApi.inviteErrandRider).toHaveBeenCalledWith(ORDER_ID, {
       riderId: RIDER_ID, ttlMinutes: undefined,
-    })
+    }, { idempotencyKey: expect.any(String) })
     wrapper.unmount()
   })
+
+  it('订单不再可接单后仍展示邀约终态：接受、他人接走、订单关闭、拒绝和过期', async () => {
+    const states: Schemas['AdminErrandRiderInviteRow']['state'][] = [
+      'ACCEPTED', 'TAKEN', 'ORDER_CLOSED', 'DECLINED', 'EXPIRED', 'PENDING',
+    ]
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'COMPLETED_ADMIN', riderId: RIDER_ID }))
+    mockAdminApi.listErrandRiderInvites.mockResolvedValue({
+      items: states.map((state, index) => ({
+        inviteId: `0197ffff-7bbb-7ccc-8ddd-eeeeffff00${index}1`,
+        riderId: `${RIDER_ID}-${index}`,
+        state,
+        expired: state === 'EXPIRED',
+        expiresAt: '2026-09-18T12:00:00Z',
+        updatedAt: '2026-09-18T06:00:00Z',
+        events: [],
+      })),
+    })
+
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row({ state: 'COMPLETED_ADMIN', riderId: RIDER_ID }))
+    await flushPromises()
+
+    expect(wrapper.vm.inviteOpenable).toBe(false)
+    expect(wrapper.findAll('.v2-errand__invite-form')).toHaveLength(0)
+    expect(wrapper.vm.invites).toHaveLength(6)
+    expect(states.map((state) => wrapper.vm.inviteStateText({ state } as AdminErrandRiderInviteRow)))
+      .toEqual(['已接受', '已被他人接走', '订单已关闭', '已拒绝', '已过期', '待回应'])
+    wrapper.unmount()
+  })
+
+  it('逐条显示邀约轮次和通知入队失败事实，不把入队状态误称为外部渠道送达', async () => {
+    mockAdminApi.listErrandRiderInvites.mockResolvedValue({
+      items: [{
+        inviteId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00i8', riderId: RIDER_ID, state: 'PENDING',
+        expired: false, expiresAt: '2026-09-18T12:00:00Z', updatedAt: '2026-09-18T06:00:00Z',
+        events: [
+          { eventId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00e1', attemptId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00a1',
+            type: 'INVITED', occurredAt: '2026-09-18T04:00:00Z', expiresAt: '2026-09-18T05:00:00Z' },
+          { eventId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00e2', attemptId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00a2',
+            type: 'REINVITED', occurredAt: '2026-09-18T06:00:00Z', expiresAt: '2026-09-18T12:00:00Z' },
+          { eventId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00e3', attemptId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00a2',
+            type: 'NOTIFICATION_PUBLISH_FAILED', occurredAt: '2026-09-18T06:00:00Z', expiresAt: '2026-09-18T12:00:00Z' },
+        ],
+      }],
+    })
+
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
+    await flushPromises()
+
+    expect(wrapper.vm.invites[0].events.map((event) => wrapper.vm.inviteEventText(event.type)))
+      .toEqual(['首次邀约', '重新邀约', '提醒事件入队失败'])
+    expect(wrapper.text()).toContain('不代表微信等外部渠道已送达')
+    expect(wrapper.vm.invites[0].events).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('邀约历史读取失败时显示可重试错误，不伪装成空邀约列表', async () => {
+    mockAdminApi.listErrandRiderInvites.mockRejectedValue(failure('SERVICE_UNAVAILABLE', '邀约历史暂不可用', 503))
+
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+
+    expect(wrapper.vm.invites).toEqual([])
+    expect(wrapper.vm.inviteErrorText).not.toBe('')
+    expect(wrapper.text()).not.toContain('这一单还没请过骑手')
+    expect(wrapper.text()).toContain('邀约历史暂不可用')
+    wrapper.unmount()
+  })
+
+  it('候选续页：第一页保留游标，无后页时清除游标', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+
+    mockAdminApi.listErrandRiderCandidates.mockResolvedValue({
+      items: [candidate],
+      nextCursor: 'cursor-next', hasMore: true,
+    })
+    wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
+    await flushPromises()
+    expect(wrapper.vm.candidateCursor).toBe('cursor-next')
+
+    // 重开后以服务端的新游标为准。
+    mockAdminApi.listErrandRiderCandidates.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined }))
+    await flushPromises()
+    expect(wrapper.vm.candidateCursor).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('详情代次守卫：快速连点两行，慢的旧响应不得覆盖新行事实', async () => {
+    let resolveA: (value: ErrandDetail) => void = () => undefined
+    const slowA = new Promise<ErrandDetail>((resolve) => { resolveA = resolve })
+    mockAdminApi.getAdminErrandOrder
+      .mockReturnValueOnce(slowA as never)
+      .mockResolvedValue(detail({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', orderNo: 'E202609180002' }))
+
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row()) // A：详情慢
+    wrapper.vm.openDetail(row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', orderNo: 'E202609180002' })) // B：先回
+    await flushPromises()
+    expect(wrapper.vm.detail?.id).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002')
+    expect(wrapper.vm.detailPhase).toBe('success')
+
+    resolveA(detail()) // A 的旧响应后到：必须整批丢弃
+    await flushPromises()
+    expect(wrapper.vm.detail?.id).toBe('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002')
+    expect(wrapper.vm.detailPhase).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('切单先清上一单的已邀名单；旧单邀约响应后到也不得闪回', async () => {
+    const otherId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
+    let resolveInvitesA: (value: { items: AdminErrandRiderInviteRow[] }) => void = () => undefined
+    const slowInvitesA = new Promise<{ items: AdminErrandRiderInviteRow[] }>((resolve) => { resolveInvitesA = resolve })
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    mockAdminApi.listErrandRiderInvites
+      .mockReturnValueOnce(slowInvitesA as never)
+      .mockResolvedValue({ items: [] })
+
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row({ state: 'PAID', riderId: undefined })) // A：邀约名单慢
+    await flushPromises()
+
+    resolveInvitesA({
+      items: [{
+        inviteId: '0197ffff-7bbb-7ccc-8ddd-eeeeffff00i9', riderId: RIDER_ID, state: 'PENDING',
+        expired: false, expiresAt: '2026-09-18T12:00:00Z', updatedAt: '2026-09-18T06:00:00Z',
+        events: [],
+      }],
+    })
+    await flushPromises()
+    expect(wrapper.vm.invites).toHaveLength(1) // A 的名单已就位
+
+    // 切到 B：A 的名单必须立刻消失，而不是等 B 的响应回来才换
+    wrapper.vm.openDetail(row({ id: otherId, state: 'PAID', riderId: undefined }))
+    expect(wrapper.vm.invites).toHaveLength(0)
+    await flushPromises()
+    expect(wrapper.vm.invites).toHaveLength(0)
+    expect(mockAdminApi.listErrandRiderInvites).toHaveBeenLastCalledWith(otherId)
+    wrapper.unmount()
+  })
+  it('邀约区域不是原生隐藏 template 的后代', async () => {
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(wrapper.get('.v2-errand__invite-form').element.closest('template')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('失败后同请求保留键；成功后明确再邀才开启新轮', async () => {
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    mockAdminApi.inviteErrandRider.mockRejectedValueOnce(new Error('timeout')).mockResolvedValue({ riderId: RIDER_ID, events: [] })
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.inviteRiderId = RIDER_ID
+    await wrapper.vm.submitInvite()
+    await wrapper.vm.submitInvite()
+    wrapper.vm.inviteRiderId = RIDER_ID
+    await wrapper.vm.submitInvite()
+    const calls = mockAdminApi.inviteErrandRider.mock.calls
+    expect(calls).toHaveLength(3)
+    expect(calls[0]![2]?.idempotencyKey).toEqual(expect.any(String))
+    expect(calls[1]).toEqual(calls[0])
+    expect(calls[2]![2].idempotencyKey).not.toBe(calls[0]![2].idempotencyKey)
+    wrapper.unmount()
+  })
+
+  it.each(['close', 'switch'])('候选与提交迟包不得越过 %s', async mode => {
+    mockAdminApi.getAdminErrandOrder.mockImplementation(async id => detail({ id, state: 'PAID', riderId: undefined }))
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.inviteRiderId = RIDER_ID
+    let finish!: (value: unknown) => void
+    mockAdminApi.inviteErrandRider.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const sending = wrapper.vm.submitInvite()
+    let finishPage!: (value: unknown) => void
+    mockAdminApi.listErrandRiderCandidates.mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve }))
+    const searching = wrapper.vm.loadInviteRiders()
+    if (mode === 'close') wrapper.vm.drawerVisible = false
+    else wrapper.vm.openDetail(row({ id: 'order-b' }))
+    await flushPromises()
+    finish({ riderId: RIDER_ID, events: [] })
+    await sending
+    expect(wrapper.vm.invites).toEqual([])
+    expect(mockElMessage.success).not.toHaveBeenCalled()
+    finishPage({ items: [{ ...candidate, riderId: 'late' }], hasMore: false, nextCursor: null })
+    await searching
+    expect(wrapper.vm.inviteRiders.some(item => item.riderId === 'late')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([403, 409])('%i 资格变化保留原因并重读订单与候选，不修改承接人', async status => {
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    mockAdminApi.inviteErrandRider.mockRejectedValueOnce(failure('ERRAND_RIDER_NOT_ELIGIBLE', '配额已满', status))
+      .mockResolvedValueOnce({ riderId: RIDER_ID, events: [] })
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    wrapper.vm.inviteRiderId = RIDER_ID
+    await wrapper.vm.submitInvite()
+    await flushPromises()
+    expect(mockAdminApi.getAdminErrandOrder).toHaveBeenCalledTimes(2)
+    expect(mockAdminApi.listErrandRiderCandidates).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('配额已满')
+    expect(wrapper.vm.detail?.riderId).toBeUndefined()
+    wrapper.vm.inviteRiderId = RIDER_ID
+    await wrapper.vm.submitInvite()
+    expect(mockAdminApi.inviteErrandRider.mock.calls[1]![2]).toEqual(mockAdminApi.inviteErrandRider.mock.calls[0]![2])
+    wrapper.unmount()
+  })
+
+  it('第51名通过游标可达；续页失败可同游标重试，搜索结果保留已选且禁用满额者', async () => {
+    const first = Array.from({ length: 50 }, (_, index) => ({ ...candidate, riderId: 'r' + index }))
+    mockAdminApi.getAdminErrandOrder.mockResolvedValue(detail({ state: 'PAID', riderId: undefined }))
+    mockAdminApi.listErrandRiderCandidates.mockResolvedValueOnce({ items: first, nextCursor: 'c50', hasMore: true })
+      .mockRejectedValueOnce(new Error('page timeout')).mockResolvedValueOnce({ items: [candidate], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    wrapper.vm.openDetail(row())
+    await flushPromises()
+    await wrapper.vm.loadInviteRiders(true)
+    expect(wrapper.vm.inviteRiders).toHaveLength(50)
+    expect(wrapper.vm.inviteRidersError).toContain('page timeout')
+    await wrapper.vm.loadInviteRiders(true)
+    expect(mockAdminApi.listErrandRiderCandidates.mock.calls.slice(1)).toEqual(Array(2).fill([ORDER_ID, { limit: 50, cursor: 'c50' }]))
+    expect(wrapper.vm.inviteRiders).toHaveLength(51)
+    wrapper.vm.inviteRiderId = RIDER_ID
+    let finish!: (value: unknown) => void
+    const blocked = { ...candidate, riderId: 'blocked', displayName: '小林', invitable: false, eligibilityReason: 'DAILY_QUOTA_EXCEEDED' }
+    mockAdminApi.listErrandRiderCandidates.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ items: [blocked], nextCursor: null, hasMore: false })
+    wrapper.vm.candidateDraft = '旧词'
+    wrapper.vm.searchCandidates()
+    wrapper.vm.candidateDraft = '小林'
+    wrapper.vm.searchCandidates()
+    await flushPromises()
+    finish({ items: first, nextCursor: 'obsolete', hasMore: true })
+    await flushPromises()
+    expect(mockAdminApi.listErrandRiderCandidates).toHaveBeenLastCalledWith(ORDER_ID, { q: '小林', limit: 50 })
+    expect(wrapper.vm.inviteRiders).toEqual([blocked])
+    expect(wrapper.vm.candidateCursor).toBeNull()
+    expect(wrapper.vm.candidateOptions.map(item => item.displayName)).toEqual(['骑手小李', '小林'])
+    const option = wrapper.get('option[value="blocked"]')
+    expect(option.attributes('disabled')).toBeDefined()
+    expect(option.attributes('label')).toContain('今日配额已满')
+    wrapper.vm.inviteRiderId = 'blocked'
+    await wrapper.vm.submitInvite()
+    expect(mockAdminApi.inviteErrandRider).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
 })

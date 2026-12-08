@@ -95,6 +95,60 @@ class CommerceTimeoutDispatcherTest {
     }
 
     @Test
+    void persistentErrandRisksBeyondOneTickBudgetAreNotStarved() {
+        for (int i = 0; i < 23; i++) {
+            errands.queue(ErrandApplicationService.TimeoutKind.DELIVERY_TIMEOUT, "persistent-" + i);
+        }
+        dispatcher.dispatchDue();
+        assertThat(errands.appliedLabels()).hasSize(20).doesNotContain("persistent-22");
+
+        dispatcher.dispatchDue();
+        assertThat(errands.appliedLabels()).hasSize(23).contains("persistent-22");
+
+        // 到尾部后再从头复核：仍在的旧风险与失败重试不能被游标永久排除。
+        dispatcher.dispatchDue();
+        assertThat(errands.appliedLabels()).hasSize(43);
+    }
+
+    @Test
+    void tradeBacklogAlsoContinuesAcrossTickBudgets() {
+        for (int i = 0; i < 23; i++) {
+            trades.queue(TradeApplicationService.TimeoutKind.SETTLEMENT_SUBMIT, "settlement-" + i);
+        }
+        dispatcher.dispatchDue();
+        dispatcher.dispatchDue();
+        assertThat(trades.appliedLabels()).hasSize(23).contains("settlement-22");
+    }
+
+    @Test
+    void scanFailureRetainsProgress() {
+        for (int i = 0; i < 23; i++) {
+            errands.queue(ErrandApplicationService.TimeoutKind.DELIVERY_TIMEOUT, "risk-" + i);
+        }
+        dispatcher.dispatchDue();
+        errands.failScan = true;
+        dispatcher.dispatchDue();
+        errands.failScan = false;
+        dispatcher.dispatchDue();
+        assertThat(errands.appliedLabels()).hasSize(23).contains("risk-22");
+    }
+
+    @Test
+    void restartDuringPartialCycleRechecksEarlierRisks() {
+        for (int i = 0; i < 23; i++) {
+            errands.queue(ErrandApplicationService.TimeoutKind.DELIVERY_TIMEOUT, "restart-" + i);
+        }
+        dispatcher.dispatchDue();
+        assertThat(errands.appliedLabels()).hasSize(20);
+        var restarted = new CommerceTimeoutDispatcher(trades, errands, ledger, POLICY,
+                TimeProvider.fixed(T0), 2);
+        restarted.dispatchDue();
+        assertThat(errands.appliedLabels()).hasSize(40);
+        assertThat(errands.appliedLabels().subList(20, 40)).containsExactlyElementsOf(
+                java.util.stream.IntStream.range(0, 20).mapToObj(i -> "restart-" + i).toList());
+    }
+
+    @Test
     @DisplayName("单个任务抛错被吸收：同批其它任务照常处理，dispatchDue 不外抛")
     void isolatesPerTaskFailure() {
         trades.queue(TradeApplicationService.TimeoutKind.PAYMENT_TIMEOUT, "bad");

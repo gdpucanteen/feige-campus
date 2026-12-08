@@ -22,6 +22,15 @@
         </view>
       </view>
 
+      <view class="v2-settings__card">
+        <view class="v2-settings__option feige-press" data-test="school-sanctions-entry" @tap="goSchoolSanctions">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__option-label">{{ t('mini.sanctions.title') }}</text>
+          </view>
+          <view class="feige-i feige-i-right v2-settings__chevron" />
+        </view>
+      </view>
+
       <!-- 私信策略：四档单选；拒绝统一 ACCESS_DENIED，不回带策略名，页面也不承诺"对方能探测到你的设置" -->
       <view class="v2-settings__card">
         <text class="v2-settings__card-title">{{ t('mini.settings.dmPermissionTitle') }}</text>
@@ -91,6 +100,64 @@
         </view>
       </view>
 
+      <!--
+        界面风格：与深浅模式正交的第二条轴（皮肤 × 深浅）。
+        后台强制统一（FORCED）时整块隐藏——用户没有可选项，就不该看到一个点不动的设置；
+        解除强制后这块连同用户原有选择一起回来（偏好一直存在本地，没被覆盖过）。
+      -->
+      <view v-if="!skinLocked" class="v2-settings__card v2-settings__theme-card" data-test="settings-skin-card">
+        <view class="v2-settings__card-heading">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__card-title">{{ t('mini.settings.skinTitle') }}</text>
+            <text class="v2-settings__option-hint">{{ t('mini.settings.skinHint') }}</text>
+          </view>
+          <text class="v2-settings__theme-state">{{ activeSkinLabel }}</text>
+        </view>
+        <view class="v2-settings__skin-options">
+          <view
+            v-for="skin in SKINS"
+            :key="skin.id"
+            class="v2-settings__skin-option feige-press"
+            :class="{ 'v2-settings__skin-option--active': skinId === skin.id }"
+            @tap="chooseSkin(skin.id)"
+          >
+            <view class="v2-settings__skin-preview" :style="{ background: skin.preview.bg }">
+              <view class="v2-settings__skin-card" :style="{ background: skin.preview.surface }">
+                <view class="v2-settings__skin-dot" :style="{ background: skin.preview.ink }"></view>
+                <view class="v2-settings__skin-line" :style="{ background: skin.preview.ink }"></view>
+                <view class="v2-settings__skin-pill" :style="{ background: skin.preview.accent }"></view>
+              </view>
+            </view>
+            <view class="v2-settings__theme-label-row">
+              <text class="v2-settings__theme-label">{{ t(skin.labelKey) }}</text>
+              <view v-if="skinId === skin.id" class="feige-i feige-i-check-indigo v2-settings__check" />
+            </view>
+          </view>
+        </view>
+
+        <!-- 配色：叠在所选主题之上的强调色，页底/卡片/圆角仍归主题；经典黑白不提供配色 -->
+        <view v-if="skinId !== 'threads'" class="v2-settings__palette">
+          <view class="v2-settings__palette-head">
+            <text class="v2-settings__option-hint">{{ t('mini.settings.paletteHint') }}</text>
+            <text class="v2-settings__theme-state">{{ currentPaletteLabel }}</text>
+          </view>
+          <view class="v2-settings__palette-options">
+            <view
+              v-for="palette in PALETTES"
+              :key="palette.id"
+              class="v2-settings__palette-option feige-press"
+              :class="{ 'v2-settings__palette-option--active': paletteId === palette.id }"
+              @tap="choosePalette(palette.id)"
+            >
+              <view class="v2-settings__palette-swatch" :style="{ background: paletteSwatch(palette).soft }">
+                <view class="v2-settings__palette-dot" :style="{ background: paletteSwatch(palette).accent }"></view>
+              </view>
+              <text class="v2-settings__palette-label">{{ t(palette.labelKey) }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
       <!-- 字号五档：展示偏好，与主题一样本地即时生效，不进服务端隐私表单 -->
       <view class="v2-settings__card">
         <view class="v2-settings__card-heading">
@@ -131,7 +198,7 @@
         </view>
       </view>
 
-      <!-- 通知退订（论坛 B9）：服务端即时保存，独立于隐私表单的「保存设置」按钮 -->
+      <!-- 通知退订：服务端即时保存，独立于隐私表单的「保存设置」按钮 -->
       <view class="v2-settings__card">
         <view class="v2-settings__card-heading">
           <view class="v2-settings__option-main">
@@ -286,6 +353,7 @@ import { markLoggedOut } from '../../services/auth/silent-login'
 // R-15 第三刀：登出后 reset session（与 auth 页同口径；token 清理由既有 token store 封装负责）。
 import { useSessionStore } from '../../stores/session'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
+import type { SkinId, SkinPaletteId } from '../../shared/ui-skins'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 // 提交反馈统一通道（B 包收尾）：showLoading(mask) → fn → finally hideLoading 兜底。
 import { withSubmitFeedback } from '../../shared/toast'
@@ -368,13 +436,37 @@ const savedAt = ref('')
 const form = reactive<PrivacyForm>({
   directMessagePolicy: 'EVERYONE',
   showFollowingList: true,
-  showFavoritesList: true,
+  showFavoritesList: false,
   showWalletEntry: true,
   allowSearchIndexing: true,
   showCampusBadge: true,
 })
-const { mode, setTheme } = useTheme()
+const { mode, setTheme, skinId, skinLocked, setSkin: setSkinPreference, skins: SKINS, paletteId, setPalette, palettes: PALETTES } = useTheme()
 const activeThemeLabel = computed(() => THEME_OPTIONS.find((option) => option.value === mode.value)?.label ?? t('mini.tpl.follow-system'))
+const activeSkinLabel = computed(() => t(SKINS.find((skin) => skin.id === skinId.value)?.labelKey ?? 'mini.settings.skinThreads'))
+
+function chooseSkin(value: SkinId): void {
+  // 后台强制模式下设置页只做展示：用户改不动，管理员解除强制后恢复本地偏好。
+  if (skinLocked.value) return
+  setSkinPreference(value)
+}
+
+const activeSkinPreview = computed(() => SKINS.find((skin) => skin.id === skinId.value)?.preview)
+const currentPaletteLabel = computed(() => t(PALETTES.find((item) => item.id === paletteId.value)?.labelKey ?? 'mini.settings.paletteHoney'))
+
+/** 色板缩略图：跟随主题（honey）没有自己的颜色，直接用当前主题的主色，避免显示一块"假色"。 */
+function paletteSwatch(palette: { id: string; preview: { accent: string; soft: string } | null }): { accent: string; soft: string } {
+  if (palette.preview) return palette.preview
+  return {
+    accent: activeSkinPreview.value?.accent ?? '#9A5B00',
+    soft: activeSkinPreview.value?.bg ?? '#FFF7DE',
+  }
+}
+
+function choosePalette(value: SkinPaletteId): void {
+  if (skinLocked.value || skinId.value === 'threads') return
+  setPalette(value)
+}
 
 function chooseTheme(value: ThemeMode): void {
   setTheme(value)
@@ -388,7 +480,7 @@ function chooseFont(value: FontScale): void {
 
 // ---------- 通知退订（论坛 B9）：服务端即时保存的全量替换，与隐私表单的统一保存分离 ----------
 
-/** 可退订类型与文案：与契约 NotificationPreferenceKind 值域一一对应（REPORT/私信/系统不可退订，服务端判定）。 */
+/** 可退订类型与文案：与契约 NotificationPreferenceKind 值域一一对应，服务端拒绝事务和系统通知退订。 */
 const NOTIFICATION_KINDS: ReadonlyArray<{ value: NotificationPreferenceKind; label: string }> = [
   { value: 'COMMENT', get label() { return t('mini.enums.data.comment') } },
   { value: 'REPLY', label: t('mini.common.replyAction') },
@@ -397,6 +489,8 @@ const NOTIFICATION_KINDS: ReadonlyArray<{ value: NotificationPreferenceKind; lab
   { value: 'REPOST', get label() { return t('mini.enums.data.repost') } },
   { value: 'FOLLOW', label: t('mini.common.followingLabel') },
   { value: 'MENTION', label: t('mini.tpl.mentions') },
+  { value: 'secondhand.price.drop.subscribed', get label() { return t('mini.settings.notifSecondhandPriceDrop') } },
+  { value: 'secondhand.sale.restock', get label() { return t('mini.settings.notifSecondhandRestock') } },
 ]
 
 const prefState = ref<PagePhase>('loading')
@@ -462,7 +556,7 @@ async function toggleNotificationKind(kind: NotificationPreferenceKind): Promise
 function fillFromServer(value: Partial<PrivacyForm> & Record<string, unknown>): void {
   form.directMessagePolicy = value.directMessagePolicy ?? 'EVERYONE'
   form.showFollowingList = value.showFollowingList ?? true
-  form.showFavoritesList = value.showFavoritesList ?? true
+  form.showFavoritesList = value.showFavoritesList ?? false
   form.showWalletEntry = value.showWalletEntry ?? true
   form.allowSearchIndexing = value.allowSearchIndexing ?? true
   form.showCampusBadge = value.showCampusBadge ?? true
@@ -572,6 +666,8 @@ async function handleDeleteAccount(): Promise<void> {
   tokenStore.clear()
   sessionStore.reset()
   apiClient.clearCache()
+  // 与 auth 登出口径一致：注销即清本地搜索历史，避免新账号继承上一账号的搜索词
+  try { Taro.removeStorageSync('v2_search_history') } catch { /* 存储不可用静默 */ }
   void Taro.reLaunch({ url: '/v2/pages/auth/index' }).catch(() => undefined)
 }
 
@@ -597,6 +693,8 @@ async function save(): Promise<void> {
   try {
     // 提交反馈统一通道：showLoading(mask) 防双击，finally hideLoading 兜底（toast 在 await 后弹）
     const saved = await withSubmitFeedback(() => updateProfilePrivacy({ ...form }))
+    // 回填服务端合并投影：服务端可能对脏值/未知枚举归一化或改写，本地表单必须以服务端事实为准，避免下次保存用本地旧值重写
+    fillFromServer(saved)
     savedAt.value = saved.updatedAt ?? new Date().toISOString()
     state.value = 'success'
   } catch (cause) {
@@ -610,6 +708,10 @@ const loggingOut = ref(false)
 
 function goNotificationSettings(): void {
   void Taro.navigateTo({ url: '/v2/pages/notification-settings/index' }).catch(() => undefined)
+}
+
+function goSchoolSanctions(): void {
+  void Taro.navigateTo({ url: '/v2/pages/sanctions/index' }).catch(() => undefined)
 }
 
 async function handleLogout(): Promise<void> {
@@ -631,6 +733,8 @@ async function handleLogout(): Promise<void> {
     tokenStore.clear()
     sessionStore.reset()
     apiClient.clearCache()
+    // 与 auth 登出口径一致：搜索历史存本地 storage，退出时一并清掉，避免下个账号看到上一账号的搜索词
+    try { Taro.removeStorageSync('v2_search_history') } catch { /* 存储不可用静默 */ }
     // reLaunch 清掉整个页面栈：避免返回时看到"已退出但页面还是旧账号"的残留态
     void Taro.reLaunch({ url: '/v2/pages/auth/index' }).catch(() => undefined)
   }
@@ -674,6 +778,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-settings {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
@@ -744,6 +849,38 @@ onMounted(() => {
   &__preview-line { width: 58%; height: 8rpx; border-radius: var(--feige-radius-full); background: rgba(128, 128, 128, 0.5); opacity: .65; &--long { width: 82%; opacity: .9; } }
   &__theme-label-row { display: flex; align-items: flex-start; gap: 6rpx; margin-top: 10rpx; }
   &__theme-label { flex: 1; min-width: 0; color: var(--feige-text); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
+  &__skin-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16rpx; margin-top: 8rpx; }
+  &__skin-option {
+    min-width: 0;
+    padding: 12rpx;
+    border-radius: var(--feige-radius-md);
+    background: var(--feige-surface-muted);
+    &--active { box-shadow: inset 0 0 0 2rpx var(--feige-text); }
+  }
+  /* 预览缩略图的三色由皮肤定义（与 ui-skins 同一份数据），这里只管布局 */
+  &__skin-preview { height: 96rpx; border-radius: var(--feige-radius-sm); padding: 12rpx; box-sizing: border-box; }
+  &__skin-card { height: 100%; border-radius: 12rpx; padding: 10rpx; box-sizing: border-box; display: flex; flex-direction: column; gap: 6rpx; }
+  &__skin-dot { width: 34rpx; height: 8rpx; border-radius: var(--feige-radius-full); opacity: .9; }
+  &__skin-line { width: 62%; height: 6rpx; border-radius: var(--feige-radius-full); opacity: .55; }
+  &__skin-pill { margin-top: auto; width: 46rpx; height: 12rpx; border-radius: var(--feige-radius-full); }
+  /* 配色：横排小色板，只换强调色不动页底，所以色板用"浅底 + 主色点"表达层级 */
+  &__palette { margin-top: 22rpx; padding-top: 18rpx; border-top: 2rpx solid var(--feige-divider-color, rgba(0, 0, 0, 0.06)); }
+  &__palette-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+  &__palette-options { display: flex; gap: 12rpx; margin-top: 12rpx; }
+  &__palette-option {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8rpx;
+    padding: 10rpx 4rpx;
+    border-radius: var(--feige-radius-md);
+    &--active { box-shadow: inset 0 0 0 2rpx var(--feige-text); }
+  }
+  &__palette-swatch { width: 56rpx; height: 56rpx; border-radius: var(--feige-radius-full); display: flex; align-items: center; justify-content: center; }
+  &__palette-dot { width: 28rpx; height: 28rpx; border-radius: var(--feige-radius-full); }
+  &__palette-label { color: var(--feige-text-secondary); font-size: calc(20rpx * var(--feige-font-scale, 1)); text-align: center; }
   &__font-options { display: flex; gap: 12rpx; margin-top: 8rpx; }
   &__font-option {
     flex: 1;

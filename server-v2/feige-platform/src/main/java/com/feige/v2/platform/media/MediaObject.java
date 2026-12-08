@@ -34,7 +34,26 @@ public record MediaObject(
         Instant createdAt,
         Instant deletedAt,
         boolean stripExif,
+        String uploadPurpose,
         long version) {
+
+    private static final String GENERATION_SEGMENT = "/generation/";
+
+    public static String generationKey(String logicalKey, PublicId id) {
+        return logicalKey + GENERATION_SEGMENT + id.value();
+    }
+
+    public static String logicalKeyOf(String objectKey) {
+        int generation = objectKey.lastIndexOf(GENERATION_SEGMENT);
+        return generation < 0 ? objectKey : objectKey.substring(0, generation);
+    }
+
+    public MediaObject(PublicId id, long tenantId, PublicId ownerId, String objectKey, String mimeType,
+                       long byteSize, String sha256, String magicSniffed, String moderationState, boolean quarantine,
+                       Instant retentionUntil, Instant createdAt, Instant deletedAt, boolean stripExif, long version) {
+        this(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed, moderationState, quarantine,
+                retentionUntil, createdAt, deletedAt, stripExif, null, version);
+    }
 
     public static final String PENDING = "PENDING";
     public static final String PENDING_UPLOAD = "PENDING_UPLOAD";
@@ -60,25 +79,31 @@ public record MediaObject(
     public static MediaObject pendingUpload(PublicId id, long tenantId, PublicId ownerId, String objectKey,
                                              MediaType declaredType, long byteSize, String sha256,
                                              boolean stripExif, Instant createdAt) {
+        return pendingUpload(id, tenantId, ownerId, objectKey, declaredType, byteSize, sha256, stripExif, null, createdAt);
+    }
+
+    public static MediaObject pendingUpload(PublicId id, long tenantId, PublicId ownerId, String objectKey,
+                                            MediaType declaredType, long byteSize, String sha256,
+                                            boolean stripExif, String purpose, Instant createdAt) {
         return new MediaObject(id, tenantId, ownerId, objectKey, declaredType.mime(), byteSize, sha256,
-                declaredType.mime(), PENDING_UPLOAD, true, null, createdAt, null, stripExif, 1L);
+                declaredType.mime(), PENDING_UPLOAD, true, null, createdAt, null, stripExif, purpose, 1L);
     }
 
     /** EXIF 剥离后按清洗字节重算内容寻址 key/size/sha：版本 +1，其余字段原样携带。 */
     public MediaObject rekeyedAfterCleanup(String newObjectKey, long newByteSize, String newSha256) {
         return new MediaObject(id, tenantId, ownerId, newObjectKey, mimeType, newByteSize, newSha256,
                 magicSniffed, moderationState, quarantine, retentionUntil, createdAt, deletedAt,
-                stripExif, version + 1);
+                stripExif, uploadPurpose, version + 1);
     }
 
     public MediaObject uploadedForScan(MediaType sniffed) {
         return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
-                sniffed.mime(), PENDING, true, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
+                sniffed.mime(), PENDING, true, retentionUntil, createdAt, deletedAt, stripExif, uploadPurpose, version + 1);
     }
 
     public MediaObject uploadedClean(MediaType sniffed) {
         return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
-                sniffed.mime(), PENDING, false, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
+                sniffed.mime(), PENDING, false, retentionUntil, createdAt, deletedAt, stripExif, uploadPurpose, version + 1);
     }
 
     /** 可对外分发：已审核通过、未隔离、未删除。 */
@@ -97,27 +122,27 @@ public record MediaObject(
 
     public MediaObject approved(Instant now) {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                APPROVED, false, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
+                APPROVED, false, retentionUntil, createdAt, deletedAt, stripExif, uploadPurpose, version + 1);
     }
 
     public MediaObject rejected() {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                REJECTED, true, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
+                REJECTED, true, retentionUntil, createdAt, deletedAt, stripExif, uploadPurpose, version + 1);
     }
 
     /** 扫描未完成：保持待审并把对象锁在隔离态，防止"未扫描即公读"。 */
     public MediaObject quarantinedForScan() {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                PENDING, true, retentionUntil, createdAt, deletedAt, stripExif, version + 1);
+                PENDING, true, retentionUntil, createdAt, deletedAt, stripExif, uploadPurpose, version + 1);
     }
 
     public MediaObject withRetention(Instant until) {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                moderationState, quarantine, until, createdAt, deletedAt, stripExif, version + 1);
+                moderationState, quarantine, until, createdAt, deletedAt, stripExif, uploadPurpose, version + 1);
     }
 
     public MediaObject markedDeleted(Instant now, Instant retention) {
         return new MediaObject(id, tenantId, ownerId, objectKey, mimeType, byteSize, sha256, magicSniffed,
-                moderationState, true, retention, createdAt, now, stripExif, version + 1);
+                moderationState, true, retention, createdAt, now, stripExif, uploadPurpose, version + 1);
     }
 }

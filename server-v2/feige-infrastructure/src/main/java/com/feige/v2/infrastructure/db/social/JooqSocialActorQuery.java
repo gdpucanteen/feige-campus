@@ -13,6 +13,7 @@ import java.util.Optional;
 
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.infrastructure.db.AccountSearchVisibility;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -38,7 +39,6 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
 
     private static final Table<?> ACCOUNT = table(name("account"));
     private static final Table<?> VERIFICATION = table(name("student_verification"));
-    private static final Table<?> PRIVACY = table(name("profile_privacy_setting"));
 
     private static final Field<byte[]> ACCOUNT_ID = field(name("account", "id"), byte[].class);
     private static final Field<String> STATUS = field(name("account", "status"), String.class);
@@ -60,9 +60,6 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
             .as("latest_verification_expires_at");
 
     private static final Field<byte[]> SV_ID = field(name("student_verification", "id"), byte[].class);
-    private static final Field<byte[]> PRIVACY_ACCOUNT = field(name("profile_privacy_setting", "account_id"), byte[].class);
-    private static final Field<Long> PRIVACY_TENANT = field(name("profile_privacy_setting", "tenant_id"), Long.class);
-    private static final Field<Boolean> PRIVACY_SEARCH = field(name("profile_privacy_setting", "allow_search_indexing"), Boolean.class);
 
     private final DSLContext dsl;
     private final com.feige.v2.kernel.time.TimeProvider time;
@@ -96,6 +93,35 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
                 row.get(MUTE_REASON)));
     }
 
+    /**
+     * 批量展示名（R-56 评论面同型）：一次 IN 查询取整页作者的 display_name。
+     * 不按状态过滤——与详情评论线程适配器（{@code JooqCommentThreadQueryAdapter}）的
+     * account join 口径一致：被禁言/停用账号的历史评论照常带原昵称展示，
+     * "注销即无名"的口径由调用方按缺席兜底（本实现只漏"读不到行"的账号）。
+     */
+    @Override
+    public java.util.Map<PublicId, String> handlesOf(java.util.Collection<PublicId> actorIds) {
+        Objects.requireNonNull(actorIds, "actorIds");
+        List<byte[]> keys = actorIds.stream().filter(Objects::nonNull)
+                .map(value -> com.feige.v2.infrastructure.db.UuidBytes.toBytes(value.uuid()))
+                .distinct().toList();
+        if (keys.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<PublicId, String> handles = new java.util.LinkedHashMap<>();
+        for (Record row : dsl.select(ACCOUNT_ID, DISPLAY_NAME).from(ACCOUNT)
+                .where(ACCOUNT_ID.in(keys))
+                .fetch()) {
+            PublicId actorId = id(row.get(ACCOUNT_ID));
+            String displayName = row.get(DISPLAY_NAME);
+            if (actorId == null || displayName == null) {
+                continue;
+            }
+            handles.put(actorId, displayName);
+        }
+        return java.util.Map.copyOf(handles);
+    }
+
     @Override
     public PublicId pseudonymFor(PublicId actorId, long schoolId) {
         Objects.requireNonNull(actorId, "actorId");
@@ -127,12 +153,10 @@ public final class JooqSocialActorQuery implements SocialActorQueryPort {
                 .and(STATUS.in(ACTIVE_STATUSES))
                 .and(DISPLAY_NAME.like(escaped + "%", '\\'))
                 // 设置页“允许被搜索”的执行点：存在该账号在该校的关闭行才排除；无行按默认 true。
-                .and(org.jooq.impl.DSL.notExists(org.jooq.impl.DSL.selectOne().from(PRIVACY)
-                        .where(PRIVACY_ACCOUNT.eq(ACCOUNT_ID))
-                        .and(PRIVACY_TENANT.eq(tenantId))
-                        .and(PRIVACY_SEARCH.isFalse())));
+                .and(AccountSearchVisibility.searchable(tenantId, excludeId == null ? null : excludeId.uuid(), ACCOUNT_ID));
         if (excludeId != null) {
-            condition = condition.and(ACCOUNT_ID.ne(com.feige.v2.infrastructure.db.UuidBytes.toBytes(excludeId.uuid())));
+            byte[] reader = com.feige.v2.infrastructure.db.UuidBytes.toBytes(excludeId.uuid());
+            condition = condition.and(ACCOUNT_ID.ne(reader));
         }
         String handleKey = null;
         PublicId idKey = null;

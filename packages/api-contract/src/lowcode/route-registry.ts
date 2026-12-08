@@ -42,6 +42,7 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
   // 登录页读 ?invite=（H5 海报二维码 / weapp 分享卡片），先落 pending 再兑换；
   // 白名单为空会让邀请链接的低代码入口被拦在登录页外。
   { pageKey: 'auth', h5: '/auth', miniProgram: '/v2/pages/auth/index', requiresAuth: false, allowedParams: ['invite'] },
+  { pageKey: 'agreement', h5: '/v2/pages/agreement/index', miniProgram: '/v2/pages/agreement/index', requiresAuth: false, allowedParams: ['docKey', 'category'] },
   { pageKey: 'campus', h5: '/campus', miniProgram: '/v2/pages-trade/campus/index', allowedParams: ['activityId'] },
   /**
    * 原生发布页真实消费五个参数：`threadRootId`（楼中楼根）、`replyTo` + `replyToHandle` +
@@ -53,9 +54,9 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
     pageKey: 'chat',
     miniProgram: '/v2/pages/chat/index',
     requiresAuth: true,
-    // 原生聊天页读 ?id=（已有会话）、?targetUserId=（新建会话），以及二手商品上下文
-    // ?listingId=&listingTitle=；此前只放行 targetUserId，等于把会话直达和商品上下文都拒了。
-    allowedParams: ['id', 'targetUserId', 'listingId', 'listingTitle'],
+    // 原生聊天页读 ?id=（已有会话）、?targetUserId=（新建会话）、?orderId=（订单沟通），
+    // 以及二手商品上下文 ?listingId=&listingTitle=。
+    allowedParams: ['id', 'targetUserId', 'listingId', 'listingTitle', 'orderId'],
   },
   {
     pageKey: 'secondhand-order',
@@ -71,6 +72,13 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
     h5: '/secondhand',
     miniProgram: '/v2/pages/lowcode/index',
     allowedParams: ['keyword', 'category', 'page'],
+  },
+  {
+    pageKey: 'secondhand-campaign',
+    h5: '/v2/pages-trade/secondhand-campaign/index',
+    miniProgram: '/v2/pages-trade/secondhand-campaign/index',
+    requiresAuth: true,
+    allowedParams: ['campaignKey'],
   },
   { pageKey: 'forum-home', h5: '/forum', miniProgram: '/v2/pages/lowcode/index' },
   { pageKey: 'errand-publish', h5: '/errand', miniProgram: '/v2/pages/lowcode/index' },
@@ -103,7 +111,7 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
     miniProgram: '/v2/pages-trade/listing-publish/index',
     requiresAuth: true,
     // 编辑已有商品：页面读 ?listingId= 后进入编辑态；白名单为空会把编辑入口挡在门外。
-    allowedParams: ['listingId'],
+    allowedParams: ['listingId', 'mode'],
   },
   { pageKey: 'wallet', h5: '/wallet', miniProgram: '/v2/pages-trade/wallet/index', requiresAuth: true, allowedParams: [] },
   { pageKey: 'wallet-withdraw', h5: '/wallet/withdraw', miniProgram: '/v2/pages-trade/wallet-withdraw/index', requiresAuth: true, allowedParams: [] },
@@ -112,7 +120,8 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
   { pageKey: 'address-book', h5: '/address-book', miniProgram: '/v2/pages-trade/address-book/index', requiresAuth: true, allowedParams: [] },
   { pageKey: 'favorites', h5: '/favorites', miniProgram: '/v2/pages-trade/favorites/index', requiresAuth: true, allowedParams: [] },
   { pageKey: 'membership', h5: '/membership', miniProgram: '/v2/pages-trade/membership/index', requiresAuth: true, allowedParams: [] },
-  { pageKey: 'notifications', h5: '/notifications', miniProgram: '/v2/pages-trade/notifications/index', requiresAuth: true, allowedParams: [] },
+  // notifyLayout 只用于独立页版式预览（?notifyLayout=grid|bento|dock|chips），不影响业务参数。
+  { pageKey: 'notifications', h5: '/notifications', miniProgram: '/v2/pages-trade/notifications/index', requiresAuth: true, allowedParams: ['notifyLayout'] },
   { pageKey: 'search', h5: '/search', miniProgram: '/v2/pages-trade/search/index', requiresAuth: true, allowedParams: ['scope'] },
   { pageKey: 'security', h5: '/security', miniProgram: '/v2/pages-trade/security/index', requiresAuth: true, allowedParams: [] },
   { pageKey: 'settings', h5: '/settings', miniProgram: '/v2/pages/settings/index', requiresAuth: true, allowedParams: [] },
@@ -125,19 +134,20 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
     // 旧的 topicId/page 从未被页面读取，属于“白名单有、端上无效果”。
     allowedParams: ['id', 'name'],
   },
-  { pageKey: 'content-detail', h5: '/content', miniProgram: '/v2/pages/content-detail/index', allowedParams: ['id'] },
-  { pageKey: 'user-profile', h5: '/user', miniProgram: '/v2/pages/user-profile/index', allowedParams: ['userId'] },
+  // 原生页读 ?id=、评论锚点 ?commentId=，以及赞/表态通知直达 ?focus=actors（打开互动名单）。
+  { pageKey: 'content-detail', h5: '/content', miniProgram: '/v2/pages/content-detail/index', allowedParams: ['id', 'commentId', 'focus', 'rootCommentId'] },
+  { pageKey: 'user-profile', h5: '/user', miniProgram: '/v2/pages/user-profile/index', allowedParams: ['userId', 'source'] },
   { pageKey: 'user-profile-lowcode', h5: '/user-profile-lowcode', miniProgram: '/v2/pages/lowcode/index', allowedParams: ['userId'] },
-  // 原生页详情读 ?id=、列表角色切 ?role=、tab 直达 ?tab=PUBLISHER|RIDER|OPEN（接单广场）。
-  { pageKey: 'errand-order', h5: '/errand/orders', miniProgram: '/v2/pages-trade/errand-order/index', requiresAuth: true, allowedParams: ['id', 'role', 'tab'] },
-  // 从二手订单发起跑腿代取：原生发布页读 ?sourceOrderId=&listingId=（校验来源与费用），
+  // 原生页详情读 ?id=、tab 直达 ?tab=PUBLISHER|RIDER|OPEN（接单广场）；列表角色由页面内切换。
+  { pageKey: 'errand-order', h5: '/errand/orders', miniProgram: '/v2/pages-trade/errand-order/index', requiresAuth: true, allowedParams: ['id', 'tab'] },
+  // 从二手订单发起跑腿代取：原生发布页读 ?sourceOrderId=（来源单号，费用与商品信息由该单裁决），
   // 以及跑腿表单预填六键 ?pickupPoint=&deliverToPoint=&itemType=&itemDescription=&
-  // itemValueYuanText=&tipYuanText=（低代码“已填好再确认”入口会带）。八个键均经页面
+  // itemValueYuanText=&tipYuanText=（低代码“已填好再确认”入口会带）。七个键均经页面
   // `prefill(key)` 真实消费，缺任何一个都会在动作校验期被 NAV_PARAM_NOT_ALLOWED 拒掉。
-  { pageKey: 'errand-publish-native', h5: '/errand-publish-native', miniProgram: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['sourceOrderId', 'listingId', 'pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
-  // 原生反馈页支持 `?category=&body=` 预填（非法分类忽略、body 截 4000）；此前白名单为空，
-  // 低代码“就这个问题提问”会被 NAV_PARAM_NOT_ALLOWED 拦下——补上这两个真正被消费的参数。
-  { pageKey: 'feedback', h5: '/feedback', miniProgram: '/v2/pages/feedback/index', requiresAuth: true, allowedParams: ['category', 'body'] },
+  { pageKey: 'errand-publish-native', h5: '/errand-publish-native', miniProgram: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['sourceOrderId', 'pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
+  // 原生反馈页支持 category/body 与来源事实 sourceType/sourceId 预填；帮助工单可从订单详情恢复归属，
+  // 页面读取哪些键必须与直达参数白名单逐项一致。
+  { pageKey: 'feedback', h5: '/feedback', miniProgram: '/v2/pages/feedback/index', requiresAuth: true, allowedParams: ['category', 'body', 'sourceType', 'sourceId'] },
   /**
    * 整页低代码入口（2026-11-11）：与原生页的 key 分开登记，原生入口不受影响；
    * 发布对应整页模板后，可从后台/直达链接访问低代码版，回滚仍回原生页。
@@ -167,10 +177,10 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
    * 白名单错了不会报“参数无效”，而是 NAV_PARAM_NOT_ALLOWED 直接把整次跳转拒掉。
    */
   { pageKey: 'publish-shell', miniProgram: '/v2/pages/publish/index', requiresAuth: true, allowedParams: ['threadRootId', 'replyTo', 'replyToHandle', 'replyToExcerpt', 'kind'] },
-  { pageKey: 'chat-shell', miniProgram: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['id', 'targetUserId', 'listingId', 'listingTitle'] },
-  { pageKey: 'content-detail-shell', miniProgram: '/v2/pages/content-detail/index', allowedParams: ['id'] },
+  { pageKey: 'chat-shell', miniProgram: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['id', 'targetUserId', 'listingId', 'listingTitle', 'orderId'] },
+  { pageKey: 'content-detail-shell', miniProgram: '/v2/pages/content-detail/index', allowedParams: ['id', 'commentId', 'focus', 'rootCommentId'] },
   { pageKey: 'dm-list-shell', miniProgram: '/v2/pages/dm-list/index', requiresAuth: true, allowedParams: [] },
-  { pageKey: 'user-profile-shell', miniProgram: '/v2/pages/user-profile/index', allowedParams: ['userId'] },
+  { pageKey: 'user-profile-shell', miniProgram: '/v2/pages/user-profile/index', allowedParams: ['userId', 'source'] },
   { pageKey: 'search-shell', miniProgram: '/v2/pages-trade/search/index', requiresAuth: true, allowedParams: ['scope'] },
   /**
    * P2 原生页的顶部运营位壳（2026-11-10）：钱包 / 邀请 / 反馈 / 帮助 / 跑腿订单 /
@@ -179,15 +189,216 @@ export const LOWCODE_PAGE_ROUTES: readonly LowcodePageRouteRegistration[] = [
    */
   { pageKey: 'wallet-shell', miniProgram: '/v2/pages-trade/wallet/index', requiresAuth: true, allowedParams: [] },
   { pageKey: 'invite-shell', miniProgram: '/v2/pages-trade/invite/index', requiresAuth: true, allowedParams: [] },
-  { pageKey: 'feedback-shell', miniProgram: '/v2/pages/feedback/index', requiresAuth: true, allowedParams: ['category', 'body'] },
+  { pageKey: 'feedback-shell', miniProgram: '/v2/pages/feedback/index', requiresAuth: true, allowedParams: ['category', 'body', 'sourceType', 'sourceId'] },
   { pageKey: 'help-shell', miniProgram: '/v2/pages/help/index', requiresAuth: true, allowedParams: [] },
-  { pageKey: 'errand-order-shell', miniProgram: '/v2/pages-trade/errand-order/index', requiresAuth: true, allowedParams: ['id', 'role', 'tab'] },
+  { pageKey: 'errand-order-shell', miniProgram: '/v2/pages-trade/errand-order/index', requiresAuth: true, allowedParams: ['id', 'tab'] },
   { pageKey: 'secondhand-order-shell', miniProgram: '/v2/pages-trade/secondhand-order/index', requiresAuth: true, allowedParams: ['listingId', 'id', 'tab'] },
   { pageKey: 'rider-onboarding-shell', miniProgram: '/v2/pages-trade/rider-onboarding/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'rider-invites-shell', miniProgram: '/v2/pages-trade/rider-invites/index', requiresAuth: true, allowedParams: [] },
+  // 3.4 增量纳管（2026-11-28）：原生页顶部"运营位"槽。原生业务不动，低代码只接管
+  // 页面顶部的可配区；未发布时槽位为空，页面与原实现逐像素一致。先覆盖四个高频页，
+  // 其余页按同一模式滚动接入（见 audit-findings/2026-11-28-lowcode-coverage-wave2.md）。
+  { pageKey: 'favorites-slot', miniProgram: '/v2/pages-trade/favorites/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'notifications-slot', miniProgram: '/v2/pages-trade/notifications/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'membership-slot', miniProgram: '/v2/pages-trade/membership/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'topics-slot', miniProgram: '/v2/pages/topics/index', allowedParams: [] },
+  { pageKey: 'topic-feed-slot', miniProgram: '/v2/pages/topic-feed/index', allowedParams: [] },
+  { pageKey: 'listing-publish-slot', miniProgram: '/v2/pages-trade/listing-publish/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'errand-publish-slot', miniProgram: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: [] },
+  // 信息流顶部运营位：feed 原生页只把顶部壳交给低代码，分页/缓存/审核仍走原生。
+  // 之前 feed 页用了未登记的 feed-shell，runtime 404、编辑器也发不出去；改用 -slot 语义登记。
+  { pageKey: 'feed-slot', miniProgram: '/v2/pages/feed/index', allowedParams: [] },
+  // 3.5 第二运营位（2026-11-29）：同一原生页的**底部**可配区，与顶部壳/槽独立发布、独立回滚。
+  // 只放内容型页面（不含发布/交易/资金/账户/安全），避免把写路径或资金面塞进装修层。
+  { pageKey: 'feed-bottom-slot', miniProgram: '/v2/pages/feed/index', allowedParams: [] },
+  { pageKey: 'topics-bottom-slot', miniProgram: '/v2/pages/topics/index', allowedParams: [] },
+  { pageKey: 'topic-feed-bottom-slot', miniProgram: '/v2/pages/topic-feed/index', allowedParams: [] },
+  { pageKey: 'favorites-bottom-slot', miniProgram: '/v2/pages-trade/favorites/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'notifications-bottom-slot', miniProgram: '/v2/pages-trade/notifications/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'membership-bottom-slot', miniProgram: '/v2/pages-trade/membership/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'content-detail-bottom-slot', miniProgram: '/v2/pages/content-detail/index', allowedParams: [] },
+  { pageKey: 'user-profile-bottom-slot', miniProgram: '/v2/pages/user-profile/index', allowedParams: [] },
+  { pageKey: 'search-bottom-slot', miniProgram: '/v2/pages-trade/search/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'chat-bottom-slot', miniProgram: '/v2/pages/chat/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'feedback-bottom-slot', miniProgram: '/v2/pages/feedback/index', requiresAuth: true, allowedParams: [] },
+  { pageKey: 'errand-order-bottom-slot', miniProgram: '/v2/pages-trade/errand-order/index', requiresAuth: true, allowedParams: [] },
 ]
 
 /** 平台外链域名白名单：精确域或其子域。 */
 export const LOWCODE_EXTERNAL_LINK_HOSTS: readonly string[] = ['feige.com']
+
+/**
+ * 真正挂了低代码槽位的原生页 key（2026-11-28）。
+ *
+ * <p>注册表里有一批"原生-only"的 pageKey：它们只是导航目标，原生页从未消费
+ * 对应 schema。编辑器把整张注册表都塞进 pageKey 下拉，运营选了 `wallet` 发布后
+ * 页面毫无变化——不报错、不白屏，是最难排查的一种"静默不生效"。
+ * 这里把"端上确实有宿主"的 key 显式列出，编辑器据此只让新建/改绑到可渲染 key；
+ * 清单必须与 `apps/mini-program/src/v2/lowcode/shell-slots.spec.ts` 的槽位断言同步。
+ */
+export const MOUNTED_LOWCODE_PAGE_KEYS: readonly string[] = [
+  'publish-shell',
+  'chat-shell',
+  'content-detail-shell',
+  'dm-list-shell',
+  'user-profile-shell',
+  'search-shell',
+  'wallet-shell',
+  'invite-shell',
+  'feedback-shell',
+  'help-shell',
+  'errand-order-shell',
+  'secondhand-order-shell',
+  'rider-onboarding-shell',
+  'rider-invites-shell',
+  'settings-lowcode',
+  // 2026-11-28 第二批：原生页顶部运营位（只接管顶部可配区，业务芯保持硬编码）。
+  'favorites-slot',
+  'notifications-slot',
+  'membership-slot',
+  'topics-slot',
+  'topic-feed-slot',
+  'listing-publish-slot',
+  'errand-publish-slot',
+  'feed-slot',
+  // 2026-11-29 第二运营位（底部）：12 个独立 pageKey，均绑定真实宿主，未发布为空。
+  'feed-bottom-slot',
+  'topics-bottom-slot',
+  'topic-feed-bottom-slot',
+  'favorites-bottom-slot',
+  'notifications-bottom-slot',
+  'membership-bottom-slot',
+  'content-detail-bottom-slot',
+  'user-profile-bottom-slot',
+  'search-bottom-slot',
+  'chat-bottom-slot',
+  'feedback-bottom-slot',
+  'errand-order-bottom-slot',
+  // 2026-11-28：campus 页自绘整页低代码分支（非 lowcode/index 宿主），此前用了未登记的 campus-index，
+  // 发布预检必然拒收 → 整页试点永远无法上线。改用已登记 key，并纳入可渲染集合。
+  'campus',
+]
+
+/** 该 pageKey 发布后是否真的会被某个宿主渲染（整页低代码路由 / 已挂槽位 / 已挂壳）。 */
+export function isRenderablePageKey(pageKey: string): boolean {
+  if (MOUNTED_LOWCODE_PAGE_KEYS.includes(pageKey)) return true
+  const registration = findPageRoute(pageKey)
+  return registration?.miniProgram?.endsWith('/lowcode/index') === true
+}
+
+/**
+ * 页面装修策略（2026-11-28 十项路线 Phase 0）：
+ * - full：整页交给低代码（含自绘 campus 与壳页）
+ * - slot：只接管原生页顶部一条可配区，业务芯保持原生
+ * - native-exempt：明确不接管，必须写理由；不能靠口头知识判断
+ */
+export type LowcodeDecorationPolicy = 'full' | 'slot' | 'native-exempt'
+
+export interface LowcodeDecorationDecision {
+  pageKey: string
+  policy: LowcodeDecorationPolicy
+  reason?: string
+}
+
+/**
+ * 不接管装修的原生页理由。新增 native-exempt 必须在这里登记理由，
+ * 否则 `route-registry.spec.ts` 的装修策略用例会失败——避免"这个页面到底能不能配"变成口头知识。
+ */
+const NATIVE_EXEMPT_REASONS: Readonly<Record<string, string>> = {
+  auth: '登录/邀请码兑换是认证写路径，装修不能插入可执行内容',
+  agreement: '协议与规则正文以服务端已发布版本为准，装修层只配置跳转入口',
+  publish: '原生发布器承担内容状态机与风控，低代码只做入口',
+  chat: '即时通讯会话有独立消息状态与鉴权，装修不改写路径',
+  'secondhand-order': '交易订单状态机与资金/仲裁绑定，保持原生',
+  'secondhand-campaign': '校园专题正文读取有效排期与库存，装修层配置导航入口',
+  feed: '原生信息流有分页/缓存与内容审核状态，避免双读模型',
+  'listing-publish': '商品发布表单含价格/库存/图片校验，保持原生',
+  wallet: '钱包余额与资金安全，禁止装修层覆盖',
+  'wallet-withdraw': '提现是资金写路径，禁止装修层覆盖',
+  'wallet-withdrawals': '提现记录涉及账户隐私，保持原生',
+  'wallet-payments': '支付记录涉及账户隐私，保持原生',
+  'address-book': '地址簿是隐私数据写路径，保持原生',
+  favorites: '收藏状态与账号绑定，保持原生',
+  membership: '会员权益与订单绑定，保持原生',
+  notifications: '通知已读状态与账号绑定，保持原生',
+  search: '搜索涉及索引与租户过滤，保持原生',
+  security: '安全设置是账户写路径，禁止装修层覆盖',
+  settings: '设置项有服务端消费契约，保持原生',
+  topics: '话题聚合有审核与排序状态，保持原生',
+  'topic-feed': '话题详情有分页与审核状态，保持原生',
+  'content-detail': '内容详情有评论树与审核状态，保持原生',
+  'user-profile': '用户主页涉及隐私与关系链，保持原生',
+  'errand-order': '跑腿订单状态机与骑手履约绑定，保持原生',
+  'errand-publish-native': '跑腿发布表单含地址/价格校验，保持原生',
+  'rider-invites': '邀约接受和拒绝会改变履约状态，操作保留原生；仅展示提示可配置',
+  feedback: '反馈提交是写路径，保持原生',
+}
+
+export function decorationPolicyOf(pageKey: string): LowcodeDecorationDecision {
+  if (!findPageRoute(pageKey)) throw new Error(`未登记的 pageKey：${pageKey}`)
+  if (pageKey.endsWith('-slot')) return { pageKey, policy: 'slot' }
+  if (isRenderablePageKey(pageKey)) return { pageKey, policy: 'full' }
+  const reason = NATIVE_EXEMPT_REASONS[pageKey]
+  return reason
+    ? { pageKey, policy: 'native-exempt', reason }
+    : { pageKey, policy: 'native-exempt' }
+}
+
+/**
+ * 原生业务页的“装修落点”：路由 pageKey 仍表示导航目标，编辑器发布时必须落到真实宿主槽位，
+ * 否则发布成功但页面毫无反应。16 个内容型原生页都有顶部壳/槽位，**不再计入无装修面豁免**。
+ */
+const NATIVE_ROUTE_DECORATION_SURFACES: Readonly<Record<string, string>> = {
+  publish: 'publish-shell',
+  chat: 'chat-shell',
+  'secondhand-order': 'secondhand-order-shell',
+  'listing-publish': 'listing-publish-slot',
+  favorites: 'favorites-slot',
+  membership: 'membership-slot',
+  notifications: 'notifications-slot',
+  search: 'search-shell',
+  topics: 'topics-slot',
+  'topic-feed': 'topic-feed-slot',
+  'content-detail': 'content-detail-shell',
+  'user-profile': 'user-profile-shell',
+  'errand-order': 'errand-order-shell',
+  'rider-invites': 'rider-invites-shell',
+  'errand-publish-native': 'errand-publish-slot',
+  feedback: 'feedback-shell',
+  feed: 'feed-slot',
+}
+
+/** 原生阅读/认证/资金/账户安全页不开放装修正文；低代码仍可导航到这些页。 */
+const NO_DECORATION_SURFACE_KEYS = [
+  'auth',
+  'agreement',
+  'secondhand-campaign',
+  'wallet',
+  'wallet-withdraw',
+  'wallet-withdrawals',
+  'wallet-payments',
+  'address-book',
+  'security',
+  'settings',
+] as const
+
+export function decorationSurfaceOf(pageKey: string): string | null {
+  return NATIVE_ROUTE_DECORATION_SURFACES[pageKey] ?? null
+}
+
+export function noDecorationSurfaceKeys(): readonly string[] {
+  return NO_DECORATION_SURFACE_KEYS
+}
+
+/** 全量装修策略矩阵；76 条登记每条都必须有且只有一个策略。 */
+export function lowcodeDecorationMatrix(): readonly LowcodeDecorationDecision[] {
+  return LOWCODE_PAGE_ROUTES.map((registration) => decorationPolicyOf(registration.pageKey))
+}
+
+/** 编辑器 pageKey 下拉只应列出的路由；导航目标仍用全量注册表。 */
+export function renderablePageRoutes(): readonly LowcodePageRouteRegistration[] {
+  return LOWCODE_PAGE_ROUTES.filter((registration) => isRenderablePageKey(registration.pageKey))
+}
 
 /** 登录上下文永远不能触碰的参数键（与页面参数禁列同源口径）。 */
 const FORBIDDEN_NAV_PARAM_KEYS: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']

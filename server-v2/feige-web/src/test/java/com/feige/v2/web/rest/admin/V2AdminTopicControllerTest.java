@@ -136,6 +136,17 @@ class V2AdminTopicControllerTest {
     }
 
     @Test
+    @DisplayName("DELETE /admin/topics/{id}：理由超过契约上限 512 → 400 不进服务（审计不留超长段）")
+    void archiveRejectsOverlongReason() throws Exception {
+        mvc.perform(delete("/api/v2/admin/topics/" + TOPIC_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .queryParam("reason", "长".repeat(513)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(topics);
+    }
+
+    @Test
     @DisplayName("DELETE /admin/topics/{id}：停用回执 archived 双态 + TOPIC_ARCHIVE 审计")
     void archivesTopic() throws Exception {
         when(topics.topicDetail(V2AdminEndpointHarness.TENANT_A, TOPIC_ID))

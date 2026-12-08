@@ -75,6 +75,26 @@ class JooqRefundOrderRepositoryTest {
     }
 
     @Test
+    @DisplayName("最新退款：租户、付款人和支付单条件下推，按创建时间与 ID 倒序且有界")
+    void latestRefundIsOwnerScopedAndBounded() {
+        PublicId paymentId = PublicId.random();
+        PublicId userId = PublicId.random();
+
+        assertThat(repository.findLatestForPaymentOwner(TENANT, userId, paymentId)).isEmpty();
+
+        assertThat(db.lastSql()).containsIgnoringCase("join `payment_order`");
+        assertThat(db.wherePart()).contains("`refund_order`.`tenant_id` = ?")
+                .contains("`payment_order`.`tenant_id` = ?")
+                .contains("`payment_order`.`user_id` = ?")
+                .contains("`refund_order`.`payment_order_id` = ?");
+        assertThat(db.lastSql()).containsIgnoringCase("order by `refund_order`.`created_at` desc")
+                .containsIgnoringCase("`refund_order`.`id` desc")
+                .containsIgnoringCase("limit ?");
+        assertThat(db.lastBindings()).contains(TENANT, TENANT, UuidBytes.toBytes(userId.uuid()),
+                UuidBytes.toBytes(paymentId.uuid()), 1L);
+    }
+
+    @Test
     @DisplayName("save：状态迁移（REQUESTED→PROCESSING）带版本 CAS，同时推进 attempts")
     void saveAdvancesStateWithCas() {
         RefundOrder refund = newRefund().processing(T0.plusSeconds(5));

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason;
@@ -70,6 +71,19 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  */
 public class ErrandApplicationService extends ErrandServiceSupport
         implements com.feige.v2.commerce.port.ErrandAdvancePort {
+
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+
+    public ErrandSlaTaskService.Opened openSlaTaskFromAdmin(long tenantId, PublicId orderId,
+            ErrandSlaTaskKind kind, ErrandSlaLayer layer, Instant dueAt, PublicId owner,
+            PublicId actor, com.feige.v2.contracts.idempotency.IdempotencyKey key) {
+        return Objects.requireNonNull(slaTasks, "slaTasks").openFromAdmin(tenantId, orderId, kind, layer,
+                dueAt, owner, actor, key, idempotency);
+    }
 
 
     static final String ACTION_PLACE = "errand.place";
@@ -175,6 +189,10 @@ public class ErrandApplicationService extends ErrandServiceSupport
     private java.util.function.BooleanSupplier publishEnabled = () -> true;
     private java.util.function.BooleanSupplier acceptEnabled = () -> true;
 
+    boolean isAcceptEnabled() {
+        return acceptEnabled.getAsBoolean();
+    }
+
     /** 跑腿发布/接单总开关注入（2026-10-28 backlog）：热读 forum_setting。 */
     public void setFeatureFlags(java.util.function.BooleanSupplier publishEnabled,
                                java.util.function.BooleanSupplier acceptEnabled) {
@@ -184,6 +202,26 @@ public class ErrandApplicationService extends ErrandServiceSupport
 
 
     // ------------------------------------------------------------------ 命令入参
+
+    public record PlacementRequest(long tenantId, PublicId campusId, int requiredRiderTier,
+            int distanceMeters, Instant serviceWindowStart, Instant serviceWindowEnd, String pickUpPoint,
+            String deliverToPoint, String itemType, String itemDescription, Long itemValueMinor,
+            Money fee, String sourceKind, PublicId sourceOrderId) {
+
+        String fingerprint() {
+            return RequestFingerprint.of(tenantId, campusId, requiredRiderTier, distanceMeters,
+                    serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, itemType,
+                    itemDescription, itemValueMinor, fee, sourceKind, sourceOrderId);
+        }
+
+        public PlaceErrandOrder withPolicy(ErrandFulfillmentPolicy policy, String traceId,
+                long minimum, long maximum, long valueCeiling) {
+            return new PlaceErrandOrder(tenantId, campusId, requiredRiderTier, distanceMeters,
+                    serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, itemType,
+                    itemDescription, itemValueMinor, fee, policy, traceId, minimum, maximum, valueCeiling,
+                    sourceKind, sourceOrderId);
+        }
+    }
 
     public record PlaceErrandOrder(
             long tenantId,
@@ -205,6 +243,12 @@ public class ErrandApplicationService extends ErrandServiceSupport
             Long itemValueCeilingMinor,
             String sourceKind,
             PublicId sourceOrderId) {
+
+        PlacementRequest request() {
+            return new PlacementRequest(tenantId, campusId, requiredRiderTier, distanceMeters,
+                    serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, itemType,
+                    itemDescription, itemValueMinor, fee, sourceKind, sourceOrderId);
+        }
 
         public PlaceErrandOrder {
             fulfillmentPolicy = Objects.requireNonNull(fulfillmentPolicy,
@@ -301,6 +345,12 @@ public class ErrandApplicationService extends ErrandServiceSupport
 
     public record RefundReceipt(long tenantId, PublicId orderId, PublicId ticketId, Money refundedAmount,
                                 String messageId, String traceId) {
+    }
+
+
+    /** 资金 worker 异步拒绝跑腿退款；只记录拒绝事实，不改变订单的退款状态。 */
+    public record RefundRejection(long tenantId, PublicId orderId, PublicId ticketId, String businessEventId,
+                                  String reason, String traceId) {
     }
 
 
@@ -483,11 +533,14 @@ public class ErrandApplicationService extends ErrandServiceSupport
      */
     public record AdminListFilter(String state, String blockReason, String riskLevel,
                                   Boolean disputeOpen, Boolean pendingConfirmation, Instant now,
-                                  String sourceKind, PublicId sourceOrderId, String closeKind) {
+                                  String sourceKind, PublicId sourceOrderId, String closeKind,
+                                  String orderNo, String sourceOrderNo, PublicId riderId, PublicId campusId,
+                                  Instant createdFrom, Instant createdTo) {
 
         ErrandOrderRepository.AdminFilter toPort() {
             return new ErrandOrderRepository.AdminFilter(state, blockReason, riskLevel,
-                    disputeOpen, pendingConfirmation, now, sourceKind, sourceOrderId, closeKind);
+                    disputeOpen, pendingConfirmation, now, sourceKind, sourceOrderId, closeKind,
+                    orderNo, sourceOrderNo, riderId, campusId, createdFrom, createdTo);
         }
     }
 
@@ -502,10 +555,20 @@ public class ErrandApplicationService extends ErrandServiceSupport
     }
 
 
+    /** 管理端跑腿工作台状态计数（只读快照）。 */
+    public Map<ErrandOrderState, Integer> countsByStates(long tenantId, Set<ErrandOrderState> states) {
+        return readModel.countsByStates(tenantId, states);
+    }
+
     /**
      * 跑腿订单列表查询：角色视角 + 游标 + 页大小（契约 {@code limit} 为 1~100）。
      */
-    public record ListErrands(ErrandOrderRepository.PartyRole role, String cursor, int limit) {
+    public record ListErrands(ErrandOrderRepository.PartyRole role, String cursor, int limit,
+                              ErrandOrderState state) {
+
+        public ListErrands(ErrandOrderRepository.PartyRole role, String cursor, int limit) {
+            this(role, cursor, limit, null);
+        }
 
         private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 
@@ -521,6 +584,25 @@ public class ErrandApplicationService extends ErrandServiceSupport
             }
             return limit;
         }
+    }
+
+    public ErrandFundsPreview.Plan previewFunds(ErrandOrder order, ErrandFundsPreview.Action action,
+                                               Money amount, ActiveTenant actor) {
+        return previewFunds(order,action,amount,actor,false);
+    }
+
+    public ErrandFundsPreview.Plan previewFundsForExecution(ErrandOrder order, ErrandFundsPreview.Action action,
+                                                           Money amount, ActiveTenant actor) {
+        return previewFunds(order,action,amount,actor,true);
+    }
+
+    private ErrandFundsPreview.Plan previewFunds(ErrandOrder order,ErrandFundsPreview.Action action,
+                                                Money amount,ActiveTenant actor,boolean locking) {
+        if (order.tenantId() != actor.tenantId() || !actor.role().administrative()) {
+            throw ErrorCode.ACCESS_DENIED.of("需要本校管理员身份");
+        }
+        return ErrandFundsPreview.decide(this, order, action, amount,
+                new Supervision(actor.actorId(), actor.role(), "处置影响预览", "PREVIEW", time.now()),locking);
     }
 
     private final ErrandLifecycleService lifecycle;
@@ -607,12 +689,34 @@ public class ErrandApplicationService extends ErrandServiceSupport
                 .orElse(Money.ZERO_CNY);
     }
 
+    public Optional<ErrandOrder> completedPlacement(PlacementRequest request, ActiveTenant actor, IdempotencyKey key) {
+        return lifecycle.completedPlacement(request, actor, key);
+    }
+
     public ErrandOrder placeOrder(PlaceErrandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
-        // 跑腿发布总开关（errand.publishEnabled）：0=关闭发布任务，在落单/收款之前如实拒绝。
+        // 无效命令在开关关闭时仍优先得到原有的关闭提示。有效请求的开关与校区策略
+        // 在生命周期内、幂等结果回放之后检查，避免响应丢失后的重试被新配置挡住。
+        if (command == null || actor == null || idempotencyKey == null) {
+            assertPublishAllowed(command, actor);
+        }
+        return lifecycle.placeOrder(command, actor, idempotencyKey);
+    }
+
+    void assertPublishAllowed(PlaceErrandOrder command, ActiveTenant actor) {
+        assertPublishFeatureEnabled();
+        ErrandCampusZoneService schoolPolicy = campusZones;
+        if (schoolPolicy != null && actor != null) {
+            schoolPolicy.assertSchoolPublishingEnabled(actor.tenantId());
+            if (command != null) {
+                schoolPolicy.assertServiceableAt(actor.tenantId(), command.campusId(), time.now());
+            }
+        }
+    }
+
+    private void assertPublishFeatureEnabled() {
         if (!publishEnabled.getAsBoolean()) {
             throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("跑腿任务发布当前关闭，请稍后再试");
         }
-        return lifecycle.placeOrder(command, actor, idempotencyKey);
     }
 
     public ErrandOrder consumePaymentSucceeded(PaymentSucceededNotice notice) {
@@ -624,6 +728,8 @@ public class ErrandApplicationService extends ErrandServiceSupport
         if (!acceptEnabled.getAsBoolean()) {
             throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("跑腿接单当前关闭，请稍后再试");
         }
+        ErrandCampusZoneService schoolPolicy = campusZones;
+        if (schoolPolicy != null) schoolPolicy.assertSchoolAcceptingEnabled(actor.tenantId());
         return lifecycle.accept(command, actor);
     }
 
@@ -704,6 +810,10 @@ public class ErrandApplicationService extends ErrandServiceSupport
         return settlement.confirmRefund(receipt);
     }
 
+    public ErrandOrder refundRejected(RefundRejection rejection) {
+        return settlement.refundRejected(rejection);
+    }
+
     public ErrandOrder acceptOwnOrder(PublicId orderId, ErrandOrder.LocationConsent consent, ActiveTenant actor, String traceId) {
         if (!acceptEnabled.getAsBoolean()) {
             throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("跑腿接单当前关闭，请稍后再试");
@@ -727,12 +837,37 @@ public class ErrandApplicationService extends ErrandServiceSupport
         return readModel.ridersForAdmin(tenantId, state, cursor, limit);
     }
 
+    public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit, Instant now) {
+        return readModel.rescueQueue(tenantId, blockReason, cursor, limit, now);
+    }
+
     public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit) {
         return readModel.rescueQueue(tenantId, blockReason, cursor, limit);
     }
 
     public ErrandOrder orderForAdmin(long tenantId, PublicId orderId) {
         return readModel.orderForAdmin(tenantId, orderId);
+    }
+
+    public ErrandOrderRepository.AdminOrderSummary adminSummary(long tenantId, PublicId orderId) {
+        return orders.adminSummary(tenantId, orderId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("本校没有该跑腿订单"));
+    }
+
+    public ErrandOrderRepository.AdminFulfillmentText adminFulfillmentText(long tenantId, PublicId orderId) {
+        return orders.adminFulfillmentText(tenantId, orderId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("本校没有该跑腿订单"));
+    }
+
+    public CursorPage<ErrandOrderRepository.AdminOrderSummary> adminSummaryPage(long tenantId,
+            AdminListFilter filter, String cursor, int limit) {
+        return orders.adminSummaryPage(tenantId, filter.toPort(), cursor, ListErrands.pageSize(limit));
+    }
+
+    public CursorPage<ErrandOrderRepository.AdminOrderSummary> rescueSummaryPage(long tenantId, String reason,
+            String cursor, int limit, Instant now) {
+        return orders.rescueSummaryPage(tenantId, reason, cursor, ListErrands.pageSize(limit), now,
+                policy.settlementRetryDelay());
     }
 
     public Optional<AdminDisputeDetail> adminDispute(long tenantId, PublicId orderId) {
@@ -756,12 +891,16 @@ public class ErrandApplicationService extends ErrandServiceSupport
     }
 
     public CursorPage<ErrandOrder> openPool(ActiveTenant actor, String cursor, int limit) {
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_POOL_READ);
         return readModel.openPool(actor, cursor, limit);
     }
 
     /** 任务关键词搜索（用户侧）：委托读模型，谓词与租户隔离语义同接单广场。 */
     public CursorPage<ErrandOrder> searchVisibleTasks(ActiveTenant actor, String keyword, String cursor,
                                                        int limit) {
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_SEARCH);
         return readModel.searchVisibleTasks(actor, keyword, cursor, limit);
     }
 

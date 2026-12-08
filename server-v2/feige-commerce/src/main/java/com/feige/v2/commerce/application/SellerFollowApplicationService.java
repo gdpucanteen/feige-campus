@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import com.feige.v2.commerce.port.SecondhandSellerDirectoryPort;
 import com.feige.v2.commerce.port.SellerFollowRepository;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -15,20 +16,27 @@ import com.feige.v2.kernel.time.TimeProvider;
 /**
  * 关注卖家用例（V117，P2-1）。
  *
- * <p>关系幂等：(follower_id, seller_id) 唯一约束兜底，重复关注返回已关注状态；
- * 取关硬删，重复取关同样 200。禁言/拉黑校验在控制器层通过 SocialBlockCheck 端口注入。
+ * <p>关系幂等：(tenant_id, follower_id, seller_id) 唯一约束兜底，重复关注返回已关注状态；
+ * 取关硬删，重复取关同样 200。卖家归属与双向拉黑校验在应用层完成，所有关系 SQL 限定租户。
  */
 public final class SellerFollowApplicationService {
 
     private final SellerFollowRepository follows;
     private final TimeProvider time;
     private final SocialBlockCheck blockCheck;
+    private final SecondhandSellerDirectoryPort sellers;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public SellerFollowApplicationService(SellerFollowRepository follows, TimeProvider time,
-                                          SocialBlockCheck blockCheck) {
+                                          SocialBlockCheck blockCheck, SecondhandSellerDirectoryPort sellers) {
         this.follows = Objects.requireNonNull(follows, "follows");
         this.time = Objects.requireNonNull(time, "time");
         this.blockCheck = Objects.requireNonNull(blockCheck, "blockCheck");
+        this.sellers = Objects.requireNonNull(sellers, "sellers");
     }
 
     /** 关注卖家（幂等）。返回当前关注状态。 */
@@ -37,8 +45,13 @@ public final class SellerFollowApplicationService {
         if (actor.actorId().equals(sellerId)) {
             throw ErrorCode.VALIDATION_FAILED.of("不能关注自己");
         }
+        requireSellerInTenant(actor, sellerId);
+        if (actionDecisions != null) {
+            actionDecisions.require(actor, sellerId, null,
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_SELLER_FOLLOW);
+        }
         blockCheck.requireNotBlocked(actor.tenantId(), actor.actorId(), sellerId);
-        if (follows.find(actor.actorId(), sellerId).isEmpty()) {
+        if (follows.find(actor.tenantId(), actor.actorId(), sellerId).isEmpty()) {
             // upsert 返回的落库行此处无消费方（关注状态恒 true），接收即死存储。
             follows.upsert(actor.tenantId(), actor.actorId(), sellerId, time.now());
         }
@@ -48,14 +61,16 @@ public final class SellerFollowApplicationService {
     /** 取消关注（幂等）。返回当前关注状态。 */
     public FollowState unfollow(ActiveTenant actor, PublicId sellerId) {
         Objects.requireNonNull(sellerId, "sellerId");
-        follows.remove(actor.actorId(), sellerId);
+        requireSellerInTenant(actor, sellerId);
+        follows.remove(actor.tenantId(), actor.actorId(), sellerId);
         return new FollowState(sellerId.value(), false);
     }
 
     /** 查询关注状态。 */
     public FollowState status(ActiveTenant actor, PublicId sellerId) {
         Objects.requireNonNull(sellerId, "sellerId");
-        boolean followed = follows.find(actor.actorId(), sellerId).isPresent();
+        requireSellerInTenant(actor, sellerId);
+        boolean followed = follows.find(actor.tenantId(), actor.actorId(), sellerId).isPresent();
         return new FollowState(sellerId.value(), followed);
     }
 
@@ -75,6 +90,14 @@ public final class SellerFollowApplicationService {
             return Set.of();
         }
         return follows.followedAmong(actor.actorId(), sellerIds, actor.tenantId());
+    }
+
+    /** 归属缺失、未登记学校与他校卖家都按不存在处理，状态接口不得成为存在性探针。 */
+    private void requireSellerInTenant(ActiveTenant actor, PublicId sellerId) {
+        SecondhandSellerDirectoryPort.HomeSchool home = sellers.findHomeSchool(sellerId);
+        if (!home.exists() || home.schoolId() == null || home.schoolId() != actor.tenantId()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("卖家不存在: " + sellerId);
+        }
     }
 
     // ------------------------------------------------------------------ 契约形状

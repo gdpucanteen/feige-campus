@@ -23,7 +23,7 @@
                 :class="{ 'is-active': scoreX10 >= n * 5 }" @tap="pickScore(n * 5)">{{ scoreX10 >= n * 5 ? '★' : '☆' }}</text>
           <text class="v2-course__score">{{ scoreX10 > 0 ? (scoreX10 / 10).toFixed(1) : '—' }}</text>
         </view>
-        <input v-model="comment" class="v2-course__input" maxlength="1000"
+        <input v-model="comment" placeholder-class="feige-ph" cursor-spacing="20" class="v2-course__input" maxlength="1000"
                :placeholder="t('mini.course.commentPlaceholder')" />
         <button class="feige-pill" :disabled="submitting" @tap="submit">
           {{ submitting ? t('mini.common.processing') : t('mini.course.submit') }}
@@ -39,6 +39,7 @@
           <text class="v2-course__item-score">{{ ratingLabel(item) }}</text>
           <text class="v2-course__item-text">{{ item.masked ? t('mini.course.maskedComment') : (item.comment || t('mini.course.noComment')) }}</text>
           <button v-if="selfUserId !== '' && item.authorId === selfUserId" class="v2-course__delete"
+                  :disabled="removingRatingId === item.id"
                   @tap="removeRating(item)">{{ t('mini.course.delete') }}</button>
         </view>
         <text v-if="ratings.length === 0" class="v2-course__meta">{{ t('mini.course.emptyRatings') }}</text>
@@ -92,6 +93,8 @@ const ratings = ref<CourseRatingItem[]>([])
 const ratingsCursor = ref<string | null>(null)
 const ratingsHasMore = ref(false)
 const ratingsLoadingMore = ref(false)
+// 删评分在途闸：确认弹窗后响应返回前连点只发一次 deleteCourseRating，避免并发重复删除
+const removingRatingId = ref('')
 const selfUserId = ref('')
 const scoreX10 = ref(0)
 const comment = ref('')
@@ -182,8 +185,10 @@ async function submit(): Promise<void> {
 }
 
 async function removeRating(item: CourseRatingItem): Promise<void> {
+  if (removingRatingId.value) return
   const confirmed = await Taro.showModal({ title: t('mini.misc.notice'), content: t('mini.course.deleteConfirm') })
   if (!confirmed.confirm) return
+  removingRatingId.value = item.id
   try {
     await deleteCourseRating(item.id)
     ratings.value = ratings.value.filter((row) => row.id !== item.id)
@@ -191,6 +196,8 @@ async function removeRating(item: CourseRatingItem): Promise<void> {
     feigeToast(t('mini.course.deleteSucceeded'))
   } catch (cause) {
     feigeToast(errorTextOf(cause, t('mini.course.deleteFailed')))
+  } finally {
+    removingRatingId.value = ''
   }
 }
 
@@ -204,12 +211,13 @@ onMounted(() => {
 })
 
 defineExpose({ state, errorText, course, ratings, scoreX10, comment, submitting, myRating, averageText,
-  creditText, pickScore, submit, removeRating, ratingLabel, loadCourse, loadMoreRatings })
+  creditText, pickScore, submit, removeRating, removingRatingId, ratingLabel, loadCourse, loadMoreRatings })
 </script>
 
 <style lang="scss">
 .v2-course {
-  min-height: 100vh;
+  min-height: 100ah;
+  min-height: 100dvh;
   background: var(--feige-bg);
   &__body { padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 20rpx; }
   &__card { background: var(--feige-surface); border: 1PX solid var(--feige-border-strong); border-radius: var(--feige-radius-md); padding: var(--feige-card-pad); display: flex; flex-direction: column; gap: 10rpx; }

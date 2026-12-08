@@ -49,7 +49,7 @@ public interface AdminReadGateway {
      * 把编造的状态值筛成空页，和把它收下当没看见，是同一件事的两种做法。
      */
     record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
-                       String authorId) {
+                       String authorId, Boolean freeGift) {
 
         public static AdminFilter none() {
             return new AdminFilter(null, null, null, null, null, null);
@@ -66,7 +66,12 @@ public interface AdminReadGateway {
         }
 
         public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification) {
-            this(state, keyword, bizType, reviewOnly, verification, null);
+            this(state, keyword, bizType, reviewOnly, verification, null, null);
+        }
+
+        public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
+                           String authorId) {
+            this(state, keyword, bizType, reviewOnly, verification, authorId, null);
         }
 
         public AdminFilter {
@@ -128,6 +133,23 @@ public interface AdminReadGateway {
     QueuesOverview queueOverview(TenantScoped scope, Instant now);
 
     /**
+     * 运营驾驶舱的存量事实（契约 {@code AdminOpsSnapshot}）：在售商品数与挂牌均价、
+     * 跑腿待接单数、当日活跃去重账号数（DAU）。
+     *
+     * <p>为什么单开一格而不是塞进 {@link #queueOverview}：这三枚不是"待我审的东西"，
+     * 而是"经营盘子在转什么"——在售/待接单是供给侧的存量，DAU 是需求侧的当日事实，
+     * 与待办队列混在一张卡里会让"没人接单"和"没人审"看起来是一类问题。
+     *
+     * @param dayStart 当日（UTC）00:00 的绝对时刻，用于 DAU 口径；其余三枚不看时间窗
+     */
+    OpsSnapshot opsSnapshot(TenantScoped scope, Instant dayStart);
+
+    /** @param avgOnSalePriceMinor 在售挂牌均价（分）；无在售商品时为 null（不编 0） */
+    record OpsSnapshot(long onSaleListingCount, Long avgOnSalePriceMinor, long pendingErrandAcceptCount,
+                       long todayActiveUserCount) {
+    }
+
+    /**
      * 按天时间序列（V69，[from,to) 窗口，UTC 日界）：运营概况/数据看板的趋势图数据源。
      * 没有事实的日期不出行（前端按日期轴补零），一行一个自然日一个指标。
      */
@@ -157,7 +179,8 @@ public interface AdminReadGateway {
      */
     record QueuesOverview(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                           long pendingVerificationCount, long pendingSecondhandReviewCount,
-                          long openFeedbackCount, long openRescueTaskCount, long pendingApprovalCount) {
+                          long openFeedbackCount, long openRescueTaskCount, long pendingApprovalCount,
+                          long staleFeedbackCount) {
     }
 
     /**
@@ -173,6 +196,34 @@ public interface AdminReadGateway {
 
     /** 转化漏斗：时间窗与 {@link #overviewMetrics} 同一口径（UTC [from,to)）。 */
     FunnelStats funnel(TenantScoped scope, Instant from, Instant to);
+
+    record SecondhandEfficiency(long matureListingCount, long immatureListingCount, long soldWithinSevenDaysCount,
+                                long completedListingCount, Long medianCompletionSeconds,
+                                long fullyRefundedOrderCount) {
+    }
+
+    record SecondhandEfficiencyFilter(String category, String tradeMode) {
+        public static SecondhandEfficiencyFilter all() {
+            return new SecondhandEfficiencyFilter(null, null);
+        }
+    }
+
+    default SecondhandEfficiency secondhandEfficiency(TenantScoped scope, Instant from, Instant asOf) {
+        return secondhandEfficiency(scope, from, asOf, SecondhandEfficiencyFilter.all());
+    }
+
+    SecondhandEfficiency secondhandEfficiency(TenantScoped scope, Instant from, Instant asOf,
+                                              SecondhandEfficiencyFilter filter);
+
+    record SecondhandCompletionGroup(String deliveryMode, String paymentChannel, long paidOrderCount,
+                                     long giftOrderCount, long fullyRefundedOrderCount, long testOrderCount) {
+        public SecondhandCompletionGroup(String deliveryMode, String paymentChannel, long paidOrderCount,
+                                        long giftOrderCount, long fullyRefundedOrderCount) {
+            this(deliveryMode, paymentChannel, paidOrderCount, giftOrderCount, fullyRefundedOrderCount, 0);
+        }
+    }
+
+    List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope, Instant from, Instant asOf);
 
     /** 统计：按租户分组返回，绝不允许返回未收窄的总量。 */
     List<AdminStatRow> stats(TenantScoped scope, String subjectType, Instant from, Instant to);

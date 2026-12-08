@@ -169,6 +169,21 @@ export function reportApiFailure(error: V2ApiError | NetworkError, requestPath: 
   void buildAndDispatch('API_FAILURE', message, undefined)
 }
 
+/**
+ * 低代码渲染异常入口。
+ *
+ * 复用 V120 的 RENDER_ERROR 通道，把 pageKey/releaseId 放进 message，
+ * 这样聚合时能区分“哪一版页面在哪个页面键上报错”，而不是只有一句组件错误。
+ */
+export function reportRenderError(
+  pageKey: string,
+  releaseId: string | null | undefined,
+  issue: { kind: string; message: string },
+): void {
+  const release = releaseId && releaseId.length > 0 ? releaseId : 'no-release'
+  void buildAndDispatch('RENDER_ERROR', `[lowcode:${pageKey}@${release}] [${issue.kind}] ${issue.message}`)
+}
+
 async function buildAndDispatch(type: ErrorType, message: string, stack?: string): Promise<void> {
   const trimmedMessage = truncate(message, MESSAGE_MAX)
   if (!trimmedMessage) return

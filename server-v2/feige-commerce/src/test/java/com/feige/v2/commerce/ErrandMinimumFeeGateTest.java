@@ -138,8 +138,8 @@ class ErrandMinimumFeeGateTest {
     }
 
     @Test
-    @DisplayName("口径对齐：Java 常数 == 契约 ErrandOrderCreateRequest.feeAmountMinor.minimum")
-    void contractDeclaredMinimumMatchesTheServerConstant() throws IOException {
+    @DisplayName("口径对齐：契约只声明正数下限，学校动态起送价由 quote 服务端强制")
+    void contractUsesPositiveFloorAndAbsolutePlatformCeiling() throws IOException {
         Path contract = Path.of("..", "..", "packages", "api-contract", "openapi.yaml").toAbsolutePath().normalize();
         assertThat(contract).as("对账的输入是这份契约，读不到就是门禁丢了输入，不许当成通过").exists();
 
@@ -192,8 +192,16 @@ class ErrandMinimumFeeGateTest {
                         scoped.get(0))
                 .isTrue();
         assertThat(Long.parseLong(minimum.group(1)))
-                .as("契约声明的起送价必须与服务端强制的同一个数")
-                .isEqualTo(ErrandApplicationService.MIN_FEE_MINOR);
+                .as("契约的静态下限只保证金额为正；学校起送价是动态配置，必须由 GET /errand/quote 返回、服务端下单时强制。"
+                        + "把某个学校的 ¥2 缺省值写死进契约会误拒配置更低起送价的学校")
+                .isEqualTo(1L);
+
+        Matcher maximum = Pattern.compile("maximum:\\s*(\\d+)")
+                .matcher(String.join("\n", lines.subList(fieldIndex, fieldEnd)));
+        assertThat(maximum.find()).as("契约必须保留平台绝对金额上限，保护金额计算").isTrue();
+        assertThat(Long.parseLong(maximum.group(1)))
+                .as("契约平台绝对上限与服务端常量一致")
+                .isEqualTo(ErrandApplicationService.MAX_FEE_MINOR);
     }
 
     // ------------------------------------------------------------------ 夹具

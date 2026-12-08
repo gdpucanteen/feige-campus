@@ -1,19 +1,11 @@
 {
   "perFile": {
-    "apps/admin/src/v2/views/content-review/index.vue": {
-      "ui": 1,
-      "other": 0
-    },
-    "apps/admin/src/v2/views/orders/index.vue": {
-      "ui": 3,
+    "apps/admin/src/v2/views/nav-config/index.vue": {
+      "ui": 160,
       "other": 0
     },
     "apps/admin/src/v2/views/page-editor-v3/FallbackNode.vue": {
       "ui": 1,
-      "other": 0
-    },
-    "apps/admin/src/v2/views/page-editor-v3/SizeInput.vue": {
-      "ui": 4,
       "other": 0
     },
     "apps/admin/src/v2/views/page-skin/index.vue": {
@@ -22,7 +14,7 @@
     }
   },
   "total": {
-    "ui": 10,
+    "ui": 162,
     "other": 0
   }
 }

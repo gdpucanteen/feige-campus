@@ -25,13 +25,20 @@
       mode="widthFix"
     />
     <view class="lowcode-post-card__actions">
-      <text class="lowcode-post-card__action">♥ {{ likeCount }}</text>
-      <text class="lowcode-post-card__action">💬 {{ commentCount }}</text>
+      <view class="lowcode-post-card__action">
+        <view class="feige-i feige-i-heart-gray lowcode-post-card__action-icon" />
+        <text class="lowcode-post-card__action-count">{{ likeCount }}</text>
+      </view>
+      <view class="lowcode-post-card__action">
+        <view class="feige-i feige-i-comment-gray lowcode-post-card__action-icon" />
+        <text class="lowcode-post-card__action-count">{{ commentCount }}</text>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 帖子卡片：头像 + 昵称/时间 + 正文 + 可选图片 + 点赞/评论计数。
  * 所有颜色/尺寸均可由 props 覆盖，缺省走 --feige-* 设计令牌（暗色自动适配）。
@@ -57,7 +64,13 @@ const props = defineProps<{
   contentColor?: string
   imageRadius?: number
   bgColor?: string
+  /** 节点 style 的边框/圆角落到真实卡面，而不是只落在被卡片盖住的外层。 */
+  borderColor?: string
+  borderWidth?: number
+  radius?: number
   padding?: number
+  /** 逐边边框/逐角圆角/阴影等无法用统一 props 表达的卡面样式。 */
+  surfaceStyle?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -66,11 +79,15 @@ const emit = defineEmits<{
 
 const rootStyle = computed(() => ({
   backgroundColor: props.bgColor || 'var(--feige-surface)',
-  padding: props.padding !== undefined ? `${props.padding}rpx` : '24rpx',
-  borderRadius: 'var(--feige-radius-md)',
+  padding: props.padding !== undefined ? `${rpxLength(props.padding)}` : rpxLength(24),
+  borderRadius: props.radius !== undefined ? `${rpxLength(props.radius)}` : 'var(--feige-radius-md)',
+  ...(props.borderWidth !== undefined && props.borderWidth > 0 && props.borderColor !== undefined
+    ? { border: `${rpxLength(props.borderWidth)} solid ${props.borderColor}` }
+    : {}),
+  ...(props.surfaceStyle ?? {}),
 }))
 const avatarStyle = computed(() => {
-  const size = `${props.avatarSize ?? 72}rpx`
+  const size = `${rpxLength(props.avatarSize ?? 72)}`
   return {
     width: size,
     height: size,
@@ -79,15 +96,15 @@ const avatarStyle = computed(() => {
 })
 const nameStyle = computed(() => ({
   color: props.nameColor || 'var(--feige-text)',
-  fontSize: `calc(${props.nameSize ?? 28}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.nameSize ?? 28)} * var(--feige-font-scale, 1))`,
 }))
 const contentStyle = computed(() => ({
   color: props.contentColor || 'var(--feige-text)',
-  fontSize: `calc(${props.contentSize ?? 28}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.contentSize ?? 28)} * var(--feige-font-scale, 1))`,
   lineHeight: props.contentLineHeight ?? 1.6,
 }))
 const imageStyle = computed(() => ({
-  borderRadius: `${props.imageRadius ?? 16}rpx`,
+  borderRadius: `${rpxLength(props.imageRadius ?? 16)}`,
 }))
 
 function onTap(): void { emit('tap') }
@@ -135,7 +152,10 @@ function onTap(): void { emit('tap') }
   color: var(--feige-text-tertiary);
 }
 .lowcode-post-card__content {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   word-break: break-word;
 }
 .lowcode-post-card__image {
@@ -145,10 +165,21 @@ function onTap(): void { emit('tap') }
 .lowcode-post-card__actions {
   display: flex;
   flex-direction: row;
+  align-items: center;
   gap: 32rpx;
 }
 .lowcode-post-card__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.lowcode-post-card__action-icon {
+  width: 32rpx;
+  height: 32rpx;
+}
+.lowcode-post-card__action-count {
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   color: var(--feige-text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 </style>

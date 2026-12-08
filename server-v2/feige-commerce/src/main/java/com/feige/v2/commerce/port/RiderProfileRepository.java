@@ -188,12 +188,12 @@ public interface RiderProfileRepository {
     java.util.Optional<Instant> findTrainingPassedAt(long tenantId, PublicId riderId);
 
     /**
-     * 记录培训考试通过时刻（幂等）：仅当 {@code training_passed_at IS NULL} 时写入并推进 version。
+     * 记录最近一次服务端判分和答案事实。失败作答不通过资格闸；首次及格与版本、分数、答案快照
+     * 在同一条件更新中落库。已通过档案的重考保留首次通过事实和首个及格答案快照。
      *
-     * <p>已通过的档案再提交一次成绩，谓词 {@code training_passed_at IS NULL} 使其影响 0 行——
-     * 返回 false 由调用方读作"此前已通过"，不抛乐观锁冲突（重考是正常动作，不是并发修改）。
-     *
-     * @return 是否本次真的落了首次通过事实；false = 行不存在或此前已通过
+     * @return training_passed_at；未通过返回空，先前已通过则返回此前时刻
      */
-    boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt);
+    java.util.Optional<Instant> recordTrainingAttempt(long tenantId, PublicId riderId, String examVersion,
+                                                      int score, String answerFactsJson, Instant attemptedAt,
+                                                      boolean passed);
 }

@@ -47,8 +47,10 @@ class AnonymousContentMaskingTest {
         assertThat(detail.author().masked()).isTrue();
         assertThat(detail.author().exposedAuthorId()).isEqualTo(pseudonym);
         assertThat(detail.body().exposedAuthorId()).isEqualTo(pseudonym);
-        assertThat(detail.comments()).hasSize(1);
-        assertThat(detail.comments().get(0).author().exposedAuthorId()).isEqualTo(pseudonym);
+        assertThat(detail.comments()).isEmpty();
+        var comments = world.outlets.commentThread(reader, contentId, null);
+        assertThat(comments).hasSize(1);
+        assertThat(comments.getFirst().author().exposedAuthorId()).isEqualTo(pseudonym);
 
         List<OutletProjection> textOutlets = List.of(
                 world.outlets.searchSummary(reader, contentId),

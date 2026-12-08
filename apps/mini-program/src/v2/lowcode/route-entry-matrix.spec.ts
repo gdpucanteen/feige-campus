@@ -30,7 +30,7 @@ const LOWCODE_HOST = '/v2/pages/lowcode/index'
  * 从注册表推导而不是硬编码，登记增减时这里自动跟上。
  */
 const SHELL_HOSTS = new Set(
-  LOWCODE_PAGE_ROUTES.filter((r) => r.pageKey.endsWith('-shell')).map((r) => r.miniProgram ?? ''),
+  LOWCODE_PAGE_ROUTES.filter((r) => r.pageKey.endsWith('-shell') || r.pageKey.endsWith('-slot')).map((r) => r.miniProgram ?? ''),
 )
 
 /** app.config.ts 静态清单提取：主包 pages + 分包（root 拼接）+ tabBar pagePath + customRoutes 值。 */
@@ -41,11 +41,13 @@ function registeredMiniProgramPages(): Set<string> {
   for (const m of raw.matchAll(/'(\/?(?:v2\/)[^']*?\/index)'/g)) {
     pages.add(m[1].replace(/^\//, ''))
   }
-  // 分包：root: 'v2/pages-trade' + pages 内 'xxx/index'（相对路径，需拼 root）
+  // 分包：root: 'v2/pages-trade' + pages 内 'xxx/index'（相对路径，需拼 root）。
+  // 2026-12-01 起有"单页分包"写法（root 即页面目录，pages 只有 'index'），两种都要认。
   for (const block of raw.matchAll(/root: '([^']+)',\s*pages: \[([\s\S]*?)\]/g)) {
     const root = block[1].replace(/^\//, '')
-    for (const m of block[2].matchAll(/'([^']*?\/index)'/g)) {
-      pages.add(`${root}/${m[1]}`)
+    for (const m of block[2].matchAll(/'([^']+)'/g)) {
+      const rel = m[1].replace(/^\//, '')
+      pages.add(rel === 'index' || rel.endsWith('/index') ? `${root}/${rel}` : `${root}/${rel}/index`)
     }
   }
   return pages

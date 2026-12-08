@@ -27,6 +27,10 @@ public interface MediaAccessPort {
      */
     List<MediaRef> requireAttachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds);
 
+    default List<MediaRef> requireForumImages(long tenantId, PublicId actorId, List<PublicId> mediaIds) {
+        return requireAttachableImages(tenantId, actorId, mediaIds);
+    }
+
     /**
      * 校验媒体可用并占用配额。
      *

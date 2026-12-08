@@ -45,8 +45,8 @@ public class AggregateSearchService {
     /**
      * 用户域候选：取 {@code limit + 1} 探测页，hasMore/nextCursor 由调用方按本页末条账号 ID 还原。
      */
-    public List<AggregateSearchPort.UserHit> searchUsers(long tenantId, String q, UUID cursor, int limit) {
-        return search.searchUsers(tenantId, normalize(q), cursor, limit + 1);
+    public List<AggregateSearchPort.UserHit> searchUsers(ViewerAccess viewer, String q, UUID cursor, int limit) {
+        return search.searchUsers(viewer.activeTenantId(), viewer.actorId().uuid(), normalize(q), cursor, limit + 1);
     }
 
     /** 商品域候选：同上探测口径。 */

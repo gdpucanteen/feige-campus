@@ -32,7 +32,7 @@ import com.feige.v2.kernel.id.PublicId;
 public interface ContentStatsQuery {
 
     /** 单条内容的五格计数；任何格子无事实时为 0，恒非负。 */
-    Stats statsOf(PublicId contentId);
+    Stats statsOf(long tenantId, PublicId contentId);
 
     /**
      * 契约 {@code ContentStats} 的领域侧形状（字段名与契约逐字对齐）。
@@ -41,12 +41,19 @@ public interface ContentStatsQuery {
      * 事实源 content_view_user）；{@code newViewerCount} = UTC 当日首次浏览该内容的用户数。
      * 两者与 {@code viewCount}（PV，每秒粒度幂等）并存——PV 管热度、UV 管"几个人看过"。
      */
-    record Stats(long viewCount, long commentCount, long reactionCount, long repostCount, long favoriteCount,
+    record Stats(long viewCount, long commentCount, long reactionCount, long actualReactionCount,
+                 long repostCount, long favoriteCount,
                  long viewerCount, long newViewerCount) {
+
+        public Stats(long viewCount, long commentCount, long reactionCount, long repostCount, long favoriteCount,
+                     long viewerCount, long newViewerCount) {
+            this(viewCount, commentCount, reactionCount, reactionCount, repostCount, favoriteCount,
+                    viewerCount, newViewerCount);
+        }
 
         /** 历史口径便捷构造（无 UV 维度）：既有调用方逐步迁移。 */
         public Stats(long viewCount, long commentCount, long reactionCount, long repostCount, long favoriteCount) {
-            this(viewCount, commentCount, reactionCount, repostCount, favoriteCount, 0L, 0L);
+            this(viewCount, commentCount, reactionCount, reactionCount, repostCount, favoriteCount, 0L, 0L);
         }
     }
 }

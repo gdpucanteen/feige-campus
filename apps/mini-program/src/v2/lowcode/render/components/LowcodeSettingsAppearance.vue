@@ -68,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, onMounted, ref } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 import type { FontScale, ThemeMode } from '../../../shared/theme'
@@ -162,8 +163,8 @@ const resolvedAccent = computed(() => props.accentColor || 'var(--feige-primary)
 const cardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.bgColor) style.backgroundColor = props.bgColor
-  if (props.borderColor && props.borderWidth > 0) style.border = `${props.borderWidth}rpx solid ${props.borderColor}`
-  if (props.radius > 0) style.borderRadius = `${props.radius}rpx`
+  if (props.borderColor && props.borderWidth > 0) style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor}`
+  if (props.radius > 0) style.borderRadius = `${rpxLength(props.radius)}`
   return style
 })
 const titleStyle = computed<Record<string, string>>(() => ({
@@ -244,6 +245,7 @@ const activeFontLabel = computed(() => FONT_OPTIONS.find((option) => option.valu
 .lowcode-settings-card__font {
   flex: 1 1 28%;
   min-width: 0;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 8rpx;

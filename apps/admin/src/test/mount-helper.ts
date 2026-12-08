@@ -43,6 +43,7 @@ const allIconNames = [
   'Pencil','Phone','PickSpatula','Pie','Pig','Pineapple','Place','Platform','Plus',
   'Pomegranate','Position','PostageStamp','Pouring','Present','PriceTag','Printer',
   'Promotion','QuartzWatch','QuestionFilled','Rank','Rate','Reading','RefreshLeft',
+  'Finished',
   'RefreshRight','Refrigerator','Remove','Right','ScaleToOriginal','School','Search',
   'Select','Sell','SemiSelect','Service','Setting','SetUp','Share','Ship','Shopping',
   'ShoppingBag','ShoppingCart','ShoppingFull','Silhouettes','Soccer','Sort','SortDown',
@@ -63,11 +64,11 @@ export const commonStubs: Record<string, Component> = {
   // 缺谁谁就在渲染期抛 unhandled error（vitest --coverage 会把它判成失败）——
   // 新页面的列字段请顺手补进来。
   ElTable: defineComponent({
-    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0, direction: 'CREDIT', slot: 'AVAILABLE', sourceType: 'TOP_UP', amountMinor: 0, currency: 'CNY', balanceAfterMinor: 0, businessEventId: '', occurredAt: '', accountTail: '', reversalOfTail: '', metricDate: '', tenantId: '999901', metric: 'content_created', value: 3 } } },
+    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0, direction: 'CREDIT', slot: 'AVAILABLE', sourceType: 'TOP_UP', amountMinor: 0, currency: 'CNY', balanceAfterMinor: 0, businessEventId: '', occurredAt: '', accountTail: '', reversalOfTail: '', metricDate: '', tenantId: '999901', metric: 'content_created', value: 3, actionLabels: [{ actionKey: 'forum.post.normal', label: '普通帖' }] } } },
     template: '<div class="el-table"><slot :row="row" :index="0" /><slot name="default" :row="row" /></div>',
   }),
   ElTableColumn: defineComponent({
-    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0, direction: 'CREDIT', slot: 'AVAILABLE', sourceType: 'TOP_UP', amountMinor: 0, currency: 'CNY', balanceAfterMinor: 0, businessEventId: '', occurredAt: '', accountTail: '', reversalOfTail: '', metricDate: '', tenantId: '999901', metric: 'content_created', value: 3 } } },
+    data() { return { row: { changeType: 1, averageScore: 4.5, amount: 100, score: 10, balance: 100, status: 1, type: 'spam', level: 1, sort: 1, postCount: 0, direction: 'CREDIT', slot: 'AVAILABLE', sourceType: 'TOP_UP', amountMinor: 0, currency: 'CNY', balanceAfterMinor: 0, businessEventId: '', occurredAt: '', accountTail: '', reversalOfTail: '', metricDate: '', tenantId: '999901', metric: 'content_created', value: 3, actionLabels: [{ actionKey: 'forum.post.normal', label: '普通帖' }] } } },
     template: '<div class="el-table-column"><slot :row="row" :index="0" /></div>',
   }),
   ElPagination: defineComponent({ template: '<div class="el-pagination" />' }),
@@ -93,7 +94,11 @@ export const commonStubs: Record<string, Component> = {
   ElDatePicker: defineComponent({ inheritAttrs: false, props: ['modelValue', 'size'], template: '<input v-bind="$attrs" />' }),
   ElRadioGroup: defineComponent({ template: '<div class="el-radio-group"><slot /></div>' }),
   ElRadio: defineComponent({ inheritAttrs: false, props: ['modelValue', 'size'], template: '<input type="radio" v-bind="$attrs" />' }),
-  ElRadioButton: defineComponent({ template: '<label class="el-radio-button"><slot /></label>' }),
+  // 渲染 value 为同名 attribute：筛选按钮排的值域门禁要逐枚断言（local-filter-gating）。
+  ElRadioButton: defineComponent({
+    props: { value: { type: String, default: '' } },
+    template: '<label class="el-radio-button" :value="value"><slot /></label>',
+  }),
   ElDescriptions: defineComponent({ template: '<div class="el-descriptions"><slot /></div>' }),
   ElDescriptionsItem: defineComponent({ template: '<div class="el-descriptions-item"><slot /></div>' }),
   ElStatistic: defineComponent({ inheritAttrs: false, props: ['value', 'title', 'prefix', 'suffix'], template: '<div class="el-statistic" />' }),

@@ -84,11 +84,30 @@ public class V2CommentController {
         CursorPage<CommentApplicationService.CommentView> page =
                 comments.thread(viewer(request), requireId(id), blankToNull(cursor), limit,
                         sort == CommentSort.HOTTEST);
+        var pinned = comments.pinnedComment(viewer(request), requireId(id)).orElse(null);
         return new CommentListView(page.items().stream().map(row -> toView(row, null)).toList(),
-                page.nextCursor(), page.hasMore());
+                page.nextCursor(), page.hasMore(), pinned == null ? null : toView(pinned.comment(), null),
+                pinned == null ? null : pinned.source().name());
     }
 
     // ------------------------------------------------------------------ 读：楼中楼
+
+    /** 作者本人查看历史匿名评论/回复；查询条件只来自可信会话，不接受 authorId/tenantId 参数。 */
+    @GetMapping("/comments/me/legacy-anonymous")
+    public LegacyAnonymousCommentListView listMyLegacyAnonymousComments(
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit, HttpServletRequest request) {
+        var page = comments.myLegacyAnonymousComments(viewer(request), blankToNull(cursor), limit);
+        return new LegacyAnonymousCommentListView(page.items().stream().map(row ->
+                new LegacyAnonymousCommentView(text(row.commentId()), text(row.contentId()), text(row.parentId()),
+                        text(row.rootId()), row.body(), row.status().name(), row.createdAt())).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    public record LegacyAnonymousCommentListView(List<LegacyAnonymousCommentView> items,
+                                                  String nextCursor, boolean hasMore) { }
+    public record LegacyAnonymousCommentView(String id, String contentId, String parentId, String rootId,
+                                              String body, String status, Instant createdAt) { }
 
     /**
      * 楼中楼回复列表（游标分页，契约 {@code listCommentReplies}）。
@@ -97,6 +116,20 @@ public class V2CommentController {
      * {@link CommentApplicationService#replies(ViewerAccess, PublicId, String, int)}），
      * 可见性口径与 {@link #listComments} 完全一致：无权读者得到空页而不是 403。
      */
+    @GetMapping("/comments/{id}/context")
+    public CommentContext getCommentContext(@PathVariable String id, @RequestParam(required = false) String cursor,
+                                             @RequestParam(defaultValue = "10") int before,
+                                             @RequestParam(defaultValue = "10") int after, HttpServletRequest request) {
+        var page = comments.context(viewer(request), requireId(id), blankToNull(cursor), before, after);
+        return new CommentContext(text(page.contentId()), text(page.rootCommentId()), text(page.targetCommentId()),
+                stateOf(page.targetState()), toView(page.root(), null), page.items().stream().map(c -> toView(c, null)).toList(),
+                page.olderCursor(), page.hasOlder(), page.newerCursor(), page.hasNewer());
+    }
+
+    public record CommentContext(String contentId, String rootCommentId, String targetCommentId, String targetState,
+                                 CommentView root, List<CommentView> items, String olderCursor, boolean hasOlder,
+                                 String newerCursor, boolean hasNewer) { }
+
     @GetMapping("/comments/{id}/replies")
     public CommentListView listCommentReplies(@PathVariable String id,
                                               @RequestParam(required = false) String cursor,
@@ -115,10 +148,14 @@ public class V2CommentController {
     public CommentView createComment(@PathVariable String id,
                                      @RequestBody @Valid CommentCreateRequest body,
                                      HttpServletRequest request) {
+        if (Boolean.TRUE.equals(body.anonymous())) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论不支持匿名发布");
+        }
         SocialCommandContext ctx = commandContext(request);
         CommentApplicationService.CommentView posted =
-                comments.post(ctx, requireId(id), body.body(), Boolean.TRUE.equals(body.anonymous()),
-                        body.mediaIds());
+                body.mentions() == null ? comments.post(ctx, requireId(id), body.body(), Boolean.TRUE.equals(body.anonymous()),
+                        body.mediaIds()) : comments.post(ctx, requireId(id), body.body(), Boolean.TRUE.equals(body.anonymous()),
+                        body.mediaIds(), body.mentions());
         return toView(posted, ctx.verification());
     }
 
@@ -133,13 +170,25 @@ public class V2CommentController {
     public CommentView createCommentReply(@PathVariable String id,
                                           @RequestBody @Valid CommentReplyRequest body,
                                           HttpServletRequest request) {
+        if (Boolean.TRUE.equals(body.anonymous())) {
+            throw ErrorCode.VALIDATION_FAILED.of("回复不支持匿名发布");
+        }
         PublicId parentCommentId = requireId(id);
         SocialCommandContext ctx = commandContext(request);
         CommentApplicationService.CommentView posted =
-                comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()),
+                body.mentions() == null ? comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()),
                         body.mediaIds(),
-                        body.replyToCommentId());
+                        body.replyToCommentId()) : comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()),
+                        body.mediaIds(), body.replyToCommentId(), body.mentions());
         return toView(posted, ctx.verification());
+    }
+
+    /** 作者将自己的历史匿名评论/回复作为新的实名一级评论发布；映射与评论创建原子提交。 */
+    @PostMapping("/comments/{id}/legacy-republish")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CommentView republishLegacyAnonymousComment(@PathVariable String id, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        return toView(comments.republishLegacyAnonymous(ctx, requireId(id)), ctx.verification());
     }
 
     // ------------------------------------------------------------------ 写：治理（本人）
@@ -156,21 +205,30 @@ public class V2CommentController {
 
     // ------------------------------------------------------------------ 契约形状
 
-    /** 契约 {@code CommentCreateRequest}：{@code body} 必填，未声明的字段由 fail-on-unknown-properties 拒收。 */
-    public record CommentCreateRequest(@NotBlank @Size(max = 5000) String body,
+    /**
+     * 契约 {@code CommentCreateRequest}：{@code body} 必填，未声明的字段由 fail-on-unknown-properties 拒收。
+     * {@code @Size(max = 2000)} 与契约 maxLength 同源（1000 码点按 UTF-16 计数放宽的同一换算口径，
+     * 真判定在域内 {@code Comment.requireBody}）；此前 DTO 写 5000，比契约松一倍——API 调用方按契约
+     * 拼出的超限请求会在 DTO 放行后才被域内 400，错误口径两处各说各话（A9）。
+     */
+    public record CommentCreateRequest(@NotBlank @Size(max = 2000) String body,
                                        @Size(max = 9) List<PublicId> mediaIds,
-                                       Boolean anonymous) {
+                                       Boolean anonymous, @Size(max = 10) List<com.feige.v2.social.domain.CommentMention> mentions) {
     }
 
-    /** 契约 {@code CommentReplyRequest}。 */
-    public record CommentReplyRequest(@NotBlank @Size(max = 5000) String body,
+    /** 契约 {@code CommentReplyRequest}（长度口径与创建同源，见 {@link #createComment} 的说明）。 */
+    public record CommentReplyRequest(@NotBlank @Size(max = 2000) String body,
                                       PublicId replyToCommentId,
                                       @Size(max = 9) List<PublicId> mediaIds,
-                                      Boolean anonymous) {
+                                      Boolean anonymous, @Size(max = 10) List<com.feige.v2.social.domain.CommentMention> mentions) {
     }
 
     /** 契约 {@code CommentListResponse}。 */
-    public record CommentListView(List<CommentView> items, String nextCursor, boolean hasMore) {
+    public record CommentListView(List<CommentView> items, String nextCursor, boolean hasMore,
+                                  CommentView pinnedComment, String pinSource) {
+        public CommentListView(List<CommentView> items, String nextCursor, boolean hasMore) {
+            this(items, nextCursor, hasMore, null, null);
+        }
     }
 
     /**
@@ -183,7 +241,9 @@ public class V2CommentController {
      */
     public record CommentView(String id, String contentId, String parentId, String rootCommentId, Author author,
                               String body, List<String> mediaIds, String state, long replyCount,
-                              List<Author> replyAuthors, Instant createdAt, Boolean ownedByViewer) {
+                              List<Author> replyAuthors, Instant createdAt, Boolean ownedByViewer,
+                              String replyToCommentId, ReplyTarget replyTarget, Long actualReactionCount,
+                              Long reactionCount) {
     }
 
     /**
@@ -199,6 +259,8 @@ public class V2CommentController {
     public record Author(String authorId, String handle, String verification, boolean masked,
                          Boolean anonymous, String anonymousName, String anonymousAvatar) {
     }
+
+    public record ReplyTarget(String commentId, String state, Author author, String excerpt) { }
 
     /** 契约 {@code Comment.sort} 查询参数（{@code ContentListResponse} 同款口径）。 */
     public enum CommentSort {
@@ -246,16 +308,24 @@ public class V2CommentController {
         // 回复者预览与评论作者同一领域口径（别名/脱敏已在应用服务裁决），交付层只翻译形状；
         // 读取路径没有认证事实，verification 一律不填。
         List<Author> replyAuthors = row.replyAuthors() == null ? null : row.replyAuthors().stream()
-                .map(reply -> new Author(text(reply.authorId()), reply.handle(), null, reply.masked(),
-                        reply.persona() == null ? null : Boolean.TRUE,
-                        reply.persona() == null ? null : reply.persona().alias(),
-                        reply.persona() == null ? null : reply.persona().avatarKey()))
+                .map(V2CommentController::toAuthor)
                 .toList();
         List<String> mediaIds = row.mediaIds() == null || row.mediaIds().isEmpty() ? null
                 : row.mediaIds().stream().map(PublicId::value).toList();
+        var target = row.replyTarget();
+        ReplyTarget replyTarget = target == null ? null : new ReplyTarget(text(target.commentId()),
+                stateOf(target.state()), target.author() == null ? null : toAuthor(target.author()), target.excerpt());
         return new CommentView(text(row.commentId()), text(row.contentId()), text(row.parentId()),
                 text(row.rootId()), author, row.body(), mediaIds, stateOf(row.status()), row.replyCount(),
-                replyAuthors, row.createdAt(), row.ownedByViewer());
+                replyAuthors, row.createdAt(), row.ownedByViewer(), replyTarget == null ? null : replyTarget.commentId(),
+                replyTarget, row.actualReactionCount(), row.reactionCount());
+    }
+
+    private static Author toAuthor(CommentApplicationService.ReplyAuthor author) {
+        var persona = author.persona();
+        return new Author(text(author.authorId()), author.handle(), null, author.masked(),
+                persona == null ? null : Boolean.TRUE, persona == null ? null : persona.alias(),
+                persona == null ? null : persona.avatarKey());
     }
 
     /**
@@ -267,6 +337,7 @@ public class V2CommentController {
         return switch (status) {
             case VISIBLE -> "PUBLISHED";
             case HIDDEN_BY_REPORT -> "FOLDED";
+            case POLICY_HIDDEN -> "POLICY_HIDDEN";
             case DELETED -> "DELETED";
         };
     }

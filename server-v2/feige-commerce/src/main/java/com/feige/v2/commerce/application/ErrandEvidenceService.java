@@ -113,7 +113,7 @@ public class ErrandEvidenceService {
                         fingerprint)),
                 ErrorCode.CONFLICT, "证据提交正在处理中，请以同一幂等键重试");
 
-        ErrandOrder order = orders.findByIdInTenant(command.orderId(), command.tenantId())
+        ErrandOrder order = orders.findByIdInTenantForUpdate(command.orderId(), command.tenantId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + command.orderId()));
         // 证据提交人必须是订单当前接单骑手：中转交接后旧骑手已失权，他此前传的照片
         // 不能继续充当新骑手的阶段门槛（合格计数也只数当前骑手提交的行，见 countAccepted）。
@@ -130,8 +130,8 @@ public class ErrandEvidenceService {
                     ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED, "拍摄时刻不在可信窗口内，疑似相册旧图");
         }
 
-        // 只数当前骑手提交的合格行：中转交接后旧骑手的照片不满足新骑手的门槛，也不占张数上限。
-        int acceptedBefore = evidence.countAccepted(command.tenantId(), order.orderId(), command.stage(),
+        // 计入当前骑手仍占额度的状态；交接前旧骑手的行不消耗新骑手额度。
+        int occupiedBefore = evidence.countPendingOrAccepted(command.tenantId(), order.orderId(), command.stage(),
                 order.riderId());
         List<ErrandEvidence> staged = new ArrayList<>();
         Instant now = time.now();
@@ -149,9 +149,9 @@ public class ErrandEvidenceService {
                     command.stage(), mediaId, actor.actorId(), command.capturedAt(), facts.sha256(), status,
                     null, ErrandEvidence.VISIBILITY_PARTICIPANTS, expiresAt, 1L, now, now));
         }
-        Invariant.check(acceptedBefore + staged.size() <= policy.maxCount(),
+        Invariant.check(occupiedBefore + staged.size() <= policy.maxCount(),
                 ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED,
-                "证据张数超出快照上限 " + policy.maxCount() + "（已有 " + acceptedBefore + "）");
+                "证据张数超出快照上限 " + policy.maxCount() + "（已有 " + occupiedBefore + "）");
         staged.forEach(evidence::insert);
         idempotency.complete(scopedKey, order.orderId(), time.now());
         return evaluate(command.tenantId(), command.orderId(), command.stage());

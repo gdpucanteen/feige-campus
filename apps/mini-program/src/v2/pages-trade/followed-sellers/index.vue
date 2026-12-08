@@ -160,7 +160,7 @@ async function unfollow(row: FollowedRow): Promise<void> {
     rows.value = rows.value.filter((item) => item.sellerId !== row.sellerId)
     feigeToast(t('mini.secondhandV2.unfollowSuccess'))
   } catch (cause) {
-    feigeToast(errorTextOf(cause, t('mini.common.failed-to-unfollow')))
+    feigeToast(errorTextOf(cause, t('mini.tpl.failed-to-unfollow')))
   } finally {
     pendingId.value = ''
   }
@@ -174,6 +174,7 @@ onMounted(() => void load())
 <style lang="scss">
 .v2-followed {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   box-sizing: border-box;

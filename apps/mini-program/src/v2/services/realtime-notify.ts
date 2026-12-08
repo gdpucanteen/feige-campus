@@ -23,6 +23,7 @@
 import Taro from '@tarojs/taro'
 
 import { currentAccessToken, V2_BASE_URL } from './api/client'
+import { forumDraftScope } from '../stores/forum-draft-owner'
 
 export type RealtimeNotification = {
   notificationId: string
@@ -62,10 +63,31 @@ const BACKOFF_CAP_MS = 60_000
 /** 去重窗口的上界：只防"同一帧短时间重投"，不当历史缓存用。 */
 const SEEN_CAP = 512
 
+type ChannelState = 'open' | 'fallback' | 'connecting'
+const chatListeners = new Set<(data: string) => void>()
+const stateListeners = new Set<(state: ChannelState) => void>()
+let state: ChannelState = 'fallback'
+let owner = ''
+let activeToken = ''
+function setState(value: ChannelState) {
+    state = value
+    for (const listener of stateListeners) listener(value)
+}
+export function subscribeRealtimeChat(frame: (data: string) => void, status: (state: ChannelState) => void) {
+    chatListeners.add(frame)
+    stateListeners.add(status)
+    status(state)
+    return () => { chatListeners.delete(frame); stateListeners.delete(status) }
+}
 const handlers = new Set<(notification: RealtimeNotification) => void>()
 const seenIds: string[] = []
 
 let socket: NotifySocket | null = null
+export function sendRealtimeChat(data: string): boolean {
+    if (state !== 'open' || !socket?.send || forumDraftScope().session !== owner) return false
+    try { socket.send({ data }); return true } catch { return false }
+}
+
 let running = false
 /** 每次 start/stop 递增：晚到的回调属于旧代次，一律丢弃（私信页同一手法）。 */
 let generation = 0
@@ -130,10 +152,10 @@ function dispatch(notification: RealtimeNotification): void {
     }
 }
 
-function scheduleReconnect(gen: number, deps: RealtimeDeps): void {
+function scheduleReconnect(gen: number, deps: RealtimeDeps, minimumMs = 0): void {
     if (!running || gen !== generation || reconnectTimer !== null) return
     const setTimer = deps.setTimer ?? setTimeout
-    const wait = Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_CAP_MS)
+    const wait = Math.max(minimumMs, Math.min(BACKOFF_BASE_MS * 2 ** attempt + Math.floor(Math.random() * 250), BACKOFF_CAP_MS))
     attempt += 1
     reconnectTimer = setTimer(() => {
         reconnectTimer = null
@@ -169,7 +191,9 @@ function open(token: string, gen: number, deps: RealtimeDeps): void {
     const connect = deps.connect
         ?? ((url: string, protocol: string) =>
             Taro.connectSocket({ url, protocols: [protocol] }) as unknown as NotifySocket)
-    const url = `${V2_BASE_URL.replace(/^http/, 'ws')}/api/v2/ws/chat`
+    const origin = V2_BASE_URL || (typeof location === 'undefined' ? '' : location.origin)
+    const url = `${origin.replace(/^http/, 'ws')}/api/v2/ws/chat`
+    setState('connecting')
     let pending: NotifySocket | Promise<NotifySocket>
     try {
         pending = connect(url, token)
@@ -189,22 +213,29 @@ function open(token: string, gen: number, deps: RealtimeDeps): void {
         socket = task
         task.onOpen?.(() => {
             if (!running || gen !== generation) return
+            if (socket !== task) return
+            setState('open')
             attempt = 0
             armPing(gen, deps)
         })
         task.onMessage?.((event) => {
             if (!running || gen !== generation) return
+            if (socket !== task || forumDraftScope().session !== owner) return
             const notification = notificationOf(event.data)
             if (notification) dispatch(notification)
+            else if (typeof event.data === 'string') {
+                for (const listener of chatListeners) listener(event.data)
+            }
         })
-        const dropped = () => {
-            if (!running || gen !== generation) return
+        const dropped = (detail?: unknown) => {
+            if (!running || gen !== generation || socket !== task) return
+            setState('fallback')
             if (pingTimer !== null) {
                 clearHandle(pingTimer)
                 pingTimer = null
             }
             socket = null
-            scheduleReconnect(gen, deps)
+            scheduleReconnect(gen, deps, (detail as { code?: number } | undefined)?.code === 1008 ? 30_000 : 0)
         }
         task.onError?.(dropped)
         task.onClose?.(dropped)
@@ -213,11 +244,55 @@ function open(token: string, gen: number, deps: RealtimeDeps): void {
     })
 }
 
+/**
+ * 从 access token 的 JWT 载荷读角色（只读，不验签；验签仍由服务端握手完成）。
+ *
+ * 聊天通道契约是 `x-roles: [STUDENT]`，SCHOOL_ADMIN 等职工账号握手必然 403。
+ * 端侧若照样连，浏览器只会把它报成“handshake failed”，随后指数退避无限重连，
+ * 每个页面都刷两条 403（staging 42 页采集里每页都有）。这里先按声明拒绝，
+ * 把“策略不允许”与“网络抖动”分开；解析失败时不拦截，交回服务端裁决。
+ */
+function tokenRole(token: string): string | null {
+    const payload = token.split('.')[1]
+    if (!payload) return null
+    try {
+        const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+        const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+        const binary = typeof atob === 'function'
+            ? atob(padded)
+            : (() => {
+                const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+                let out = ''
+                for (let i = 0; i < padded.length; i += 4) {
+                    const a = chars.indexOf(padded[i])
+                    const b = chars.indexOf(padded[i + 1])
+                    const c = chars.indexOf(padded[i + 2])
+                    const d = chars.indexOf(padded[i + 3])
+                    out += String.fromCharCode((a << 2) | (b >> 4))
+                    if (c >= 0) out += String.fromCharCode(((b & 15) << 4) | (c >> 2))
+                    if (d >= 0) out += String.fromCharCode(((c & 3) << 6) | d)
+                }
+                return out
+            })()
+        const claims = JSON.parse(binary) as { role?: unknown }
+        return typeof claims.role === 'string' ? claims.role : null
+    } catch {
+        return null
+    }
+}
+
 /** 幂等启动：已经连着就不再开第二条 socket（同一账号每用户 3 条上限在服务端）。 */
 export function startRealtimeNotifications(deps: RealtimeDeps = {}): void {
-    if (running) return
     const token = (deps.token ?? currentAccessToken)()
     if (!token) return
+    // 非学生角色没有聊天通道权限：不发起注定 403 的握手，也不进入重连循环。
+    const role = tokenRole(token)
+    if (role !== null && role !== 'STUDENT') return
+    const session = forumDraftScope().session
+    if (running && owner === session && token === activeToken) return
+    if (running) stopRealtimeNotifications()
+    owner = session
+    activeToken = token
     running = true
     generation += 1
     attempt = 0
@@ -228,6 +303,10 @@ export function startRealtimeNotifications(deps: RealtimeDeps = {}): void {
 /** 登出/卸载/单测复位用；调用后一切晚到的回调都作废。 */
 export function stopRealtimeNotifications(): void {
     running = false
+    seenIds.length = 0
+    activeToken = ''
+    owner = ''
+    setState('fallback')
     generation += 1
     attempt = 0
     if (pingTimer !== null) {

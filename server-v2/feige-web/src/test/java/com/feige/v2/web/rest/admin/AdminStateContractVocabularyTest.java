@@ -80,7 +80,14 @@ class AdminStateContractVocabularyTest {
             java.util.Set.of("/api/v2/admin/withdrawals",
                     // 补偿工单的 state 由仓储按域枚举直接筛（CompensationCase.State），
                     // 不经 AdminReadGateway/BY_SUBJECT，也不进 AdminStateVocabulary 登记表。
-                    "/api/v2/admin/funds/compensation-cases");
+                    "/api/v2/admin/funds/compensation-cases",
+                    // 2026-11-27 仲裁工作台的页签：state 是仲裁案件态（ArbitrationCase.State，
+                    // 待裁决/待执行/已执行），由控制器在应用层按聚合里的案件态筛，
+                    // 读端口只按"有没有仲裁行"取订单，同样不经通用读网关的 subject 词表。
+                    "/api/v2/admin/secondhand/disputes",
+                    // 历史匿名策略审批直接按领域 State 解析并交给专用服务分页，
+                    // 不经通用读网关；筛选、领域和响应值域由下方专项用例精确对账。
+                    "/api/v2/admin/secondhand/legacy-anonymous-policy-approvals");
 
     @Test
     @DisplayName("服务端值域 = 契约枚举：逐字且逐序（顺序就是下拉的显示顺序）")
@@ -105,6 +112,21 @@ class AdminStateContractVocabularyTest {
                     .as("%s.state 的取值域", entry.getKey())
                     .isEqualTo("#/components/schemas/" + entry.getValue());
         }
+    }
+
+    @Test
+    void secondhandCompletionGroupsUseTheRegisteredContractVocabularies() throws IOException {
+        String yaml = readContract();
+        Map<String, List<String>> enums = enumBlocks(yaml);
+        String schema = "AdminSecondhandCompletionGroup";
+        assertThat(refOf(yaml, schema, "deliveryMode"))
+                .isEqualTo("#/components/schemas/AdminSecondhandCompletionDeliveryMode");
+        assertThat(refOf(yaml, schema, "paymentChannel"))
+                .isEqualTo("#/components/schemas/AdminSecondhandCompletionPaymentChannel");
+        assertThat(AdminStateVocabulary.SECONDHAND_COMPLETION_DELIVERY_MODE)
+                .containsExactlyElementsOf(enums.get("AdminSecondhandCompletionDeliveryMode"));
+        assertThat(AdminStateVocabulary.SECONDHAND_COMPLETION_PAYMENT_CHANNEL)
+                .containsExactlyElementsOf(enums.get("AdminSecondhandCompletionPaymentChannel"));
     }
 
     @Test
@@ -144,6 +166,26 @@ class AdminStateContractVocabularyTest {
         extra.removeAll(declared);
         assertThat(extra).as("响应侧多出的格子必须在此点名：多一格就意味着多一种「为什么筛不了」要写清")
                 .containsExactly("FAILED");
+    }
+
+    @Test
+    @DisplayName("历史匿名策略审批：专用 state 筛选、领域枚举和响应词表与契约精确一致")
+    void legacyPolicyApprovalStateMatchesItsTypedFilterAndResponse() throws IOException {
+        String yaml = readContract();
+        String enumName = "AdminSecondhandLegacyPolicyApprovalState";
+        List<String> declared = enumBlocks(yaml).get(enumName);
+        assertThat(declared).as("契约必须声明历史匿名策略审批状态枚举").isNotNull();
+        assertThat(stateFilterRoutes(yaml))
+                .containsEntry("/api/v2/admin/secondhand/legacy-anonymous-policy-approvals", enumName);
+        assertThat(names(com.feige.v2.commerce.port.SecondhandLegacyPolicyApprovalRepository.State.values()))
+                .as("控制器 parseState 直接使用的领域枚举必须与筛选契约逐字逐序一致")
+                .containsExactlyElementsOf(declared);
+        assertThat(AdminStateVocabulary.SECONDHAND_LEGACY_POLICY_APPROVAL_STATE)
+                .containsExactlyElementsOf(declared);
+        assertThat(AdminStateVocabulary.emittedDomainOf("SecondhandLegacyPolicyApproval.state"))
+                .containsExactlyElementsOf(declared);
+        assertThat(stateRefOf(yaml, "SecondhandLegacyPolicyApproval"))
+                .isEqualTo("#/components/schemas/" + enumName);
     }
 
     /**

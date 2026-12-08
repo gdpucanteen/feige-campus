@@ -112,13 +112,19 @@ export default defineConfig(async (merge) => {
         // 512 那张声明 maskable（字形仅占 62%，在 80% 安全区内）。设计升级时直接换
         // src/assets/pwa/ 下的两张 png 即可，无需改这里。
         { from: 'src/assets/pwa', to: 'dist/assets/pwa' },
+        // 模板默认插画（2026-11-29）：低代码模板里的 asset_home_banner_* / asset_activity_cover /
+        // asset_article_cover / asset_avatar 是稳定的**模板占位 ID**，不是租户媒体 UUID。
+        // 打包成内置 SVG 后 H5 解析器可即时命中，不再对媒体接口发一轮必败请求、也不再留白；
+        // 真实业务页的媒体 UUID 仍走 /media/download-url。仅 H5 复制，weapp 不引用该目录。
+        ...(isWeapp ? [] : [{ from: 'src/assets/lowcode', to: 'dist/assets/lowcode' }]),
         // ── 订正（2026-10-15 晚）：此处曾加过一条 src/assets/tab → dist 拷贝并宣称
         // "/assets/tab/*.png 真 404"。复核为**假前提**，已移除该拷贝：
         // ① app.config.ts 的 tabBar.list 没有 iconPath 字段（custom=true 自定义底栏）；
         // ② H5 底栏（app.ts DEFAULT_NAV）与 weapp 底栏（custom-tab-bar/index.js）都用
         //    内联 SVG data URI（ICON_PATHS），运行期零 png 请求；
         // ③ 构建产物 grep "assets/tab" 0 命中；admin 侧也无导航配置写入方；
-        // ④ src/assets/tab/ 的 6 个 png 是 44b03455（iconPath 时代）的遗留死资产。
+        // ④ src/assets/tab/ 的 6 个 png 是 44b03455（iconPath 时代）的遗留死资产，
+        //    已于 2026-11-27（M-2）连同空目录删除；全仓已跟踪源码零引用。
         // 当时"抓到 404"是自造探针路径（其中 feed.png 在 src 里从未存在）。
         // mini-h5.conf 的 location /assets/tab/ alias 同代遗留，块保留（清零风险），
         // 注释已订正；png 不进 dist——无人请求，不替幻觉需求发货。

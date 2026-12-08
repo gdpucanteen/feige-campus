@@ -1,6 +1,8 @@
 package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+
+import com.feige.v2.commerce.application.ErrandFundsPreview.Action;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
@@ -27,6 +29,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrd
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
 import com.feige.v2.commerce.application.ErrandApplicationService.RefundReceipt;
+import com.feige.v2.commerce.application.ErrandApplicationService.RefundRejection;
 import com.feige.v2.commerce.application.ErrandApplicationService.ScanQuery;
 import com.feige.v2.commerce.application.ErrandApplicationService.SettlementReceipt;
 import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
@@ -145,6 +148,37 @@ class ErrandSettlementIdempotencyTest {
     private final ActiveTenant admin = tenant(PublicId.random(), ActorRole.SCHOOL_ADMIN);
 
     @Test
+    void cancelPlanPredictsActualOriginalPayerRefundWithoutIssuingATicket() {
+        ErrandOrder paid = paid(placed());
+        var quote = paid.refundOnAbort();
+        assertThat(quote.rule()).isEqualTo(ErrandOrder.RefundTicketRule.NEW_ON_EXECUTION);
+        assertThat(quote.originalTicket()).isNull();
+        assertThat(paid.pendingRefundTicket()).isNull();
+        var cancelled = service.cancel(new CancelErrand(TENANT, paid.orderId(), ErrandCloseKind.USER_CANCEL,
+                null, "取消", "t"), publisher);
+        var refund = settlements.acceptedOf(SettlementKind.ESCROW_REFUND).getFirst();
+        assertThat(cancelled.paymentState()).isEqualTo(quote.paymentState());
+        assertThat(refund.amount()).isEqualTo(quote.remaining());
+        assertThat(refund.businessEventId()).isEqualTo(cancelled.refundEventId(cancelled.pendingRefundTicket()));
+        assertThat(cancelled.refundOnAbort().originalTicket()).isEqualTo(cancelled.pendingRefundTicket());
+    }
+    @Test
+    void completedEarningCanBeQuotedBeforeResolvingAnAccount() {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+        service.adminComplete(new AdminComplete(TENANT, delivered.orderId(), true, "AP-COMPLETE",
+                "人工完结", "t"), admin);
+        var completed = orders.findByIdInTenant(delivered.orderId(), TENANT).orElseThrow();
+        var submitted = settlements.acceptedOf(SettlementKind.RIDER_EARNING).getFirst();
+        for (Action action : List.of(Action.ESCROW_RELEASE,Action.ORDER_FORCE_COMPLETE)) {
+            var quote = service.previewFunds(completed,action,null,admin);
+            assertThat(quote.legs().getFirst().amount()).isEqualTo(submitted.amount());
+            assertThat(quote.legs().getFirst().eventId()).isEqualTo(submitted.businessEventId());
+        }
+        // 预览输入只有聚合，不分配或假造骑手账户。
+        assertThat(completed.earningForSettlement()).isEqualTo(submitted.amount());
+        assertThat(completed.riderEarningEventId()).isEqualTo(submitted.businessEventId());
+    }
+    @Test
     @DisplayName("并发收货码完成只有一次状态迁移，且只产生一条 RIDER_EARNING 结算命令")
     void concurrentCompletionEmitsExactlyOneRiderEarningCommand() throws Exception {
         ErrandOrder delivered = deliver(accept(paid(placed())));
@@ -206,6 +240,14 @@ class ErrandSettlementIdempotencyTest {
                 first.command().businessEventId(), true, "入账回执", "t"));
         assertThat(settled.settlementState()).isEqualTo(SettlementState.SETTLED);
         assertThat(settled.orderState()).isEqualTo(ErrandOrderState.COMPLETED_MANUAL);
+        assertThat(notifications.sent())
+                .filteredOn(notice -> notice.templateKey().equals("errand.settlement.done"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(riderId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(delivered.orderId());
+                });
         assertDenied(() -> service.recordSettlementResult(new SettlementReceipt(TENANT, delivered.orderId(),
                 first.command().businessEventId(), true, "重复回执", "t")), ErrorCode.SETTLEMENT_ALREADY_DONE);
 
@@ -396,6 +438,14 @@ class ErrandSettlementIdempotencyTest {
         // 放款失败：钱回到担保户，settlement=SETTLEMENT_FAILED —— 这正是重投扫描会命中并补投的形状
         service.recordSettlementResult(new SettlementReceipt(TENANT, completed.orderId(),
                 completed.orderId().value() + ":RIDER_EARNING", false, "渠道拒绝", "t"));
+        assertThat(notifications.sent())
+                .filteredOn(notice -> notice.templateKey().equals("errand.settlement.failed"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(riderId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(completed.orderId());
+                });
         // 售后裁决支持用户：同一笔担保资金派生一笔在途退款（ER-3 允许的出口，钱正等退回用户）
         service.openPostCompletionDispute(new OpenDispute(TENANT, completed.orderId(), "DAMAGED",
                 "商品破损", "t"), publisher);
@@ -453,12 +503,21 @@ class ErrandSettlementIdempotencyTest {
         assertThat(service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20)).items())
                 .isEmpty();
 
-        settlements.reject(refundEventId);
+        // 真实拒绝发生在资金 worker：先路由应用层拒绝回执，再把队列行置为 REJECTED。
+        rejectRefund(cancelled, ticket, "settlement-REJECTED");
+        assertThat(notifications.sent())
+                .filteredOn(notice -> notice.templateKey().equals("errand.refund.failed"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(publisherId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(cancelled.orderId());
+                });
         time.advance(Duration.ofMinutes(11));
         CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
         assertThat(due.items()).extracting(TimeoutTask::orderId).containsExactly(cancelled.orderId());
 
-        // 重投被拒：订单事实一个字节都不动（不 commit、不写状态迁移审计），下一轮继续扫到它。
+        // 异步被拒不改订单事实（不 commit、不写状态迁移审计），扫描按同一幂等键把 REJECTED 行复位重排。
         // 但**被拒这件事本身要留痕**（P1-5 方向 1）：订单事实不动 ≠ 什么都不记——
         // 此前只有 RIDER_DEBIT 写审计，退款被拒"一个字都不留"，而 REJECTED 是正常返回、不抛异常
         // ⇒ 失败账/退避/死信（P1-4）那条观测面只收异常、也看不到它，这笔钱全过程无痕。
@@ -505,13 +564,13 @@ class ErrandSettlementIdempotencyTest {
                 ErrandCloseKind.USER_CANCEL, null, "临时不寄了", "t"), publisher);
         PublicId ticket = cancelled.pendingRefundTicket();
         String refundEventId = cancelled.refundEventId(ticket);
-        settlements.reject(refundEventId);
+        rejectRefund(cancelled, ticket, "settlement-REJECTED");
 
         // 窗口内：普通记码
         time.advance(Duration.ofMinutes(11));
         CursorPage<TimeoutTask> inside = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
         assertThat(inside.items()).extracting(TimeoutTask::orderId).containsExactly(cancelled.orderId());
-        service.applyTimeout(inside.items().get(0), "t");
+        ErrandOrder requeued = service.applyTimeout(inside.items().get(0), "t").orElseThrow();
         assertThat(audit.withAction("errand.refund-rejected")).hasSize(1);
         assertThat(audit.withAction("errand.refund-rejected-over-window")).isEmpty();
 
@@ -520,6 +579,8 @@ class ErrandSettlementIdempotencyTest {
         CursorPage<TimeoutTask> past = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
         assertThat(past.items()).as("超窗不改扫描谓词：这条单仍然被扫到").extracting(TimeoutTask::orderId)
                 .containsExactly(cancelled.orderId());
+        // 第二次 worker 拒绝发生在超窗之后：先记超窗审计，再由扫描复位重排。
+        rejectRefund(requeued, ticket, "settlement-REJECTED");
         int before = settlements.submissionCount(SettlementKind.ESCROW_REFUND);
         ErrandOrder replayed = service.applyTimeout(past.items().get(0), "t").orElseThrow();
         assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND)).as("仍然真的重投了")
@@ -585,10 +646,17 @@ class ErrandSettlementIdempotencyTest {
     @DisplayName("骑手违约回退：用户退款 + 一次骑手扣回，重复声明与他人触发被拒绝")
     void riderDefaultRefundsUserAndDebitsRiderExactlyOnce() {
         ErrandOrder accepted = accept(paid(placed()));
+        var defaultPreview = service.previewFunds(accepted, Action.ERRAND_RIDER_DEFAULT, null, admin);
         ErrandOrder defaulted = service.declareRiderDefault(new DeclareRiderDefault(TENANT, accepted.orderId(),
                 "TICKET-BREACH-1", "骑手爽约", "t"), admin);
 
         assertThat(defaulted.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(defaultPreview.target()).isEqualTo(defaulted.orderState());
+        assertThat(defaultPreview.legs()).extracting(leg -> leg.amount())
+                .containsExactly(settlements.acceptedOf(SettlementKind.ESCROW_REFUND).getFirst().amount(),
+                        settlements.acceptedOf(SettlementKind.RIDER_DEBIT).getFirst().amount());
+        assertThat(defaultPreview.legs().getLast().eventId())
+                .isEqualTo(settlements.acceptedOf(SettlementKind.RIDER_DEBIT).getFirst().businessEventId());
         assertThat(defaulted.closeKind()).isEqualTo(ErrandCloseKind.RIDER_DEFAULT);
         assertThat(defaulted.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
         assertThat(defaulted.riderDebitAmount()).isEqualTo(Money.ofCnyMinor(200L));
@@ -647,6 +715,19 @@ class ErrandSettlementIdempotencyTest {
         assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_FULL);
         assertThat(refunded.refundedAmount()).isEqualTo(FEE);
         assertThat(refunded.pendingRefundTicket()).as("回执落地即释放在途工单").isNull();
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.refund.final"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(publisherId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(paid.orderId());
+                });
+        service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), ticket, FEE,
+                "refund-right-ticket", "t"));
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.refund.final"))
+                .hasSize(1);
     }
 
     @Test
@@ -830,6 +911,17 @@ class ErrandSettlementIdempotencyTest {
     }
 
     // ------------------------------------------------------------------ 夹具
+
+    /** 复刻 worker 的「先路由拒绝回执、后标记队列 REJECTED」顺序。 */
+    private void rejectRefund(ErrandOrder order, PublicId ticketId, String reason) {
+        String eventId = order.refundEventId(ticketId);
+        ErrandOrder rejected = service.refundRejected(new RefundRejection(TENANT, order.orderId(), ticketId,
+                eventId, reason, "t"));
+        assertThat(rejected.version()).as("拒绝回执不提交订单状态迁移").isEqualTo(order.version());
+        assertThat(rejected.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(settlements.markRejected(eventId, reason)).isTrue();
+        assertThat(settlements.queueState(eventId)).isEqualTo("REJECTED");
+    }
 
     private void runConcurrently(int threads, java.util.function.IntConsumer body) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(threads);

@@ -48,13 +48,15 @@ class V2UserDirectoryControllerTest {
     private SocialActorQueryPort actors;
     private ReportApplicationService reports;
     private MockMvc mvc;
+    private final com.feige.v2.contracts.access.ActionDecisionPort actions = org.mockito.Mockito.mock();
 
     @BeforeEach
     void setUp() {
         actors = mock(SocialActorQueryPort.class);
         reports = mock(ReportApplicationService.class);
         mvc = V2SocialEndpointHarness.mvc(
-                new V2UserDirectoryController(actors, reports, V2SocialEndpointHarness.profiles()));
+                new V2UserDirectoryController(actors, reports, V2SocialEndpointHarness.profiles(), actions,
+                        mock(com.feige.v2.social.application.UserBlockApplicationService.class)));
     }
 
     private static ReportApplicationService.Filing filing(Report.Status status) {
@@ -235,5 +237,15 @@ class V2UserDirectoryControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(reports);
+    }
+    @Test
+    void directoryRestrictionPreventsSearchBeforeReadingNames() throws Exception {
+        org.mockito.Mockito.doThrow(com.feige.v2.kernel.error.ErrorCode.SCHOOL_ACTION_DENIED.of("本校暂停选人"))
+                .when(actions).require(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.isNull(),
+                        org.mockito.ArgumentMatchers.isNull(),
+                        org.mockito.ArgumentMatchers.eq(com.feige.v2.contracts.access.BusinessAction.DIRECTORY_SEARCH));
+        mvc.perform(get("/api/v2/users").param("query", "张").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("SCHOOL_ACTION_DENIED"));
+        org.mockito.Mockito.verifyNoInteractions(actors);
     }
 }

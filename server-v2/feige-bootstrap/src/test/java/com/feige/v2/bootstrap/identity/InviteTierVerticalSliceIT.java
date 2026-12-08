@@ -120,11 +120,11 @@ class InviteTierVerticalSliceIT {
     // ------------------------------------------------------------------ 夹具
 
     private String newCode(long tenant, PublicId inviter) {
-        return invites.ensureCode(tenant, inviter).code();
+        return invites.ensureCode(com.feige.v2.contracts.tenant.ActiveTenant.of(tenant, inviter)).code();
     }
 
     private InviteApplicationService.RedeemResult redeemWithFriend(long tenant, String code) {
-        return invites.redeem(tenant, PublicId.random(), code);
+        return invites.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(tenant, PublicId.random()), code);
     }
 
     /** 达成行：直读库里的档位编号（升序），不走被测代码的读路径。 */
@@ -226,7 +226,7 @@ class InviteTierVerticalSliceIT {
         InviteApplicationService exploding = new InviteApplicationService(new JooqInviteRepository(dsl), growth,
                 accounts, tasks, new ExplodingBeforeCommit(unitOfWork), TimeProvider.system());
 
-        assertThatThrownBy(() -> exploding.redeem(tenant, thirdInvitee, code))
+        assertThatThrownBy(() -> exploding.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(tenant, thirdInvitee), code))
                 .as("异常必须原样穿透到调用方")
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("提交前崩溃");
@@ -239,7 +239,7 @@ class InviteTierVerticalSliceIT {
                 .as("码的次数要还回去").isEqualTo(2);
 
         // 回滚后这位同学还能正常兑换：说明没有留下半个兑换事实挡住唯一键
-        invites.redeem(tenant, thirdInvitee, code);
+        invites.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(tenant, thirdInvitee), code);
         assertThat(tiersOf(tenant, inviter)).containsExactly(InviteTier.TIER_1.tier());
     }
 
@@ -254,7 +254,7 @@ class InviteTierVerticalSliceIT {
         List<InviteApplicationService.RedeemResult> results = runConcurrently(invitees.stream()
                 .map(invitee -> (Callable<InviteApplicationService.RedeemResult>) () -> {
                     try {
-                        return invites.redeem(tenant, invitee, code);
+                        return invites.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(tenant, invitee), code);
                     } catch (V2Exception failure) {
                         throw new IllegalStateException("并发兑换失败: " + failure.getMessage(), failure);
                     }
@@ -299,7 +299,7 @@ class InviteTierVerticalSliceIT {
 
         // 外校同学拿 A 校码：按"不存在"处理，既不加分也不改动阶梯
         PublicId outsider = PublicId.random();
-        assertThatThrownBy(() -> invites.redeem(away, outsider, homeCode))
+        assertThatThrownBy(() -> invites.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(away, outsider), homeCode))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
         assertThat(tierRowsOf(home, inviter)).isEqualTo(1);

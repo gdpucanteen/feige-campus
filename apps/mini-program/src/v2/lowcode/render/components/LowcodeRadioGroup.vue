@@ -24,6 +24,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, ref, watch } from 'vue'
 
 export interface RadioOption { value: string; label?: string; hint?: string }
@@ -76,9 +77,9 @@ const groupStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.bgColor) style.backgroundColor = props.bgColor
   if (props.borderColor && props.borderWidth > 0) {
-    style.border = `${props.borderWidth}rpx solid ${props.borderColor}`
+    style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor}`
   }
-  if (props.radius > 0) style.borderRadius = `${props.radius}rpx`
+  if (props.radius > 0) style.borderRadius = `${rpxLength(props.radius)}`
   if (props.textColor) style.color = props.textColor
   return style
 })

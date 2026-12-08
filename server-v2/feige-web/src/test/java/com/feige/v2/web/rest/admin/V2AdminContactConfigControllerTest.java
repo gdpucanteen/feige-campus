@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 
+import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.operation.PlatformContactConfigService;
 import com.feige.v2.platform.port.OperationAuditGateway;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,15 +37,18 @@ class V2AdminContactConfigControllerTest {
     private static final String MEDIA_ID = "019061d4-8a2f-7abc-9de0-112233445566";
 
     private PlatformContactConfigService contactConfig;
+    private MediaApplicationService media;
     private V2AdminEndpointHarness.RecordingAudit auditGateway;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         contactConfig = mock(PlatformContactConfigService.class);
+        media = mock(MediaApplicationService.class);
         auditGateway = new V2AdminEndpointHarness.RecordingAudit();
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminContactConfigController(contactConfig, V2AdminEndpointHarness.adminAudit(auditGateway)),
+                new V2AdminContactConfigController(contactConfig, V2AdminEndpointHarness.adminAudit(auditGateway),
+                        media, UnitOfWork.passthrough()),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -87,6 +92,8 @@ class V2AdminContactConfigControllerTest {
                 .andExpect(jsonPath("$.version").value(4))
                 .andExpect(jsonPath("$.serviceQrMediaId").value(MEDIA_ID));
         verify(contactConfig).update(any(), eq(3L), eq(V2AdminEndpointHarness.ADMIN.value()));
+        verify(media).requireAdminApprovedMedia(any(com.feige.v2.contracts.tenant.ActiveTenant.class),
+                eq(com.feige.v2.kernel.id.PublicId.parse(MEDIA_ID)));
         org.assertj.core.api.Assertions.assertThat(auditGateway.appended).hasSize(1);
         OperationAuditGateway.OperationAuditEntry entry = auditGateway.appended.get(0);
         org.assertj.core.api.Assertions.assertThat(entry.action())

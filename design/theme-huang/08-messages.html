@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>消息 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .topbar__title { font-size: var(--t-h1); font-weight: 800; }
+  .seg { display: flex; gap: 8px; padding: 2px 0 12px; }
+  .daylabel { font-size: 11px; color: var(--ink-2); font-weight: 700; padding: 6px 2px 8px; letter-spacing: .5px; }
+  .chat { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 8px; }
+  .chat__av {
+    position: relative; width: 46px; height: 46px; border-radius: 16px; display: grid; place-items: center;
+    background: linear-gradient(150deg, #fff2c2, #ffd43b); color: #6b4b00; font-weight: 800; font-size: 16px; flex: 0 0 46px;
+  }
+  .chat__av--mint { background: linear-gradient(150deg, #e8f7ee, #b9e8cf); color: #126b40; }
+  .chat__av--ink { background: var(--ink); color: var(--brand); }
+  .chat__av .tag { position: absolute; right: -4px; bottom: -4px; font-size: 8px; font-weight: 800; color: #fff; background: var(--price); padding: 2px 5px; border-radius: 6px; border: 1.5px solid #fff; }
+  .chat__n { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .chat__n i { font-style: normal; font-size: 9px; font-weight: 700; color: #6b4b00; background: var(--brand-soft); padding: 2px 5px; border-radius: 5px; }
+  .chat__m { font-size: 12px; color: var(--ink-3); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat__r { text-align: right; align-self: flex-start; padding-top: 2px; }
+  .chat__t { font-size: 10px; color: var(--ink-3); }
+  .chat__b { margin-top: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--price); color: #fff; font-size: 10px; font-weight: 800; line-height: 18px; text-align: center; }
+  .sys { padding: 12px 14px; margin-bottom: 8px; }
+  .sys__h { display: flex; align-items: center; gap: 10px; }
+  .sys__ic { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--brand-ink, #1a1a1a); color: var(--brand); }
+  .sys__t { font-size: 14px; font-weight: 800; }
+  .sys__m { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; }
+  .scroll { padding-bottom: 100px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page scroll">
+    <div class="topbar">
+      <div class="topbar__title grow">消息</div>
+      <div class="iconbtn">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      </div>
+      <div class="iconbtn">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+
+    <div class="seg">
+      <span class="pill pill--on">全部</span>
+      <span class="pill">未读 3</span>
+      <span class="pill">交易</span>
+      <span class="pill">跑腿</span>
+    </div>
+
+    <div class="daylabel">今天</div>
+
+    <div class="card chat">
+      <div class="chat__av">林<span class="tag">卖家</span></div>
+      <div class="grow">
+        <div class="chat__n">林一 <i>已认证</i></div>
+        <div class="chat__m">小推车还在的，你几点方便来拿？</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">11:42</div><div class="chat__b">2</div></div>
+    </div>
+
+    <div class="card chat">
+      <div class="chat__av chat__av--mint">王</div>
+      <div class="grow">
+        <div class="chat__n">王骑手 <i>跑腿</i></div>
+        <div class="chat__m">快递已经取到，正在往 3 号楼走</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">11:20</div><div class="chat__b">1</div></div>
+    </div>
+
+    <div class="card chat">
+      <div class="chat__av chat__av--ink">
+        <svg class="ic" viewBox="0 0 24 24" style="width:22px;height:22px"><path d="M12 3 4 7v5c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V7z"/></svg>
+      </div>
+      <div class="grow">
+        <div class="chat__n">肥哥校园 · 官方</div>
+        <div class="chat__m">你的闲置「考研英语真题」已通过审核</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">09:05</div></div>
+    </div>
+
+    <div class="daylabel">昨天</div>
+
+    <div class="card chat">
+      <div class="chat__av" style="background:linear-gradient(150deg,#ffe9d6,#ffc79a);color:#8a3d00">周</div>
+      <div class="grow">
+        <div class="chat__n">周舟</div>
+        <div class="chat__m">谢谢！校园卡我拿到啦，请你喝奶茶</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">21:08</div></div>
+    </div>
+
+    <div class="card chat">
+      <div class="chat__av chat__av--mint">陈</div>
+      <div class="grow">
+        <div class="chat__n">陈同学</div>
+        <div class="chat__m">冰箱能便宜点吗，180 我可以自提</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">18:31</div></div>
+    </div>
+
+    <div class="card chat">
+      <div class="chat__av" style="background:linear-gradient(150deg,#fff2c2,#ffce5c);color:#7a5200">吴</div>
+      <div class="grow">
+        <div class="chat__n">吴同学</div>
+        <div class="chat__m">台灯还在吗？今晚能送到 5 号楼吗</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">17:52</div></div>
+    </div>
+
+    <div class="card chat">
+      <div class="chat__av" style="background:linear-gradient(150deg,#f1fbf4,#c9ecd8);color:#126b40">郑</div>
+      <div class="grow">
+        <div class="chat__n">郑同学</div>
+        <div class="chat__m">自行车可以试骑一圈再决定吗</div>
+      </div>
+      <div class="chat__r"><div class="chat__t">16:20</div></div>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab tab--on">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+      <i class="tab__badge">3</i>
+    </div>
+    <div class="tab tab--create">
+      <div class="create">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

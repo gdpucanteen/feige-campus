@@ -1,17 +1,30 @@
 package com.feige.v2.commerce.application;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 
 import com.feige.v2.kernel.pagination.CursorPage;
 
 import com.feige.v2.commerce.domain.policy.PublishDecision;
+import com.feige.v2.commerce.domain.policy.SecondhandNotificationKeys;
+import com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy;
+import com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
 import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -39,25 +52,32 @@ import com.feige.v2.kernel.time.TimeProvider;
  */
 public class SecondhandListingReviewApplicationService {
 
+    private static final String ACTION_TAKEDOWN = "secondhand.listing-takedown";
     private final SecondhandListingRepository listings;
     private final SecondhandListingReviewRepository reviews;
     private final SecondhandFeeSnapshotRepository feeSnapshots;
     private final SecondhandPolicyApplicationService policy;
     private final TimeProvider time;
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
+    private final IdempotentCommandRepository idempotency;
+    private final NotificationPort notifications;
 
     public SecondhandListingReviewApplicationService(SecondhandListingRepository listings,
                                                      SecondhandListingReviewRepository reviews,
                                                      SecondhandFeeSnapshotRepository feeSnapshots,
                                                      SecondhandPolicyApplicationService policy,
                                                      TimeProvider time,
-                                                     com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+                                                     com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+                                                     IdempotentCommandRepository idempotency,
+                                                     NotificationPort notifications) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.reviews = Objects.requireNonNull(reviews, "reviews");
         this.feeSnapshots = Objects.requireNonNull(feeSnapshots, "feeSnapshots");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.notifications = Objects.requireNonNull(notifications, "notifications");
     }
 
     /**
@@ -71,6 +91,18 @@ public class SecondhandListingReviewApplicationService {
     /** 该租户全部快照的平台收入合计（与列表同租户谓词，不分页）。 */
     public long feeSnapshotPlatformRevenueTotal(long tenantId) {
         return feeSnapshots.sumPlatformRevenueMinor(tenantId);
+    }
+
+    /** 审核队列的一次只读 SLA 快照；从不触发审核状态迁移。 */
+    public record ReviewSlaSnapshot(Integer reviewSlaHours, Instant now) {
+        public ReviewSlaSnapshot {
+            Objects.requireNonNull(now, "now");
+        }
+    }
+
+    public ReviewSlaSnapshot reviewSla(long tenantId) {
+        return new ReviewSlaSnapshot(policy.settings(tenantId).operational().reviewSla().reviewSlaHours(),
+                time.now());
     }
 
     /**
@@ -93,12 +125,115 @@ public class SecondhandListingReviewApplicationService {
     public SecondhandListing detail(ActiveTenant admin, PublicId listingId) {
         Objects.requireNonNull(admin, "admin");
         Objects.requireNonNull(listingId, "listingId");
-        SecondhandListing listing = listings.findById(listingId)
+        return listings.findByIdInTenant(listingId, admin.tenantId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在: " + listingId));
-        if (listing.tenantId() != admin.tenantId()) {
-            throw ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在: " + listingId);
+    }
+
+    private static final int PHOTO_REVIEW_MATCH_LIMIT = 10;
+    private volatile Function<String, List<String>> categoryCodesByName = name -> List.of();
+
+    public void setCategoryCodesByName(Function<String, List<String>> resolver) {
+        categoryCodesByName = Objects.requireNonNull(resolver, "resolver");
+    }
+
+    /** Low-price review signal shown to moderators as a read-only hint. */
+    public java.util.Optional<LowPriceReviewSignal> lowPriceReview(ActiveTenant admin, SecondhandListing listing) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(listing, "listing");
+        admin.requireSameTenant(listing.tenantId());
+        if (listing.category() == null || listing.category().isBlank()) return java.util.Optional.empty();
+        var config = policy.settings(admin.tenantId()).moderation().lowPriceReview();
+        var rule = lowPriceReviewRule(config, listing.category());
+        boolean lowPriceMatched = rule.lowPriceEnabled() && listing.price().minor() <= rule.thresholdMinor();
+        String searchableText = (listing.title() + " " + listing.description()).toLowerCase(java.util.Locale.ROOT);
+        List<String> matchedPhrases = rule.fullSetPhrases().stream()
+                .filter(phrase -> searchableText.contains(phrase.toLowerCase(java.util.Locale.ROOT))).toList();
+        if (!lowPriceMatched && matchedPhrases.isEmpty()) return java.util.Optional.empty();
+        return java.util.Optional.of(new LowPriceReviewSignal(listing.price().minor(), rule.thresholdMinor(),
+                lowPriceMatched, matchedPhrases));
+    }
+
+    public record LowPriceReviewSignal(long priceAmountMinor, long thresholdMinor, boolean lowPriceMatched,
+                                       List<String> matchedPhrases) {
+        public LowPriceReviewSignal {
+            matchedPhrases = List.copyOf(matchedPhrases);
         }
-        return listing;
+
+        public LowPriceReviewSignal(long priceAmountMinor, long thresholdMinor) {
+            this(priceAmountMinor, thresholdMinor, true, List.of());
+        }
+    }
+
+    private SecondhandLowPriceReviewPolicy.Rule lowPriceReviewRule(SecondhandLowPriceReviewPolicy config,
+                                                                  String category) {
+        var override = config.overrideFor(category);
+        if (override != null) return override;
+        var codes = categoryCodesByName.apply(category);
+        override = codes.size() == 1 ? config.overrideFor(codes.getFirst()) : null;
+        return override == null ? config.defaults() : override;
+    }
+
+    public record DuplicatePhotoMatch(PublicId listingId, String title, Instant createdAt) { }
+
+    public record DuplicatePhotoReview(int windowHours, int sampleLimit, int examinedCount, boolean truncated,
+                                       boolean subjectComparable, int unverifiedCount, int matchedCount,
+                                       List<DuplicatePhotoMatch> matches) {
+        public DuplicatePhotoReview {
+            matches = List.copyOf(matches);
+        }
+    }
+
+    /** Product review signal. The controller checks the media review permission before calling. */
+    public DuplicatePhotoReview duplicatePhotoReview(ActiveTenant admin, SecondhandListing listing) {
+        admin.requireSameTenant(listing.tenantId());
+        if (listing.anonymous() || listing.category() == null || listing.category().isBlank()
+                || listing.mediaIds().isEmpty() || listing.price().isZero()) return null;
+        var config = policy.settings(admin.tenantId()).moderation().photoReview();
+        var rule = photoReviewRule(config, listing.category());
+        if (!rule.enabled()) return null;
+        Instant now = time.now();
+        var sample = listings.sampleSellerPhotos(admin.tenantId(), listing.sellerId(), listing.listingId(),
+                listing.category(), listing.mediaIds(), now.minus(rule.windowHours(), ChronoUnit.HOURS),
+                now, rule.sampleLimit());
+        var current = albumOf(listing.mediaIds(), sample.verifiedDigests());
+        int unverified = 0;
+        int matched = 0;
+        List<DuplicatePhotoMatch> previews = new ArrayList<>();
+        if (!current.isEmpty()) {
+            for (var candidate : sample.candidates()) {
+                var album = albumOf(candidate.mediaIds(), sample.verifiedDigests());
+                if (album.isEmpty()) {
+                    unverified++;
+                } else if (album.equals(current)) {
+                    matched++;
+                    if (previews.size() < PHOTO_REVIEW_MATCH_LIMIT) {
+                        previews.add(new DuplicatePhotoMatch(candidate.listingId(), candidate.title(), candidate.createdAt()));
+                    }
+                }
+            }
+        }
+        return new DuplicatePhotoReview(rule.windowHours(), rule.sampleLimit(),
+                sample.examinedCount(), sample.truncated(), !current.isEmpty(), unverified, matched, previews);
+    }
+
+    private SecondhandPhotoReviewPolicy.Rule photoReviewRule(SecondhandPhotoReviewPolicy config, String category) {
+        if (config.categoryOverrides().isEmpty()) return config.defaults();
+        var override = config.overrideFor(category);
+        if (override != null) return override;
+        // Older listings may carry the catalog display name. Ambiguous names use the school default.
+        var codes = categoryCodesByName.apply(category);
+        override = codes.size() == 1 ? config.overrideFor(codes.getFirst()) : null;
+        return override == null ? config.defaults() : override;
+    }
+
+    private static Set<String> albumOf(List<PublicId> mediaIds, Map<PublicId, String> digests) {
+        Set<String> album = new HashSet<>();
+        for (PublicId id : mediaIds) {
+            String digest = digests.get(id);
+            if (digest == null) return Set.of();
+            album.add(digest);
+        }
+        return album;
     }
 
     /** 审核决策命令（reason 契约已限 4~200 字，领域再校验一次非空白）。 */
@@ -113,9 +248,9 @@ public class SecondhandListingReviewApplicationService {
         Invariant.check(admin.role().administrative(), ErrorCode.ACCESS_DENIED, "商品审核需要管理员身份");
         Invariant.check(command.reason() != null && !command.reason().isBlank(), ErrorCode.VALIDATION_FAILED,
                 "审核说明必填（通过写审核结论，驳回写理由）");
-        SecondhandListing current = listings.findById(command.listingId())
-                .filter(listing -> listing.tenantId() == command.tenantId())
+        SecondhandListing current = listings.findByIdInTenant(command.listingId(), admin.tenantId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手商品不存在: " + command.listingId()));
+        Invariant.check(command.tenantId() == admin.tenantId(), ErrorCode.ACCESS_DENIED, "审核租户与操作者不一致");
         Invariant.check(current.state() == SecondhandListing.State.REVIEWING, ErrorCode.CONFLICT,
                 "只有待审核的商品可以审核（当前 " + current.state() + "）");
 
@@ -128,6 +263,10 @@ public class SecondhandListingReviewApplicationService {
         // "CAS 赢了、决策行没落"就是一条商品已上架而库里查不到谁批的、为什么批的事实，
         // 而且没有任何一处能自愈（重放会撞 CAS 而不是补上审计）。
         return unitOfWork.inTransaction(() -> {
+            if (command.decision() == SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE
+                    && current.price().isZero()) {
+                policy.settings(admin.tenantId()).operational().freeGiftPolicy().requireAllowed(current.category());
+            }
             SecondhandListing decided = decide(target, current, admin, command);
             if (command.decision() == SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE) {
                 // P1-S3：CAS 上架后才复核——REVIEWING 不计在线数，上架后本件已被计入，
@@ -157,38 +296,52 @@ public class SecondhandListingReviewApplicationService {
                 + post.effectiveQuota() + "），无法通过审核上架：请驳回该商品或让卖家先清理超额在售");
     }
 
-    /**
-     * 管理员违规下架（V2 PM 审查 C 新增）：ON_SALE/LOCKED → REMOVED，必带理由。
-     *
-     * <p>与 {@link #review} 的区别：
-     * <ul>
-     *   <li>适用状态不是 REVIEWING，而是在售/锁定中的商品（管理员巡查/投诉触发）；</li>
-     *   <li>决策记录固定为 {@link SecondhandListingReviewRepository.ReviewRecord.Decision#TAKEDOWN}，
-     *       与卖家主动下架区分审计口径；</li>
-     *   <li>LOCKED 商品仍可下架：已下单未付款的锁定单会在订单超时/取消路径里自然释放，
-     *       商品下架后新买家无法再下单；已付款订单的退款/仲裁走订单域，不在此处理。</li>
-     * </ul>
-     */
-    public SecondhandListing adminDelist(ActiveTenant admin, AdminDelistCommand command) {
+    /** An administrator may close a live, locked or expired listing. Existing orders follow their own state machine. */
+    public TakedownResult adminDelist(ActiveTenant admin, AdminDelistCommand command, IdempotencyKey key) {
         Objects.requireNonNull(admin, "admin");
         Objects.requireNonNull(command, "command");
         Invariant.check(admin.role().administrative(), ErrorCode.ACCESS_DENIED, "违规下架需要管理员身份");
-        Invariant.check(command.reason() != null && !command.reason().isBlank(), ErrorCode.VALIDATION_FAILED,
-                "违规下架必须写明理由");
-        SecondhandListing current = listings.findById(command.listingId())
-                .filter(listing -> listing.tenantId() == command.tenantId())
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手商品不存在: " + command.listingId()));
-        Invariant.check(current.state() == SecondhandListing.State.ON_SALE
-                        || current.state() == SecondhandListing.State.LOCKED,
-                ErrorCode.CONFLICT, "只有在售或锁定中的商品可以违规下架（当前 " + current.state() + "）");
-        SecondhandListing target = current.remove(current.state(), current.version(), time.now());
-        ReviewCommand record = new ReviewCommand(command.tenantId(), command.listingId(),
-                SecondhandListingReviewRepository.ReviewRecord.Decision.TAKEDOWN, command.reason());
-        return unitOfWork.inTransaction(() -> decide(target, current, admin, record));
+        Invariant.check(command.tenantId() == admin.tenantId(), ErrorCode.ACCESS_DENIED, "下架租户与操作者不一致");
+        Invariant.requireNonNull(key, ErrorCode.VALIDATION_FAILED, "违规下架必须携带 Idempotency-Key");
+        String reason = Invariant.requireText(command.reason(), ErrorCode.VALIDATION_FAILED, "违规下架必须写明理由").strip();
+        Invariant.check(reason.length() >= 4 && reason.length() <= 200, ErrorCode.VALIDATION_FAILED,
+                "违规下架理由必须为 4 至 200 字");
+        long tenant = admin.tenantId();
+        PublicId id = command.listingId();
+        String scopedKey = key.scopedTo(admin.actorId(), ACTION_TAKEDOWN);
+        String fingerprint = RequestFingerprint.of(tenant, id, command.expectedVersion(), reason);
+        return unitOfWork.inTransaction(() -> {
+            Instant now = time.now().truncatedTo(ChronoUnit.MICROS);
+            var claim = new IdempotentCommandRepository.Claim(scopedKey, admin.actorId(), tenant, ACTION_TAKEDOWN,
+                    id, now, null, fingerprint);
+            if (!idempotency.tryClaim(claim)) {
+                var saved = idempotency.lookup(scopedKey)
+                        .orElseThrow(() -> ErrorCode.CONFLICT.of("违规下架正在处理中"));
+                RequestFingerprint.requireSame(saved, fingerprint);
+                Invariant.check(saved.completed(), ErrorCode.CONFLICT, "违规下架正在处理中");
+                return new TakedownResult(detail(admin, saved.resultId()), null);
+            }
+            SecondhandListing current = listings.findByIdInTenantForUpdate(id, tenant)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手商品不存在: " + id));
+            Invariant.check(command.expectedVersion() == null || current.version() == command.expectedVersion(),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "商品已经修改，请刷新后重新确认");
+            SecondhandListing target = current.takeDown(now);
+            decide(target, current, admin, new ReviewCommand(tenant, id,
+                    SecondhandListingReviewRepository.ReviewRecord.Decision.TAKEDOWN, reason));
+            notifications.notify(NotificationPort.Notice.listing(tenant, current.sellerId(),
+                    SecondhandNotificationKeys.SALE_TAKEDOWN, id, java.util.Map.of(), now));
+            idempotency.complete(scopedKey, id, now);
+            return new TakedownResult(target, current.state());
+        });
     }
 
-    /** 管理员违规下架命令（reason 契约 4~200 字，领域再校验非空白）。 */
-    public record AdminDelistCommand(long tenantId, PublicId listingId, String reason) {
+    public record TakedownResult(SecondhandListing listing, SecondhandListing.State previousState) {
+        public boolean replayed() {
+            return previousState == null;
+        }
+    }
+
+    public record AdminDelistCommand(long tenantId, PublicId listingId, String reason, Long expectedVersion) {
     }
 
     /** 单次编排的最大条数：小程序一屏最多几十条，200 已经远超一次手势拖拽的合理批量。 */

@@ -47,6 +47,27 @@ import org.junit.jupiter.api.Test;
  */
 class RiderSelfServiceGuardTest {
 
+    @Test
+    void schoolDenialLeavesRiderApplicationAndTrainingFactsEmpty() {
+        var seen = new java.util.ArrayList<com.feige.v2.contracts.access.BusinessAction>();
+        service.setActionDecisions(request -> {
+            assertThat(request.actor()).isEqualTo(actor());
+            seen.add(request.action());
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().unverified, 1);
+        });
+        assertDenied(() -> service.trainingExamCatalog(actor()), ErrorCode.SCHOOL_ACTION_DENIED);
+        assertDenied(() -> service.submitTrainingExam(actor(), "current", List.of()), ErrorCode.SCHOOL_ACTION_DENIED);
+        assertDenied(() -> service.updateMyProfile(actor(), new UpdateRiderProfile(List.of("东苑"),
+                RiderSelfService.VehicleType.BICYCLE, true)), ErrorCode.SCHOOL_ACTION_DENIED);
+        assertThat(profiles.findByRider(TENANT, rider)).isEmpty();
+        assertThat(profiles.findTrainingPassedAt(TENANT, rider)).isEmpty();
+        assertThat(seen).containsExactly(com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_TRAINING_READ,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_TRAINING_SUBMIT,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_APPLY);
+    }
+
+
     private static final long TENANT = 101L;
     private static final Instant T0 = Instant.parse("2026-09-19T09:00:00Z");
     private static final Instant APPROVED_AT = T0.minusSeconds(86_400);
@@ -179,6 +200,51 @@ class RiderSelfServiceGuardTest {
     }
 
     @Test
+    void riderDocumentMediaValidationAndReferenceWriteShareTransaction() {
+        profiles.put(platformRow(RiderQualification.Level.VERIFIED, APPROVED_AT, null, 3L));
+        profiles.markTrainingPassedForTest(rider, T0);
+        PublicId mediaId = PublicId.random();
+        media.publish(TENANT, mediaId, rider, "sha-transaction");
+        java.util.concurrent.atomic.AtomicBoolean inTransaction = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean mediaCheckWasTransactional = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger transactions = new java.util.concurrent.atomic.AtomicInteger();
+        var unitOfWork = new com.feige.v2.kernel.tx.UnitOfWork() {
+            @Override
+            public <T> T inTransaction(java.util.function.Supplier<T> action) {
+                transactions.incrementAndGet();
+                inTransaction.set(true);
+                try {
+                    return action.get();
+                } finally {
+                    inTransaction.set(false);
+                }
+            }
+        };
+        var lockingMedia = new com.feige.v2.commerce.port.ErrandEvidenceMediaPort() {
+            @Override
+            public MediaFacts requireUsableEvidence(long tenantId, PublicId id, PublicId uploaderId) {
+                mediaCheckWasTransactional.set(inTransaction.get());
+                return media.requireUsableEvidence(tenantId, id, uploaderId);
+            }
+
+            @Override
+            public java.util.Optional<MediaFacts> findFacts(long tenantId, PublicId id) {
+                return media.findFacts(tenantId, id);
+            }
+        };
+        var transactionalService = new RiderApplicationService(profiles, documents, eligibility, orders,
+                lockingMedia, events, identifiers, time, "terms-2026-v1");
+        transactionalService.setUnitOfWork(unitOfWork);
+
+        transactionalService.submitDocuments(actor(), new SubmitDocuments(
+                List.of(new DocumentSubmission(RiderDocument.Type.ID_CARD, mediaId)), "terms-2026-v1"));
+
+        assertThat(transactions.get()).isEqualTo(1);
+        assertThat(mediaCheckWasTransactional.get()).isTrue();
+        assertThat(documents.findByRider(TENANT, rider)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("材料提交不会顺手清空已设置的服务区域（只写条款列）")
     void submitDocumentsKeepsSelfServiceFields() {
         service.updateMyProfile(actor(), new UpdateRiderProfile(List.of("东苑", "图书馆"),
@@ -271,19 +337,95 @@ class RiderSelfServiceGuardTest {
                 List.of(new DocumentSubmission(RiderDocument.Type.ID_CARD, PublicId.random())), "terms-2026-v1")),
                 ErrorCode.VALIDATION_FAILED);
 
-        // 低于 80 分：不落通过事实
-        assertDenied(() -> service.submitTrainingExam(actor(), 79), ErrorCode.VALIDATION_FAILED);
-        assertThat(profiles.findTrainingPassedAt(TENANT, rider)).isEmpty();
+        var exam = service.trainingExamCatalog(actor());
+        int[] correctOptions = {1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1};
+        List<RiderApplicationService.TrainingExamAnswer> failingAnswers = exam.questionIds().stream()
+                .map(id -> new RiderApplicationService.TrainingExamAnswer(id, 0)).toList();
 
-        // 80 分：落通过事实
-        RiderApplicationService.TrainingExamResult passed = service.submitTrainingExam(actor(), 88);
+        assertDenied(() -> service.submitTrainingExam(actor(), exam.examVersion() + "-old", failingAnswers),
+                ErrorCode.CONFLICT);
+        List<RiderApplicationService.TrainingExamAnswer> duplicateAnswers =
+                new java.util.ArrayList<>(failingAnswers);
+        duplicateAnswers.set(19, new RiderApplicationService.TrainingExamAnswer(exam.questionIds().get(0), 0));
+        assertDenied(() -> service.submitTrainingExam(actor(), exam.examVersion(), duplicateAnswers),
+                ErrorCode.VALIDATION_FAILED);
+        List<RiderApplicationService.TrainingExamAnswer> outOfRangeAnswers =
+                new java.util.ArrayList<>(failingAnswers);
+        outOfRangeAnswers.set(0, new RiderApplicationService.TrainingExamAnswer(exam.questionIds().get(0), 4));
+        assertDenied(() -> service.submitTrainingExam(actor(), exam.examVersion(), outOfRangeAnswers),
+                ErrorCode.VALIDATION_FAILED);
+
+        // 未达及格线：服务端返回判分并留作答事实，但不落通过闸。
+        RiderApplicationService.TrainingExamResult failed = service.submitTrainingExam(actor(), exam.examVersion(),
+                failingAnswers);
+        assertThat(failed.passed()).isFalse();
+        assertThat(failed.score()).isZero();
+        assertThat(profiles.findTrainingPassedAt(TENANT, rider)).isEmpty();
+        assertThat(profiles.trainingAttempt(rider)).isPresent();
+
+        // 16/20 正确：服务端计算 80 分并落版本、答案和通过事实。
+        List<RiderApplicationService.TrainingExamAnswer> passingAnswers = java.util.stream.IntStream.range(0, 20)
+                .mapToObj(index -> new RiderApplicationService.TrainingExamAnswer(exam.questionIds().get(index),
+                        index < 16 ? correctOptions[index] : 0))
+                .toList();
+        RiderApplicationService.TrainingExamResult passed = service.submitTrainingExam(actor(), exam.examVersion(),
+                passingAnswers);
         assertThat(passed.passed()).isTrue();
+        assertThat(passed.score()).isEqualTo(80);
         assertThat(passed.passedAt()).isEqualTo(T0);
         assertThat(profiles.findTrainingPassedAt(TENANT, rider)).contains(T0);
+        assertThat(profiles.trainingAttempt(rider)).get()
+                .extracting(CommerceFakes.RiderProfiles.TrainingAttemptFact::examVersion)
+                .isEqualTo(exam.examVersion());
 
         // 重考是幂等空操作，不抛冲突
-        RiderApplicationService.TrainingExamResult again = service.submitTrainingExam(actor(), 95);
+        RiderApplicationService.TrainingExamResult again = service.submitTrainingExam(actor(), exam.examVersion(),
+                passingAnswers);
         assertThat(again.passedAt()).isEqualTo(T0);
+    }
+
+    @Test
+    @DisplayName("首次骑手可先参加考试：仅创建待审未上线档案，不替用户同意条款")
+    void firstTimeApplicantCanTakeTrainingExamBeforeEnrollment() {
+        var exam = service.trainingExamCatalog(actor());
+        assertThat(profiles.findByRider(TENANT, rider)).isEmpty();
+
+        assertDenied(() -> service.submitTrainingExam(actor(), exam.examVersion() + "-stale", List.of()),
+                ErrorCode.CONFLICT);
+        assertThat(profiles.findByRider(TENANT, rider)).as("过期题版不得创建骑手档案").isEmpty();
+
+        int[] correctOptions = {1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1};
+        List<RiderApplicationService.TrainingExamAnswer> answers = java.util.stream.IntStream.range(0, 20)
+                .mapToObj(index -> new RiderApplicationService.TrainingExamAnswer(exam.questionIds().get(index),
+                        correctOptions[index]))
+                .toList();
+
+        RiderApplicationService.TrainingExamResult result = service.submitTrainingExam(actor(), exam.examVersion(),
+                answers);
+
+        assertThat(result.passed()).isTrue();
+        assertThat(result.score()).isEqualTo(100);
+        assertThat(profiles.findTrainingPassedAt(TENANT, rider)).contains(T0);
+        RiderProfile created = stored();
+        assertThat(created.stateAt(T0)).isEqualTo(RiderProfile.State.PENDING);
+        assertThat(created.selfService().online()).isFalse();
+        assertThat(created.selfService().acceptedTermsVersion()).isNull();
+        assertThat(created.selfService().serviceAreas()).isEmpty();
+        assertThat(created.qualification().level()).isEqualTo(RiderQualification.Level.BASIC);
+        assertThat(created.qualification().approved()).isFalse();
+    }
+
+    @Test
+    @DisplayName("新设备读取考试目录时仍识别没有题版快照的历史通过记录")
+    void trainingCatalogReportsLegacyPassFact() {
+        service.updateMyProfile(actor(), new UpdateRiderProfile(List.of("东苑"),
+                RiderSelfService.VehicleType.BICYCLE, true));
+        profiles.markTrainingPassedForTest(rider, APPROVED_AT);
+
+        var catalog = service.trainingExamCatalog(actor());
+
+        assertThat(catalog.passed()).isTrue();
+        assertThat(profiles.trainingAttempt(rider)).isEmpty();
     }
 
     // ------------------------------------------------------------------ 夹具

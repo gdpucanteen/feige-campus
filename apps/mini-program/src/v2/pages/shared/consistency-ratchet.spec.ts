@@ -119,4 +119,23 @@ describe('v2 全端一致性棘轮', () => {
     expect(filesContaining("from '../shared/FeigeSkeleton.vue'").length + filesContaining("from '../../pages/shared/FeigeSkeleton.vue'").length).toBeGreaterThanOrEqual(10)
     expect(filesContaining("from '../shared/FeigeImage.vue'").length + filesContaining("from '../../pages/shared/FeigeImage.vue'").length).toBeGreaterThanOrEqual(10)
   })
+
+  it('帖子简卡模板收口：正文回退与状态 pill 只在共享组件与登记页出现', () => {
+    // 帖子卡抽取批次（2026-11-15）：topic-feed / search 内容域 / board / user-profile 四页的
+    // 手写 Content 简卡收口为 pages/shared/FeigePostCard.vue。两条针把「手写帖子卡」与
+    // 其它卡（goods/errand 卡）区分开——goods/errand 契约没有 excerpt/state 字段，不会命中：
+    //  · `excerpt || item.body` 是契约 Content 简卡的正文回退写法；search 保留 bodyOf 是为把
+    //    正文切成高亮段喂给组件（titleSegments/bodySegments），白名单登记，不是手写卡回归；
+    //  · `!isPublicContentState(item.state)` 是手写状态 pill 的模板指纹；组件内已收成 computed。
+    // feed 的富卡（双击点赞/媒体轮播/乐观互动）不在抽取范围，是登记过的合法保留点。
+    expect(filesContaining('excerpt || item.body')).toEqual([
+      'pages/feed/index.vue',
+      'pages/shared/FeigePostCard.vue',
+      'pages-trade/search/index.vue',
+    ])
+    expect(filesContaining('!isPublicContentState(item.state)')).toEqual([
+      'pages/feed/index.vue',
+      'pages/shared/FeigePostCard.vue',
+    ])
+  })
 })

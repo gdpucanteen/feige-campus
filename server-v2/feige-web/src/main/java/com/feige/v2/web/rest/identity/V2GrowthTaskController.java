@@ -45,7 +45,7 @@ public class V2GrowthTaskController {
     @PostMapping("/{code}/claim")
     public ClaimResultView claim(@PathVariable String code, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        GrowthTaskApplicationService.ClaimResultView result = tasks.claim(actor.actorId(), code);
+        GrowthTaskApplicationService.ClaimResultView result = tasks.claim(actor, code);
         return new ClaimResultView(result.code(), result.rewardPoints(), result.alreadyClaimed(),
                 result.claimedAt());
     }

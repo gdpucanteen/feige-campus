@@ -4,12 +4,14 @@
  * 状态机动作端点即使没有请求体也必须带 Idempotency-Key：
  * 重复提交由服务端按 key 去重，而不是靠前端禁用按钮（弱网下按钮根本禁不住）。
  */
-import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
-import type { components } from '@api-schema'
+import { apiClient, generateIdempotencyKey, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
+import type { components, operations } from '@api-schema'
 
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
 export type SecondhandOrder = Schemas['SecondhandOrder']
+export type SecondhandOrderAgreementTerm = Schemas['SecondhandOrderAgreementTerm']
+export type SecondhandOrderTermsResponse = Schemas['SecondhandOrderTermsResponse']
 export type SecondhandOffer = Schemas['SecondhandOffer']
 export type SecondhandOfferState = Schemas['SecondhandOfferState']
 export type SecondhandOfferCreateRequest = Schemas['SecondhandOfferCreateRequest']
@@ -32,8 +34,9 @@ export type ErrandUrgeView = Schemas['ErrandUrgeView']
 export type ErrandRiderEarningsView = Schemas['ErrandRiderEarningsView']
 export type RiderProfile = Schemas['RiderProfile']
 export type RiderEligibility = Schemas['RiderEligibility']
-/** 培训考试提交结果（V91）：passed 恒 true（未达线 400），passedAt 为服务端记录的通过时刻。 */
+/** 培训考试提交结果：由服务端按考试版本与逐题作答核分。 */
 export type RiderTrainingExamView = Schemas['RiderTrainingExamView']
+export type RiderTrainingExamCatalog = Schemas['RiderTrainingExamCatalog']
 /** 联系方式视图（V4 二批）：phone 缺席=不可见；masked=服务端已脱敏；hidden=窗口关闭或策略隐藏。 */
 export type ErrandContactView = Schemas['ErrandContactView']
 export type ErrandContactParty = Schemas['ErrandContactParty']
@@ -61,12 +64,12 @@ export type UserRatingSummary = Schemas['UserRating']
 export type SecondhandExpiryPreview = Schemas['SecondhandExpiryPreview']
 /** 想要状态（#1 想要）：wanted=当前查看者视角，wantCount=公开计数。 */
 export type SecondhandWantState = Schemas['SecondhandWantState']
-/** 卖家成交/评价概览（#4 信用外显）：ratingAverage 无评分时缺席，不编造默认分。 */
+/** 卖家公开概览只包含完成卖单数。 */
 export type SecondhandSellerSummary = Schemas['SecondhandSellerSummary']
 /** 商品留言（#6）：一級平铺，作者快照按查看者脱敏口径下发。 */
 export type SecondhandListingComment = Schemas['SecondhandListingComment']
 export type SecondhandListingCommentCreateRequest = Schemas['SecondhandListingCommentCreateRequest']
-/** 仲裁举证（P2-3 前端接入）：fileReference 是媒体 ID 或受控存储路径，description 说明这份材料证明什么。 */
+/** 仲裁举证：fileReference 是已上传的本人媒体 ID，description 说明这份材料证明什么。 */
 export type ArbitrationEvidenceRequest = Schemas['ArbitrationEvidenceRequest']
 /** 商品编辑（#2）：全字段可选，至少一个；priceAmountMinor 变更即改价。 */
 export type SecondhandListingUpdateRequest = Schemas['SecondhandListingUpdateRequest']
@@ -84,6 +87,7 @@ export type BrowseHistoryList = Schemas['BrowseHistoryList']
 export type WantChatResponse = Schemas['WantChatResponse']
 /** 公开类目/成色目录（P2-5）：只回 enabled=1；code 为枚举/编码，name 为展示名。 */
 export type CatalogList = Schemas['CatalogList']
+export type SecondhandPublicCategoryDisclosureTemplates = Schemas['SecondhandPublicCategoryDisclosureTemplates']
 /**
  * 列表排序（P1）：LATEST 默认最新、PRICE_ASC/DESC 价格、RATING_DESC 卖家好评率。
  * CURATED（P2-3，V153）：管理员在小程序里拖拽出来的人工次序，未编排的排在已编排之后。
@@ -94,13 +98,10 @@ export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
   // P2-3：人工编排在售商品次序（管理员拖拽排序落库，V153）。读侧仍是 listings?sort=CURATED。
   adminListingOrder: '/api/v2/admin/secondhand/listings/order',
-  // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员（服务端统一解释，前端只渲染）；
-  // 注意：V115 下线的是 user_credit（通用信用分）；二手交易信用分 secondhand_credit_* 独立保留，
-  // 由交易完成 +2 / 仲裁败诉 -10 驱动，GET /secondhand/credit-score 仍可用。
+  // 二手发布资格和会员由服务端统一解释，前端只渲染。
   publishPolicy: '/api/v2/secondhand/publish-policy',
   membership: '/api/v2/secondhand/membership',
   membershipOrders: '/api/v2/secondhand/membership/orders',
-  creditScore: '/api/v2/secondhand/credit-score',
   // 好评率聚合：后端 V2UserRatingController 暴露 GET /api/v2/me/rating 与 /api/v2/users/{id}/rating。
   myRating: '/api/v2/me/rating',
   userRating: (id: string) => `/api/v2/users/${id}/rating`,
@@ -115,21 +116,31 @@ export const TRADE_PATHS = {
   // P2-1：卖家关注（/secondhand/sellers/{id}/follow）+ 我的关注卖家列表（/users/me/followed-sellers）。
   sellerFollow: (id: string) => `/api/v2/secondhand/sellers/${id}/follow`,
   followedSellers: '/api/v2/users/me/followed-sellers',
-  // P2-2：我的浏览足迹（按 lastAt 倒序）+ 一键清空。
+  // P2-2：我的浏览足迹（按 lastAt 倒序）+ 一键清空 + 单条删除（2026-11-15 补）。
   browseHistory: '/api/v2/users/browse-history',
+  browseHistoryItem: (id: string) => `/api/v2/users/browse-history/${id}`,
   // P2-5：发布页动态类目/成色（只回 enabled=1）。
   categories: '/api/v2/secondhand/categories',
+  categoryDisclosureTemplates: '/api/v2/secondhand/category-disclosure-templates',
   conditions: '/api/v2/secondhand/conditions',
   listingWant: (id: string) => `/api/v2/secondhand/listings/${id}/want`,
   // 商品举报（POST /secondhand/listings/{id}/reports）：受理/重复去重/阈值折叠全在举报领域，
   // 可见性闸与收藏夹 LISTING 条目同一事实源；写动作幂等键由 apiClient 自动生成。
   listingReport: (id: string) => `/api/v2/secondhand/listings/${id}/reports`,
   listingComments: (id: string) => `/api/v2/secondhand/listings/${id}/comments`,
+  listingConfirmOnSale: (id: string) => `/api/v2/secondhand/listings/${id}/confirm-on-sale`,
+  listingSoldOffline: (id: string) => `/api/v2/secondhand/listings/${id}/sold-offline`,
+  listingRestockSubscription: (id: string) => `/api/v2/secondhand/listings/${id}/restock-subscription`,
+  listingPriceDropSubscription: (id: string) => `/api/v2/secondhand/listings/${id}/price-drop-subscription`,
+  myLegacyAnonymousComments: '/api/v2/secondhand/me/legacy-anonymous-comments',
   listingComment: (id: string) => `/api/v2/secondhand/listing-comments/${id}`,
   sellerSummary: (id: string) => `/api/v2/secondhand/sellers/${id}/summary`,
   userListings: (id: string) => `/api/v2/users/${id}/listings`,
   secondhandOrders: '/api/v2/secondhand/orders',
   secondhandOrder: (id: string) => `/api/v2/secondhand/orders/${id}`,
+  secondhandOrderCurrentTerms: '/api/v2/secondhand/orders/terms',
+  secondhandOrderTerms: (id: string) => `/api/v2/secondhand/orders/${id}/terms`,
+  secondhandCheckoutQuote: '/api/v2/secondhand/orders/quote',
   createOffer: (listingId: string) => `/api/v2/secondhand/listings/${listingId}/offers`,
   myOffers: '/api/v2/secondhand/offers/mine',
   receivedOffers: '/api/v2/secondhand/offers/received',
@@ -226,13 +237,6 @@ export function getMyRating(options?: RequestOptions): Promise<UserRatingSummary
   return apiClient.get<UserRatingSummary>(TRADE_PATHS.myRating, undefined, options)
 }
 
-/** 二手信用分（GET /secondhand/credit-score）：0~100，sufficientData=false 表示暂无足够交易数据。 */
-export type SecondhandCreditScore = Schemas['SecondhandCreditScore']
-
-export function getMySecondhandCreditScore(options?: RequestOptions): Promise<SecondhandCreditScore> {
-  return apiClient.get<SecondhandCreditScore>(TRADE_PATHS.creditScore, undefined, options)
-}
-
 /** 公开用户好评率（用户主页外显；无评价时 totalCount=0、rating="暂无评价"）。 */
 export function getUserRating(userId: string, options?: RequestOptions): Promise<UserRatingSummary> {
   return apiClient.get<UserRatingSummary>(TRADE_PATHS.userRating(userId), undefined, options)
@@ -248,16 +252,18 @@ export function getExpiryPreview(options?: RequestOptions): Promise<SecondhandEx
  * 契约类型是 SecondhandListing（无独立 Listing schema），响应为 SecondhandListingListResponse 游标分页；
  * keyword 按标题子串匹配，category 子串、conditionLevel 精确、价格区间为可选交集筛选，超过 64 字符服务端 400。
  */
-export function listListings(query: { cursor?: string; limit?: number; keyword?: string;
+export function listListings(query: { cursor?: string; limit?: number; keyword?: string; home?: boolean;
   category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
   minPriceMinor?: number; maxPriceMinor?: number; sort?: SecondhandSort } = {}): Promise<CursorPage<SecondhandListing>> {
-  return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
+  return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams,
+    query.keyword?.trim() || query.home ? { skipCache: true } : undefined)
 }
 
 export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string;
   category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
   minPriceMinor?: number; maxPriceMinor?: number; sort?: SecondhandSort } = {}): CursorPager<SecondhandListing> {
-  return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
+  return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams,
+    query.keyword?.trim() ? { skipCache: true } : undefined)
 }
 
 /**
@@ -293,22 +299,35 @@ export function getListing(listingId: string, options?: RequestOptions): Promise
  * 我发布的商品（GET /secondhand/listings/mine）：卖家身份取自 token，含 REMOVED/SOLD 终态——
  * 卖家管理在售与追溯历史需要全量，不是只有 ON_SALE 的浏览口径。
  */
-export function listMyListings(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListing>> {
+type MyListingQuery = NonNullable<operations['listMySecondhandListings']['parameters']['query']>
+export type MyListingState = NonNullable<MyListingQuery['state']>
+
+export function listMyListings(query: { cursor?: string; limit?: number; state?: MyListingState } = {}): Promise<CursorPage<SecondhandListing>> {
   return apiClient.page<SecondhandListing>(TRADE_PATHS.myListings, query as QueryParams)
 }
 
-/**
- * 卖家下架自己的商品（POST /secondhand/listings/{id}/remove）：终态不可复活，
- * 重复下架服务端 409；Idempotency-Key 必填且不允许静默重试换新 key。
- */
+export function confirmSecondhandListingOnSale(listingId: string): Promise<Schemas['SecondhandSaleConfirmation']> {
+  return apiClient.post<Schemas['SecondhandSaleConfirmation']>(TRADE_PATHS.listingConfirmOnSale(listingId))
+}
+
+export function markSecondhandListingSoldOffline(listingId: string, listingVersion: number): Promise<Schemas['SecondhandOfflineSale']> {
+  const body: Schemas['SecondhandOfflineSaleRequest'] = { listingVersion }
+  return apiClient.post<Schemas['SecondhandOfflineSale']>(TRADE_PATHS.listingSoldOffline(listingId), body)
+}
+
+/** 卖家下架自己的商品。重复下架返回 409。 */
 export function removeSecondhandListing(listingId: string, options?: RequestOptions): Promise<SecondhandListing> {
   return apiClient.post<SecondhandListing>(TRADE_PATHS.listingRemove(listingId), undefined,
     { skipRetry: true, ...options })
 }
 
 // P2-4：REMOVED 商品重新上架（POST /{id}/relist）——与下架相反，复活为 ON_SALE。
-export function relistSecondhandListing(listingId: string, options?: RequestOptions): Promise<SecondhandListing> {
-  return apiClient.post<SecondhandListing>(TRADE_PATHS.listingRelist(listingId), undefined,
+export function relistSecondhandListing(listingId: string, consentToPublicIdentity = false,
+                                        options?: RequestOptions,
+                                        revision?: Omit<Schemas['SecondhandListingRelistRequest'], 'consentToPublicIdentity'>,
+): Promise<SecondhandListing> {
+  const body = consentToPublicIdentity ? { ...revision, consentToPublicIdentity: true as const } : revision
+  return apiClient.post<SecondhandListing>(TRADE_PATHS.listingRelist(listingId), body,
     { skipRetry: true, ...options })
 }
 
@@ -337,12 +356,16 @@ export function listFollowedSellers(query: { cursor?: string; limit?: number } =
   return apiClient.page<FollowedSellerList['items'][number]>(TRADE_PATHS.followedSellers, query as QueryParams)
 }
 
-// P2-2：浏览足迹（按 lastAt 倒序）+ 一键清空。
+// P2-2：浏览足迹（按 lastAt 倒序）+ 一键清空 + 单条删除（2026-11-15 补齐）。
 export function listBrowseHistory(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<BrowseHistoryList['items'][number]>> {
   return apiClient.page<BrowseHistoryList['items'][number]>(TRADE_PATHS.browseHistory, query as QueryParams)
 }
 export function clearBrowseHistory(): Promise<void> {
   return apiClient.del(TRADE_PATHS.browseHistory)
+}
+/** 删除单条足迹（幂等：行不存在同样 204）。写动作不允许静默重试换新 key。 */
+export function deleteBrowseHistoryItem(listingId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del(TRADE_PATHS.browseHistoryItem(listingId), { skipRetry: true, ...options })
 }
 
 // P2-5：发布页动态类目/成色（只回 enabled=1；失败由调用方降级本地枚举）。
@@ -351,6 +374,14 @@ export function listPublicCategories(): Promise<CatalogList> {
 }
 export function listPublicConditions(): Promise<CatalogList> {
   return apiClient.get<CatalogList>(TRADE_PATHS.conditions)
+}
+
+export function getSecondhandCategoryDisclosureTemplates(
+  options?: RequestOptions,
+): Promise<SecondhandPublicCategoryDisclosureTemplates> {
+  return apiClient.get<SecondhandPublicCategoryDisclosureTemplates>(
+    TRADE_PATHS.categoryDisclosureTemplates, undefined, options,
+  )
 }
 
 export function createSecondhandOrder(body: Schemas['SecondhandOrderCreateRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
@@ -371,6 +402,45 @@ export function getSecondhandOrder(orderId: string, options?: RequestOptions): P
   return apiClient.get<SecondhandOrder>(TRADE_PATHS.secondhandOrder(orderId), undefined, options)
 }
 
+export function getSecondhandCheckoutQuote(listingId: string, offerId?: string): Promise<Schemas['SecondhandCheckoutQuote']> {
+  return apiClient.get<Schemas['SecondhandCheckoutQuote']>(TRADE_PATHS.secondhandCheckoutQuote,
+    { listingId, offerId }, { skipCache: true })
+}
+
+export type SecondhandRestockSubscription = Schemas['SecondhandRestockSubscription']
+
+export function getSecondhandRestockSubscription(listingId: string): Promise<SecondhandRestockSubscription> {
+  return apiClient.get<SecondhandRestockSubscription>(
+    TRADE_PATHS.listingRestockSubscription(encodeURIComponent(listingId)), undefined, { skipCache: true })
+}
+
+export function setSecondhandRestockSubscription(listingId: string, subscribed: boolean): Promise<SecondhandRestockSubscription> {
+  return apiClient.put<SecondhandRestockSubscription>(
+    TRADE_PATHS.listingRestockSubscription(encodeURIComponent(listingId)), { subscribed })
+}
+
+export type SecondhandPriceDropSubscription = Schemas['SecondhandPriceDropSubscription']
+
+export function getSecondhandPriceDropSubscription(listingId: string): Promise<SecondhandPriceDropSubscription> {
+  return apiClient.get<SecondhandPriceDropSubscription>(
+    TRADE_PATHS.listingPriceDropSubscription(encodeURIComponent(listingId)), undefined, { skipCache: true })
+}
+
+export function setSecondhandPriceDropSubscription(listingId: string, subscribed: boolean): Promise<SecondhandPriceDropSubscription> {
+  return apiClient.put<SecondhandPriceDropSubscription>(
+    TRADE_PATHS.listingPriceDropSubscription(encodeURIComponent(listingId)), { subscribed })
+}
+
+export function getCurrentSecondhandOrderTerms(): Promise<Schemas['SecondhandOrderTermsResponse']> {
+  return apiClient.get<Schemas['SecondhandOrderTermsResponse']>(TRADE_PATHS.secondhandOrderCurrentTerms,
+    undefined, { skipCache: true })
+}
+
+export function getSecondhandOrderTerms(orderId: string): Promise<Schemas['SecondhandOrderTermsResponse']> {
+  return apiClient.get<Schemas['SecondhandOrderTermsResponse']>(TRADE_PATHS.secondhandOrderTerms(orderId),
+    undefined, { skipCache: true })
+}
+
 // ------------------------------------------------------------------ 二手议价（V131）
 
 export function createSecondhandOffer(listingId: string, body: SecondhandOfferCreateRequest,
@@ -379,8 +449,9 @@ export function createSecondhandOffer(listingId: string, body: SecondhandOfferCr
     { skipRetry: true, ...options })
 }
 
-export function listMySecondhandOffers(query: { state?: SecondhandOfferState; cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandOffer>> {
-  return apiClient.page<SecondhandOffer>(TRADE_PATHS.myOffers, query as QueryParams)
+export function listMySecondhandOffers(query: { state?: SecondhandOfferState; cursor?: string; limit?: number; listingId?: string } = {}): Promise<CursorPage<SecondhandOffer>> {
+  return apiClient.page<SecondhandOffer>(TRADE_PATHS.myOffers, query as QueryParams,
+    query.listingId ? { skipCache: true } : undefined)
 }
 
 export function listReceivedSecondhandOffers(query: { state?: SecondhandOfferState; cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandOffer>> {
@@ -530,9 +601,33 @@ export function reportListing(listingId: string, body: Schemas['ReportCreateRequ
   return apiClient.post<Schemas['ReportReceipt']>(TRADE_PATHS.listingReport(listingId), body, options)
 }
 
+export type SecondhandListingAppeal = Schemas['SecondhandListingAppeal']
+
+export function getMySecondhandListingAppeal(listingId: string, options?: RequestOptions): Promise<SecondhandListingAppeal> {
+  return apiClient.get<SecondhandListingAppeal>(
+    `/api/v2/secondhand/listings/${encodeURIComponent(listingId)}/appeal`, undefined, { ...options, skipCache: true },
+  )
+}
+
+export function submitSecondhandListingAppeal(
+  listingId: string,
+  body: Schemas['SecondhandListingAppealSubmitRequest'],
+  options?: RequestOptions,
+): Promise<SecondhandListingAppeal> {
+  return apiClient.post<SecondhandListingAppeal>(
+    `/api/v2/secondhand/listings/${encodeURIComponent(listingId)}/appeal`, body,
+    { ...options, skipRetry: true, idempotencyKey: options?.idempotencyKey ?? generateIdempotencyKey() },
+  )
+}
+
 /** 商品留言列表（游标分页；按 ID 升序 = 时间正序旧→新，与服务端仓储端口口径一致）。 */
 export function listListingComments(listingId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListingComment>> {
   return apiClient.page<SecondhandListingComment>(TRADE_PATHS.listingComments(listingId), query as QueryParams)
+}
+
+/** 本人仍发布的历史匿名商品留言；新匿名留言已禁用，只能查看并按需删除旧记录。 */
+export function listMyLegacyAnonymousComments(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListingComment>> {
+  return apiClient.page<SecondhandListingComment>(TRADE_PATHS.myLegacyAnonymousComments, query as QueryParams)
 }
 
 /** 发表商品留言（仅 ON_SALE；卖家可答自己商品的留言）。 */
@@ -545,7 +640,7 @@ export function deleteListingComment(commentId: string, options?: RequestOptions
   return apiClient.del<void>(TRADE_PATHS.listingComment(commentId), { skipRetry: true, ...options })
 }
 
-/** 卖家成交与评价概览（公开口径；ratingAverage 无评分缺席）。 */
+/** 卖家完成卖单数（公开口径）。 */
 export function getSellerSummary(sellerUserId: string, options?: RequestOptions): Promise<SecondhandSellerSummary> {
   return apiClient.get<SecondhandSellerSummary>(TRADE_PATHS.sellerSummary(sellerUserId), undefined, options)
 }
@@ -640,8 +735,8 @@ export function getErrandRatingSummary(accountId: string,
 }
 
 /**
- * 催单（P1）：发单人对履约中订单催骑手加快。冷却窗（本校配置）内 429；
- * 幂等键仅按契约声明，重复由服务端冷却 CAS 裁决。
+ * 催单（P1）：发单人对履约中订单催骑手加快。调用方可传入持久化幂等键恢复未知结果；
+ * 服务端对同键回放首次成功回执，冷却仍按本校配置及订单 CAS 裁决。
  */
 export function urgeErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandUrgeView> {
   return apiClient.post<ErrandUrgeView>(TRADE_PATHS.errandOrderUrge(orderId), undefined,
@@ -731,8 +826,12 @@ export function offerErrandHandoff(orderId: string, toRider: string,
 }
 
 /** 承接骑手确认交接（token 身份必须等于 toRider）。 */
-export function confirmErrandHandoff(orderId: string, options?: RequestOptions): Promise<ErrandHandoff> {
-  return apiClient.post<ErrandHandoff>(TRADE_PATHS.errandHandoffConfirm(orderId), undefined,
+export type ErrandHandoffLocationConsentInput = Omit<ErrandAcceptInput, 'orderId'>
+
+export function confirmErrandHandoff(orderId: string, consent: ErrandHandoffLocationConsentInput,
+                                     options?: RequestOptions): Promise<ErrandHandoff> {
+  return apiClient.post<ErrandHandoff>(TRADE_PATHS.errandHandoffConfirm(orderId),
+    consent satisfies Schemas['ErrandAcceptRequest'],
     { skipRetry: true, ...options })
 }
 
@@ -909,12 +1008,12 @@ export function submitMyRiderEligibility(body: Schemas['RiderEligibilitySubmitRe
   return apiClient.put<RiderEligibility>(TRADE_PATHS.riderEligibility, body, options)
 }
 
-/**
- * 提交骑手规则培训考试成绩（POST /errand/riders/me/training-pass）：80 分及以上服务端才记通过
- * （training_passed_at 列），未达线 400 并在 details 说明差距；已通过后重考幂等返回原通过时刻。
- * 这是 submitMyRiderEligibility 的后端前置——本地 storage 的通过标记只是体验缓存，
- * 这一列才是最终闸：标记与列不一致时以列为准，所以通过判定必须走服务端确认后才落本地标记。
- */
+/** 当前服务端考试版本与题目 ID 顺序；端上题面须与此版本相符。 */
+export function getMyRiderTrainingExam(options?: RequestOptions): Promise<RiderTrainingExamCatalog> {
+  return apiClient.get<RiderTrainingExamCatalog>(TRADE_PATHS.riderTrainingPass, undefined, options)
+}
+
+/** 提交考试版本与逐题作答，分数由服务端核验；training_passed_at 是资质提交的最终闸门。 */
 export function submitMyRiderTrainingExam(body: Schemas['RiderTrainingExamRequest'], options?: RequestOptions): Promise<RiderTrainingExamView> {
   return apiClient.post<RiderTrainingExamView>(TRADE_PATHS.riderTrainingPass, body, options)
 }

@@ -17,7 +17,7 @@ import com.feige.v2.kernel.id.PublicId;
  * <b>要回显给用户的事实</b>（V36 落库前契约的 reply 一直没有落点），所以
  * {@link #redacted()} 保留它、只抹联系方式。
  *
- * <p>{@code state} 是状态机（OPEN → HANDLING → CLOSED），{@code outcome} 是结单结论。
+ * <p>{@code state} 是状态机（OPEN、HANDLING、CLOSED），{@code outcome} 是结单结论。
  * 两者分开：管理员选"已解决"还是"已驳回"不该被压成同一个 CLOSED；只有结单行有
  * outcome，OPEN/HANDLING 行为 null。
  */
@@ -67,7 +67,7 @@ public record FeedbackTicket(
                 createdAt, null, 1L);
     }
 
-    /** 状态机：OPEN → HANDLING → CLOSED，不允许跳过或回退。 */
+    /** 受理只能将 OPEN 推进到 HANDLING。 */
     public FeedbackTicket startHandling(PublicId handler, Instant now) {
         return startHandling(handler, now, null);
     }
@@ -95,13 +95,13 @@ public record FeedbackTicket(
     }
 
     /**
-     * 结单并记录结论。{@code replyText} 为空白时<b>保留</b>既有回复
+     * 对开放或已受理工单结单并记录结论。{@code replyText} 为空白时<b>保留</b>既有回复
      * （结单不该抹掉受理阶段已经写下的答复），非空时覆盖并刷新 {@code repliedAt}。
      * {@code outcome} 空白时按"已解决"处理，非 RESOLVED/REJECTED 直接拒绝。
      */
     public FeedbackTicket close(PublicId handler, Instant now, String replyText, String outcome) {
-        if (!HANDLING.equals(state)) {
-            throw new IllegalStateException("只有 HANDLING 可以结单，当前 " + state);
+        if (!OPEN.equals(state) && !HANDLING.equals(state)) {
+            throw new IllegalStateException("只有 OPEN/HANDLING 可以结单，当前 " + state);
         }
         String normalized = outcome == null || outcome.isBlank() ? OUTCOME_RESOLVED : outcome.trim();
         if (!OUTCOME_RESOLVED.equals(normalized) && !OUTCOME_REJECTED.equals(normalized)) {

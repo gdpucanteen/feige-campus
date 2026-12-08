@@ -61,18 +61,19 @@ function close(): void {
   gap: 22rpx;
   padding: 28rpx 20rpx;
   border-radius: var(--feige-radius-sm);
-  /* 逐项滑入：面板入场后菜单项自下而上级联浮现（延迟由内联 animationDelay 控制）。
-     注意基础态不能写 opacity:0——backwards 只覆盖"延迟期间"，动画播完会落回基础态，
-     基础态透明=整盘菜单播完即隐（2026-11-01 实测：菜单弹出后文字集体消失，条目仍可点）。
-     from 里也不写 opacity：动画在当前环境下会被整体冻结（currentTime 停在 0），
-     from 的 opacity:0 就会让整个菜单（或后几项）保持不可见。位移冻结只偏 28rpx。 */
+  /* 逐项浮现：延迟由内联 animationDelay 控制（前 7 项 0/50/…/300ms）。
+     只做透明度、不做位移：本仓库实测过"动画整体被冻结在 currentTime=0"的环境，
+     from 里的 translateY(28rpx) 会永远留在原地——最后一项被顶到取消键上，
+     看起来就是"最底下那项点不进去"（28rpx≈14px 正好压住分割线）。改为 0.75→1 淡入，
+     冻结时只是略淡，位置与命中区完全不动。
+     基础态不能写 opacity:0——动画播完会落回基础态，整盘菜单播完即隐。 */
   animation: feige-action-in 240ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
   transition: background 120ms ease;
   &:active { background: var(--feige-surface-muted); }
 }
 @keyframes feige-action-in {
-  from { transform: translateY(28rpx); }
-  to { transform: translateY(0); }
+  from { opacity: 0.75; }
+  to { opacity: 1; }
 }
 .feige-sheet__label { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .feige-sheet__item--danger .feige-sheet__label { color: var(--feige-danger-text); }

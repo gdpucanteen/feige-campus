@@ -20,7 +20,7 @@ describe('LowcodeFormInput', () => {
     const style = wrapper.find('.lowcode-form-input__control').attributes('style')
     expect(style).toContain('background: var(--feige-field-bg)')
     expect(style).toContain('color: var(--feige-text)')
-    expect(style).toContain('font-size: calc(28rpx * var(--feige-font-scale, 1))')
+    expect(style).toContain('font-size: calc(calc(28 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
   })
 
   it('type=number → input type=number；type=textarea → 渲染 textarea 且无 input', () => {
@@ -73,8 +73,8 @@ describe('LowcodeFormInput', () => {
     const style = wrapper.find('.lowcode-form-input__control').attributes('style')
     expect(style).toContain('background: rgb(16, 16, 16)')
     expect(style).toContain('color: rgb(238, 238, 238)')
-    expect(style).toContain('border-radius: 8rpx')
-    expect(style).toContain('font-size: calc(32rpx * var(--feige-font-scale, 1))')
+    expect(style).toContain('border-radius: calc(8 * var(--feige-rpx))')
+    expect(style).toContain('font-size: calc(calc(32 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     // height 分支已执行（wrapper 存在即渲染成功）
     expect(wrapper.find('.lowcode-form-input').exists()).toBe(true)
   })

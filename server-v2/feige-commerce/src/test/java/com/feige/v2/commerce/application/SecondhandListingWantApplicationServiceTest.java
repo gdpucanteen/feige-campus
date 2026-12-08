@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
@@ -52,8 +53,11 @@ class SecondhandListingWantApplicationServiceTest {
             listings, orders, reservations, idempotency, identifiers, time, policy,
             com.feige.v2.kernel.observability.V2Metrics.noop(),
             com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+    private final java.util.concurrent.atomic.AtomicReference<SecondhandGlobalSettings.WantControls> controls =
+            new java.util.concurrent.atomic.AtomicReference<>(SecondhandGlobalSettings.WantControls.defaults());
     private final SecondhandListingWantApplicationService service =
-            new SecondhandListingWantApplicationService(listingService, wants, time);
+            new SecondhandListingWantApplicationService(listingService, wants, time, ignored -> controls.get(),
+                    com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private final PublicId seller = PublicId.random();
     private final PublicId buyer = PublicId.random();
@@ -89,6 +93,45 @@ class SecondhandListingWantApplicationServiceTest {
         assertThat(replay.wanted()).isTrue();
         assertThat(replay.wantCount()).isEqualTo(1L);
         assertThat(wants.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("学校动作拒绝想要时不写入关系")
+    void actionDecisionDeniesWantBeforeWrite() {
+        service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().unverified, 4L));
+
+        assertThat(catchThrowable(() -> service.want(tenantOf(buyer), published.listingId())))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(wants.size()).isZero();
+    }
+
+    @Test
+    @DisplayName("WantControls：关闭即拒；unlimited 仍受冷却；日额度按 UTC 日且取消不返还")
+    void operationalWantControlsAreEnforced() {
+        controls.set(new SecondhandGlobalSettings.WantControls(false, true, null, 0));
+        assertThat(CommerceFakes.codeOf(catchThrowable(() -> service.want(tenantOf(buyer), published.listingId()))))
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        controls.set(new SecondhandGlobalSettings.WantControls(true, true, null, 60));
+        var another = listingService.publish(tenantOf(seller), publishCommand(),
+                IdempotencyKey.of("want-key-another"));
+        service.want(tenantOf(buyer), published.listingId());
+        assertThat(CommerceFakes.codeOf(catchThrowable(() -> service.want(tenantOf(buyer), another.listingId()))))
+                .isEqualTo(ErrorCode.CONFLICT);
+        time.advance(java.time.Duration.ofSeconds(60));
+        assertThat(service.want(tenantOf(buyer), another.listingId()).wanted()).isTrue();
+
+        controls.set(new SecondhandGlobalSettings.WantControls(true, false, 1, 0));
+        var third = listingService.publish(tenantOf(seller), publishCommand(), IdempotencyKey.of("want-key-third"));
+        assertThat(CommerceFakes.codeOf(catchThrowable(() -> service.want(tenantOf(buyer), third.listingId()))))
+                .isEqualTo(ErrorCode.CONFLICT);
+        service.unwant(tenantOf(buyer), published.listingId());
+        assertThat(CommerceFakes.codeOf(catchThrowable(() -> service.want(tenantOf(buyer), published.listingId()))))
+                .isEqualTo(ErrorCode.CONFLICT);
+        time.advance(java.time.Duration.ofDays(1));
+        assertThat(service.want(tenantOf(buyer), published.listingId()).wanted()).isTrue();
     }
 
     @Test

@@ -45,15 +45,15 @@ function blockingCodes(schema: LowcodePageSchemaV3, registry?: readonly LowcodeC
 }
 
 describe('组件注册表自检', () => {
-  it('59 个组件全部通过注册表自检（首期 30 + 页面壳 6 + 业务展示族 7 + 表单族 2 + 地址选择器 1 + 设置控件 2 + 设置语义区块 4 + 钱包账本行 1 + 反馈会话列表 1 + 邀请阶梯 1 + 帮助 FAQ 1 + 跑腿订单卡片 1 + 二手订单卡片 1 + 骑手入驻卡片 1）', () => {
-    expect(LOWCODE_COMPONENTS).toHaveLength(59)
+  it('60 个组件全部通过注册表自检（首期 30 + 页面壳 6 + 业务展示族 7 + 表单族 2 + 地址选择器 1 + 设置控件 2 + 设置语义区块 4 + 钱包账本行 1 + 反馈会话列表 1 + 邀请阶梯 1 + 帮助 FAQ 1 + 跑腿订单卡片 1 + 二手订单卡片 1 + 骑手入驻卡片 1 + 循环容器 1）', () => {
+    expect(LOWCODE_COMPONENTS).toHaveLength(60)
     expect(validateComponentRegistry(LOWCODE_COMPONENTS)).toEqual([])
   })
 
   it('分层规模与手册 §4.2 一致：基础25/布局9/数据17/业务8（3.1 容器归入布局；3.3 页面壳 5 入基础、banner-carousel 入布局；3.4 业务展示族 7 入基础/数据；表单族 2 入基础；2026-10-24 新增地址选择器入基础；2026-11-10 新增设置控件 2 与设置语义区块 4 入基础；2026-11-11 新增钱包账本行、反馈会话列表、邀请阶梯、帮助 FAQ 与骑手入驻卡片入数据）', () => {
     const byCategory = (c: string) => LOWCODE_COMPONENTS.filter((m) => m.category === c).length
     expect(byCategory('basic')).toBe(25)
-    expect(byCategory('layout')).toBe(9)
+    expect(byCategory('layout')).toBe(10)
     expect(byCategory('data')).toBe(17)
     expect(byCategory('business')).toBe(8)
   })
@@ -68,14 +68,34 @@ describe('组件注册表自检', () => {
     ])
   })
 
-  it('children 容器族：container + 布局四件套（stack/row/grid/card）声明 supportsChildren', () => {
+  it('children 容器族：container + repeat-container + 布局四件套（stack/row/grid/card）声明 supportsChildren', () => {
     const childrenCapable = LOWCODE_COMPONENTS.filter((m) => m.supportsChildren === true)
-    expect(childrenCapable.map((m) => m.componentType)).toEqual(['container', 'stack', 'row', 'grid', 'card'])
+    expect(childrenCapable.map((m) => m.componentType)).toEqual(['container', 'repeat-container', 'stack', 'row', 'grid', 'card'])
     const container = manifestOf('container')
     expect((container.propsSchema.properties as { direction: unknown }).direction).toBeDefined()
     expect(container.propsSchema.required).toContain('direction')
     // 网格列数是布局必填能力：children 容器族之外的 grid 仍须携带 columns
     expect(manifestOf('grid').propsSchema.required).toContain('columns')
+  })
+
+  it('布局表达力：容器可配间距/对齐/分布/换行，按钮可配图标/通栏/成功态', () => {
+    const containerProps = manifestOf('container').propsSchema.properties ?? {}
+    expect(containerProps.gap).toMatchObject({ type: 'number', minimum: 0, maximum: 64 })
+    expect(containerProps.align).toMatchObject({ enum: ['start', 'center', 'end', 'stretch'] })
+    expect(containerProps.justify).toMatchObject({ enum: ['start', 'center', 'end', 'between', 'around'] })
+    expect(containerProps.wrap).toMatchObject({ type: 'boolean' })
+
+    const buttonProps = manifestOf('button').propsSchema.properties ?? {}
+    expect((buttonProps.tone as { enum: string[] }).enum).toEqual(['primary', 'secondary', 'ghost', 'danger', 'success'])
+    expect((buttonProps.iconKey as { enum: string[] }).enum).toEqual(['arrow-right', 'close', 'location', 'clock', 'fire', 'star'])
+    expect(buttonProps.block).toMatchObject({ type: 'boolean' })
+expect(buttonProps.confirmText).toMatchObject({ type: 'string', maxLength: 40 })
+
+    // 旧节点没有这些字段也必须继续通过（默认值由渲染端兜底，而不是 schema 必填）。
+    const codes = blockingCodes(schemaOf([
+      node('container', { props: { direction: 'vertical' }, nodes: [node('button', { props: { label: '旧按钮' } })] }),
+    ]))
+    expect(codes).toEqual([])
   })
 
   it('可完全编排与受控业务组件的标注不变量成立', () => {
@@ -125,6 +145,25 @@ describe('组件注册表自检', () => {
     const issues = validateComponentRegistry([deprecated])
     expect(issues.some((i) => i.path.includes('deprecatedAt'))).toBe(true)
     expect(issues.some((i) => i.path.includes('migration'))).toBe(true)
+  })
+
+  it('交互/业务/状态族失败走可见 placeholder 兜底；纯装饰/布局类保留 hidden（#9）', () => {
+    const placeholderFamilies = [
+      'form-input', 'switch-row', 'radio-group', 'form-button', 'address-picker',
+      'settings-appearance', 'settings-notification', 'settings-consent', 'settings-account',
+      'page-header', 'page-footer', 'quick-entry-grid', 'operation-slot', 'notice-bar',
+      'badge', 'post-card', 'order-card', 'user-card', 'topic-chip', 'stats-row', 'price-tag',
+      'empty-state', 'loading-state', 'error-state', 'load-more',
+    ]
+    const hiddenDecoration = ['container', 'text', 'icon', 'divider', 'spacer', 'stack', 'row', 'grid', 'card']
+    for (const type of placeholderFamilies) {
+      const m = manifestOf(type)
+      expect(m.fallback.mode, type).toBe('placeholder')
+      expect(m.fallback.message?.length ?? 0, type).toBeGreaterThan(0)
+    }
+    for (const type of hiddenDecoration) {
+      expect(manifestOf(type).fallback.mode, type).toBe('hidden')
+    }
   })
 })
 

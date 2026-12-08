@@ -48,8 +48,68 @@ import org.springframework.context.annotation.Configuration;
 public class V2IdentityConfiguration {
 
     @Bean
+    com.feige.v2.identity.application.SchoolPolicyWorkflow schoolPolicyWorkflow(DSLContext db,
+            StudentVerificationApplicationService identity, com.feige.v2.identity.application.AdminMfaService mfa,
+            TimeProvider time, UnitOfWork tx, java.util.List<com.feige.v2.contracts.access.ActionDecisionPort.Restriction> restrictions) {
+        return new com.feige.v2.identity.application.SchoolPolicyWorkflow(
+                new com.feige.v2.infrastructure.db.identity.JooqSchoolPolicyWorkflowRepository(db), identity, mfa, time, tx, restrictions);
+    }
+
+    @Bean
+    com.feige.v2.identity.port.SchoolUserSanctionRepository schoolUserSanctionRepository(DSLContext db, AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.identity.JooqSchoolUserSanctionRepository(db, cipher);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.SchoolUserSanctionService schoolUserSanctionService(
+            com.feige.v2.identity.port.SchoolUserSanctionRepository repository, TimeProvider time) {
+        return new com.feige.v2.identity.application.SchoolUserSanctionService(repository, time);
+    }
+
+    @Bean
+    com.feige.v2.identity.port.SchoolUserSanctionNoticeRepository schoolUserSanctionNoticeRepository(
+            DSLContext db, AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.identity.JooqSchoolUserSanctionNoticeRepository(db, cipher);
+    }
+
+    @Bean
+    com.feige.v2.bootstrap.event.SchoolUserSanctionNoticeDispatcher schoolUserSanctionNoticeDispatcher(
+            com.feige.v2.identity.port.SchoolUserSanctionNoticeRepository outbox,
+            com.feige.v2.platform.notification.NotificationApplicationService notifications,
+            TimeProvider time) {
+        return new com.feige.v2.bootstrap.event.SchoolUserSanctionNoticeDispatcher(outbox, notifications, time);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.SchoolUserSanctionWorkflow schoolUserSanctionWorkflow(
+            com.feige.v2.identity.port.SchoolUserSanctionRepository repository,
+            com.feige.v2.identity.application.AdminMfaService mfa,
+            com.feige.v2.identity.application.AdminPermissionService permissions,
+            TimeProvider time, UnitOfWork tx) {
+        return new com.feige.v2.identity.application.SchoolUserSanctionWorkflow(repository, mfa, permissions, time, tx);
+    }
+
+    @Bean
+    SchoolPolicyScheduler schoolPolicyScheduler(com.feige.v2.identity.application.SchoolPolicyWorkflow workflow) {
+        return new SchoolPolicyScheduler(workflow);
+    }
+
+    record SchoolPolicyScheduler(com.feige.v2.identity.application.SchoolPolicyWorkflow workflow) {
+        @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${feige.school-policy.interval-ms:15000}")
+        public void publishDue() { workflow.dispatchDue(); }
+    }
+
+    @Bean
     AccountRepository accountRepository(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqAccountRepository(dsl, cipher);
+    }
+
+    @Bean
+    com.feige.v2.identity.application.PublicProfileApplicationService publicProfileApplicationService(
+            AccountRepository accounts, IdempotentRequestLog idempotency,
+            com.feige.v2.contracts.access.ActionDecisionPort actions, TimeProvider time, UnitOfWork tx) {
+        return new com.feige.v2.identity.application.PublicProfileApplicationService(
+                accounts, idempotency, actions, time, tx);
     }
 
     /** 登录标识按 HMAC 精确查找、按密文还原，两件事都必须在仓储内完成，不上溢到应用层。 */
@@ -167,8 +227,8 @@ public class V2IdentityConfiguration {
     }
 
     @Bean
-    SchoolAccessPolicyRepository schoolAccessPolicyRepository(DSLContext dsl) {
-        return new JooqSchoolAccessPolicyRepository(dsl);
+    SchoolAccessPolicyRepository schoolAccessPolicyRepository(DSLContext dsl, UnitOfWork tx) {
+        return new JooqSchoolAccessPolicyRepository(dsl, tx);
     }
 
     @Bean
@@ -422,9 +482,11 @@ public class V2IdentityConfiguration {
     @Bean
     com.feige.v2.identity.application.GrowthApplicationService growthApplicationService(
             com.feige.v2.identity.port.GrowthRepository growthRepository,
-            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings,
+            com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
         com.feige.v2.identity.application.GrowthApplicationService growth =
                 new com.feige.v2.identity.application.GrowthApplicationService(growthRepository);
+        growth.setActionDecisions(actionDecisions);
         // 签到总开关（reward.checkinEnabled）：热读 forum_setting，0=关闭签到。
         growth.setCheckinEnabled(() -> intFlagOn(forumSettings,
                 com.feige.v2.platform.operation.ForumSettingRegistry.REWARD_CHECKIN_ENABLED));

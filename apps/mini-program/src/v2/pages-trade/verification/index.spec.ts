@@ -18,10 +18,10 @@ const hoisted = vi.hoisted(() => ({
     getSystemInfoSync: vi.fn(() => ({ language: 'zh-CN' })),
     useReachBottom: vi.fn(),
   },
-  identity: { myVerification: vi.fn(), listMyVerifications: vi.fn() },
+  identity: { myEffectiveActions: vi.fn(), myVerification: vi.fn(), listMyVerifications: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: hoisted.taro, useReachBottom: hoisted.taro.useReachBottom }))
+vi.mock('@tarojs/taro', () => ({ default: hoisted.taro, useDidShow: (callback: () => void) => callback(), useReachBottom: hoisted.taro.useReachBottom }))
 vi.mock('../../services/api/identity', () => hoisted.identity)
 
 /** 404：后端明确"没有认证记录"，页面必须当合法态处理（与真失败的路径分开测）。 */
@@ -51,11 +51,21 @@ async function mountPage() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  hoisted.identity.myEffectiveActions.mockResolvedValue({studentVerificationEnabled:true})
   hoisted.identity.myVerification.mockResolvedValue({ status: 'VERIFIED', submittedAt: '2026-11-01T02:03:00' })
   hoisted.identity.listMyVerifications.mockResolvedValue({ items: [record('v1')], nextCursor: null })
 })
 
 describe('v2 学生认证中心', () => {
+  it('暂停新申请后本人仍可查历史、打开认证帮助', async () => {
+    hoisted.identity.myVerification.mockRejectedValue(api404())
+    hoisted.identity.myEffectiveActions.mockResolvedValue({studentVerificationEnabled:false})
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('学校已暂停受理新认证申请')
+    expect(wrapper.findAll('.v2-vfy__card')).toHaveLength(1)
+    await wrapper.get('[data-testid="verification-help"]').trigger('tap')
+    expect(hoisted.taro.navigateTo).toHaveBeenCalledWith({url:'/v2/pages/help/index'})
+  })
   it('已通过：顶部状态与历史记录都渲染', async () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('已认证')
@@ -97,19 +107,18 @@ describe('v2 学生认证中心', () => {
 
   it('审核中：显示审核截止时间，且不给重新提交入口', async () => {
     hoisted.identity.myVerification.mockResolvedValue({
-      status: 'PENDING', submittedAt: '2026-11-01T02:03:00', reviewDeadlineAt: '2026-11-03T02:03:00',
+      status: 'PENDING', evidenceProgress: 'READY', submittedAt: '2026-11-01T02:03:00', reviewDeadlineAt: '2026-11-03T02:03:00',
     })
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('审核中')
-    expect(wrapper.find('.v2-vfy__hero-action').exists()).toBe(false)
+    expect(wrapper.find('.v2-vfy__hero-action').text()).toBe('补传材料')
   })
 
-  it('被撤销：不给自助重提，改为引导联系管理员（撤销是管理动作，不是用户自己能补的）', async () => {
+  it('被撤销：保留撤销事实并提供重新申请入口', async () => {
     hoisted.identity.myVerification.mockResolvedValue({ status: 'REVOKED', submittedAt: '2026-11-01T02:03:00' })
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('已撤销')
-    expect(wrapper.text()).toContain('联系管理员')
-    expect(wrapper.find('.v2-vfy__hero-action').exists()).toBe(false)
+    expect(wrapper.find('.v2-vfy__hero-action').text()).toBe('重新提交认证')
   })
 
   it('历史记录：驳回原因、撤销原因、审核时间逐条展示', async () => {
@@ -144,7 +153,7 @@ describe('v2 学生认证中心', () => {
     reach()
     await flushPromises()
     expect(wrapper.findAll('.v2-vfy__card')).toHaveLength(2)
-    expect(hoisted.identity.listMyVerifications).toHaveBeenLastCalledWith({ cursor: 'cur', limit: 20 })
+    expect(hoisted.identity.listMyVerifications).toHaveBeenLastCalledWith({ cursor: 'cur', limit: 20 }, expect.objectContaining({ assertCurrent: expect.any(Function) }))
   })
 
   it('提交入口跳认证页', async () => {

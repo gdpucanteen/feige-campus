@@ -121,12 +121,12 @@
               v-for="event in reverseCandidates"
               :key="event.businessEventId"
               :value="event.businessEventId"
-              :label="`${event.businessEventId} · ${event.sourceType} · ${formatMoneyMinor(event.amountMinor, event.currency)}`"
+              :label="`${event.businessEventId} · ${ledgerSourceTypeText(event.sourceType)} · ${formatMoneyMinor(event.amountMinor, event.currency)}`"
             />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('admin.v2.compensation.colReason')">
-          <el-input v-model="reverseReason" type="textarea" :rows="3" maxlength="512" show-word-limit />
+          <el-input v-model="reverseReason" type="textarea" :rows="3" maxlength="500" show-word-limit />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -197,8 +197,8 @@ import {
   type AdminCompensationCase,
   type AdminCompensationCaseState,
 } from '../../api/admin'
-import { generateIdempotencyKey } from '../../api/client'
-import { COMPENSATION_STATE_DOMAIN, compensationStateText, formatMoneyMinor, formatRfc3339 } from '../shared/format'
+import { generateIdempotencyKey, V2ApiError } from '../../api/client'
+import { COMPENSATION_STATE_DOMAIN, compensationStateText, formatMoneyMinor, formatRfc3339, ledgerSourceTypeText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
@@ -233,12 +233,22 @@ function truncate(value: string | null | undefined): string {
   return value.length <= 80 ? value : `${value.slice(0, 80)}…`
 }
 
-async function prompt(message: string, title: string): Promise<string | null> {
+/**
+ * 弹窗收处置文本：下界 2 与服务端同门槛；上界随调用方传入、与契约字段上限同源
+ * （resolve note 1024 / release reason 500），超长在此拦下，不发出去等服务端 400。
+ * tooLongText 缺省时返回 false 走 ElMessageBox 兜底文案——noteRequired 写死了
+ * "2-1024"，不能错标到 500 上限的释放原因输入上。
+ */
+async function prompt(message: string, title: string, maxLength: number, tooLongText?: string): Promise<string | null> {
   try {
     const result = await ElMessageBox.prompt(message, title, {
       inputType: 'textarea',
-      inputValidator: (value: string) => (value.trim().length >= 2 ? true
-        : t('admin.v2.compensation.noteRequired')),
+      inputValidator: (value: string) => {
+        const text = String(value ?? '').trim()
+        if (text.length < 2) return t('admin.v2.compensation.noteRequired')
+        if (text.length > maxLength) return tooLongText ?? false
+        return true
+      },
     })
     return result.value?.trim() ?? null
   } catch {
@@ -246,9 +256,20 @@ async function prompt(message: string, title: string): Promise<string | null> {
   }
 }
 
+/**
+ * 动作失败播报 + 409 就地重拉：409 = 工单已被他人处置/状态已推进，界面若停在陈旧行上，
+ * 处置人对同一行再提交只会继续 409（orders/ratings 页同一口径，shared/errors 有同样注记）。
+ */
+async function surfaceOutcomeFailure(cause: unknown): Promise<void> {
+  ElMessage.error(describeActionFailure(cause))
+  if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+    await list.reload()
+  }
+}
+
 async function resolve(row: AdminCompensationCase, approved: boolean): Promise<void> {
   const note = await prompt(t('admin.v2.compensation.notePrompt'),
-    `${t('admin.v2.compensation.title')} · ${row.kind}`)
+    `${t('admin.v2.compensation.title')} · ${row.kind}`, 1024, t('admin.v2.compensation.noteRequired'))
   if (!note) return
   const outcome = await list.runAction(() => resolveAdminCompensationCase(row.id, {
     approved,
@@ -256,7 +277,7 @@ async function resolve(row: AdminCompensationCase, approved: boolean): Promise<v
     expectedVersion: row.version,
   }))
   if (!outcome.ok) {
-    ElMessage.error(describeActionFailure(outcome.cause))
+    await surfaceOutcomeFailure(outcome.cause)
     return
   }
   ElMessage.success(t('admin.v2.compensation.done'))
@@ -296,7 +317,8 @@ async function confirmReverse(): Promise<void> {
   const row = reverseRow.value
   if (!row || reversing.value || !reverseOriginal.value) return
   const reason = reverseReason.value.trim()
-  if (reason.length < 2 || reason.length > 512) {
+  // 上界 500 与契约/服务端同源（此前写 512，会被服务端按超长拒绝）
+  if (reason.length < 2 || reason.length > 500) {
     ElMessage.warning(t('admin.v2.compensation.noteRequired'))
     return
   }
@@ -308,7 +330,7 @@ async function confirmReverse(): Promise<void> {
       reason,
     }))
     if (!outcome.ok) {
-      ElMessage.error(describeActionFailure(outcome.cause))
+      await surfaceOutcomeFailure(outcome.cause)
       return
     }
     reverseVisible.value = false
@@ -331,7 +353,7 @@ async function retryRefund(row: AdminCompensationCase): Promise<void> {
   }
   const outcome = await list.runAction(() => retryAdminRefund(row.subjectId))
   if (!outcome.ok) {
-    ElMessage.error(describeActionFailure(outcome.cause))
+    await surfaceOutcomeFailure(outcome.cause)
     return
   }
   ElMessage.success(t('admin.v2.compensation.retryDone'))
@@ -341,11 +363,11 @@ async function retryRefund(row: AdminCompensationCase): Promise<void> {
 async function releaseRefund(row: AdminCompensationCase): Promise<void> {
   const amount = formatMoneyMinor(row.amountMinor ?? 0, row.currency)
   const reason = await prompt(t('admin.v2.compensation.releaseReasonPrompt', { amount }),
-    `${t('admin.v2.compensation.actionRelease')} · ${amount}`)
+    `${t('admin.v2.compensation.actionRelease')} · ${amount}`, 500)
   if (!reason) return
   const outcome = await list.runAction(() => releaseAdminRefundReservation(row.subjectId, { reason }))
   if (!outcome.ok) {
-    ElMessage.error(describeActionFailure(outcome.cause))
+    await surfaceOutcomeFailure(outcome.cause)
     return
   }
   ElMessage.success(t('admin.v2.compensation.releaseDone'))

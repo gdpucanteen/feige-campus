@@ -68,7 +68,7 @@ public class V2RewardController {
             throw ErrorCode.VALIDATION_FAILED.of("兑换积分商品必须携带 Idempotency-Key 头");
         }
         RewardApplicationService.RedeemResult result =
-                rewards.redeem(actor.tenantId(), actor.actorId(), code, key.value());
+                rewards.redeem(actor, code, key.value());
         return new RedeemResultView(viewOf(result.redemption()), result.remainingPoints(), result.replayed());
     }
 

@@ -12,7 +12,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, trade, mediaApi } = vi.hoisted(() => ({
+const { taro, trade, mediaApi, urgeScope } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -61,11 +61,19 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
   mediaApi: {
     uploadMediaFile: vi.fn(),
   },
+  urgeScope: {
+    key: 'urge-retry-key-0001',
+    prepare: vi.fn(() => 'urge-retry-key-0001'),
+    clear: vi.fn(),
+    close: vi.fn(),
+    acknowledge: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload, useShareAppMessage: taro.useShareAppMessage, usePullDownRefresh: taro.usePullDownRefresh }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/media', () => mediaApi)
+vi.mock('./urge-recovery', () => ({ errandUrgeScope: vi.fn(async () => urgeScope) }))
 
 function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
   return new V2ApiError({
@@ -120,6 +128,11 @@ type DeepVm = {
   ratingFormOf: (orderId: string) => { stars: number; tags: string[]; comment: string; pending: boolean; submitted: boolean }
   contactCopyableOf: (item: Record<string, unknown>) => string
   copyContactPhone: (item: Record<string, unknown>) => Promise<void>
+  handleDeliver: (item: Record<string, unknown>) => Promise<void>
+  uploadProofs: (item: Record<string, unknown>, paths: string[]) => Promise<void>
+  proofIdsByOrder: Record<string, string[]>
+  switchTab: (tab: string) => Promise<void>
+  proofRequirementSatisfied: (item: Record<string, unknown>, stage: 'pickup' | 'delivery') => boolean
 }
 
 beforeEach(() => {
@@ -148,10 +161,35 @@ describe('v2 跑腿订单页深层 · 催单 urgeOrder', () => {
     await urgeButton!.trigger('tap')
     await flushPromises()
 
-    expect(trade.urgeErrandOrder).toHaveBeenCalledWith('eo-urg1')
+    expect(trade.urgeErrandOrder).toHaveBeenCalledWith('eo-urg1', {
+      idempotencyKey: 'urge-retry-key-0001', skipRetry: true,
+    })
+    expect(urgeScope.prepare).toHaveBeenCalledOnce()
+    expect(urgeScope.clear).toHaveBeenCalledWith('urge-retry-key-0001')
     expect(vm.actionOk).toBe(true)
     expect(vm.feedback).toBe('已提醒骑手（累计催 2 次）')
     expect(vm.feedbackOrderId).toBe('eo-urg1')
+    wrapper.unmount()
+  })
+
+  it('network outcome is unknown: retry retains and resends the same durable key', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-urge-unknown', state: 'ACCEPTED' })]))
+    trade.urgeErrandOrder.mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({ orderId: 'eo-urge-unknown', urgeCount: 1 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DeepVm
+    const target = vm.visibleOrders[0] ?? {}
+
+    await vm.urgeOrder(target)
+    await vm.urgeOrder(target)
+
+    expect(trade.urgeErrandOrder).toHaveBeenNthCalledWith(1, 'eo-urge-unknown', {
+      idempotencyKey: 'urge-retry-key-0001', skipRetry: true,
+    })
+    expect(trade.urgeErrandOrder).toHaveBeenNthCalledWith(2, 'eo-urge-unknown', {
+      idempotencyKey: 'urge-retry-key-0001', skipRetry: true,
+    })
+    expect(urgeScope.clear).toHaveBeenCalledWith('urge-retry-key-0001')
     wrapper.unmount()
   })
 
@@ -166,11 +204,13 @@ describe('v2 跑腿订单页深层 · 催单 urgeOrder', () => {
     await flushPromises()
     expect(vm.actionOk).toBe(false)
     expect(vm.feedback).toBe('催单太频繁，请稍后再试')
+    expect(urgeScope.clear).not.toHaveBeenCalled()
 
     trade.urgeErrandOrder.mockRejectedValue(apiError('CONFLICT', '订单不在履约中', 409))
     await vm.urgeOrder(target)
     await flushPromises()
     expect(vm.feedback).toBe('订单当前不可催单（冷却中或已不在履约期）')
+    expect(urgeScope.clear).toHaveBeenCalledWith('urge-retry-key-0001')
 
     trade.urgeErrandOrder.mockRejectedValue(new Error('network down'))
     await vm.urgeOrder(target)
@@ -253,6 +293,78 @@ describe('v2 跑腿订单页深层 · 双向评价 submitRating', () => {
 })
 
 describe('v2 跑腿订单页深层 · 模板事件面与复制失败', () => {
+  it('送达策略取自订单快照：OPTIONAL 可零图送达，REQUIRED 按最少张数拦截', async () => {
+    const optionalOrder = errandOrder({
+      id: 'eo-evidence-optional',
+      state: 'PICKED_UP',
+      evidencePolicy: {
+        pickup: { requirement: 'DISABLED', minCount: 0, maxCount: 0 },
+        delivery: { requirement: 'OPTIONAL', minCount: 0, maxCount: 3 },
+      },
+    })
+    trade.getMyRiderEligibility.mockResolvedValue({ eligible: true, reasons: [] })
+    trade.listErrandOrders.mockResolvedValue(page([optionalOrder]))
+    trade.deliverErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-evidence-optional', state: 'DELIVERED_AWAITING_CONFIRMATION' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DeepVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+
+    const deliveryButton = wrapper.findAll('button').find((button) => button.text().includes('确认送达'))
+    expect(deliveryButton?.attributes('disabled')).toBeUndefined()
+    expect(vm.visibleOrders[0]?.evidencePolicy).toEqual(optionalOrder.evidencePolicy)
+    expect(vm.proofRequirementSatisfied(vm.visibleOrders[0] ?? {}, 'delivery')).toBe(true)
+    await vm.handleDeliver(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(trade.deliverErrandOrder).toHaveBeenCalledWith({ orderId: 'eo-evidence-optional', mediaIds: [] })
+
+    wrapper.unmount()
+
+    trade.getMyRiderEligibility.mockResolvedValue({ eligible: true, reasons: [] })
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({
+      id: 'eo-evidence-required',
+      state: 'PICKED_UP',
+      evidencePolicy: {
+        pickup: { requirement: 'OPTIONAL', minCount: 0, maxCount: 3 },
+        delivery: { requirement: 'REQUIRED', minCount: 2, maxCount: 3 },
+      },
+    })]))
+    const requiredWrapper = await mountPage()
+    await (requiredWrapper.vm as unknown as DeepVm).switchTab('RIDER')
+    await flushPromises()
+    const requiredButton = requiredWrapper.findAll('button').find((button) => button.text().includes('确认送达'))
+    expect(requiredButton?.attributes('disabled')).toBeDefined()
+    requiredWrapper.unmount()
+  })
+
+  it('多张凭证部分上传失败时保留已完成项，重试失败照片只重新申请该照片的上传', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({
+      id: 'eo-evidence-retry',
+      state: 'PICKED_UP',
+      evidencePolicy: {
+        pickup: { requirement: 'DISABLED', minCount: 0, maxCount: 0 },
+        delivery: { requirement: 'OPTIONAL', minCount: 0, maxCount: 3 },
+      },
+    })]))
+    mediaApi.uploadMediaFile
+      .mockRejectedValueOnce(new Error('temporary upload failure'))
+      .mockResolvedValueOnce({ id: 'md-kept' })
+      .mockResolvedValueOnce({ id: 'md-retried' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as DeepVm
+    const target = vm.visibleOrders[0] ?? {}
+
+    await vm.uploadProofs(target, ['tmp://failed.jpg', 'tmp://kept.jpg'])
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(2)
+    expect(vm.proofIdsByOrder['eo-evidence-retry']).toEqual(['md-kept'])
+
+    await vm.uploadProofs(target, ['tmp://failed.jpg'])
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(3)
+    expect(mediaApi.uploadMediaFile).toHaveBeenLastCalledWith({ filePath: 'tmp://failed.jpg', purpose: 'ERRAND_PROOF' })
+    expect(vm.proofIdsByOrder['eo-evidence-retry']).toEqual(['md-kept', 'md-retried'])
+    wrapper.unmount()
+  })
+
   it('联系窗口内真实号：模板"复制"按钮 → setClipboardData + 留痕 COPY；reject → 卡片失败文案', async () => {
     trade.getErrandOrderContact.mockResolvedValue({
       orderId: 'eo-ct', party: 'RIDER', masked: false, hidden: false, phone: '13800001234', hasPhone: true,

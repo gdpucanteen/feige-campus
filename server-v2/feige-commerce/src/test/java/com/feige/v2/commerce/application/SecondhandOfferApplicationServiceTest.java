@@ -76,11 +76,45 @@ class SecondhandOfferApplicationServiceTest {
         return ActiveTenant.of(TENANT, actorId);
     }
 
+    @Test
+    void detailLookupIsScopedToBuyerAndSchoolAndNeverReturnsExpiredOffers() {
+        var accepted = offerService.makeOffer(tenant(buyer), listingId, 5_000L, null, null, KEY).offer();
+        accepted = offerService.accept(tenant(seller), accepted.id(), IdempotencyKey.of("offer-detail-accept")).offer();
+
+        assertThat(offerService.mineForListing(tenant(buyer), listingId, null, null, 1).items())
+                .extracting(item -> item.offer().id()).containsExactly(accepted.id());
+        assertThat(offerService.mineForListing(ActiveTenant.of(TENANT + 1, buyer), listingId, null, null, 1).items())
+                .isEmpty();
+        assertThat(offerService.mineForListing(tenant(PublicId.random()), listingId, null, null, 1).items()).isEmpty();
+        assertThat(offerService.mineForListing(tenant(buyer), listingId, SecondhandOffer.State.PENDING, null, 1).items())
+                .isEmpty();
+        assertThatThrownBy(() -> offerService.mineForListing(tenant(buyer), listingId, null, PublicId.random(), 1))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+
+        offerRepo.put(accepted.expire(accepted.expiresAt()));
+        var late = SecondhandOffer.request(PublicId.random(), TENANT, listingId, buyer, seller, PRICE, null,
+                T0.minusSeconds(172_800));
+        offerRepo.put(late);
+        assertThat(offerService.mineForListing(tenant(buyer), listingId, null, null, 1).items()).isEmpty();
+        assertThat(offerRepo.findById(TENANT, late.id()).orElseThrow().state()).isEqualTo(SecondhandOffer.State.PENDING);
+    }
+
     private SecondhandListing onSale() {
         return SecondhandListing.publish(new SecondhandListing.NewListing(PublicId.random(), TENANT, seller,
                 "九成新的机械键盘", "自用一年", SecondhandListing.ConditionLevel.LIKE_NEW, PRICE, "digital",
                 List.of(), SecondhandListing.ContactPolicy.DM_ONLY, false, false, T0, null, null,
                 SecondhandListing.TradeMode.F2F));
+    }
+
+    @Test
+    @DisplayName("运营发布边界：议价留言按租户码点上限收紧")
+    void tenantPublishBoundsTightenOfferMessage() {
+        offerService.setMessageLimit(tenantId -> tenantId == TENANT ? 2 : 200);
+        assertThatThrownBy(() -> offerService.makeOffer(tenant(buyer), listingId, 5_000L,
+                null, "🎓🎓🎓", IdempotencyKey.of("offer-key-bound-0001")))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("最多 2");
+        assertThat(offerRepo.findActive(TENANT, listingId, buyer)).isEmpty();
     }
 
     /** 复用领域状态机推进到 LOCKED（与生产"下单预占"同一迁移，不绕过聚合）。 */
@@ -128,6 +162,22 @@ class SecondhandOfferApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("历史匿名商品上的旧报价不能再被接受")
+    void cannotAcceptOfferForLegacyAnonymousListing() {
+        var made = offerService.makeOffer(tenant(buyer), listingId, 5_000L, null, null, KEY);
+        listings.put(new SecondhandListing(listingId, TENANT, seller, "历史匿名商品", "描述正文",
+                SecondhandListing.ConditionLevel.GOOD, PRICE, "digital", List.of(),
+                SecondhandListing.ContactPolicy.DM_ONLY, true, SecondhandListing.State.ON_SALE,
+                0L, T0, T0, 1L, null, null, null));
+
+        assertThatThrownBy(() -> offerService.accept(tenant(seller), made.offer().id(),
+                IdempotencyKey.of("offer-anon-accept-1")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThat(offerRepo.findActive(TENANT, listingId, buyer)).isPresent();
+    }
+
+    @Test
     @DisplayName("闸一（复现旧缺陷）：对 LOCKED 商品还价必须 CONFLICT，不得生成误导性报价")
     void rejectsOfferOnNonSaleListing() {
         SecondhandListing target = locked();
@@ -151,6 +201,24 @@ class SecondhandOfferApplicationServiceTest {
                 .isInstanceOfSatisfying(V2Exception.class,
                         error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.STUDENT_VERIFICATION_REQUIRED));
         assertThat(offerRepo.size()).as("未认证还价不得留下报价").isZero();
+    }
+
+    @Test
+    @DisplayName("学校动作明确允许未认证还价时按真实准入继续，不伪造认证快照")
+    void schoolActionCanAllowUnverifiedOfferWithoutChangingVerificationFacts() {
+        CommerceFakes.Verifications unverified = new CommerceFakes.Verifications(false);
+        SecondhandOfferApplicationService configured = new SecondhandOfferApplicationService(offerRepo, listings,
+                listingService, unverified, idempotency, com.feige.v2.kernel.tx.UnitOfWork.passthrough(), time);
+        configured.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE,
+                com.feige.v2.contracts.access.BusinessAction.Baseline.CONDITIONAL, 9));
+
+        SecondhandOfferApplicationService.OfferView view = configured.makeOffer(tenant(buyer), listingId,
+                5_000L, null, null, IdempotencyKey.of("offer-school-allow-0001"));
+
+        assertThat(view.offer().buyerId()).isEqualTo(buyer);
+        assertThat(unverified.snapshot(buyer, TENANT).certifiedAt(TENANT)).isFalse();
+        assertThat(offerRepo.size()).isEqualTo(1);
     }
 
     @Test
@@ -190,6 +258,22 @@ class SecondhandOfferApplicationServiceTest {
                 made.offer().id(), KEY);
         assertThat(replayed.offer().id()).isEqualTo(accepted.offer().id());
         assertThat(replayed.offer().state()).isEqualTo(SecondhandOffer.State.ACCEPTED);
+    }
+
+    @Test
+    @DisplayName("接受报价先消费学校动作准入，拒绝时报价保持待处理")
+    void acceptRequiresConfiguredActionDecision() {
+        SecondhandOfferApplicationService.OfferView made = offerService.makeOffer(tenant(buyer), listingId,
+                5_000L, null, null, KEY);
+        offerService.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().verified, 7L));
+
+        assertThatThrownBy(() -> offerService.accept(tenant(seller), made.offer().id(),
+                IdempotencyKey.of("accept-denied")))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(offerRepo.findById(TENANT, made.offer().id()).orElseThrow().state())
+                .isEqualTo(SecondhandOffer.State.PENDING);
     }
 
     @Test

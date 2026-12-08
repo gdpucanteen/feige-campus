@@ -79,6 +79,28 @@ class SecondhandListingSaleStateTest {
         assertThat(replayed.version()).as("重放不得污染乐观锁版本").isEqualTo(sold.version());
     }
 
+    @Test
+    @DisplayName("申诉翻案只将驳回或违规下架商品送回审核中")
+    void appealOverturnReturnsToReviewingWithoutPublishing() {
+        SecondhandListing rejected = listing(State.REJECTED, 4L);
+        SecondhandListing reviewing = rejected.appealOverturned(State.REJECTED, 4L, T0.plusSeconds(1));
+
+        assertThat(reviewing.state()).isEqualTo(State.REVIEWING);
+        assertThat(reviewing.version()).isEqualTo(5L);
+        assertThat(reviewing.state().publiclyVisible()).isFalse();
+        assertThat(reviewing.takedownAt()).isNull();
+
+        SecondhandListing removed = listing(State.REMOVED, 7L);
+        SecondhandListing returned = removed.appealOverturned(State.REMOVED, 7L, T0.plusSeconds(2));
+        assertThat(returned.state()).isEqualTo(State.REVIEWING);
+        assertThat(returned.state().publiclyVisible()).isFalse();
+
+        assertRejected(() -> rejected.appealOverturned(State.REJECTED, 3L, T0),
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertRejected(() -> listing(State.ON_SALE, 1L).appealOverturned(State.ON_SALE, 1L, T0),
+                ErrorCode.CONFLICT);
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private static SecondhandListing listing(State state, long version) {

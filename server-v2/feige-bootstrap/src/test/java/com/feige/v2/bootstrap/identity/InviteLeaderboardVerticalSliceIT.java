@@ -256,7 +256,7 @@ class InviteLeaderboardVerticalSliceIT {
     void boardHasNoWriteSideEffects() {
         long tenant = 8617L;
         PublicId inviter = PublicId.random();
-        String code = invites.ensureCode(tenant, inviter).code();
+        String code = invites.ensureCode(com.feige.v2.contracts.tenant.ActiveTenant.of(tenant, inviter)).code();
         // 4 次成功邀请直接种事实（不走 redeem）：阶梯达成行只会由兑换路径产生，
         // 于是"读完榜单以后 tier_award 仍是 0 行"这条断言判的真是"没有写副作用"。
         seedInvites(tenant, inviter, 4, Instant.now().minus(Duration.ofDays(1)));

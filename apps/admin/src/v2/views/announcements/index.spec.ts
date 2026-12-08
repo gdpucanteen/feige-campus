@@ -248,10 +248,73 @@ describe('公告管理页（V2）', () => {
     wrapper.vm.openCreate()
     wrapper.vm.form.title = '期中周自习室延时'
     wrapper.vm.form.body = '至 11 月 10 日。'
-    wrapper.vm.form.offlineAt = '2026-11-10T16:00:00Z'
+    wrapper.vm.form.offlineAt = '2030-11-10T16:00:00Z'
     await wrapper.vm.confirm()
     await flushPromises()
-    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ offlineAt: '2026-11-10T16:00:00Z' }), { idempotencyKey: expect.any(String) })
+    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ offlineAt: '2030-11-10T16:00:00Z' }), { idempotencyKey: expect.any(String) })
+    wrapper.unmount()
+  })
+
+  it('过去（含等于当前）的下线时刻被拦下：提示必须晚于当前时间且不发请求', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openCreate()
+    wrapper.vm.form.title = '刚发就下线'
+    wrapper.vm.form.body = '正文'
+    wrapper.vm.form.offlineAt = new Date(Date.now() - 60_000).toISOString()
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.createAnnouncement).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('下线时间必须晚于当前时间')
+
+    // 恰好等于当前时刻同样不算"晚于当前时间"
+    wrapper.vm.form.offlineAt = new Date(Date.now()).toISOString()
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.createAnnouncement).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('关闭「立即发布」后不再渲染下线时刻输入（草稿路径服务端不收该字段，填了也会被丢）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openCreate()
+    await flushPromises()
+    expect(wrapper.html()).toContain('留空表示不自动下线')
+    wrapper.vm.form.publishImmediately = false
+    await flushPromises()
+    expect(wrapper.html()).not.toContain('留空表示不自动下线')
+    wrapper.unmount()
+  })
+
+  it('编辑弹窗等详情取回后再打开：取数期间不开窗，慢响应也不会覆盖管理员输入', async () => {
+    mockAdminApi.listAnnouncements.mockResolvedValue(pageBody([row({ state: 'DRAFT' })]))
+    let resolveDetail: (value: Row) => void = () => undefined
+    mockAdminApi.getAnnouncementDetail.mockImplementationOnce(() => new Promise<Row>((resolve) => { resolveDetail = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      list: { rows: { value: Row[] } }
+      openEdit: (row: Row) => Promise<void>
+      dialogVisible: boolean
+      editLoading: { value: boolean }
+    }
+    const pending = vm.openEdit(vm.list.rows.value[0])
+    // 详情未返回：弹窗必须还没开（开早了管理员就会先看到半空表单再被回填覆盖）
+    expect(vm.dialogVisible).toBe(false)
+    expect(vm.editLoading).toBe(true)
+    resolveDetail(row({ body: '原正文' }))
+    await pending
+    await flushPromises()
+    expect(vm.dialogVisible).toBe(true)
+    expect((wrapper.vm as unknown as { form: { body: string } }).form.body).toBe('原正文')
+    wrapper.unmount()
+  })
+
+  it('编辑详情取数失败：弹窗不开，直接报错', async () => {
+    mockAdminApi.listAnnouncements.mockResolvedValue(pageBody([row({ state: 'DRAFT' })]))
+    mockAdminApi.getAnnouncementDetail.mockRejectedValueOnce(new Error('network down'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { list: { rows: { value: Row[] } }; openEdit: (row: Row) => Promise<void>; dialogVisible: boolean }
+    await vm.openEdit(vm.list.rows.value[0])
+    await flushPromises()
+    expect(vm.dialogVisible).toBe(false)
+    expect(mockElMessage.error).toHaveBeenCalled()
     wrapper.unmount()
   })
 

@@ -3,8 +3,10 @@
  * 类型全部来自生成的 OpenAPI schema；列表一律通过 `pager/page/nextPage` 游标封装，
  * 页面不得自己拼 cursor/limit，也不得下发任何租户字段。
  */
-import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
+import { apiClient, V2ApiError, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
 import type { components } from '@api-schema'
+import { mediaRequestScope, resolveMediaImage, releaseMediaImage } from './protected-media'
+import { mapWithConcurrency } from '../../shared/concurrency'
 
 type Schemas = components['schemas']
 
@@ -14,9 +16,11 @@ function seg(value: string): string {
 }
 export type Content = Schemas['Content']
 export type MyContent = Schemas['MyContent']
+export type MyContentDetail = Schemas['MyContentDetail']
 export type MyContentSubmitReceipt = Schemas['MyContentSubmitReceipt']
 export type ContentFilterKind = Schemas['ContentFilterKind']
 export type Comment = Schemas['Comment']
+export type LegacyAnonymousComment = Schemas['LegacyAnonymousComment']
 export type DmMessage = Schemas['DmMessage']
 export type DmConversation = Schemas['DmConversation']
 export type Notification = Schemas['Notification']
@@ -28,12 +32,20 @@ export const CONTENT_PATHS = {
   // 会让请求漂到同前缀下的别的端点（仍带合法 token）。encode 一次在客户端兜死。
   item: (id: string) => `/api/v2/contents/${seg(id)}`,
   mine: '/api/v2/contents/mine',
+  myItem: (id: string) => `/api/v2/contents/mine/${seg(id)}`,
   submit: (id: string) => `/api/v2/contents/${seg(id)}/submit`,
   repost: (id: string) => `/api/v2/contents/${seg(id)}/repost`,
   reports: (id: string) => `/api/v2/contents/${seg(id)}/reports`,
   comments: (id: string) => `/api/v2/contents/${seg(id)}/comments`,
   comment: (id: string) => `/api/v2/comments/${seg(id)}`,
+  legacyRepublishComment: (id: string) => `/api/v2/comments/${seg(id)}/legacy-republish`,
+  myLegacyAnonymousComments: '/api/v2/comments/me/legacy-anonymous',
   commentReports: (id: string) => `/api/v2/comments/${seg(id)}/reports`,
+  commentContext: (id: string) => `/api/v2/comments/${seg(id)}/context`,
+  commentPin: (contentId: string, commentId: string) =>
+    `/api/v2/contents/${seg(contentId)}/comments/${seg(commentId)}/pin`,
+  commentUnpin: (contentId: string, commentId: string) =>
+    `/api/v2/contents/${seg(contentId)}/comments/${seg(commentId)}/unpin`,
   replies: (id: string) => `/api/v2/comments/${seg(id)}/replies`,
   feed: '/api/v2/feed',
   topics: '/api/v2/topics',
@@ -64,6 +76,8 @@ export const CONTENT_PATHS = {
   dmUnpin: (id: string) => `/api/v2/dm/conversations/${seg(id)}/unpin`,
   dmMute: (id: string) => `/api/v2/dm/conversations/${seg(id)}/mute`,
   dmUnmute: (id: string) => `/api/v2/dm/conversations/${seg(id)}/unmute`,
+  dmDetail: (id: string) => `/api/v2/dm/conversations/${seg(id)}`,
+  dmContext: (id: string, messageId: string) => `/api/v2/dm/conversations/${seg(id)}/messages/${seg(messageId)}/context`,
   dmReadState: (id: string) => `/api/v2/dm/conversations/${seg(id)}/read-state`,
   dmRecall: (id: string) => `/api/v2/dm/messages/${seg(id)}/recall`,
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
@@ -71,6 +85,7 @@ export const CONTENT_PATHS = {
   notifications: '/api/v2/notifications',
   notificationUnreadCounts: '/api/v2/notifications/unread-counts',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
+  notificationReadBatch: '/api/v2/notifications/read-batch',
   notificationReadAll: '/api/v2/notifications/read-all',
   platformNotifications: '/api/v2/notifications/platform',
   notificationSubscriptions: '/api/v2/notification-subscriptions',
@@ -80,6 +95,7 @@ export const CONTENT_PATHS = {
   userNotificationSettings: '/api/v2/users/notification-settings',
   forumSettingsClient: '/api/v2/forum-settings/client',
   media: '/api/v2/media',
+  mediaStatus: (id: string) => `/api/v2/media/${seg(id)}/status`,
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
   mediaBytes: (id: string) => `/api/v2/media/${seg(id)}/bytes`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
@@ -133,6 +149,12 @@ export function listPartyMembers(contentId: string, _options?: RequestOptions): 
 /** 作者中心「我的帖子」：归属只取签名账号，列表含标题/摘要/驳回原因。 */
 export function myContentsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<MyContent> {
   return apiClient.pager<MyContent>(CONTENT_PATHS.mine, query as QueryParams)
+}
+
+/** 本人完整正文：租户/归属只由服务端可信身份裁决，公共详情仍使用getContent。 */
+export function getMyContent(contentId: string, options?: RequestOptions): Promise<MyContentDetail> {
+  // 本人编辑/冲突核对必须回源：失败的PATCH不会清GET缓存，调用方也不能重新开启缓存。
+  return apiClient.get<MyContentDetail>(CONTENT_PATHS.myItem(contentId), undefined, { ...options, skipCache: true })
 }
 
 /** 重新提交审核：仅 DRAFT 可提交；写操作不静默重试。 */
@@ -228,12 +250,34 @@ export function listMyReports(query: { cursor?: string; limit?: number } = {},
 
 // ---------- 评论 ----------
 
-export function listComments(contentId: string, query: { cursor?: string; limit?: number; sort?: 'HOTTEST' | 'NEWEST' } = {}): Promise<CursorPage<Comment>> {
-  return apiClient.page<Comment>(CONTENT_PATHS.comments(contentId), query as QueryParams)
+export function listComments(contentId: string, query: { cursor?: string; limit?: number; sort?: 'HOTTEST' | 'NEWEST' } = {})
+  : Promise<Schemas['CommentListResponse']> {
+  // 用完整契约响应保留置顶摘要；普通 `page()` 会把游标三元组之外的字段丢掉。
+  return apiClient.get<Schemas['CommentListResponse']>(CONTENT_PATHS.comments(contentId),
+    query as QueryParams, { skipCache: true })
+}
+
+/** 作者置顶本人在本人帖子下发布的可见评论；权限与双重归属校验由服务端执行。 */
+export function pinCommentByAuthor(contentId: string, commentId: string,
+                                    options?: RequestOptions): Promise<Schemas['CommentPinReceipt']> {
+  return apiClient.post<Schemas['CommentPinReceipt']>(CONTENT_PATHS.commentPin(contentId, commentId), undefined,
+    { skipRetry: true, ...options })
+}
+
+export function unpinCommentByAuthor(contentId: string, commentId: string,
+                                      options?: RequestOptions): Promise<Schemas['CommentPinReceipt']> {
+  return apiClient.post<Schemas['CommentPinReceipt']>(CONTENT_PATHS.commentUnpin(contentId, commentId), undefined,
+    { skipRetry: true, ...options })
 }
 
 export function createComment(contentId: string, body: Schemas['CommentCreateRequest'], options?: RequestOptions): Promise<Comment> {
   return apiClient.post<Comment>(CONTENT_PATHS.comments(contentId), body, options)
+}
+
+/** 作者主动把历史匿名评论/回复作为新的实名一级评论发布；服务端永久记录来源映射。 */
+export function republishLegacyAnonymousComment(commentId: string, options?: RequestOptions): Promise<Comment> {
+  return apiClient.post<Comment>(CONTENT_PATHS.legacyRepublishComment(commentId), undefined,
+    { skipRetry: true, ...options })
 }
 
 export function replyToComment(commentId: string, body: Schemas['CommentReplyRequest'], options?: RequestOptions): Promise<Comment> {
@@ -248,12 +292,23 @@ export function deleteComment(commentId: string, options?: RequestOptions): Prom
   return apiClient.del<void>(CONTENT_PATHS.comment(commentId), options)
 }
 
+/** 作者私有的历史匿名评论/回复清单；作者与学校范围由服务端会话确定。 */
+export function listMyLegacyAnonymousComments(query: { cursor?: string; limit?: number } = {})
+  : Promise<CursorPage<Schemas['LegacyAnonymousComment']>> {
+  return apiClient.page<Schemas['LegacyAnonymousComment']>(CONTENT_PATHS.myLegacyAnonymousComments,
+    query as QueryParams, { skipCache: true })
+}
+
 /**
  * 楼中楼回复列表（GET /comments/{id}/replies）：路径 id 为父评论，游标分页，时间倒序。
  * 内容对读者不可见时服务端与一级评论同口径返回空页（不带游标）。
  */
+export function getCommentContext(commentId: string, query: { cursor?: string } = {}): Promise<Schemas['CommentContext']> {
+  return apiClient.get<Schemas['CommentContext']>(CONTENT_PATHS.commentContext(commentId), query, { skipCache: true })
+}
+
 export function listCommentReplies(commentId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Comment>> {
-  return apiClient.page<Comment>(CONTENT_PATHS.replies(commentId), query as QueryParams)
+  return apiClient.page<Comment>(CONTENT_PATHS.replies(commentId), query as QueryParams, { skipCache: true })
 }
 
 // ---------- 表态 / 收藏 / 关注 ----------
@@ -340,6 +395,12 @@ export function reportUser(userId: string, body: Schemas['ReportCreateRequest'],
   return apiClient.post<Schemas['ReportReceipt']>(`/api/v2/users/${seg(userId)}/reports`, body, { skipRetry: true, ...options })
 }
 
+/** 举报一条私信；服务端将其绑定到当前用户可访问的入站消息。 */
+export function reportDirectMessage(messageId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(`/api/v2/dm/messages/${seg(messageId)}/reports`, body,
+    { skipRetry: true, ...options })
+}
+
 // ---------- 用户拉黑（V55，DM 作用域 v1） ----------
 
 /**
@@ -421,6 +482,14 @@ export function unmuteDmConversation(conversationId: string, options?: RequestOp
 }
 
 /** V125：已读回执详情（1:1 会话"对方读没读我发的消息、读到哪了"）。 */
+export function getDmConversation(conversationId: string, options?: RequestOptions): Promise<DmConversation> {
+  return apiClient.get<DmConversation>(CONTENT_PATHS.dmDetail(conversationId), undefined, options)
+}
+
+export function getDmMessageContext(conversationId: string, messageId: string, query: { before?: number; after?: number; olderCursor?: string; newerCursor?: string } = {}, options?: RequestOptions): Promise<Schemas['DmMessageContext']> {
+  return apiClient.get<Schemas['DmMessageContext']>(CONTENT_PATHS.dmContext(conversationId, messageId), query, options)
+}
+
 export function getDmReadState(conversationId: string, options?: RequestOptions): Promise<Schemas['DmReadState']> {
   return apiClient.get<Schemas['DmReadState']>(CONTENT_PATHS.dmReadState(conversationId), undefined, options)
 }
@@ -483,8 +552,12 @@ export function markNotificationRead(notificationId: string, options?: RequestOp
 }
 
 /** 全部通知标记已读：返回本次实际置读条数（幂等，无未读为 0）。 */
-export function markAllNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
-  return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options)
+export function markNotificationBatchRead(notificationIds: string[]): Promise<Schemas['NotificationReadAllReceipt']> {
+  return apiClient.put(CONTENT_PATHS.notificationReadBatch, { notificationIds })
+}
+
+export function markAllNotificationsRead(options?: RequestOptions, category?: string): Promise<Schemas['NotificationReadAllReceipt']> {
+  return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options, category ? { category } : undefined)
 }
 
 /**
@@ -513,9 +586,9 @@ export function markPlatformNotificationRead(notificationId: string, options?: R
   return apiClient.put<Notification>(CONTENT_PATHS.platformNotificationRead(notificationId), undefined, options)
 }
 
-export function markAllPlatformNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
+export function markAllPlatformNotificationsRead(options?: RequestOptions, category?: string): Promise<Schemas['NotificationReadAllReceipt']> {
   return apiClient.put<Schemas['NotificationReadAllReceipt']>(
-    CONTENT_PATHS.platformNotificationReadAll, undefined, options)
+    CONTENT_PATHS.platformNotificationReadAll, undefined, options, category ? { category } : undefined)
 }
 
 // ---------- 互动明细（作者可见"谁表态过"） ----------
@@ -572,7 +645,7 @@ export function getUserNotificationSettings(
     CONTENT_PATHS.userNotificationSettings, undefined, options)
 }
 
-/** 全量保存通知设置；quietStart/quietEnd 为 "HH:mm"，"00:00" 表示关闭免打扰。 */
+/** 全量保存通知设置；quietStart/quietEnd 为 "HH:mm"，二者相同表示关闭，单边 "00:00" 为午夜。 */
 export function updateUserNotificationSettings(
   body: Schemas['UserNotificationSettingsUpdateRequest'],
   options?: RequestOptions,
@@ -583,6 +656,10 @@ export function updateUserNotificationSettings(
 
 export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {
   return apiClient.post<Schemas['Media']>(CONTENT_PATHS.media, body, { longRunning: true, ...options })
+}
+
+export function getMyMediaStatus(mediaId: string): Promise<Schemas['MediaStatus']> {
+  return apiClient.get(CONTENT_PATHS.mediaStatus(mediaId), undefined, { skipCache: true })
 }
 
 export function completeMediaUpload(mediaId: string, options?: RequestOptions): Promise<Schemas['Media']> {
@@ -606,8 +683,19 @@ export function uploadMediaBytes(
   })
 }
 
-export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
+function mediaMetadata(mediaId: string, options: RequestOptions) {
   return apiClient.get<Schemas['MediaDownloadUrl']>(CONTENT_PATHS.mediaDownloadUrl(mediaId), undefined, options)
+}
+
+export async function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
+  const scope = mediaRequestScope(options)
+  try {
+    const entry = await mediaMetadata(mediaId, { ...options, assertCurrent: scope.assertCurrent })
+    return { ...entry, ...await resolveMediaImage(mediaId, entry, scope, mediaMetadata) }
+  } catch (error) {
+    if (error instanceof V2ApiError && [403, 404].includes(error.httpStatus)) releaseMediaImage(mediaId, scope.session)
+    throw error
+  }
 }
 
 /**
@@ -621,13 +709,52 @@ export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): 
  *
  * 单条端点保留不废弃——只需要一个媒体时仍然走它。
  */
-export function getMediaDownloadUrls(
+export async function getMediaDownloadUrls(
   mediaIds: readonly string[],
-  options?: RequestOptions,
+  options?: RequestOptions & { onImage?: (id: string, url: string) => void },
 ): Promise<Schemas['MediaDownloadUrlBatch']> {
-  return apiClient.post<Schemas['MediaDownloadUrlBatch']>(
+  const scope = mediaRequestScope(options)
+  const batch = await apiClient.post<Schemas['MediaDownloadUrlBatch']>(
     CONTENT_PATHS.mediaDownloadUrls(),
     { mediaIds: [...mediaIds] },
-    options,
+    { ...options, assertCurrent: scope.assertCurrent },
   )
+  const urls: typeof batch.urls = {}
+  const rejected = [...batch.rejected]
+  for (const item of rejected) releaseMediaImage(item.mediaId, scope.session)
+  const results = await mapWithConcurrency([...new Set(mediaIds)], 4, async id => {
+    if (!batch.urls[id]) return
+    try {
+      urls[id] = await resolveMediaImage(id, batch.urls[id], scope, mediaMetadata)
+      scope.assertCurrent()
+      options?.onImage?.(id, urls[id].url)
+    }
+    catch (error) {
+      if (!(error instanceof V2ApiError) || error.httpStatus >= 500 || error.httpStatus === 401) throw error
+      releaseMediaImage(id, scope.session)
+      rejected.push({ mediaId: id, errorCode: error.code as Schemas['ErrorCode'] })
+    }
+  })
+  for (const result of results) if (result.status === 'rejected') throw result.reason
+  scope.assertCurrent()
+  return { urls, rejected }
+}
+
+// ---------- 内容治理申诉（W2-I-P1-002 收口） ----------
+
+export type Appeal = Schemas['Appeal']
+
+/**
+ * 提交内容/评论治理申诉（POST /api/v2/appeals）：作者对被治理目标（内容 HIDDEN/折叠、
+ * 评论举报折叠）提交申诉。同目标已有 OPEN 申诉时幂等返回既有行（created=false）。
+ * 写操作不静默重试；弱网失败由用户显式重试（同键重放返回首次结果）。
+ */
+export function createAppeal(body: Schemas['AppealCreateRequest'], options?: RequestOptions): Promise<Appeal> {
+  return apiClient.post<Appeal>('/api/v2/appeals', body, { skipRetry: true, ...options })
+}
+
+/** 我的申诉列表（GET /api/v2/appeals/mine）：含状态与裁决结论，游标分页。 */
+export function listMyAppeals(query: { cursor?: string; limit?: number } = {},
+                              options?: RequestOptions): Promise<CursorPage<Appeal>> {
+  return apiClient.page<Appeal>('/api/v2/appeals/mine', query as QueryParams, options)
 }

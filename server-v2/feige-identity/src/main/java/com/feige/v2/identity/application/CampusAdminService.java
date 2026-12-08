@@ -102,6 +102,7 @@ public class CampusAdminService {
             saved = unitOfWork.inTransaction(() -> {
                 School inserted = schools.insert(school);
                 tenantAccounts.provisionPlatformRevenue(schoolId, now);
+                tenantAccounts.provisionPlatformSubsidy(schoolId, now);
                 return inserted;
             });
         } catch (RuntimeException ex) {

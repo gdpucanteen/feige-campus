@@ -34,6 +34,18 @@ function fakePlatform(overrides: Partial<ActionPlatform> = {}): ActionPlatform &
 }
 
 describe('createActionRunner', () => {
+  it('规则中心目录与指定协议在未登录时可由低代码入口直达', () => {
+    const platform = fakePlatform({ isAuthenticated: vi.fn(() => false) })
+    const runner = createActionRunner(schemaWithActions([
+      { id: 'rules', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'agreement' } },
+      { id: 'doc', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'agreement', params: { docKey: { type: 'literal', value: 'TRADING_RULES' } } } },
+    ]), platform)
+    expect(runner.run('rules').ok).toBe(true)
+    expect(runner.run('doc').ok).toBe(true)
+    expect(platform.navigateTo).toHaveBeenNthCalledWith(1, '/v2/pages/agreement/index')
+    expect(platform.navigateTo).toHaveBeenNthCalledWith(2, '/v2/pages/agreement/index?docKey=TRADING_RULES')
+    expect(platform.navigateToLogin).not.toHaveBeenCalled()
+  })
   it('站内导航：登记 pageKey + 白名单参数放行，拼参跳转', () => {
     const platform = fakePlatform()
     const runner = createActionRunner(schemaWithActions([
@@ -157,6 +169,8 @@ describe('createActionRunner', () => {
     expect(platform.showModal).toHaveBeenCalledWith('提示', '内容')
     runner.run('c1')
     expect(platform.setClipboard).toHaveBeenCalledWith('校园好物')
+    // 复制提示由 setClipboard 自己发：执行器不得再补一条，否则失败时会同时出现"已复制"与失败指引
+    expect(platform.toast).not.toHaveBeenCalled()
     runner.run('p1')
     await vi.waitFor(() => expect(platform.callPhone).toHaveBeenCalledWith('0755-1234567'))
     runner.run('s1')
@@ -425,6 +439,9 @@ describe('createActionRunner', () => {
     ]), platform)
     const result = await runner.run('s4')
     expect(result.ok).toBe(true)
+    // 真实异步动作必须把完成信号交给宿主，按钮才能 loading 到服务端返回为止。
+    expect(result.pending).toBeInstanceOf(Promise)
+    await result.pending
     expect(saveSettings).toHaveBeenCalledWith('profile-privacy', {
       directMessagePolicy: 'VERIFIED_ONLY',
       showFollowingList: true,
@@ -456,7 +473,7 @@ describe('createActionRunner', () => {
     ]), platform)
     const result = await runner.run('s5')
     expect(result.ok).toBe(true)
-    await saveSettings.mock.results[0].value
+    await result.pending
     expect(platform.toast).toHaveBeenCalledWith('无权限')
     expect(platform.toast).not.toHaveBeenCalledWith('隐私设置已保存')
     expect(platform.track).not.toHaveBeenCalledWith('lowcode.settings.saved', expect.anything())

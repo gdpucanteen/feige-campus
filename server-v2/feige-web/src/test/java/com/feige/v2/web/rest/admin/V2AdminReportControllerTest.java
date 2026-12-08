@@ -22,6 +22,8 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.DirectMessageReportEvidenceService;
+import com.feige.v2.social.port.DirectMessageAdminReadPort;
 import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
@@ -52,10 +54,42 @@ class V2AdminReportControllerTest {
         reports = mock(ReportApplicationService.class);
         StudentVerificationApplicationService profiles = mock(StudentVerificationApplicationService.class);
         when(profiles.snapshotFor(any(), anyLong())).thenReturn(V2AdminEndpointHarness.snapshot());
+        DirectMessageReportEvidenceService dmEvidence = mock(DirectMessageReportEvidenceService.class);
         audit = new V2AdminEndpointHarness.RecordingAudit();
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminReportController(reports, profiles, V2AdminEndpointHarness.adminAudit(audit)),
+                new V2AdminReportController(reports, profiles, V2AdminEndpointHarness.adminAudit(audit), dmEvidence),
                 V2AdminEndpointHarness.tenants());
+        this.dmEvidence = dmEvidence;
+    }
+
+    private DirectMessageReportEvidenceService dmEvidence;
+
+    @Test
+    @DisplayName("举报案件私信证据：必须带查看理由，只读取该案一条消息并留下 DM_CHAT_VIEW 审计")
+    void readsCaseBoundMessageEvidenceWithReasonAndAudit() throws Exception {
+        var message = new DirectMessageAdminReadPort.Message(TARGET_ID, REPORTER_ID, "骚扰消息",
+                Instant.parse("2026-11-29T10:00:00Z"), null, "AVAILABLE", false, null);
+        when(dmEvidence.messageOf(anyLong(), eq(REPORT_ID))).thenReturn(message);
+
+        mvc.perform(get("/api/v2/admin/reports/" + REPORT_ID.value() + "/dm-evidence")
+                        .param("reason", "复核举报证据")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messageId").value(TARGET_ID.value()))
+                .andExpect(jsonPath("$.body").value("骚扰消息"))
+                .andExpect(jsonPath("$.contentState").value("AVAILABLE"));
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .extracting(com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry::action)
+                .contains("DM_CHAT_VIEW");
+    }
+
+    @Test
+    @DisplayName("举报案件私信证据缺查看理由时拒绝且不触正文读取")
+    void refusesEvidenceReadWithoutReason() throws Exception {
+        mvc.perform(get("/api/v2/admin/reports/" + REPORT_ID.value() + "/dm-evidence")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(dmEvidence);
     }
 
     private static ReportApplicationService.ReportAdminView folded() {
@@ -116,6 +150,40 @@ class V2AdminReportControllerTest {
         org.assertj.core.api.Assertions.assertThat(states.getValue())
                 .as("队列固定承载待裁决两态")
                 .containsExactlyInAnyOrder(Report.Status.PENDING, Report.Status.FOLDED);
+    }
+
+    @Test
+    @DisplayName("混合四类举报原样分页：USER/LISTING 不会拖垮整页，游标与目标字段完整保留")
+    void listsMixedTargetPages() throws Exception {
+        var rows = List.of(ReactionTargetType.CONTENT, ReactionTargetType.COMMENT,
+                ReactionTargetType.USER, ReactionTargetType.LISTING).stream()
+                .map(type -> new ReportApplicationService.ReportAdminView(PublicId.random(), PublicId.random(), type,
+                        REPORTER_ID, Report.Reason.SPAM, "混合举报", Report.Status.PENDING,
+                        Instant.parse("2026-03-01T00:00:00Z"), null, null)).toList();
+        when(reports.queue(any(), anyCollection(), eq(null), eq(4)))
+                .thenReturn(new CursorPage<>(rows, "mixed-next", true));
+        when(reports.queue(any(), anyCollection(), eq("mixed-next"), eq(4)))
+                .thenReturn(new CursorPage<>(List.of(rows.get(3)), null, false));
+
+        var first = mvc.perform(get("/api/v2/admin/reports").param("limit", "4")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(4))
+                .andExpect(jsonPath("$.nextCursor").value("mixed-next"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        for (int i = 0; i < rows.size(); i++) {
+            first.andExpect(jsonPath("$.items[" + i + "].targetType").value(rows.get(i).targetType().name()))
+                    .andExpect(jsonPath("$.items[" + i + "].targetId").value(rows.get(i).targetId().value()))
+                    .andExpect(jsonPath("$.items[" + i + "].reporterId").value(REPORTER_ID.value()))
+                    .andExpect(jsonPath("$.items[" + i + "].status").value("PENDING"));
+        }
+        mvc.perform(get("/api/v2/admin/reports").param("limit", "4").param("cursor", "mixed-next")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].targetType").value("LISTING"))
+                .andExpect(jsonPath("$.hasMore").value(false));
+        verify(reports).queue(any(), eq(List.of(Report.Status.PENDING, Report.Status.FOLDED)), eq(null), eq(4));
+        verify(reports).queue(any(), eq(List.of(Report.Status.PENDING, Report.Status.FOLDED)), eq("mixed-next"), eq(4));
     }
 
     @Test

@@ -179,9 +179,10 @@ describe('v2 通知中心', () => {
     wrapper.unmount()
   })
 
-  it('点击通知：评论被赞（REACTION+COMMENT）跳 contentId 承载帖，内容被赞（REACTION+CONTENT）跳 targetId', async () => {
+  it('点击通知：评论被赞跳承载帖并定位评论，内容被赞直达互动名单', async () => {
     // 回归（论坛审查 2026-10-01 P1-N5）：此前 REACTION 一律跳 targetId——评论被赞拿评论 ID
-    // 当内容 ID，落"内容不存在或已删除"
+    // 当内容 ID，落"内容不存在或已删除"。
+    // 2026-11-22：帖子被赞必须带 focus=actors 打开"谁赞过"，否则只落到详情页、看起来点了没反应。
     contentApi.listNotifications.mockResolvedValueOnce(page([]))
     contentApi.markNotificationRead.mockResolvedValue(notification('n-x', { read: true }))
     const wrapper = await mountPage()
@@ -189,9 +190,9 @@ describe('v2 通知中心', () => {
       openNotification: (item: { id: string; category: string; targetId?: string; contentId?: string; targetType?: string }) => void
     }
     vm.openNotification({ id: 'n-rc', category: 'REACTION', targetType: 'COMMENT', targetId: 'cm-7', contentId: 'ct-7' })
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-7' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-7&commentId=cm-7' })
     vm.openNotification({ id: 'n-rct', category: 'REACTION', targetType: 'CONTENT', targetId: 'ct-8' })
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-8' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-8&focus=actors' })
     wrapper.unmount()
   })
 

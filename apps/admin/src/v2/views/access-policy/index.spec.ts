@@ -1,25 +1,12 @@
-/**
- * 学校访问策略页（V2）交互测试 —— 2026-10-12 补：本页此前**一条测试都没有**。
- *
- * 钉住三件事（都是这次实读服务端才暴露的）：
-
- *  1) `reason` 必填：交付层 `AccessPolicyUpdateRequest.reason` 是 `@NotBlank @Size(max=512)`，
- *     空理由 = 请求根本不成立（400）。页面必须拦在前端，而不是把必然的 400 当待办发出去；
- *  2) **没有装饰开关**：`anonymousPublishAllowed` / `externalViewerAllowed` 在身份域
- *     `SchoolAccessPolicy` 记录里根本不存在，请求体收下后无人读取、响应侧永不下发。
- *     页面若给出这两个开关，就是"点得动、提交 200、什么都没变"——本用例把它钉成结构性断言，
- *     防止有人照着旧契约把它们加回来；
- *  3) 理由与口令是一次性输入：变更成功后必须清空，否则下一次变更会把上一条理由记进审计
- *     （同类缺陷在跑腿配置回滚上真实存在过）。
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 
 const mockAdminApi = {
-  getAccessPolicy: vi.fn(),
-  updateAccessPolicy: vi.fn(),
+  getSchoolPolicyWorkspace: vi.fn(),
+  previewSchoolPolicy: vi.fn(),
+  schoolPolicyCommand: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -31,144 +18,112 @@ vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
 const TENANT = '101'
 
-const policyView = {
-  tenantId: TENANT,
-  mode: 'VERIFIED_ONLY' as const,
-  studentVerificationEnabled: true,
-  policyVersion: 3,
-  updatedBy: '018f0000-0000-7000-8000-0000000000b1',
-  updatedAt: '2026-10-01T08:00:00Z',
-}
-
+const proposal = {mode:'VERIFIED_ONLY',studentVerificationEnabled:true,actions:{}}
+const view = (tenantId = TENANT, version = 3) => ({
+  tenantId,policyVersion:version,actions:[],history:[],
+  current:{version,proposal,source:'EXISTING_SCHOOL',at:'2026-10-01T08:00:00Z'},
+})
 async function mountPage() {
   const Page = (await import('./index.vue')).default
-  const wrapper = mount(Page, createGlobalConfig())
+  const config = createGlobalConfig()
+  const wrapper = mount(Page,{...config,global:{...config.global,stubs:{...config.global?.stubs,ElTable:true,ElTableColumn:true}}})
   await flushPromises()
   return wrapper
 }
-
 beforeEach(() => {
-  vi.clearAllMocks()
-  mockAuthApi.me.mockResolvedValue({ tenantId: TENANT, tenantName: '示例大学' })
-  mockAdminApi.getAccessPolicy.mockResolvedValue({ ...policyView })
+  vi.resetAllMocks()
+  mockAuthApi.me.mockResolvedValue({tenantId:TENANT})
+  mockAdminApi.getSchoolPolicyWorkspace.mockResolvedValue(view())
 })
-
-describe('学校访问策略（V2）', () => {
-  it('按 /auth/me 预填租户并自动加载；加载后 mode 回填进表单', async () => {
+describe('学校策略工作区', () => {
+  it('预览逐项展示服务端判定，受限身份只显示禁止', async () => {
     const wrapper = await mountPage()
-    expect(mockAdminApi.getAccessPolicy).toHaveBeenCalledWith(TENANT)
-    expect(wrapper.vm.policy?.policyVersion).toBe(3)
-    expect(wrapper.vm.form.mode).toBe('VERIFIED_ONLY')
-    expect(wrapper.vm.loadError).toBe('')
-  })
-
-  it('拿不到租户上下文就留空，不猜一个学校（也就不会发出请求）', async () => {
-    mockAuthApi.me.mockRejectedValue(new Error('会话失效'))
-    const wrapper = await mountPage()
-    expect(wrapper.vm.schoolId).toBe('')
-    expect(mockAdminApi.getAccessPolicy).not.toHaveBeenCalled()
-  })
-
-  it('加载失败进错误相位并原样展示服务端话术，不伪装成空策略', async () => {
-    mockAdminApi.getAccessPolicy.mockRejectedValue(new Error('越权读取该学校策略'))
-    const wrapper = await mountPage()
-    expect(wrapper.vm.policy).toBeNull()
-    expect(wrapper.vm.loadError).toContain('越权读取该学校策略')
-  })
-
-  it('表单只有 mode 一格真输入：两个幽灵开关不再出现（结构性防回归）', async () => {
-    const wrapper = await mountPage()
-    expect(Object.keys(wrapper.vm.form)).toEqual(['mode'])
-    const html = wrapper.html()
-    expect(html).not.toContain('anonymousPublishAllowed')
-    expect(html).not.toContain('externalViewerAllowed')
-    expect(html).not.toContain('el-switch')
-  })
-
-  it('理由为空不发请求（服务端 @NotBlank 必然 400，别把必然失败当待办）', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.reason = '   '
-    await wrapper.vm.save()
-    expect(mockAdminApi.updateAccessPolicy).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith('变更理由不能为空')
-  })
-
-  it('保存请求体：mode + reason + expectedVersion；未填口令就不带 otpCode 这一格', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.form.mode = 'VERIFIED_SAME_SCHOOL'
-    wrapper.vm.reason = '  收紧为同校可见  '
-    mockAdminApi.updateAccessPolicy.mockResolvedValue({ ...policyView, mode: 'VERIFIED_SAME_SCHOOL', policyVersion: 4 })
-    await wrapper.vm.save()
-    expect(mockAdminApi.updateAccessPolicy).toHaveBeenCalledWith(TENANT, {
-      mode: 'VERIFIED_SAME_SCHOOL',
-      expectedVersion: 3,
-      reason: '收紧为同校可见',
+    mockAdminApi.previewSchoolPolicy.mockResolvedValue({
+      actions: [{
+        key: 'im.send', label: '发送消息',
+        unverified: { baseline: 'ELIGIBLE', outcome: 'DENIED' },
+        verified: { baseline: 'ELIGIBLE', outcome: 'CONTINUE' },
+      }],
     })
-    expect(mockElMessage.success).toHaveBeenCalled()
-    expect(wrapper.vm.policy?.policyVersion).toBe(4)
+    await wrapper.vm.preview()
+    await flushPromises()
+    const row = await vi.waitFor(() => {
+      const found = wrapper.findAll('section p').find(element => element.text().includes('发送消息'))
+      expect(found).toBeDefined()
+      return found!
+    }, { timeout: 3000, interval: 50 })
+    expect(row.text()).toBe('发送消息 · 未认证 禁止 · 已认证 进入业务校验')
+    wrapper.unmount()
   })
-
-  it('填了口令才带 otpCode（空串等于递给服务端一个「口令错误」的判定依据）', async () => {
+  it('成长激励动作标签使用当前语言的任务、邀请和积分兑换说明', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.reason = '管理员开了 MFA，需带口令'
-    wrapper.vm.otpCode = ' 123456 '
-    mockAdminApi.updateAccessPolicy.mockResolvedValue({ ...policyView, policyVersion: 4 })
-    await wrapper.vm.save()
-    expect(mockAdminApi.updateAccessPolicy).toHaveBeenCalledWith(
-      TENANT, expect.objectContaining({ otpCode: '123456' }),
-    )
+    mockAdminApi.previewSchoolPolicy.mockResolvedValue({
+      actions: [{
+        key: 'growth.incentive.join', label: '参加激励',
+        unverified: { baseline: 'CONDITIONAL', outcome: 'DENIED' },
+        verified: { baseline: 'CONDITIONAL', outcome: 'CONTINUE' },
+      }],
+    })
+    await wrapper.vm.preview()
+    await flushPromises()
+    const row = await vi.waitFor(() => {
+      const found = wrapper.findAll('section p').find(element => element.text().includes('未认证 禁止'))
+      expect(found).toBeDefined()
+      return found!
+    }, { timeout: 3000, interval: 50 })
+    expect(row.text()).toContain('成长激励：任务领取、邀请、积分兑换')
+    wrapper.unmount()
   })
-
-  it('成功后清空理由与口令：下一次变更不许把上一条理由当成本次动机记进审计', async () => {
+  it('只保存已加载的学校与版本，空理由不发请求', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.reason = '第一次变更的动机'
-    wrapper.vm.otpCode = '123456'
-    mockAdminApi.updateAccessPolicy.mockResolvedValue({ ...policyView, policyVersion: 4 })
     await wrapper.vm.save()
+    expect(mockAdminApi.schoolPolicyCommand).not.toHaveBeenCalled()
+    wrapper.vm.reason = ' 收紧学校准入 '
+    mockAdminApi.schoolPolicyCommand.mockResolvedValue({policyVersion:3,draftVersion:1})
+    await wrapper.vm.save()
+    expect(mockAdminApi.schoolPolicyCommand).toHaveBeenCalledWith(TENANT,{
+      operation:'SAVE',expectedVersion:3,expectedDraftVersion:0,reason:'收紧学校准入',...proposal
+    },expect.objectContaining({assertCurrent:expect.any(Function)}))
     expect(wrapper.vm.reason).toBe('')
     expect(wrapper.vm.otpCode).toBe('')
+    wrapper.unmount()
   })
-
-  it('乐观锁冲突：提示原文 + 自动重读最新版本（本地这份已过期，不再拿旧版本反复撞 409）', async () => {
+  it('更换输入学校但未读取时不能提交原学校表单', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.reason = '与并发写入撞车'
-    // 必须是真的 V2ApiError：presentError 只对信封错误判码，裸 Error 一律算 UNKNOWN（不重读）
-    mockAdminApi.updateAccessPolicy.mockRejectedValue(new V2ApiError({
-      code: 'OPTIMISTIC_LOCK_CONFLICT', number: 409, httpStatus: 409,
-      message: '策略已被他人修改', traceId: 'trace-1', retryable: true,
-      details: {}, envelope: true, retryAfterSeconds: null,
-    }))
+    wrapper.vm.reason='保存'
+    wrapper.vm.schoolId='202'
     await wrapper.vm.save()
-    expect(mockElMessage.error).toHaveBeenCalledWith(
-      expect.stringContaining('策略已被他人修改'),
-    )
-    // 首屏 1 次 + 冲突后重读 1 次
-    expect(mockAdminApi.getAccessPolicy).toHaveBeenCalledTimes(2)
-    // 失败不清空理由：管理员通常要基于同一动机在新版本上重提
-    expect(wrapper.vm.reason).toBe('与并发写入撞车')
+    expect(mockAdminApi.schoolPolicyCommand).not.toHaveBeenCalled()
+    expect(wrapper.vm.policy).toBeNull()
+    wrapper.unmount()
   })
-
-  it('非乐观锁的冲突（如幂等键复用）不触发重读：重拉解决不了"键用过一次"', async () => {
+  it('迟到的旧校 GET 不覆盖新学校', async () => {
+    let done!: (row: ReturnType<typeof view>) => void
+    mockAdminApi.getSchoolPolicyWorkspace.mockReturnValueOnce(new Promise(resolve => {done=resolve}))
     const wrapper = await mountPage()
-    wrapper.vm.reason = '同一把幂等键连点两次'
-    mockAdminApi.updateAccessPolicy.mockRejectedValue(new V2ApiError({
-      code: 'IDEMPOTENT_KEY_REUSED', number: 409, httpStatus: 409,
-      message: '幂等键已用于另一次请求', traceId: 'trace-2', retryable: false,
-      details: {}, envelope: true, retryAfterSeconds: null,
+    wrapper.vm.schoolId='202'
+    mockAdminApi.getSchoolPolicyWorkspace.mockResolvedValueOnce(view('202',8))
+    await wrapper.vm.load()
+    done(view())
+    await flushPromises()
+    expect(wrapper.vm.policy?.tenantId).toBe('202')
+    expect(wrapper.vm.policy?.policyVersion).toBe(8)
+    wrapper.unmount()
+  })
+  it('冲突保留理由、开关和草稿版本，最新事实单独展示', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.reason='维护申请通道'
+    wrapper.vm.form.studentVerificationEnabled=false
+    mockAdminApi.schoolPolicyCommand.mockRejectedValue(new V2ApiError({
+      code:'OPTIMISTIC_LOCK_CONFLICT',number:409,httpStatus:409,message:'版本已变化',
+      traceId:'test',retryable:false,details:{},envelope:true,retryAfterSeconds:null,
     }))
+    mockAdminApi.getSchoolPolicyWorkspace.mockResolvedValue(view(TENANT,4))
     await wrapper.vm.save()
-    expect(mockElMessage.error).toHaveBeenCalled()
-    expect(mockAdminApi.getAccessPolicy).toHaveBeenCalledTimes(1)
-  })
-
-  it('resetForm 把表单与理由都退回已加载行的事实（不留下未提交的草稿）', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.form.mode = 'OFF'
-    wrapper.vm.reason = '写了但没提交'
-    wrapper.vm.otpCode = '999999'
-    wrapper.vm.resetForm()
-    expect(wrapper.vm.form.mode).toBe('VERIFIED_ONLY')
-    expect(wrapper.vm.reason).toBe('')
-    expect(wrapper.vm.otpCode).toBe('')
+    expect(wrapper.vm.comparison?.policyVersion).toBe(4)
+    expect(wrapper.vm.policy?.policyVersion).toBe(3)
+    expect(wrapper.vm.form.studentVerificationEnabled).toBe(false)
+    expect(wrapper.vm.reason).toBe('维护申请通道')
+    wrapper.unmount()
   })
 })

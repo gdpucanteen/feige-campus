@@ -274,6 +274,7 @@ public class SettlementApplicationService {
         Instant now = time.now();
 
         Optional<SettlementRecord> existing = settlements.findByBusinessEvent(command.businessEventId());
+        existing.ifPresent(record -> requireSameSettlementPayload(command, record));
         if (existing.isPresent() && existing.get().isSettled()) {
             // 同一业务事实重投：直接返回首次结果，不再产生第二笔资金事实。
             SettlementRecord done = existing.get();
@@ -375,6 +376,16 @@ public class SettlementApplicationService {
 
     public List<SettlementRecord> settlementsOfOrder(PublicId orderId) {
         return settlements.findByOrder(orderId);
+    }
+
+    private void requireSameSettlementPayload(SettlementCommand command, SettlementRecord stored) {
+        SettlementCommand persisted = new SettlementCommand(stored.businessEventId(), stored.kind(), stored.orderId(),
+                stored.aggregateType(), stored.tenantId(), stored.payerAccountId(), stored.payeeAccountId(),
+                stored.amount(), stored.requestedAt(), stored.traceId());
+        if (!command.hasSameSettlementPayloadAs(persisted)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("结算幂等键被不同资金载荷复用: "
+                    + command.businessEventId());
+        }
     }
 
     private void requireNotAlreadyDone(Optional<SettlementRecord> byKey, SettlementCommand command) {

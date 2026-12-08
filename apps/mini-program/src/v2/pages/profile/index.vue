@@ -6,6 +6,8 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-profile__body">
+      <button v-if="sessionStore.authenticated" class="feige-pill"
+        @tap="go('/v2/pages/sanctions/index')">{{ t('mini.sanctions.title') }}</button>
       <!-- 不设"管理模式"提示条：管理身份是后台配置的结果，不需要在个人页长期挂一块牌子向旁人昭示 -->
 
       <!-- 账号受限状态卡（被禁言本人视角）：me() 回填 mutedUntil 后由共享 store 驱动。 -->
@@ -43,12 +45,22 @@
           </view>
         </view>
         <view class="v2-profile__identity-actions">
+          <button class="feige-pill v2-profile__identity-btn" @tap="toggleProfileEdit">
+            {{ profileEditing ? t('mini.profile.cancelNicknameEdit') : t('mini.profile.editNickname') }}
+          </button>
           <button
             v-if="verificationLabel !== t('mini.profile.verified')"
             class="feige-pill v2-profile__identity-btn"
             @tap="goAuth"
           >{{ t('mini.profile.verifyCta') }}</button>
         </view>
+      </view>
+      <view v-if="profileEditing" class="v2-profile__nickname-edit">
+        <input v-model="profileDraft" maxlength="32" placeholder-class="feige-ph" cursor-spacing="20" :placeholder="t('mini.profile.nicknamePlaceholder')" @input="profileEditIdempotencyKey = ''" />
+        <button class="feige-btn" :disabled="profileSaving || profileConflict" @tap="savePublicNickname">{{ profileSaving ? t('mini.profile.savingNickname') : t('mini.profile.saveNickname') }}</button>
+        <text v-if="profileEditError" class="v2-profile__card-error">{{ profileEditError }}</text>
+        <button v-if="profileConflict" class="feige-btn feige-btn--ghost" :disabled="profileSaving" @tap="reloadPublicProfile">{{ t('mini.common.reload') }}</button>
+        <button v-if="profileRemedy" class="feige-btn feige-btn--ghost" @tap="go(profileRemedy.url)">{{ profileRemedy.label }}</button>
       </view>
 
       <!-- 账号 ID（中转交接用）：骑手之间转单要输入对方账号 ID，本人可在此复制后发给同事。 -->
@@ -100,6 +112,18 @@
           </view>
         </view>
       </view>
+      <view v-if="sessionStore.authenticated" class="feige-cell v2-profile__menu-row"
+        @tap="go('/v2/pages-trade/legacy-comments/index')">
+        <view class="feige-i feige-i-message-gray v2-profile__menu-glyph" />
+        <text class="feige-cell__label">{{ t('mini.legacyComments.title') }}</text>
+        <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+      </view>
+      <view v-if="sessionStore.authenticated" class="feige-cell v2-profile__menu-row"
+        @tap="go('/v2/pages-trade/legacy-forum-comments/index')">
+        <view class="feige-i feige-i-message-gray v2-profile__menu-glyph" />
+        <text class="feige-cell__label">{{ t('mini.legacyForumComments.title') }}</text>
+        <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+      </view>
 
       <!-- 最近订单卡：只读列表，空/错各自如实 -->
       <view class="feige-card v2-profile__card">
@@ -122,135 +146,49 @@
         <view v-else-if="!paymentsError" class="v2-profile__muted">{{ t('mini.profile.noOrders') }}</view>
       </view>
 
-      <!-- 功能入口：单色线性图标（与全站图标语言一致，Threads 式极简）；每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
-      <view class="feige-cells">
-        <view class="feige-cell" @tap="go('/v2/pages-trade/notifications/index')">
-          <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.notifications') }}</text>
+      <!-- 功能入口：默认按“交易 / 跑腿 / 内容 / 账号”分组渲染成图标矩阵；
+           旧单列（23 行）由后台 profile.menuLayout=0 保留。入口集合与目标页同源，换版式不改语义 -->
+      <view v-if="menuLayout === 'list'" class="feige-cells">
+        <view v-for="entry in menuEntries" :key="entry.key" class="feige-cell v2-profile__menu-row" @tap="go(entry.url)">
+          <view class="feige-i v2-profile__menu-glyph" :class="entry.icon" />
+          <text class="feige-cell__label">{{ entry.label || t(entry.labelKey) }}</text>
           <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
         </view>
-        <!-- 作者中心：审核中/未通过/驳回原因/重新提交，发帖闭环的消费端 -->
-        <view class="feige-cell" @tap="go('/v2/pages/my-posts/index')">
-          <view class="feige-i feige-i-receipt-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.myPosts.title') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 微信订阅消息管理（一次性授权重新触发）：与站内通知设置互补，不与"法律与账号"卡片冲突 -->
-        <view class="feige-cell" @tap="go('/v2/pages/subscribe-manage/index')">
-          <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.subscribe.entryTitle') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages-trade/campus/index')">
-          <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.campusFeed') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages-trade/favorites/index')">
-          <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.statFavorites') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- P2-1 我的关注卖家：二手卖家关注列表（区别于论坛关注/粉丝） -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/followed-sellers/index')">
-          <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.secondhandV2.myFollowedSellers') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- P2-2 浏览足迹：二手商品浏览历史，可清空 -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/browse-history/index')">
-          <view class="feige-i feige-i-receipt-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.secondhandV2.browseHistory') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages-trade/membership/index')">
-          <view class="feige-i feige-i-crown-gold v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.membership') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- V112 成长体系：积分/等级/签到/好评率聚合入口 -->
-        <view class="feige-cell" @tap="go('/v2/pages/growth/index')">
-          <view class="feige-i feige-i-star-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.growth.title') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages-trade/listing-publish/index')">
-          <view class="feige-i feige-i-tag-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.publishSecondhand') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages-trade/rider-onboarding/index')">
-          <view class="feige-i feige-i-box-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.riderOnboarding') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 骑手收益（2026-10-28）：可提现余额 + 配送明细 + 提现记录；未入驻骑手进入后看到的是空态 -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/rider-earnings/index')">
-          <view class="feige-i feige-i-receipt-indigo v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.errandEarnings.pageTitle') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 定向邀约（V175）：后台点名请我接的单；没人请我时是空态，不占用额外入口 -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/rider-invites/index')">
-          <view class="feige-i feige-i-send-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.riderInvites') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 校园跑腿产品入口（F1 顶部减法）：信息流四宫格撤下后，跑腿的正式入口在"我的"；
-             跑腿是独立产品线（下单/接单/骑手），不该占据信息流顶部的常驻卡位 -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/errand-order/index')">
-          <view class="feige-i feige-i-send-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.errand') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 地址簿（V70）：跑腿取送/二手自取共用的常用地址管理 -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/address-book/index')">
-          <view class="feige-i feige-i-home-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.addressBook') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages-trade/offers/index')">
-          <view class="feige-i feige-i-tag-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.myOffers') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 邀请同学（V133）：我的邀请码与兑换入口 -->
-        <view class="feige-cell" @tap="go('/v2/pages-trade/invite/index')">
-          <view class="feige-i feige-i-share-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.invite') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages/help/index')">
-          <view class="feige-i feige-i-bell-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.help') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages/reports/index')">
-          <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.myReports') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="go('/v2/pages/feedback/index')">
-          <view class="feige-i feige-i-comment-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.feedback') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <!-- 切换学校（F1 顶部减法）：切校是身份/账号动作，入口随四宫格撤下移入"我的"；
-             目标页由服务端重签租户令牌，旧校本地缓存整体清除（见 school-switch 页） -->
-        <view class="feige-cell" @tap="go('/v2/pages/school-switch/index')">
-          <view class="feige-i feige-i-building-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.switchSchool') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="goSettings">
-          <view class="feige-i feige-i-gear-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.settings') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
-        </view>
-        <view class="feige-cell" @tap="goSecurity">
-          <view class="feige-i feige-i-shield-gray v2-profile__menu-glyph" />
-          <text class="feige-cell__label">{{ t('mini.profile.accountSecurity') }}</text>
-          <view class="feige-cell__arrow feige-i feige-i-chevron-grayLight" />
+      </view>
+      <view v-else class="v2-profile__menu" :class="`v2-profile__menu--${menuLayout}`">
+        <view
+          v-for="group in menuGroups"
+          :key="group.key"
+          class="feige-card v2-profile__card v2-profile__menu-card"
+          :class="`v2-profile__menu-card--${group.key}`"
+        >
+          <view class="v2-profile__card-head">
+            <view class="v2-profile__menu-dot" />
+            <text class="v2-profile__card-title">{{ t(group.titleKey) }}</text>
+            <text class="v2-profile__menu-count">{{ group.entries.length }}</text>
+          </view>
+          <view class="v2-profile__menu-grid" :class="`v2-profile__menu-grid--${menuLayout}`">
+            <view
+              v-for="(entry, index) in group.entries"
+              :key="entry.key"
+              class="v2-profile__menu-tile"
+              :class="[
+                `v2-profile__menu-tile--${menuLayout}`,
+                `v2-profile__menu-tile--${group.key}`,
+                { 'v2-profile__menu-tile--hero': menuLayout === 'mosaic' && index === 0 },
+              ]"
+              @tap="go(entry.url)"
+            >
+              <view class="v2-profile__menu-disc">
+                <view class="feige-i v2-profile__menu-tile-icon" :class="entry.icon" />
+              </view>
+              <text class="v2-profile__menu-tile-label">{{ entry.label || t(entry.labelKey) }}</text>
+              <view
+                v-if="menuLayout === 'bento' || menuLayout === 'mosaic'"
+                class="feige-cell__arrow feige-i feige-i-chevron-grayLight"
+              />
+            </view>
+          </view>
         </view>
       </view>
       <!-- /② 业务芯（交易宫格 + 最近订单 + 功能菜单列表 结束） -->
@@ -293,6 +231,7 @@
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
+import { syncTabBar } from '../../shared/tabbar-sync'
 
 /**
  * V2 平行实现：个人中心（身份 + 钱包 + 最近订单）。
@@ -300,22 +239,25 @@ import { usePageTitle } from '../../shared/use-page-title'
  * 各自失败只在自己的卡片显示稳定错误文案，不拖垮整页——一份数据失败不该隐藏其它事实。
  * 钱包 404（未开户）与认证 404（未提交）都是合法业务状态，不渲染为错误。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Taro, { useDidShow } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { listFavoriteFolders, listFollows } from '../../services/api/content'
 import { getWallet, listPayments, type PaymentOrder, type WalletAccount } from '../../services/api/money'
-import { me, myVerification, getProfilePrivacy } from '../../services/api/identity'
+import { me, myVerification, getProfilePrivacy, getMyPublicProfile, updateMyPublicProfile, type MyPublicProfile } from '../../services/api/identity'
 import { copyTextWithToast } from '../../shared/clipboard'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
-import { errorTextOf, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatMoney, describePageError, schoolActionRemedy, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeLoading from '../shared/FeigeLoading.vue'
 import FeigeAvatar from '../shared/FeigeAvatar.vue'
 import { setAdminRole } from '../shared/admin-mode'
 import { accountRestriction, alertAccountRestrictionOnEnter, applyRestrictionFromProfile, formatMuteRemaining } from '../shared/account-restriction'
 // R-15 第二刀：登录态只读消费 session store（不写 storage、不改变数据获取逻辑）。
+import { forumDraftScope, forumWriteOptions } from '../../stores/forum-draft-owner'
 import { useSessionStore } from '../../stores/session'
+import { buildProfileMenuView } from './profile-menu'
+import { loadProfileMenuConfig, parseProfileMenuLayout, profileMenuLayout, type ProfileMenuLayout } from './profile-layout'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -323,6 +265,16 @@ const { t } = useMiniI18n()
 usePageTitle('mini.tpl.profile')
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+
+// 功能入口版式：查询串只用于调试预览；正常进页跟随后台 profile.menuLayout。
+const previewMenuLayout = parseProfileMenuLayout(Taro.getCurrentInstance?.()?.router?.params?.menuLayout)
+const remoteMenuLayout = ref<ProfileMenuLayout>(profileMenuLayout())
+const remoteMenuItems = ref<Parameters<typeof buildProfileMenuView>[0]>(null)
+const menuLayout = computed(() => previewMenuLayout ?? remoteMenuLayout.value)
+// 后台低代码编辑器编排的入口（顺序/文案/目标页/分组）；未配置时回落内置 23 项。
+const menuView = computed(() => buildProfileMenuView(remoteMenuItems.value))
+const menuGroups = computed(() => menuView.value.groups)
+const menuEntries = computed(() => menuView.value.entries)
 
 const BIZ_LABELS: Record<string, string> = {
   get WALLET_TOP_UP() { return t('mini.enums.data.top-up') },
@@ -339,6 +291,48 @@ const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const errorKind = ref<PageErrorKind>('error')
 const user = ref<CurrentUser | null>(null)
+const publicProfile = ref<MyPublicProfile | null>(null)
+const profileEditing = ref(false)
+const profileDraft = ref('')
+const profileSaving = ref(false)
+const profileEditError = ref('')
+let profileEditIdempotencyKey = ''
+let ownerSession = forumDraftScope().session
+let loadGeneration = 0
+let editGeneration = 0
+const profileConflict = ref(false)
+const profileRemedy = ref<ReturnType<typeof schoolActionRemedy>>(null)
+
+function syncOwner(): boolean {
+  const current = forumDraftScope().session
+  if (ownerSession === current) return false
+  ownerSession = current
+  loadGeneration++
+  editGeneration++
+  user.value = null
+  publicProfile.value = null
+  profileEditing.value = false
+  profileSaving.value = false
+  profileDraft.value = ''
+  profileEditIdempotencyKey = ''
+  profileEditError.value = ''
+  profileConflict.value = false
+  profileRemedy.value = null
+  wallet.value = null
+  payments.value = []
+  verification.value = null
+  favoriteCount.value = followingCount.value = followersCount.value = null
+  return true
+}
+
+function refreshOwner(): void {
+  if (syncOwner()) void load()
+}
+
+function currentEdit(generation: number, session: string): boolean {
+  refreshOwner()
+  return !!session && generation === editGeneration && profileEditing.value && ownerSession === session
+}
 const verification = ref<StudentVerification | null>(null)
 const verificationAbsent = ref(false)
 const wallet = ref<WalletAccount | null>(null)
@@ -441,7 +435,7 @@ function go(url: string): void {
   if (url) Taro.navigateTo({ url })
 }
 
-async function loadSections(): Promise<void> {
+async function loadSections(current: () => boolean): Promise<void> {
   walletError.value = ''
   paymentsError.value = ''
   const results = await Promise.allSettled([
@@ -449,6 +443,7 @@ async function loadSections(): Promise<void> {
     listPayments({ limit: 5 }),
     getProfilePrivacy(),
   ])
+  if (!current()) return
   const walletResult = results[0]
   const paymentsResult = results[1]
   const privacyResult = results[2]
@@ -477,26 +472,41 @@ async function loadSections(): Promise<void> {
   }
 }
 
-async function loadVerification(): Promise<void> {
+async function loadVerification(current: () => boolean): Promise<void> {
   verificationAbsent.value = false
   verification.value = null
   try {
-    verification.value = await myVerification()
+    const result = await myVerification()
+    if (current()) verification.value = result
   } catch (cause) {
     // 从未提交过认证：404 是业务事实，引导条已由 verificationLabel 呈现
+    if (!current()) return
     verificationAbsent.value = cause instanceof V2ApiError && cause.httpStatus === 404
   }
 }
 
 async function load(options?: { silent?: boolean }): Promise<void> {
-  const silent = options?.silent === true
+  const changedOwner = syncOwner()
+  const generation = ++loadGeneration
+  const session = ownerSession
+  const current = () => generation === loadGeneration && session === forumDraftScope().session
+  const silent = !changedOwner && options?.silent === true
   if (!silent) {
     state.value = 'loading'
     errorText.value = ''
   }
   try {
     const profile = await me()
+    if (!current()) return
     user.value = profile
+    try {
+      const view = await getMyPublicProfile({ skipCache: true })
+      if (!current()) return
+      if (!profileEditing.value && view.userId === profile.userId) publicProfile.value = view
+    } catch {
+      if (!current()) return
+      if (!profileEditing.value) publicProfile.value = null
+    }
     applyRestrictionFromProfile(profile)
     // 管理视角由服务端角色直接驱动：管理员打开即管，普通用户/角色被回收自动关闭（2026-11-01 改造）
     setAdminRole(user.value.role)
@@ -505,10 +515,10 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     // 未登录（如测试桩/异常）不弹“受限”提示（受限弹窗只对已登录用户有意义）。
     sessionStore.syncFromStorage()
     if (sessionStore.authenticated) alertAccountRestrictionOnEnter()
-    await Promise.allSettled([loadVerification(), loadSections(), loadTradeStats()])
-    state.value = 'success'
+    await Promise.allSettled([loadVerification(current), loadSections(current), loadTradeStats(current)])
+    if (current()) state.value = 'success'
   } catch (cause) {
-    if (!silent) {
+    if (current() && !silent) {
       const info = describePageError(cause, t('mini.profile.errorLoad'))
       errorText.value = info.text
       errorKind.value = info.kind
@@ -517,12 +527,75 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   }
 }
 
+function toggleProfileEdit(): void {
+  if (syncOwner()) { void load(); return }
+  editGeneration++
+  profileConflict.value = false
+  profileRemedy.value = null
+  profileSaving.value = false
+  profileEditing.value = !profileEditing.value
+  profileEditError.value = ''
+  profileEditIdempotencyKey = ''
+  if (profileEditing.value) profileDraft.value = publicProfile.value?.displayName ?? user.value?.nickname ?? ''
+}
+
+async function savePublicNickname(): Promise<void> {
+  const session = ownerSession
+  const generation = editGeneration
+  const current = () => currentEdit(generation, session)
+  if (!current() || !publicProfile.value || profileSaving.value || profileConflict.value) return
+  if (!profileEditIdempotencyKey) {
+    profileEditIdempotencyKey = `profile-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+  }
+  profileSaving.value = true
+  profileEditError.value = ''
+  try {
+    const updated = await updateMyPublicProfile({ displayName: profileDraft.value, expectedVersion: publicProfile.value.version }, {
+      idempotencyKey: profileEditIdempotencyKey,
+      ...forumWriteOptions(current),
+      skipRetry: false,
+    })
+    if (!current() || updated.userId !== user.value?.userId) return
+    publicProfile.value = updated
+    if (user.value) user.value = { ...user.value, nickname: updated.displayName }
+    profileEditing.value = false
+    profileEditIdempotencyKey = ''
+  } catch (cause) {
+    if (!current()) return
+    profileConflict.value = cause instanceof V2ApiError && cause.code === 'OPTIMISTIC_LOCK_CONFLICT'
+    profileRemedy.value = schoolActionRemedy(cause)
+    profileEditError.value = errorTextOf(cause, t('mini.profile.nicknameSaveFailed'))
+  } finally {
+    if (generation === editGeneration) profileSaving.value = false
+  }
+}
+
+async function reloadPublicProfile(): Promise<void> {
+  const generation = editGeneration
+  const session = ownerSession
+  const current = () => currentEdit(generation, session)
+  if (!current() || profileSaving.value) return
+  profileSaving.value = true
+  try {
+    const latest = await getMyPublicProfile({ skipCache: true, ...forumWriteOptions(current) })
+    if (!current() || latest.userId !== user.value?.userId) return
+    publicProfile.value = latest
+    profileConflict.value = false
+    profileEditError.value = ''
+    profileEditIdempotencyKey = ''
+  } catch (cause) {
+    if (current()) profileEditError.value = errorTextOf(cause, t('mini.profile.errorLoad'))
+  } finally {
+    if (generation === editGeneration) profileSaving.value = false
+  }
+}
+
 // ---------- 二手对标：统计行（收藏/关注/粉丝），失败显示 — 不编造 0 ----------
 const favoriteCount = ref<number | null>(null)
 const followingCount = ref<number | null>(null)
 const followersCount = ref<number | null>(null)
 
-async function loadTradeStats(): Promise<void> {
+async function loadTradeStats(current: () => boolean): Promise<void> {
   const userId = user.value?.userId
   if (!userId) return
   // 关注/粉丝只取计数：走契约 FollowListResponse.total（论坛 P3-8 补的必填真实总数），
@@ -532,6 +605,7 @@ async function loadTradeStats(): Promise<void> {
     listFollows({ userId, relation: 'FOLLOWING', limit: 1 }),
     listFollows({ userId, relation: 'FOLLOWERS', limit: 1 }),
   ])
+  if (!current()) return
   if (fav.status === 'fulfilled') {
     favoriteCount.value = fav.value.items.reduce((sum, folder) => sum + (folder.itemCount ?? 0), 0)
   }
@@ -570,7 +644,18 @@ defineExpose({
   muteStatusText,
 })
 
+onUnmounted(() => {
+  loadGeneration++
+  editGeneration++
+  if (typeof window !== 'undefined') window.removeEventListener('storage', refreshOwner)
+})
+
 onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('storage', refreshOwner)
+  void loadProfileMenuConfig().then((config) => {
+    remoteMenuLayout.value = config.layout
+    remoteMenuItems.value = config.items
+  })
   void load()
 })
 
@@ -578,16 +663,16 @@ onMounted(() => {
 useDidShow(() => {
   if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
 })
-// 自定义 tabBar 激活态同步（weapp）
+// 自定义 tabBar 同步（weapp）：槽位 + 色板（换皮肤后回来要跟着变）
 useDidShow(() => {
-  const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
-  page?.getTabBar?.()?.setData?.({ active: 'profile' })
+  syncTabBar('profile')
 })
 </script>
 
 <style lang="scss">
 .v2-profile {
-  min-height: 100vh;
+  min-height: 100ah;
+  min-height: 100dvh;
   background: var(--feige-bg);
 
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
@@ -714,8 +799,172 @@ useDidShow(() => {
   /* 菜单行图标：单色线性裸图标（无 chip 底），尺寸对齐 cell 文字节奏；
      cell 上下内边距 24rpx、横向对齐 body 28rpx（不再二次缩进） */
   &__menu-glyph { width: 34rpx; height: 34rpx; }
+  /* 功能矩阵：分组卡片 + 4 列宫格（默认）/ 2 列横卡 / 5 列 Dock。
+     圆底盘只为图标提供锚点，不抢文字；bento 的底块用 surface-muted，暗色自动跟随。 */
+  &__menu { display: flex; flex-direction: column; gap: 18rpx; }
+  &__menu-card { gap: 4rpx; }
+  &__menu-grid { display: grid; }
+  &__menu-grid--grid { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 6rpx; }
+  &__menu-grid--bento { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16rpx; row-gap: 14rpx; }
+  &__menu-grid--dock { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 2rpx; }
+  &__menu-tile {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10rpx;
+    padding: 14rpx 2rpx;
+    border-radius: 16rpx;
+    transition: transform 120ms ease, background-color 120ms ease;
+    &:active { transform: scale(0.97); background: var(--feige-surface-muted); }
+  }
+  &__menu-tile--bento {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 14rpx;
+    padding: 18rpx 16rpx;
+    background: var(--feige-surface-muted);
+  }
+  &__menu-disc {
+    width: 64rpx;
+    height: 64rpx;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--feige-primary-soft);
+  }
+  &__menu-tile--bento &__menu-disc { width: 56rpx; height: 56rpx; }
+  &__menu-tile--dock &__menu-disc { width: 60rpx; height: 60rpx; }
+  &__menu-tile-icon { width: 38rpx; height: 38rpx; }
+  /* 入口名允许两行：4/5 列窄格放不下 6 个字以上时换行而不是直接截成一条；
+     仍超出两行才省略，保证每块高度可控、不把整组卡片拉成长短不一。 */
+  &__menu-tile-label {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    text-wrap: balance;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    line-height: 1.35;
+    color: var(--feige-text);
+    text-align: center;
+  }
+  &__menu-tile--bento &__menu-tile-label { flex: 1; text-align: left; font-weight: 600; }
+  &__menu-tile--bento .feige-cell__arrow { width: 26rpx; height: 26rpx; }
+
+  /* 分组头：彩色圆点 + 数量胶囊。颜色只在“点/图标底”上，正文仍走黑白，不把页面做成调色盘。 */
+  &__menu-dot { width: 12rpx; height: 12rpx; flex: none; border-radius: 50%; }
+  &__menu-count {
+    flex: none;
+    min-width: 44rpx;
+    height: 34rpx;
+    line-height: 34rpx;
+    padding: 0 12rpx;
+    border-radius: 17rpx;
+    background: var(--feige-surface-muted);
+    color: var(--feige-text-tertiary);
+    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    text-align: center;
+  }
+  &__menu-card--trade &__menu-dot { background: var(--feige-dot-trade); }
+  &__menu-card--errand &__menu-dot { background: var(--feige-dot-errand); }
+  &__menu-card--content &__menu-dot { background: var(--feige-dot-content); }
+  &__menu-card--account &__menu-dot { background: var(--feige-dot-account); }
+
+  /* 图标底盘按分组着色：半透明叠在 surface 上，浅色是淡彩、深色自动压暗，不写死浅色值。 */
+  &__menu-tile--trade &__menu-disc { background: rgba(245, 158, 11, 0.16); }
+  &__menu-tile--errand &__menu-disc { background: rgba(59, 130, 246, 0.14); }
+  &__menu-tile--content &__menu-disc { background: rgba(139, 92, 246, 0.14); }
+  &__menu-tile--account &__menu-disc { background: rgba(16, 185, 129, 0.14); }
+
+  /* 版式 4：3 列彩色图标卡。更大图标 + 独立卡片，比 4 列裸图标更有“应用面板”的实体感。 */
+  &__menu-grid--tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14rpx; }
+  &__menu-tile--tiles {
+    min-height: 116rpx;
+    padding: 18rpx 12rpx 16rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-hairline);
+    border-radius: 22rpx;
+    box-shadow: 0 8rpx 22rpx rgba(15, 23, 42, 0.05);
+  }
+  &__menu-tile--tiles &__menu-disc { width: 72rpx; height: 72rpx; border-radius: 20rpx; }
+  &__menu-tile--tiles &__menu-tile-icon { width: 42rpx; height: 42rpx; }
+  &__menu-tile--tiles &__menu-tile-label { font-weight: 600; }
+
+  /* 版式 5：2 列拼图 Bento。每组第一项横跨两列做 hero，其余收成小卡，制造主次而不是平均铺满。 */
+  &__menu-grid--mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; }
+  &__menu-tile--mosaic {
+    min-height: 96rpx;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12rpx;
+    padding: 16rpx 14rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-hairline);
+    border-radius: 22rpx;
+    box-shadow: 0 8rpx 20rpx rgba(15, 23, 42, 0.04);
+  }
+  &__menu-tile--mosaic &__menu-tile-label { flex: 1; text-align: left; font-weight: 600; }
+  &__menu-tile--mosaic .feige-cell__arrow { width: 26rpx; height: 26rpx; }
+  &__menu-tile--hero {
+    grid-column: span 2;
+    min-height: 132rpx;
+    padding: 22rpx 20rpx;
+    border: 0;
+    box-shadow: 0 14rpx 30rpx rgba(15, 23, 42, 0.08);
+  }
+  &__menu-tile--hero &__menu-disc { width: 82rpx; height: 82rpx; background: var(--feige-surface); }
+  &__menu-tile--hero &__menu-tile-icon { width: 46rpx; height: 46rpx; }
+  &__menu-tile--hero &__menu-tile-label {
+    flex: 1;
+    text-align: left;
+    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-weight: 800;
+  }
+  &__menu-tile--hero.v2-profile__menu-tile--trade { background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(245, 158, 11, 0.06)); }
+  &__menu-tile--hero.v2-profile__menu-tile--errand { background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(59, 130, 246, 0.05)); }
+  &__menu-tile--hero.v2-profile__menu-tile--content { background: linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(139, 92, 246, 0.05)); }
+  &__menu-tile--hero.v2-profile__menu-tile--account { background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(16, 185, 129, 0.05)); }
+
+  /* 版式 6：分组柔光面板。发丝边 + 柔和外阴影 + 半透明图标底，比纯白裸图标多一层“玻璃卡片”的层次。 */
+  &__menu--glass { gap: 16rpx; }
+  &__menu--glass &__menu-card {
+    padding: 20rpx 18rpx 22rpx;
+    border-radius: 30rpx;
+    border: 1rpx solid var(--feige-surface-muted);
+    background: linear-gradient(160deg, var(--feige-surface) 0%, var(--feige-surface-muted) 100%);
+    box-shadow: 0 18rpx 40rpx rgba(15, 23, 42, 0.08), inset 0 1rpx 0 rgba(255, 255, 255, 0.7);
+  }
+  &__menu-grid--glass { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 4rpx; row-gap: 8rpx; }
+  &__menu-tile--glass { padding: 12rpx 2rpx; }
+  &__menu-tile--glass &__menu-disc {
+    width: 66rpx;
+    height: 66rpx;
+    background: var(--feige-surface);
+    box-shadow: 0 6rpx 16rpx rgba(15, 23, 42, 0.08);
+  }
+
   .feige-cell { padding: 24rpx 0; }
   .feige-cell__arrow { width: 26rpx; height: 26rpx; }
+  /* 旧单列与宫格保持同一口径：后台改名最多两行再省略，不把长名字挤成一行孤字。 */
+  &__menu-row .feige-cell__label {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    text-wrap: balance;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
   /* 管理模式黄条：Threads 拍平风，不做浮层，就钉在页面顶部流内 */
   &__admin-banner {
     display: flex;

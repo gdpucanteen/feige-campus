@@ -50,6 +50,12 @@ public final class BrowseHistoryApplicationService {
         return history.clearAll(actor.actorId(), actor.tenantId());
     }
 
+    /** 删除单条足迹（按 listingId）。幂等：行不存在同样成功，返回是否确有行被删。 */
+    public boolean remove(ActiveTenant actor, PublicId listingId) {
+        Objects.requireNonNull(listingId, "listingId");
+        return history.remove(actor.tenantId(), actor.actorId(), listingId);
+    }
+
     public record HistoryItem(String listingId, Instant firstAt, Instant lastAt) {
     }
 }

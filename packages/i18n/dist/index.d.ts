@@ -16,8 +16,13 @@ export declare function loadLocaleModule(locale: AppLocale, moduleName: string):
 export declare function loadAllModules(locale: AppLocale): Promise<void>;
 /**
  * 加载当前 locale 的全部模块（初始化时调用）
+ *
+ * 启动只同步加载首屏壳层真正会用到 `admin` / `validation` 两包，其余域包排到浏览器空闲；
+ * 之前 10 个模块 + zh-CN fallback 共 20 个 JSON chunk 会在 `app.mount` 后立刻并发抢占带宽，
+ * 把首个路由页的 JS 下载挤到后面（2026-11-29 低代码编辑器 LCP 实测 5.2–5.8s 的组成之一）。
+ * 未进首屏的域包晚一点合并，页面切过去时通常已就绪；万一未就绪也只是短暂显示 key，不阻塞渲染。
  */
-export declare function initLocaleModules(): Promise<void>;
+export declare function initLocaleModules(routePath?: string): Promise<void>;
 /** V2 当前没有语言偏好写入接口；保留异步兼容钩子但不发起网络请求。 */
 export declare function syncLocaleToBackend(_locale: string): Promise<void>;
 /**

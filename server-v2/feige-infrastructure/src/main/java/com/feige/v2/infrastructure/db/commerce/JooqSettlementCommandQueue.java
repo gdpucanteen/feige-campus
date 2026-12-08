@@ -89,12 +89,17 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
             field(name("commerce_settlement_command", "applied_at"), java.time.LocalDateTime.class);
     private static final Field<java.time.LocalDateTime> UPDATED_AT =
             field(name("commerce_settlement_command", "updated_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> FIRST_REJECTED_AT =
+            field(name("commerce_settlement_command", "first_rejected_at"), java.time.LocalDateTime.class);
     private static final Field<String> LEASE_OWNER =
             field(name("commerce_settlement_command", "lease_owner"), String.class);
     private static final Field<java.time.LocalDateTime> LEASE_UNTIL =
             field(name("commerce_settlement_command", "lease_until"), java.time.LocalDateTime.class);
     private static final Field<Integer> ATTEMPTS =
             field(name("commerce_settlement_command", "attempts"), Integer.class);
+
+    private static final Field<?>[] DUPLICATE_COLUMNS = {BUSINESS_EVENT_ID, KIND, AGGREGATE_ID, AGGREGATE_TYPE,
+            TENANT_ID, PAYER_ACCOUNT, PAYEE_ACCOUNT, AMOUNT_MINOR, CURRENCY, STATE};
 
     private static final Field<?>[] COMMAND_COLUMNS = {BUSINESS_EVENT_ID, TENANT_ID, KIND, AGGREGATE_TYPE,
             AGGREGATE_ID, PAYER_ACCOUNT, PAYEE_ACCOUNT, AMOUNT_MINOR, CURRENCY, STATE, TRACE_ID, REQUESTED_AT};
@@ -132,6 +137,47 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
         if (command.businessEventId().length() > EVENT_ID_WIDTH) {
             throw ErrorCode.VALIDATION_FAILED.of("businessEventId 超过 " + EVENT_ID_WIDTH + " 字符列宽");
         }
+        if (command.kind() == SettlementCommand.SettlementKind.ESCROW_REFUND
+                && "errand_order".equalsIgnoreCase(command.aggregateType())) {
+            return withRefundClockTransaction(tx -> {
+                var result = submit(tx, command);
+                recordRefundClock(tx, command.businessEventId());
+                if (result == Outcome.ACCEPTED) {
+                    tx.execute("""
+                            update commerce_settlement_command c join errand_refund_clock f
+                              on f.tenant_id=c.tenant_id and f.order_id=c.aggregate_id and f.business_event_id=c.business_event_id
+                            set c.requested_at=coalesce(f.requested_at,c.requested_at),
+                                c.first_rejected_at=coalesce(f.first_rejected_at,c.first_rejected_at)
+                            where c.business_event_id=?
+                            """, command.businessEventId());
+                }
+                return result;
+            });
+        }
+        return submit(dsl, command);
+    }
+
+    private <T> T withRefundClockTransaction(java.util.function.Function<DSLContext, T> operation) {
+        // Participate in the caller's bound JDBC transaction, or start one for a standalone worker.
+        return dsl.connectionResult(connection -> {
+            var bound = org.jooq.impl.DSL.using(connection, dsl.dialect(), dsl.settings());
+            if (!connection.getAutoCommit()) return operation.apply(bound);
+            return bound.transactionResult(configuration -> operation.apply(configuration.dsl()));
+        });
+    }
+
+    private static void recordRefundClock(DSLContext tx, String event) {
+        tx.execute("""
+                insert into errand_refund_clock
+                    (tenant_id,order_id,business_event_id,requested_at,first_rejected_at,observed_at)
+                select c.tenant_id,c.aggregate_id,c.business_event_id,c.requested_at,c.first_rejected_at,c.updated_at
+                from commerce_settlement_command c
+                where c.business_event_id=? and c.aggregate_type='errand_order' and c.kind='ESCROW_REFUND'
+                on duplicate key update first_rejected_at=coalesce(errand_refund_clock.first_rejected_at,c.first_rejected_at)
+                """, event);
+    }
+
+    private Outcome submit(DSLContext dsl, SettlementCommand command) {
         Instant now = time.now();
         try {
             dsl.insertInto(COMMANDS)
@@ -155,14 +201,20 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
                 throw ex;
             }
         }
-        String existing = dsl.select(STATE).from(COMMANDS)
+        org.jooq.Record existing = dsl.select(DUPLICATE_COLUMNS).from(COMMANDS)
                 .where(BUSINESS_EVENT_ID.eq(command.businessEventId()))
-                .fetchOne(STATE);
+                .fetchOne();
         if (existing == null) {
             // 冲突行已被并发复位/删除的窗口：按并发重放对待，让调用方按 DUPLICATE 语义收敛。
             return Outcome.DUPLICATE;
         }
-        if (!STATE_REJECTED.equals(existing)) {
+        SettlementCommand stored = mapDuplicate(existing);
+        if (!command.hasSameSettlementPayloadAs(stored)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("结算幂等键被不同资金载荷复用: "
+                    + command.businessEventId());
+        }
+        String state = existing.get(STATE);
+        if (!STATE_REJECTED.equals(state)) {
             return Outcome.DUPLICATE;
         }
         int reset = dsl.update(COMMANDS)
@@ -193,16 +245,27 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
         java.time.LocalDateTime nowUtc = utc(now);
         // 到期谓词与 CAS 更新各判一次：候选 SELECT 只是省去对不可领取行的逐行 UPDATE，
         // 真正的互斥在条件更新里——两个副本同抢一行时，只有一方的影响行数为 1。
+        // 同聚合只竞争最早一条 PENDING：即使它已被其他 worker 持有，本批也不越过它执行
+        // 后面的退款/放款兄弟命令。扫描上限只限制单批工作量，不改变串行语义。
+        int candidateLimit = Math.max(256, Math.multiplyExact(batch, 32));
         List<org.jooq.Record> rows = dsl.select(COMMAND_COLUMNS)
                 .from(COMMANDS)
                 .where(STATE.eq(STATE_PENDING))
                 .and(LEASE_UNTIL.isNull().or(LEASE_UNTIL.le(nowUtc)))
                 .orderBy(REQUESTED_AT, BUSINESS_EVENT_ID)
-                .limit(batch)
+                .limit(candidateLimit)
                 .fetch();
         List<SettlementCommand> claimed = new java.util.ArrayList<>(rows.size());
+        Set<AggregateKey> seenAggregates = new java.util.HashSet<>();
         for (org.jooq.Record row : rows) {
-            String businessEventId = row.get(BUSINESS_EVENT_ID);
+            if (claimed.size() >= batch) {
+                break;
+            }
+            SettlementCommand candidate = map(row);
+            if (!seenAggregates.add(new AggregateKey(candidate.tenantId(), candidate.aggregateId()))) {
+                continue;
+            }
+            String businessEventId = candidate.businessEventId();
             int claimedRows = dsl.update(COMMANDS)
                     .set(LEASE_OWNER, workerId)
                     .set(LEASE_UNTIL, leaseUntil)
@@ -213,7 +276,7 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
                     .and(LEASE_UNTIL.isNull().or(LEASE_UNTIL.le(nowUtc)))
                     .execute();
             if (claimedRows == 1) {
-                claimed.add(map(row));
+                claimed.add(candidate);
             }
         }
         return List.copyOf(claimed);
@@ -223,6 +286,17 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
     public boolean releaseClaim(String workerId, String businessEventId) {
         Objects.requireNonNull(workerId, "workerId");
         Objects.requireNonNull(businessEventId, "businessEventId");
+        if (businessEventId.contains(":ESCROW_REFUND:")) {
+            return withRefundClockTransaction(tx -> {
+                boolean result = releaseClaim(tx, workerId, businessEventId);
+                if (!result) recordRefundClock(tx, businessEventId);
+                return result;
+            });
+        }
+        return releaseClaim(dsl, workerId, businessEventId);
+    }
+
+    private boolean releaseClaim(DSLContext dsl, String workerId, String businessEventId) {
         Instant now = time.now();
         // 只归还自己名下且仍 PENDING 的行：租约已被别的副本接管的归还自动落空。
         Integer attempts = dsl.select(ATTEMPTS).from(COMMANDS)
@@ -238,6 +312,7 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
             // （P1-5 起 SETTLEMENT_SUBMIT 扫描对完成单放款/中止单退款自动驱动之）。
             boolean rejected = dsl.update(COMMANDS)
                     .set(STATE, STATE_REJECTED)
+                    .set(FIRST_REJECTED_AT, org.jooq.impl.DSL.coalesce(FIRST_REJECTED_AT, utc(now)))
                     .set(REJECT_REASON, truncate("settlement-attempts-exhausted-" + attempts, REASON_WIDTH))
                     .set(LEASE_OWNER, (String) null)
                     .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
@@ -278,10 +353,23 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
     @Override
     public boolean markRejected(String businessEventId, String reason) {
         Objects.requireNonNull(businessEventId, "businessEventId");
+        if (businessEventId.contains(":ESCROW_REFUND:")) {
+            return withRefundClockTransaction(tx -> {
+                boolean result = markRejected(tx, businessEventId, reason);
+                if (result) recordRefundClock(tx, businessEventId);
+                return result;
+            });
+        }
+        return markRejected(dsl, businessEventId, reason);
+    }
+
+    private boolean markRejected(DSLContext dsl, String businessEventId, String reason) {
+        Instant now = time.now();
         int affected = dsl.update(COMMANDS)
                 .set(STATE, STATE_REJECTED)
+                .set(FIRST_REJECTED_AT, org.jooq.impl.DSL.coalesce(FIRST_REJECTED_AT, utc(now)))
                 .set(REJECT_REASON, truncate(reason, REASON_WIDTH))
-                .set(UPDATED_AT, utc(time.now()))
+                .set(UPDATED_AT, utc(now))
                 .set(LEASE_OWNER, (String) null)
                 .set(LEASE_UNTIL, (java.time.LocalDateTime) null)
                 .where(BUSINESS_EVENT_ID.eq(businessEventId))
@@ -314,6 +402,29 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
                         currency),
                 requireInstant(requestedAt, "requested_at", "结算命令", businessEventId),
                 row.get(TRACE_ID));
+    }
+
+    /** 唯一键冲突重读只比较资金载荷；requestedAt/trace 不参与幂等一致性。 */
+    private static SettlementCommand mapDuplicate(org.jooq.Record row) {
+        String businessEventId = requireColumn(row.get(BUSINESS_EVENT_ID), "business_event_id",
+                "结算命令", null);
+        String currency = requireColumn(row.get(CURRENCY), "currency", "结算命令", businessEventId);
+        return new SettlementCommand(
+                businessEventId,
+                SettlementCommand.SettlementKind.valueOf(requireColumn(row.get(KIND), "kind",
+                        "结算命令", businessEventId)),
+                id(requireColumn(row.get(AGGREGATE_ID), "aggregate_id", "结算命令", businessEventId)),
+                requireColumn(row.get(AGGREGATE_TYPE), "aggregate_type", "结算命令", businessEventId),
+                requireColumn(row.get(TENANT_ID), "tenant_id", "结算命令", businessEventId),
+                nullableId(row.get(PAYER_ACCOUNT)),
+                nullableId(row.get(PAYEE_ACCOUNT)),
+                Money.ofMinor(requireColumn(row.get(AMOUNT_MINOR), "amount_minor", "结算命令", businessEventId),
+                        currency),
+                java.time.Instant.EPOCH,
+                null);
+    }
+
+    private record AggregateKey(long tenantId, PublicId aggregateId) {
     }
 
     /** RIDER_EARNING 无付款方：payer_account_id 合法为 NULL，读回按 null 透传给命令构造校验。 */

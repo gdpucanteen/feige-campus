@@ -79,7 +79,7 @@ onUnmounted(() => {
 <style lang="scss">
 .privacy-sheet__mask {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   background: rgba(0, 0, 0, 0.5);
   /* 全局最高层：隐私同意是首启阻断，不能被离线横幅（1400）或任何弹层压住。 */
   z-index: var(--feige-z-consent);
@@ -90,6 +90,8 @@ onUnmounted(() => {
 
 .privacy-sheet__panel {
   width: 100%;
+  /* 防御性 border-box：本仓无全局重置，弹层若被塞进非 flex 容器就会横向溢出 */
+  box-sizing: border-box;
   /* 此前写死 #fff：深色模式下首启会弹出一整块白板，和其余弹层完全脱节。
      改用面令牌 + 与 FeigeBottomSheet 同一圆角/入场曲线。 */
   background: var(--feige-surface);
@@ -107,8 +109,10 @@ onUnmounted(() => {
 }
 
 @keyframes privacy-sheet-rise {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
+  /* 同 FeigeBottomSheet：入场位移只做 24rpx，且不写静态 translateY(100%)。
+     首启阻断弹层一旦动画被冻结在首帧，它就会停在视口外——用户点什么都进不去。 */
+  from { transform: translateY(24rpx); opacity: 0.92; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 .privacy-sheet__title {
@@ -135,6 +139,9 @@ onUnmounted(() => {
   font-size: calc(32rpx * var(--feige-font-scale, 1));
   border-radius: var(--feige-radius-md);
 }
+/* 原生 button 的 ::after 半像素描边会在主色块上多出一圈灰边（首启弹层最显眼） */
+.privacy-sheet__agree::after,
+.privacy-sheet__disagree::after { border: 0; }
 
 .privacy-sheet__disagree {
   background: var(--feige-surface-muted);

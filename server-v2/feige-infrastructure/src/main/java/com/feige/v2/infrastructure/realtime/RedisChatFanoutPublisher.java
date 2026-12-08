@@ -53,11 +53,12 @@ public final class RedisChatFanoutPublisher implements RealtimeDeliveryPort {
     @Override
     public Result deliver(Receipt receipt) {
         Result localResult = local.deliver(receipt);
-        if (localResult.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL) {
+        if (localResult.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL
+                || localResult.outcome() == RealtimeDeliveryPort.Outcome.BACKPRESSURE) {
             // 收件人连在本副本：本地直投，无需广播
             return localResult;
         }
-        // 本副本未命中（无路由/路由属其它副本/队列满/Redis 判离线）→ 无条件广播：
+        // 本副本未命中（无路由/路由属其它副本）→ 无条件广播：
         // 路由表是各副本本地内存，发送方无法知道收件人挂在哪台副本——广播无回执、
         // 无副作用（收件人不在的副本静默忽略），连接所在副本的订阅侧推下去并补记
         // delivered_at。本副本如实回 OFFLINE_QUEUED（本副本确实没投递）。

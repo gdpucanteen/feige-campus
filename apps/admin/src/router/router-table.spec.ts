@@ -25,7 +25,7 @@ describe('admin 路由表（导入即覆盖）', () => {
     for (const path of ['/v2/contents', '/v2/errand', '/v2/secondhand-review',
       '/v2/orders', '/v2/funds-ledger', '/v2/campuses', '/v2/settings/payment',
       '/v2/agreements', '/v2/nav-config', '/v2/notification-channels',
-      '/v2/operational-reports']) {
+      '/v2/operational-reports', '/v2/secondhand-legacy-republish-audit']) {
       expect(router.resolve(path).matched.length).toBeGreaterThan(0)
     }
   })

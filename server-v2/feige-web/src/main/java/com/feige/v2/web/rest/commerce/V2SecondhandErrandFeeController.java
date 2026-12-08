@@ -32,6 +32,12 @@ public class V2SecondhandErrandFeeController {
     private static final int MAX_WEIGHT_GRAMS = 1_000_000;
 
     private final SecondhandErrandPricingService pricing;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public V2SecondhandErrandFeeController(SecondhandErrandPricingService pricing) {
         this.pricing = Objects.requireNonNull(pricing, "pricing");
@@ -66,6 +72,8 @@ public class V2SecondhandErrandFeeController {
                     "weightGrams 必须落在 0~" + MAX_WEIGHT_GRAMS + ": " + weightGrams);
         }
         ActiveTenant actor = V2Requests.tenant(request);
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_QUOTE);
         SecondhandErrandPricing current = pricing.current(actor.tenantId());
         String bearer = current.defaultFeeBearer().name();
         if (!current.enabled()) {

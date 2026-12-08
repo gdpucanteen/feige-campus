@@ -1,9 +1,13 @@
 package com.feige.v2.web.rest;
 
 import com.feige.v2.platform.operation.AgreementDocument;
+import com.feige.v2.platform.operation.AgreementDirectory;
+import com.feige.v2.platform.operation.AgreementDocumentPage;
 import com.feige.v2.platform.operation.AgreementService;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
@@ -30,13 +34,26 @@ public class V2AgreementPublicController {
         this.agreements = Objects.requireNonNull(agreements, "agreements");
     }
 
+    /** 已发布协议/规则目录；稳定键游标分页，不含正文和管理信息。 */
+    @GetMapping("/api/v2/agreements")
+    public AgreementPublicListView listPublished(@RequestParam(required = false) String cursor,
+                                                  @RequestParam(required = false) String category,
+                                                  @RequestParam(defaultValue = "50") int limit) {
+        AgreementDocumentPage page = agreements.listPublished(cursor, limit, category);
+        return new AgreementPublicListView(page.items().stream()
+                .map(summary -> new AgreementPublicSummaryView(summary.docKey(), summary.title(),
+                        summary.version(), summary.updatedAt(), summary.directory()))
+                .toList(), page.nextCursor(), page.hasMore());
+    }
+
     @GetMapping("/api/v2/agreements/{docKey}")
-    public AgreementPublicView getPublished(@PathVariable String docKey) {
+    public AgreementPublicView getPublished(@PathVariable String docKey, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         AgreementDocument doc = agreements.getPublished(docKey);
         // 公开读只回 PUBLISHED：status 恒为 PUBLISHED，但契约 AgreementDocument.required 含 status，
         // 这里按契约形状回（客户端可以用它做"这一版已发布"的本地断言）。
         return new AgreementPublicView(doc.docKey(), doc.title(), doc.content(), doc.version(),
-                doc.status().name(), doc.updatedAt());
+                doc.status().name(), doc.updatedAt(), doc.editRevision(), doc.directory());
     }
 
     /**
@@ -50,11 +67,8 @@ public class V2AgreementPublicController {
      */
     @GetMapping("/api/v2/agreements/consents-required")
     public List<ConsentRequiredView> consentsRequired() {
-        List<AgreementDocument.Summary> summaries = agreements.listAll();
         return REGISTRATION_REQUIRED_KEYS.stream()
-                .flatMap(key -> summaries.stream()
-                        .filter(summary -> key.equals(summary.docKey()))
-                        .filter(summary -> summary.status() == AgreementDocument.Status.PUBLISHED)
+                .flatMap(key -> agreements.findPublishedSummary(key).stream()
                         .map(summary -> new ConsentRequiredView(summary.docKey(), summary.version(),
                                 summary.title(), agreementPageUrl(summary.docKey()))))
                 .toList();
@@ -72,7 +86,14 @@ public class V2AgreementPublicController {
 
     /** 契约 {@code AgreementDocument}（公开读形态：与管理端详情同形，但不含 updatedBy/createdAt）。 */
     public record AgreementPublicView(String docKey, String title, String content, String version,
-                                      String status, Instant updatedAt) {
+                                      String status, Instant updatedAt, long editRevision, AgreementDirectory directory) {
+    }
+
+    public record AgreementPublicListView(List<AgreementPublicSummaryView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record AgreementPublicSummaryView(String docKey, String title, String version, Instant updatedAt,
+                                             AgreementDirectory directory) {
     }
 
     /** 契约 {@code ConsentRequiredDocument}：勾选区渲染名（name）+ 正文页路径（url）+ 随注册提交的版本。 */

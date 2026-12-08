@@ -1,5 +1,9 @@
 package com.feige.v2.web.rest.admin;
 
+import com.feige.v2.commerce.application.ErrandSlaTaskService.Handling;
+import com.feige.v2.identity.application.AdminPermissionService;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import jakarta.validation.constraints.Positive;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -46,16 +50,22 @@ public class V2AdminErrandRiskController {
     private final com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks;
     private final AdminAuditService adminAudit;
     /** P1-03/04：两个真实出资金的跑腿动作（争议裁决/违约回退）经审批中心校验并消费审批单。 */
-    private final com.feige.v2.platform.operation.ApprovalApplicationService approvals;
+    private final ErrandFundsGuard funds;
+
+    private final AdminPermissionService permissions;
+    private final UnitOfWork unitOfWork;
 
     public V2AdminErrandRiskController(ErrandApplicationService errands,
                                        com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks,
                                        AdminAuditService adminAudit,
-                                       com.feige.v2.platform.operation.ApprovalApplicationService approvals) {
+                                       ErrandFundsGuard funds,
+                                       AdminPermissionService permissions, UnitOfWork unitOfWork) {
+        this.permissions = permissions;
+        this.unitOfWork = unitOfWork;
         this.errands = Objects.requireNonNull(errands, "errands");
         this.slaTasks = Objects.requireNonNull(slaTasks, "slaTasks");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
-        this.approvals = Objects.requireNonNull(approvals, "approvals");
+        this.funds = Objects.requireNonNull(funds, "funds");
     }
 
     /** 资金类跑腿动作的审批要求：动作码与 SensitiveAction 同源，目标固定为订单表，金额由领域派生（不预填）。 */
@@ -79,20 +89,15 @@ public class V2AdminErrandRiskController {
                                                      HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
-        var opened = slaTasks.openTask(admin.tenantId(), requireId(id),
+        errands.adminSummary(admin.tenantId(), requireId(id));
+        if (body.owner() != null) requireEligibleOwner(admin, body.owner());
+        var opened = errands.openSlaTaskFromAdmin(admin.tenantId(), requireId(id),
                 requireEnumValue("kind", body.kind(), com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.class),
                 requireEnumValue("layer", body.layer(), com.feige.v2.commerce.domain.errand.ErrandSlaLayer.class),
-                body.dueAt(), body.owner(), admin.actorId());
+                body.dueAt(), body.owner(), admin.actorId(), V2Requests.idempotencyKey(request));
         // 幂等判定走响应头：响应体与列表行逐字同形（无派生形状 → 无歧义/漂移面）。
         response.setHeader("X-Errand-Task-Deduped", String.valueOf(opened.deduped()));
-        var task = opened.task();
-        return new AdminErrandSlaTaskRow(task.id().uuid(), task.orderId().uuid(),
-                AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.kind", task.kind().name(), task.id()),
-                AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.layer", task.layer().name(), task.id()),
-                task.owner() == null ? null : task.owner().uuid(), task.dueAt(),
-                AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.status", task.status().name(),
-                        task.id()),
-                task.result(), task.createdBy().uuid(), task.createdAt(), task.updatedAt(), task.rowVersion());
+        return slaRowOf(opened.task(), fulfillmentText(admin, opened.task().orderId(), request));
     }
 
     /** 救援队列翻页：status?/layer?/kind? 三把词表锁，按 due_at 升序 NULL 最后。 */
@@ -113,29 +118,106 @@ public class V2AdminErrandRiskController {
                                 com.feige.v2.commerce.domain.errand.ErrandSlaLayer.class),
                         optionalEnum("kind", kind,
                                 com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.class),
-                        requireSlaCursor(cursor), limit);
-        return new ErrandSlaTaskPage(page.items().stream().map(V2AdminErrandRiskController::slaRowOf).toList(),
+                        requireSlaCursor(cursor), limit, canReadFulfillment(request));
+        return new ErrandSlaTaskPage(page.items().stream().map(row -> slaRowOf(row,
+                fulfillmentText(actor, row.orderId(), request))).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
-    /** 关单：OPEN→DONE + 处置结论；结论即审计理由，SLA_TASK_CLOSE 一行审计。 */
+    @PostMapping("/sla-tasks/{id}/claim")
+    public AdminActionReceipt claimErrandSlaTask(@PathVariable String id,
+            @RequestBody @Valid ErrandSlaTaskClaimRequest body, HttpServletRequest request) {
+        return handleTask(requireId(id), Handling.CLAIM, body.expectedVersion(), body.reason(),
+                null, null, request);
+    }
+
+    @PostMapping("/sla-tasks/{id}/transfer")
+    public AdminActionReceipt transferErrandSlaTask(@PathVariable String id,
+            @RequestBody @Valid ErrandSlaTaskTransferRequest body, HttpServletRequest request) {
+        return handleTask(requireId(id), Handling.TRANSFER, body.expectedVersion(), body.reason(),
+                body.targetOwner(), null, request);
+    }
+
+    @PostMapping("/sla-tasks/{id}/follow-up")
+    public AdminActionReceipt followUpErrandSlaTask(@PathVariable String id,
+            @RequestBody @Valid ErrandSlaTaskFollowUpRequest body, HttpServletRequest request) {
+        return handleTask(requireId(id), Handling.FOLLOW_UP, body.expectedVersion(), body.reason(),
+                null, body.nextFollowUpAt(), request);
+    }
+
     @PostMapping("/sla-tasks/{id}/close")
     public AdminActionReceipt closeErrandSlaTask(@PathVariable String id,
-                                                       @RequestBody @Valid ErrandSlaTaskCloseRequest body,
-                                                       HttpServletRequest request) {
-        ActiveTenant admin = V2AdminRequests.administrator(request);
-        requireIdempotency(request);
-        PublicId taskId = requireId(id);
-        var closed = slaTasks.close(admin.tenantId(), taskId, body.result(), admin.actorId());
-        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.SLA_TASK_CLOSE,
-                "errand_sla_task", taskId, body.result(), null,
-                "order=" + closed.orderId().value() + " kind=" + closed.kind() + " layer=" + closed.layer(),
-                "status=DONE", V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminActionReceipt(taskId.value(), "SLA_TASK_CLOSE",
-                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", taskId),
-                entry.id().value(), V2Wire.tenant(admin.tenantId()), "SLA 任务已关闭，处置结论已入审计",
-                entry.occurredAt());
+            @RequestBody @Valid ErrandSlaTaskCloseRequest body, HttpServletRequest request) {
+        return handleTask(requireId(id), Handling.CLOSE, body.expectedVersion(), body.result(),
+                null, null, request);
     }
+
+    @PostMapping("/sla-tasks/{id}/cancel")
+    public AdminActionReceipt cancelErrandSlaTask(@PathVariable String id,
+            @RequestBody @Valid ErrandSlaTaskCancelRequest body, HttpServletRequest request) {
+        return handleTask(requireId(id), Handling.CANCEL, body.expectedVersion(), body.reason(),
+                null, null, request);
+    }
+
+    private AdminActionReceipt handleTask(PublicId id, Handling action, long version, String reason,
+                                          PublicId target, Instant followUp, HttpServletRequest request) {
+        var admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        return unitOfWork.inTransaction(() -> {
+            var current = slaTasks.requireTask(admin.tenantId(), id);
+            errands.adminSummary(admin.tenantId(), current.orderId());
+            if (action == Handling.TRANSFER) requireEligibleOwner(admin, target);
+            var next = slaTasks.handle(admin.tenantId(), id, admin.actorId(), version, action, reason, target, followUp);
+            var auditAction = AdminAuditService.SensitiveAction.valueOf("SLA_TASK_" + action.name());
+            var entry = adminAudit.record(admin, auditAction, "errand_sla_task", id, "处置跑腿救援任务", null,
+                    "order=" + current.orderId() + " owner=" + current.owner() + " version=" + version,
+                    "status=" + next.status() + " owner=" + next.owner() + " nextFollowUpAt=" + next.nextFollowUpAt(),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return new AdminActionReceipt(id.value(), auditAction.name(),
+                    AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", id), entry.id().value(),
+                    V2Wire.tenant(admin.tenantId()), "救援任务处置已记录", entry.occurredAt());
+        });
+    }
+
+    private void requireEligibleOwner(ActiveTenant actor, PublicId id) {
+        if (permissions.eligibleDispatchers(actor.tenantId(), "", null, id, 1).isEmpty())
+            throw ErrorCode.ACCESS_DENIED.of("目标不是本校有效调度员");
+    }
+
+    public record ErrandOwnerCandidatePage(List<com.feige.v2.identity.port.AdminRoleRepository.Candidate> items,
+                                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS) String nextCursor, boolean hasMore) { }
+
+    public record ErrandSlaHistoryPage(List<AdminErrandSlaTaskRow> items,
+                                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS) String nextCursor,
+                                       boolean hasMore, String blockReason) { }
+
+    @GetMapping("/sla-tasks/{id}/history")
+    public ErrandSlaHistoryPage listErrandSlaHistory(@PathVariable String id, @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit, HttpServletRequest request) {
+        var actor = V2AdminRequests.administrator(request);
+        requirePageSize(limit);
+        var anchor = slaTasks.requireTaskSummary(actor.tenantId(), requireId(id));
+        var order = errands.adminSummary(actor.tenantId(), anchor.orderId());
+        var page = slaTasks.history(anchor, cursor == null ? null : requireId(cursor), limit, canReadFulfillment(request));
+        boolean includeText = fulfillmentText(actor, anchor.orderId(), request);
+        return new ErrandSlaHistoryPage(page.items().stream().map(row -> slaRowOf(row, includeText)).toList(),
+                page.nextCursor(), page.hasMore(), AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.blockReason",
+                        order.blockReason(), order.id()));
+    }
+
+    @GetMapping("/sla-owner-candidates")
+    public ErrandOwnerCandidatePage listErrandSlaOwnerCandidates(@RequestParam(defaultValue = "") String q,
+            @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") int limit,
+            HttpServletRequest request) {
+        var actor = V2AdminRequests.administrator(request);
+        requirePageSize(limit);
+        if (q.length() > 80) throw ErrorCode.VALIDATION_FAILED.of("搜索词过长");
+        var rows = permissions.eligibleDispatchers(actor.tenantId(), q.strip(), cursor == null ? null : requireId(cursor), null, limit + 1);
+        boolean more = rows.size() > limit;
+        return new ErrandOwnerCandidatePage(more ? rows.subList(0, limit) : rows,
+                more ? rows.get(limit - 1).id() : null, more);
+    }
+
 
     // ------------------------------------------------------------------ 风险误判申诉（6.4）
 
@@ -147,8 +229,8 @@ public class V2AdminErrandRiskController {
                                                      HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
-        return appealRowOf(slaTasks.fileAppeal(admin.tenantId(), requireId(id), admin.actorId(),
-                body.reason()));
+        var row = slaTasks.fileAppeal(admin.tenantId(), requireId(id), admin.actorId(), body.reason());
+        return appealRowOf(row, fulfillmentText(admin, row.orderId(), request));
     }
 
     /** 申诉台账：status? 词表收窄（缺省全部），提交时间升序。 */
@@ -156,10 +238,16 @@ public class V2AdminErrandRiskController {
     public ErrandRiskAppealListResponse listErrandRiskAppeals(
             @RequestParam(required = false) String status, HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        return new ErrandRiskAppealListResponse(slaTasks.listAppeals(actor.tenantId(),
-                optionalEnum("status", status,
-                        com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus.class))
-                .stream().map(V2AdminErrandRiskController::appealRowOf).toList());
+        var state = optionalEnum("status", status, com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus.class);
+        if (!canReadFulfillment(request)) {
+            return new ErrandRiskAppealListResponse(slaTasks.appealSummaries(actor.tenantId(), state).stream()
+                    .map(row -> new AdminErrandRiskAppealRow(row.id().uuid(), row.orderId().uuid(),
+                            row.appealedBy().uuid(), null, AdminStateVocabulary.requireEmitted("AdminErrandRiskAppealRow.status",
+                            row.status().name(), row.id()), null, row.resolvedBy() == null ? null : row.resolvedBy().uuid(),
+                            row.resolvedAt(), row.createdAt(), row.updatedAt(), row.rowVersion())).toList());
+        }
+        return new ErrandRiskAppealListResponse(slaTasks.listAppeals(actor.tenantId(), state)
+                .stream().map(row -> appealRowOf(row, fulfillmentText(actor, row.orderId(), request))).toList());
     }
 
     /** 裁决：UPHELD=维持高风险 / OVERTURNED=误判翻案；结论即审计理由，并发裁决单胜。 */
@@ -173,7 +261,7 @@ public class V2AdminErrandRiskController {
         var resolved = slaTasks.resolveAppeal(admin.tenantId(), appealId, body.uphold(), body.resolution(),
                 admin.actorId());
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.RISK_APPEAL_RESOLVE,
-                "errand_risk_appeal", appealId, body.resolution(), null,
+                "errand_risk_appeal", appealId, "裁决跑腿风险申诉", null,
                 "order=" + resolved.orderId().value(),
                 "status=" + resolved.status(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return new AdminActionReceipt(appealId.value(), "RISK_APPEAL_RESOLVE",
@@ -200,9 +288,8 @@ public class V2AdminErrandRiskController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId orderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
-        // P1-04：审批单必须真实存在、已复核、动作/目标匹配且未被使用；执行与消费同事务。
-        return approvals.execute(admin, body.approvalId(), orderApproval("ERRAND_DISPUTE_RESOLVE", orderId), () -> {
+        return funds.execute(admin, request, body.approvalId(), body.reason(), orderApproval(body.upholdUser() ? "ERRAND_CONFIRM_DISPUTE_UPHOLD" : "ERRAND_CONFIRM_DISPUTE_REJECT", orderId), body, AdminActionReceipt.class, () -> {
+            String approvalRef = body.approvalId().value();
             errands.resolveDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(), orderId,
                     body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
                     TraceIdFilter.of(request)), admin);
@@ -229,8 +316,8 @@ public class V2AdminErrandRiskController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId orderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
-        return approvals.execute(admin, body.approvalId(), orderApproval("ERRAND_DISPUTE_RESOLVE", orderId), () -> {
+        return funds.execute(admin, request, body.approvalId(), body.reason(), orderApproval(body.upholdUser() ? "ERRAND_POSTSALE_DISPUTE_UPHOLD" : "ERRAND_POSTSALE_DISPUTE_REJECT", orderId), body, AdminActionReceipt.class, () -> {
+            String approvalRef = body.approvalId().value();
             errands.resolvePostCompletionDispute(new ErrandApplicationService.ResolveDispute(admin.tenantId(),
                     orderId, body.upholdUser(), body.resolutionNote(), approvalRef, body.reason(),
                     TraceIdFilter.of(request)), admin);
@@ -282,8 +369,8 @@ public class V2AdminErrandRiskController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId orderId = requireId(id);
-        String approvalRef = requireApprovalRef(body.approvalId());
-        return approvals.execute(admin, body.approvalId(), orderApproval("ERRAND_RIDER_DEFAULT", orderId), () -> {
+        return funds.execute(admin, request, body.approvalId(), body.reason(), orderApproval("ERRAND_RIDER_DEFAULT", orderId), body, AdminActionReceipt.class, () -> {
+            String approvalRef = body.approvalId().value();
             errands.declareRiderDefault(new ErrandApplicationService.DeclareRiderDefault(admin.tenantId(), orderId,
                     approvalRef, body.reason(), TraceIdFilter.of(request)), admin);
             var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_RIDER_DEFAULT,
@@ -304,8 +391,22 @@ public class V2AdminErrandRiskController {
     }
 
     /** 契约 {@code ErrandSlaTaskCloseRequest}。 */
-    public record ErrandSlaTaskCloseRequest(@NotBlank @Size(min = 2, max = 500) String result) {
-    }
+    public record ErrandSlaTaskClaimRequest(@NotNull @Positive Long expectedVersion,
+            @NotBlank @Size(min = 2, max = 500) String reason) { }
+
+    public record ErrandSlaTaskTransferRequest(@NotNull @Positive Long expectedVersion,
+            @NotBlank @Size(min = 2, max = 500) String reason, @NotNull PublicId targetOwner) { }
+
+    public record ErrandSlaTaskFollowUpRequest(@NotNull @Positive Long expectedVersion,
+            @NotBlank @Size(min = 2, max = 500) String reason, @NotNull Instant nextFollowUpAt) { }
+
+    public record ErrandSlaTaskCloseRequest(@NotNull @Positive Long expectedVersion,
+            @NotBlank @Size(min = 2, max = 500) String result) { }
+
+    public record ErrandSlaTaskCancelRequest(@NotNull @Positive Long expectedVersion,
+            @NotBlank @Size(min = 2, max = 500) String reason) { }
+
+
 
     /** 契约 {@code ErrandRiskAppealFileRequest}。 */
     public record ErrandRiskAppealFileRequest(@NotBlank @Size(min = 2, max = 500) String reason) {
@@ -337,7 +438,7 @@ public class V2AdminErrandRiskController {
 
     /** 契约 {@code AdminErrandSlaTaskRow}（列表行）。 */
     public record AdminErrandSlaTaskRow(java.util.UUID id, java.util.UUID orderId, String kind, String layer,
-                                        java.util.UUID owner, Instant dueAt, String status, String result,
+                                        java.util.UUID owner, String ownerDisplayName, Instant dueAt, Instant firstRespondedAt, Instant nextFollowUpAt, String status, String result,
                                         java.util.UUID createdBy, Instant createdAt, Instant updatedAt,
                                         long version) {
     }
@@ -367,27 +468,45 @@ public class V2AdminErrandRiskController {
 
     // ------------------------------------------------------------------ 6.2/6.4 映射
 
-    private static AdminErrandSlaTaskRow slaRowOf(
+    static AdminErrandSlaTaskRow slaRowOf(
             com.feige.v2.commerce.port.ErrandSlaTaskRepository.SlaTaskRow row) {
+        return slaRowOf(row, false);
+    }
+
+    private boolean fulfillmentText(ActiveTenant admin, PublicId order, HttpServletRequest request) {
+        if (!canReadFulfillment(request)) return false;
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.ERRAND_SENSITIVE_ORDER_VIEW,
+                "errand_order", order, "查看跑腿履约处理记录", null, null, "fulfillment",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return true;
+    }
+
+    private static boolean canReadFulfillment(HttpServletRequest request) {
+        return com.feige.v2.web.security.AdminPermissionInterceptor.hasPermission(request,
+                com.feige.v2.identity.application.AdminPermissionCatalog.ERRAND_FULFILLMENT);
+    }
+
+    private static AdminErrandSlaTaskRow slaRowOf(
+            com.feige.v2.commerce.port.ErrandSlaTaskRepository.SlaTaskRow row, boolean includeText) {
         // 出参枚举格过词表闸（必发格域外 500）；闸长在构造实参里（H 段探针口径）。
         return new AdminErrandSlaTaskRow(row.id().uuid(), row.orderId().uuid(),
                 AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.kind", row.kind().name(), row.id()),
                 AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.layer", row.layer().name(), row.id()),
-                row.owner() == null ? null : row.owner().uuid(), row.dueAt(),
+                row.owner() == null ? null : row.owner().uuid(), row.ownerDisplayName(), row.dueAt(), row.firstRespondedAt(), row.nextFollowUpAt(),
                 AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.status", row.status().name(),
                         row.id()),
-                row.result(), row.createdBy().uuid(), row.createdAt(), row.updatedAt(), row.rowVersion());
+                includeText ? row.result() : null, row.createdBy().uuid(), row.createdAt(), row.updatedAt(), row.rowVersion());
     }
 
 
 
     private static AdminErrandRiskAppealRow appealRowOf(
-            com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealRow row) {
+            com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealRow row, boolean includeText) {
         return new AdminErrandRiskAppealRow(row.id().uuid(), row.orderId().uuid(), row.appealedBy().uuid(),
-                row.reason(),
+                includeText ? row.reason() : null,
                 AdminStateVocabulary.requireEmitted("AdminErrandRiskAppealRow.status", row.status().name(),
                         row.id()),
-                row.resolution(), row.resolvedBy() == null ? null : row.resolvedBy().uuid(),
+                includeText ? row.resolution() : null, row.resolvedBy() == null ? null : row.resolvedBy().uuid(),
                 row.resolvedAt(), row.createdAt(), row.updatedAt(), row.rowVersion());
     }
 
@@ -444,14 +563,6 @@ public class V2AdminErrandRiskController {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
         }
         return PublicId.parse(raw);
-    }
-
-    private static String requireApprovalRef(PublicId approvalId) {
-        if (approvalId == null) {
-            throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of(
-                    "重置收货码必须携带审批单 approvalId，二次确认缺位不得执行");
-        }
-        return approvalId.value();
     }
 
     private static void requireIdempotency(HttpServletRequest request) {

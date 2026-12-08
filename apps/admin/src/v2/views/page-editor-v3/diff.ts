@@ -95,6 +95,9 @@ function settingsChangedOf(before: unknown, after: unknown): string[] {
   if (stableStringify(b.themeRef) !== stableStringify(a.themeRef)) changed.push('themeRef')
   if (stableStringify(b.target) !== stableStringify(a.target)) changed.push('target')
   if (stableStringify(metaB.title) !== stableStringify(metaA.title)) changed.push('title')
+  // route/templateKey 也在 pageMeta：路由改动运营认得（"页面地址变了"），漏比会让纯路由变更被误判"无差异"
+  if (stableStringify(metaB.route) !== stableStringify(metaA.route)) changed.push('route')
+  if (stableStringify(metaB.templateKey) !== stableStringify(metaA.templateKey)) changed.push('templateKey')
   if (stableStringify(metaB.pageBackground) !== stableStringify(metaA.pageBackground)) changed.push('pageBackground')
   if (stableStringify(metaB.navigation) !== stableStringify(metaA.navigation)) changed.push('navigation')
   if (stableStringify(metaB.share) !== stableStringify(metaA.share)) changed.push('share')

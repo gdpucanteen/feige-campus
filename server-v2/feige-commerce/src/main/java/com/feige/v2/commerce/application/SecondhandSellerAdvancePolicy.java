@@ -37,8 +37,15 @@ public final class SecondhandSellerAdvancePolicy {
 
     /** 这张来源单的首趟该由平台垫多少；空 = 不该垫（买家承担/没重量/没开计价/超重）。 */
     public Optional<Money> advanceFeeFor(long tenantId, SecondhandOrder trade) {
+        return advancePriceFor(tenantId, trade).map(SecondhandErrandPricingService.PricedFee::fee);
+    }
+
+    /** 垫付所用的可信价目金额与 revision，供跑腿来源快照持久化。 */
+    public Optional<SecondhandErrandPricingService.PricedFee> advancePriceFor(long tenantId,
+                                                                              SecondhandOrder trade) {
+        SecondhandErrandPricingService.PricingSnapshot snapshot = pricing.snapshot(tenantId);
         SecondhandErrandPricing.FeeBearer bearer = bearers.find(tenantId, trade.listingId())
-                .orElse(pricing.current(tenantId).defaultFeeBearer());
+                .orElse(snapshot.pricing().defaultFeeBearer());
         if (bearer != SecondhandErrandPricing.FeeBearer.SELLER) {
             return Optional.empty();
         }
@@ -46,6 +53,6 @@ public final class SecondhandSellerAdvancePolicy {
                 : weightGrams.apply(tenantId, trade.listingId());
         Invariant.check(grams > 0, ErrorCode.VALIDATION_FAILED,
                 "卖家包邮的订单还没有商品重量：请让卖家在商品里填上重量后再叫跑腿");
-        return pricing.resolveFee(tenantId, grams).map(SecondhandErrandPricingService.PricedFee::fee);
+        return pricing.resolveFee(snapshot, grams);
     }
 }

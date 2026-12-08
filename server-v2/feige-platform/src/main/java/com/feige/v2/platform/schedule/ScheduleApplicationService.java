@@ -14,6 +14,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.port.ScheduleRepository;
 
@@ -41,12 +42,14 @@ public final class ScheduleApplicationService {
     private final ScheduleRepository schedule;
     private final MediaApplicationService media;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public ScheduleApplicationService(ScheduleRepository schedule, MediaApplicationService media,
-                                     TimeProvider time) {
+                                     TimeProvider time, UnitOfWork unitOfWork) {
         this.schedule = Objects.requireNonNull(schedule, "schedule");
         this.media = Objects.requireNonNull(media, "media");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /**
@@ -186,6 +189,11 @@ public final class ScheduleApplicationService {
 
     /** 挂课程资料：媒体必须先过审。 */
     public CourseMaterial attachMaterial(ActiveTenant tenant, PublicId courseId, PublicId mediaId, String title) {
+        return unitOfWork.inTransaction(() -> attachMaterialInTransaction(tenant, courseId, mediaId, title));
+    }
+
+    private CourseMaterial attachMaterialInTransaction(ActiveTenant tenant, PublicId courseId,
+                                                       PublicId mediaId, String title) {
         Objects.requireNonNull(tenant, "tenant");
         Course course = schedule.courseById(courseId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("课程不存在: " + courseId));

@@ -21,6 +21,7 @@ const hoisted = vi.hoisted(() => ({
   },
   money: {
     getPayment: vi.fn(),
+    getLatestRefund: vi.fn(),
     getRefund: vi.fn(),
     refundPayment: vi.fn(),
   },
@@ -57,10 +58,28 @@ beforeEach(() => {
   vi.clearAllMocks()
   hoisted.params = { id: 'pay-1' }
   hoisted.money.getPayment.mockResolvedValue(payment())
+  hoisted.money.getLatestRefund.mockResolvedValue(null)
   hoisted.money.getRefund.mockResolvedValue({ id: 'r-1', refundAmountMinor: 1000, currency: 'CNY', status: 'PROCESSING', createdAt: '2026-11-02T02:03:00' })
 })
 
 describe('v2 支付/退款详情', () => {
+  it('冷启动恢复已有退款：支付详情成功后查询最新退款，不依赖内存中的 ref', async () => {
+    hoisted.money.getLatestRefund.mockResolvedValue({ id: 'r-existing', refundAmountMinor: 500, currency: 'CNY', status: 'PROCESSING', createdAt: '2026-11-02T02:03:00' })
+    const wrapper = await mountPage()
+    expect(hoisted.money.getLatestRefund).toHaveBeenCalledWith('pay-1')
+    expect(wrapper.text()).toContain('退款单')
+    expect(wrapper.find('.v2-pay-detail__secondary').exists()).toBe(true)
+    expect(wrapper.find('.v2-pay-detail__primary').exists()).toBe(false)
+  })
+
+  it('最新退款查询失败：支付详情仍可用，并明确显示查询失败', async () => {
+    hoisted.money.getLatestRefund.mockRejectedValue(new Error('退款查询超时'))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('¥10.00')
+    expect(wrapper.text()).toContain('退款状态刷新失败')
+    expect(wrapper.find('.v2-pay-detail__primary').exists()).toBe(true)
+  })
+
   it('钱包充值已支付：展示金额与字段，并给退款表单且默认填可退余额', async () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('¥10.00')
@@ -115,7 +134,9 @@ describe('v2 支付/退款详情', () => {
   })
 
   it('提交成功：按分单位与币种发起，随后重载详情并出现退款单卡片', async () => {
-    hoisted.money.refundPayment.mockResolvedValue({ id: 'r-9', refundAmountMinor: 500, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-11-02T00:00:00' })
+    const accepted = { id: 'r-9', refundAmountMinor: 500, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-11-02T00:00:00' }
+    hoisted.money.refundPayment.mockResolvedValue(accepted)
+    hoisted.money.getLatestRefund.mockResolvedValueOnce(null).mockResolvedValue(accepted)
     const wrapper = await mountPage()
     const inputs = wrapper.findAll('.v2-pay-detail__input')
     await inputs[0]!.setValue('5')
@@ -141,7 +162,9 @@ describe('v2 支付/退款详情', () => {
   })
 
   it('刷新退款状态：按退款单 id 拉最新进度并重载详情；失败如实报错', async () => {
-    hoisted.money.refundPayment.mockResolvedValue({ id: 'r-9', refundAmountMinor: 500, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-11-02T00:00:00' })
+    const accepted = { id: 'r-9', refundAmountMinor: 500, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-11-02T00:00:00' }
+    hoisted.money.refundPayment.mockResolvedValue(accepted)
+    hoisted.money.getLatestRefund.mockResolvedValueOnce(null).mockResolvedValue(accepted)
     const wrapper = await mountPage()
     const inputs = wrapper.findAll('.v2-pay-detail__input')
     await inputs[0]!.setValue('5')

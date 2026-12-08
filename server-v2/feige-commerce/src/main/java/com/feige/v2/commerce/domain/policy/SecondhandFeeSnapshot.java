@@ -17,7 +17,37 @@ public record SecondhandFeeSnapshot(
         Money sellerNet,
         Money platformRevenue,
         Money errandFee,
-        Instant createdAt) {
+        Instant createdAt,
+        Integer errandPricingRevision,
+        SecondhandPaymentRoute paymentRoute,
+        SecondhandChannelFeeEstimate channelFeeEstimate,
+        Money subsidyDiscount,
+        String subsidyCampaignKey,
+        long subsidySettingsRevision) {
+
+    public SecondhandFeeSnapshot(long tenantId, PublicId orderId, Money itemAmount, Money buyerServiceFee,
+            Money sellerCommission, Money buyerTotal, Money sellerNet, Money platformRevenue, Money errandFee,
+            Instant createdAt, Integer errandPricingRevision, SecondhandPaymentRoute paymentRoute,
+            SecondhandChannelFeeEstimate channelFeeEstimate) {
+        this(tenantId, orderId, itemAmount, buyerServiceFee, sellerCommission, buyerTotal, sellerNet,
+                platformRevenue, errandFee, createdAt, errandPricingRevision, paymentRoute, channelFeeEstimate,
+                Money.ZERO_CNY, null, 0);
+    }
+
+    public SecondhandFeeSnapshot(long tenantId, PublicId orderId, Money itemAmount, Money buyerServiceFee,
+                                 Money sellerCommission, Money buyerTotal, Money sellerNet, Money platformRevenue,
+                                 Money errandFee, Instant createdAt, Integer errandPricingRevision) {
+        this(tenantId, orderId, itemAmount, buyerServiceFee, sellerCommission, buyerTotal, sellerNet,
+                platformRevenue, errandFee, createdAt, errandPricingRevision, null, null);
+    }
+
+    /** 历史/旧调用形态没有可追溯的价目版本，revision 保持 NULL。 */
+    public SecondhandFeeSnapshot(long tenantId, PublicId orderId, Money itemAmount, Money buyerServiceFee,
+                                 Money sellerCommission, Money buyerTotal, Money sellerNet, Money platformRevenue,
+                                 Money errandFee, Instant createdAt) {
+        this(tenantId, orderId, itemAmount, buyerServiceFee, sellerCommission, buyerTotal, sellerNet,
+                platformRevenue, errandFee, createdAt, null);
+    }
 
     /** 不含跑腿费的旧口径（errandFee = 0）。 */
     public SecondhandFeeSnapshot(long tenantId, PublicId orderId, Money itemAmount, Money buyerServiceFee,
@@ -31,8 +61,22 @@ public record SecondhandFeeSnapshot(
         if (tenantId <= 0) throw new IllegalArgumentException("tenantId must be positive");
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(createdAt, "createdAt");
+        if (errandPricingRevision != null && errandPricingRevision < 0) {
+            throw new IllegalArgumentException("errandPricingRevision must be non-negative");
+        }
+        if (channelFeeEstimate != null && (paymentRoute == null
+                || !channelFeeEstimate.rule().channel().equals(paymentRoute.channel()))) {
+            throw new IllegalArgumentException("channel fee estimate must match the frozen payment route");
+        }
+        Objects.requireNonNull(subsidyDiscount, "subsidyDiscount");
+        if (!Money.CNY.equals(subsidyDiscount.currency()) || subsidyDiscount.isNegative()
+                || subsidyDiscount.isGreaterThan(sellerNet) || subsidySettingsRevision < 0
+                || (subsidyCampaignKey == null) != subsidyDiscount.isZero()
+                || (subsidyCampaignKey != null && !subsidyCampaignKey.matches("[a-z][a-z0-9-]{0,31}"))) {
+            throw new IllegalArgumentException("invalid frozen campaign subsidy snapshot");
+        }
         SecondhandFeeBreakdown expected = new SecondhandFeeBreakdown(itemAmount, buyerServiceFee, sellerCommission,
-                buyerTotal, sellerNet, platformRevenue, errandFee);
+                buyerTotal, sellerNet, platformRevenue, errandFee, subsidyDiscount);
         itemAmount = expected.itemAmount();
         buyerServiceFee = expected.buyerServiceFee();
         sellerCommission = expected.sellerCommission();
@@ -40,19 +84,49 @@ public record SecondhandFeeSnapshot(
         sellerNet = expected.sellerNet();
         platformRevenue = expected.platformRevenue();
         errandFee = expected.errandFee();
+        subsidyDiscount = expected.subsidyDiscount();
     }
 
     public static SecondhandFeeSnapshot of(long tenantId, PublicId orderId,
                                            SecondhandFeeBreakdown breakdown, Instant createdAt) {
+        return of(tenantId, orderId, breakdown, createdAt, null);
+    }
+
+    public static SecondhandFeeSnapshot of(long tenantId, PublicId orderId,
+                                           SecondhandFeeBreakdown breakdown, Instant createdAt,
+                                           Integer errandPricingRevision) {
+        return of(tenantId, orderId, breakdown, createdAt, errandPricingRevision, null);
+    }
+
+    public static SecondhandFeeSnapshot of(long tenantId, PublicId orderId,
+                                           SecondhandFeeBreakdown breakdown, Instant createdAt,
+                                           Integer errandPricingRevision, SecondhandPaymentRoute paymentRoute) {
+        return of(tenantId, orderId, breakdown, createdAt, errandPricingRevision, paymentRoute, null);
+    }
+
+    public static SecondhandFeeSnapshot of(long tenantId, PublicId orderId,
+                                           SecondhandFeeBreakdown breakdown, Instant createdAt,
+                                           Integer errandPricingRevision, SecondhandPaymentRoute paymentRoute,
+                                           SecondhandChannelFeeEstimate channelFeeEstimate) {
+        return of(tenantId, orderId, breakdown, createdAt, errandPricingRevision, paymentRoute,
+                channelFeeEstimate, null, 0);
+    }
+
+    public static SecondhandFeeSnapshot of(long tenantId, PublicId orderId,
+            SecondhandFeeBreakdown breakdown, Instant createdAt, Integer errandPricingRevision,
+            SecondhandPaymentRoute paymentRoute, SecondhandChannelFeeEstimate channelFeeEstimate,
+            String subsidyCampaignKey, long subsidySettingsRevision) {
         Objects.requireNonNull(breakdown, "breakdown");
         return new SecondhandFeeSnapshot(tenantId, orderId, breakdown.itemAmount(), breakdown.buyerServiceFee(),
                 breakdown.sellerCommission(), breakdown.buyerTotal(), breakdown.sellerNet(),
-                breakdown.platformRevenue(), breakdown.errandFee(), createdAt);
+                breakdown.platformRevenue(), breakdown.errandFee(), createdAt, errandPricingRevision, paymentRoute,
+                channelFeeEstimate, breakdown.subsidyDiscount(), subsidyCampaignKey, subsidySettingsRevision);
     }
 
     /**
-     * 结算放款（V50 语义）：费率在创建时冻结，放款额按<b>未退款比例</b>切冻结的卖家净额——
-     * 放款 = 卖家净额 × (担保余额 / 买家实付)，取整口径 HALF_UP 与费率计算器一致。
+     * 结算放款（V50 语义）：费率在创建时冻结，卖家净额、平台收入和代收跑腿费按<b>未退款比例</b>
+     * 做一次最大余数法分配；放款额取其中的卖家净额。三项合计严格等于有效担保余额，
+     * 避免分别 HALF_UP 造成超付。全额无退款时保留冻结原值。
      *
      * <p>基数刻意不是担保余额：进担保户的是 {@code buyerTotal = 货款 + 买家服务费}，而买家服务费
      * 从设计上就是平台收入，不属于卖家。按余额扣佣（旧口径）会把服务费里按比例的那一份放给卖家
@@ -66,7 +140,7 @@ public record SecondhandFeeSnapshot(
      * （退款退的是买家实付，跑腿费那一段也按比例回到买家手里）。
      */
     public Money errandFeeOn(Money heldBalance) {
-        return prorated(errandFee, heldBalance);
+        return allocate(heldBalance)[2];
     }
 
     /**
@@ -78,23 +152,46 @@ public record SecondhandFeeSnapshot(
      * 转出之前它既不是平台收入、也不该放给卖家。
      */
     public Money platformFeeOn(Money heldBalance) {
-        Money fee = prorated(platformRevenue, heldBalance);
-        if (fee.isNegative()) {
-            return new Money(0L, heldBalance.currency());
-        }
-        return fee;
+        return allocate(heldBalance)[1];
     }
 
-    /** 按"未退比例"切一个冻结金额；零金额订单不做除法。 */
-    private Money prorated(Money frozen, Money heldBalance) {
-        if (buyerTotal.minor() <= 0) {
-            return new Money(0L, heldBalance.currency());
+    /**
+     * 按未退比例一次分配卖家净额、平台收入和代收跑腿费。三项先向下取整，再按余数从大到小
+     * 补残差（同余数固定卖家 → 平台 → 跑腿），保证非负且合计严格等于有效担保余额。
+     * 全额无退款直接返回冻结原值，保持既有金额口径。
+     */
+    private Money[] allocate(Money heldBalance) {
+        Objects.requireNonNull(heldBalance, "heldBalance");
+        String currency = heldBalance.currency();
+        long total = buyerTotal.minor();
+        long held = Math.max(0L, Math.min(heldBalance.minor(), total));
+        if (held == 0L || total <= 0L) {
+            return new Money[] {new Money(0L, currency), new Money(0L, currency), new Money(0L, currency)};
         }
-        long part = java.math.BigDecimal.valueOf(frozen.minor())
-                .multiply(java.math.BigDecimal.valueOf(heldBalance.minor()))
-                .divide(java.math.BigDecimal.valueOf(buyerTotal.minor()), 0, java.math.RoundingMode.HALF_UP)
-                .longValueExact();
-        return new Money(part, heldBalance.currency());
+        long[] frozen = {sellerNet.subtract(subsidyDiscount).minor(), platformRevenue.minor(), errandFee.minor()};
+        long[] parts = new long[3];
+        java.math.BigInteger[] remainders = new java.math.BigInteger[3];
+        java.math.BigInteger numeratorBase = java.math.BigInteger.valueOf(held);
+        java.math.BigInteger denominator = java.math.BigInteger.valueOf(total);
+        long allocated = 0L;
+        for (int i = 0; i < frozen.length; i++) {
+            java.math.BigInteger numerator = java.math.BigInteger.valueOf(frozen[i]).multiply(numeratorBase);
+            java.math.BigInteger[] divided = numerator.divideAndRemainder(denominator);
+            parts[i] = divided[0].longValueExact();
+            remainders[i] = divided[1];
+            allocated = Math.addExact(allocated, parts[i]);
+        }
+        long residual = held - allocated;
+        Integer[] order = {0, 1, 2};
+        java.util.Arrays.sort(order, java.util.Comparator.comparing(
+                        (Integer index) -> remainders[index]).reversed()
+                .thenComparingInt(index -> index));
+        for (int i = 0; i < residual; i++) {
+            parts[order[i]]++;
+        }
+        return new Money[] {
+                new Money(parts[0], currency), new Money(parts[1], currency), new Money(parts[2], currency)
+        };
     }
 
     /**
@@ -116,14 +213,31 @@ public record SecondhandFeeSnapshot(
     }
 
     public Money sellerNetOn(Money heldBalance) {
-        if (buyerTotal.minor() <= 0) {
-            // 零金额订单：担保户本来就没进钱，余额为 0 时放款也是 0（不能拿 0 做除数）。
-            return new Money(0L, heldBalance.currency());
+        return allocate(heldBalance)[0];
+    }
+
+    /** The platform-funded seller portion follows the successfully retained buyer payment proportion. */
+    public Money subsidyPayoutOn(Money heldBalance) {
+        Objects.requireNonNull(heldBalance, "heldBalance");
+        if (subsidyDiscount.isZero()) return Money.ZERO_CNY;
+        if (buyerTotal.isZero()) return subsidyDiscount;
+        long held = Math.max(0L, Math.min(heldBalance.minor(), buyerTotal.minor()));
+        Money refunded = Money.ofCnyMinor(buyerTotal.minor() - held);
+        return subsidyDiscount.subtract(subsidyReversalOn(refunded));
+    }
+
+    /** Cumulative successful refund share reversed against the frozen promotion, rounded down to cents. */
+    public Money subsidyReversalOn(Money cumulativeRefunded) {
+        Objects.requireNonNull(cumulativeRefunded, "cumulativeRefunded");
+        if (!Money.CNY.equals(cumulativeRefunded.currency()) || cumulativeRefunded.isNegative()) {
+            throw new IllegalArgumentException("cumulative refund must be non-negative CNY");
         }
-        long payout = java.math.BigDecimal.valueOf(sellerNet.minor())
-                .multiply(java.math.BigDecimal.valueOf(heldBalance.minor()))
-                .divide(java.math.BigDecimal.valueOf(buyerTotal.minor()), 0, java.math.RoundingMode.HALF_UP)
+        if (subsidyDiscount.isZero() || cumulativeRefunded.isZero()) return Money.ZERO_CNY;
+        if (cumulativeRefunded.isGreaterThan(buyerTotal) || buyerTotal.isZero()) return subsidyDiscount;
+        long reversed = java.math.BigInteger.valueOf(subsidyDiscount.minor())
+                .multiply(java.math.BigInteger.valueOf(cumulativeRefunded.minor()))
+                .divide(java.math.BigInteger.valueOf(buyerTotal.minor()))
                 .longValueExact();
-        return new Money(payout, heldBalance.currency());
+        return Money.ofCnyMinor(reversed);
     }
 }

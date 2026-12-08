@@ -27,11 +27,162 @@ const REPO = join(ROOT, '..', '..')
 
 const doc = parse(readFileSync(join(ROOT, 'openapi.yaml'), 'utf8')) as Json
 
+it('二手渠道投诉策略的 channel 查询参数复用契约枚举', () => {
+  const operation = ((doc.paths as Json)['/api/v2/admin/secondhand/channel-complaints/policy'] as Json).get as Json
+  const parameters = operation.parameters as Json[]
+  const channel = parameters.find((parameter) => parameter.name === 'channel')
+  expect(channel).toBeDefined()
+  expect(channel?.schema).toEqual({ $ref: '#/components/schemas/SecondhandChannelComplaintChannel' })
+})
+
+it('二手渠道投诉策略保存声明升级负责人失去权限时的 404', () => {
+  const operation = ((doc.paths as Json)['/api/v2/admin/secondhand/channel-complaints/policy'] as Json).put as Json
+  expect((operation.responses as Json)['404']).toEqual({ $ref: '#/components/responses/NotFound' })
+})
+
+it('成交记录兼容无快照的历史订单，原图仅提供可选的短时预览链接', () => {
+  const schemas = (doc.components as Json).schemas as Record<string, { required: string[]; properties: Json }>
+  const response = schemas.SecondhandOrderTermsResponse
+  expect(response.required).toEqual(['terms'])
+  expect(response.properties.listingSnapshot).toEqual({ $ref: '#/components/schemas/SecondhandOrderListingSnapshot' })
+  expect(schemas.SecondhandOrderListingSnapshot.properties.images).toMatchObject({
+    maxItems: 9,
+    items: {
+      additionalProperties: false,
+      required: ['mediaId'],
+      properties: { url: { type: 'string' }, expiresAt: { type: 'string', format: 'date-time' } },
+    },
+  })
+})
+
+it('订单风险只公开原因、层级、机器截止和受控回执状态', () => {
+  const schemas = (doc.components as Json).schemas as Record<string, { properties: Json }>
+  expect(schemas.AdminErrandOrderRow.properties.riskSignals).toMatchObject({
+    type: 'array', items: { $ref: '#/components/schemas/AdminErrandRiskSignal' },
+  })
+  const signal = schemas.AdminErrandRiskSignal.properties
+  expect(Object.keys(signal).sort()).toEqual(['factState', 'factUpdatedAt', 'kind', 'layer', 'machineDeadline'])
+  expect(signal.factState).toMatchObject({ enum: [
+    'COMMAND_MISSING', 'PENDING', 'APPLIED', 'REJECTED', 'SOURCE_FACTS_UNCONFIRMED', 'SOURCE_DISPUTE_OPEN', 'UNCONFIRMED',
+  ] })
+})
+
+it('调度候选响应只允许公开身份和当次资格', () => {
+  const schemas = (doc.components as Json).schemas as Json
+  const row = schemas.AdminErrandRiderCandidate as Json
+  expect(Object.keys(row.properties as Json).sort()).toEqual(['displayName', 'eligibilityReason', 'invitable', 'qualification', 'riderId'])
+  expect(row.additionalProperties).toBe(false)
+})
+
+it('跑腿资金动作在订单管理入口独立授权，三个专用 POST 声明二次因子', () => {
+  const paths = doc.paths as Json
+  const parameters = (doc.components as Json).parameters as Json
+  const generated = readFileSync(join(ROOT, 'generated/typescript/schema.d.ts'), 'utf8')
+  const generatedAction = (name: unknown) => generated.split('    ' + name + ': {')[1]?.split('\n    };')[0]
+  const schemas = (doc.components as Json).schemas as Json
+  for (const name of ['ErrandDisputeResolveRequest', 'ErrandRiderDefaultRequest']) {
+    expect.soft((schemas[name] as Json).required).toContain('approvalId')
+    expect.soft(generated.split('        ' + name + ': {')[1]?.split('\n        };')[0]).toContain('approvalId:')
+  }
+  const disputeProperties = ((schemas.ErrandDisputeResolveRequest as Json).properties as Json)
+  expect.soft((disputeProperties.upholdUser as Json).description).toContain('待确认期终止订单')
+  expect.soft((schemas.AdminOrderActionRequest as Json).required).not.toContain('approvalId')
+  const genericPath = paths['/api/v2/admin/orders'] as Json
+  const generic = genericPath.post as Json
+  expect.soft(genericPath.parameters).toContainEqual({ $ref: '#/components/parameters/MfaCode' })
+  expect.soft(parameters.MfaCode).toMatchObject({ name: 'X-MFA-Code', in: 'header', required: false })
+  expect.soft(generatedAction(generic.operationId)).toContain('"X-MFA-Code"?:')
+  for (const key of ['refund', 'cancel', 'complete', 'retry-earnings']) {
+    expect.soft(generic.description).toContain('errand.funds.' + key)
+  }
+  for (const [suffix, permission] of [
+    ['dispute/resolve', 'resolve-dispute'], ['post-completion-dispute/resolve', 'resolve-dispute'],
+    ['rider-default', 'rider-default'],
+  ]) {
+    const operation = (paths['/api/v2/admin/errand/orders/{id}/' + suffix] as Json).post as Json
+    expect.soft(operation.description).toContain('errand.funds.' + permission)
+    expect.soft(operation.parameters).toContainEqual({ $ref: '#/components/parameters/RequiredMfaCode' })
+    expect.soft(parameters.RequiredMfaCode).toMatchObject({ name: 'X-MFA-Code', in: 'header', required: true })
+    expect.soft(generatedAction(operation.operationId)).toContain('"X-MFA-Code":')
+  }
+})
+
+it('学校发布工作区和认证开关使用独立输入，历史只读及本人动作限本人端点', () => {
+  const schemas = (doc.components as Json).schemas as Json
+  const request = schemas.SchoolAccessPolicyUpdateRequest as Json
+  expect(request.required).toContain('expectedVersion')
+  expect((request.properties as Json).studentVerificationEnabled).toMatchObject({type:'boolean'})
+  const props = (schemas.SchoolPolicyWorkflowCommand as Json).properties as Json
+  expect((props.operation as Json).enum).toEqual(['SAVE','PUBLISH','SCHEDULE','CANCEL','ROLLBACK'])
+  expect((schemas.SchoolPolicyWorkflowCommand as Json).required).toEqual(expect.arrayContaining(['expectedVersion','expectedDraftVersion','reason']))
+  const paths = doc.paths as Json
+  expect(Object.keys(paths['/api/v2/auth/me/effective-actions'] as Json)).toContain('get')
+  expect(paths['/api/v2/users/{id}/effective-actions']).toBeUndefined()
+  const commands = paths['/api/v2/admin/schools/{id}/access-policy/workspace'] as Json
+  expect((commands.post as Json)['x-roles']).toEqual(['SCHOOL_ADMIN','PLATFORM_ADMIN'])
+})
+
+it('论坛附件区分用途，受限的聚合分域和收藏条目保留可管理元数据', () => {
+  const schemas = (doc.components as Json).schemas as Json
+  const props = (schema: string) => (schemas[schema] as Json).properties as Json
+  expect((props('MediaCreateRequest').purpose as Json).enum).toEqual(expect.arrayContaining(['FORUM_IMAGE', 'CONTENT_IMAGE', 'AVATAR', 'VERIFICATION_PROOF']))
+  expect((props('AggregateSearchResponse').restrictions as Json).properties).toEqual({
+    contents: { $ref: '#/components/schemas/SchoolActionDenialDetails' },
+    users: { $ref: '#/components/schemas/SchoolActionDenialDetails' },
+    goods: { $ref: '#/components/schemas/SchoolActionDenialDetails' },
+  })
+  const required = (schemas.FavoriteItem as Json).required
+  expect(required).toEqual(expect.arrayContaining(['id', 'folderId', 'targetType']))
+  expect(required).not.toContain('targetId')
+})
+
+it('AdminReport exposes the supported public report target types', () => {
+  const schemas = (doc.components as Json).schemas as Json
+  const properties = (schemas.AdminReport as Json).properties as Json
+  expect((properties.targetType as Json).enum).toEqual(['CONTENT', 'COMMENT', 'USER', 'LISTING', 'DIRECT_MESSAGE'])
+})
+
 it('withdrawal status only exposes states backed by settlement facts', () => {
   const components = doc.components as Json
   const schemas = components.schemas as Json
   const status = schemas.WithdrawalStatus as Json
   expect(status.enum).toEqual(['REQUESTED', 'PAID', 'FAILED'])
+})
+
+it('ordinary errand request leaves the configurable fee floor to the current school policy', () => {
+  const schemas = (doc.components as Json).schemas as Json
+  const request = schemas.ErrandOrderCreateRequest as Json
+  const fee = ((request.properties as Json).feeAmountMinor) as Json
+  expect(fee.minimum).toBe(1)
+  expect(String(fee.description)).toContain('minFeeMinor')
+  expect(String(fee.description)).toContain('已付款的冻结运费')
+  expect(String(fee.description)).toContain('卖家承担按当前重量档价')
+  expect(String(fee.description)).not.toContain('按当前重量价目重新核定')
+  expect(String(fee.description)).not.toContain('起送价 ¥2')
+})
+
+it('errand dispute terminal states expose the participant-visible ruling semantics', () => {
+  const schemas = (doc.components as Json).schemas as Json
+  const order = schemas.ErrandOrder as Json
+  const status = ((order.properties as Json).disputeStatus) as Json
+
+  expect(status.enum).toEqual(['NONE', 'OPEN', 'RESOLVED', 'REJECTED'])
+  expect(String(status.description)).toContain('RESOLVED=支持用户')
+  expect(String(status.description)).toContain('REJECTED=维持原判')
+  expect(String(status.description)).toContain('不下发管理员处理理由')
+})
+
+it('ordinary errand create operation documents the dynamic fee range and platform cap', () => {
+  const paths = doc.paths as Json
+  const orders = paths['/api/v2/errand/orders'] as Json
+  const create = orders.post as Json
+  const description = String(create.description)
+
+  expect(description).toContain('minFeeMinor~maxFeeMinor')
+  expect(description).toContain('平台绝对上限 ¥100000')
+  expect(description).toContain('已付款订单冻结运费')
+  expect(description).toContain('当前重量档价')
+  expect(description).not.toContain('必须落在起送价 ¥2')
 })
 const EVENTS_DIR = join(ROOT, 'events')
 const ERROR_CODE_JAVA = join(REPO, 'server-v2', 'feige-kernel', 'src', 'main', 'java', 'com', 'feige', 'v2', 'kernel', 'error', 'ErrorCode.java')
@@ -59,6 +210,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/verifications/me': ['get'],
   // 2026-09-29 批次：PENDING 认证的材料上传位重签（对象存储未装配 503）
   '/api/v2/verifications/{id}/evidence-upload-url': ['post'],
+  // 2026-11-29 认证材料确认并冻结（POST，带 expectedVersion）
+  '/api/v2/verifications/{id}/evidence/{evidenceVersion}/confirm': ['post'],
   // 2026-10-12 H5 同源代理写入认证材料（浏览器直传被页面 CSP 拦，服务端代写同一 evidenceRef）
   '/api/v2/verifications/{id}/evidence-bytes': ['post'],
   '/api/v2/admin/verifications': ['get'],
@@ -66,9 +219,13 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/verifications/{id}/reject': ['post'],
   '/api/v2/admin/verifications/{id}/revoke': ['post'],
   '/api/v2/admin/schools/{id}/access-policy': ['get', 'put'],
+  '/api/v2/admin/schools/{id}/access-policy/workspace': ['get', 'post'],
+  '/api/v2/admin/schools/{id}/access-policy/workspace/preview': ['post'],
+  '/api/v2/auth/me/effective-actions': ['get'],
   '/api/v2/contents': ['post', 'get'],
   // 2026-10-31 作者中心：我的帖子（含审核中/驳回）+ 驳回后重新提交
   '/api/v2/contents/mine': ['get'],
+  '/api/v2/contents/mine/{id}': ['get'],
   '/api/v2/contents/{id}/submit': ['post'],
   '/api/v2/contents/{id}': ['get', 'patch', 'delete'],
   '/api/v2/contents/{id}/repost': ['post'],
@@ -84,7 +241,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/users/{id}/profile': ['get'],
   '/api/v2/users/{id}/contents': ['get'],
   '/api/v2/contents/{id}/comments': ['post', 'get'],
+  // 2026-11-30 论坛互动治理：真实/展示数修正与作者评论置顶；写操作均带幂等键。
+  '/api/v2/contents/{contentId}/comments/{commentId}/pin': ['post'],
+  '/api/v2/contents/{contentId}/comments/{commentId}/unpin': ['post'],
   '/api/v2/comments/{id}': ['delete'],
+  '/api/v2/comments/{id}/context': ['get'],
+  '/api/v2/comments/{id}/legacy-republish': ['post'],
   '/api/v2/comments/{id}/replies': ['post', 'get'],
   '/api/v2/comments/{id}/reports': ['post'],
   '/api/v2/reactions': ['post'],
@@ -101,6 +263,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/users/{id}/reports': ['post'],
   '/api/v2/users/restricts': ['get', 'post'],
   '/api/v2/dm/conversations': ['post', 'get'],
+  // 2026-11-29 会话详情读口（聊天页首屏拉 peer/请求门槛/商品上下文）与目标消息上下文（有界窗口）
+  '/api/v2/dm/conversations/{id}': ['get'],
+  '/api/v2/dm/conversations/{id}/messages/{messageId}/context': ['get'],
   // 2026-10-24 R-3 未读总览：tabBar 红点（totalUnread/pendingRequests 任一非零即亮）
   '/api/v2/dm/unread-summary': ['get'],
   '/api/v2/dm/conversations/{id}/request-accept': ['post'],
@@ -116,6 +281,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/dm/conversations/{id}/read-state': ['get'],
   '/api/v2/dm/messages/{id}/recall': ['post'],
   '/api/v2/dm/messages/{id}/read': ['put'],
+  '/api/v2/dm/messages/{id}/reports': ['post'],
   '/api/v2/dm/messages/forward': ['post'],
   '/api/v2/page-skins': ['get'],
   '/api/v2/notifications': ['get'],
@@ -127,6 +293,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/notifications/platform/{id}/read': ['put'],
   '/api/v2/notifications/{id}/read': ['put'],
   '/api/v2/notifications/read-all': ['put'],
+  '/api/v2/notifications/read-batch': ['put'],
   // 2026-10-31 M2-2 订阅模板配置：用户可读的微信模板（管理端配置下发，未配置的 kind 不出现）
   '/api/v2/notification-subscriptions': ['get'],
   '/api/v2/notification-preferences': ['get', 'put'],
@@ -142,12 +309,16 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/activities/signups/mine': ['get'],
   '/api/v2/boards': ['get'],
   // V109 协议文档公开读：匿名可调（注册页/登录弹窗在拿令牌前要展示协议）
+  '/api/v2/agreements': ['get'],
   '/api/v2/agreements/{docKey}': ['get'],
+  '/api/v2/agreements/images/{imageId}/preview': ['get'],
   // V78 公开校区列表：注册页选校/就近检测，匿名可调（PUBLIC_OPERATIONS 成员）。
   '/api/v2/campuses': ['get'],
   // 2026-10-31 M2 残余 账号封禁申诉：公开写路径（封禁账号无法登录）
   '/api/v2/account-appeals': ['post'],
   '/api/v2/feedback': ['get', 'post'],
+  '/api/v2/feedback/secondhand': ['post'],
+  '/api/v2/feedback/{feedbackId}/follow-up': ['get', 'post'],
   // V120 客户端错误上报（登录态，202 静默）
   '/api/v2/client/errors': ['post'],
   // 课程与课程评价：课程是教务导入的只读面（学生端唯一的 courseId 来源）；
@@ -160,10 +331,13 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/reports/mine': ['get'],
   '/api/v2/secondhand/listings': ['post', 'get'],
   '/api/v2/secondhand/listings/{id}': ['get', 'patch', 'delete'],
+  '/api/v2/secondhand/listings/{id}/appeal': ['get', 'post'],
   // 2026-10-25 P2-4：REMOVED 不再是终态——卖家可重新上架；已下架商品可软删（同批次用户并行改动）
   '/api/v2/secondhand/listings/{id}/relist': ['post'],
+  '/api/v2/secondhand/listings/{id}/price-drop-subscription': ['get', 'put'],
   // 2026-10-08 闲置对标批次：编辑/降价、想要、商品留言、卖家概览、公开橱窗
   '/api/v2/secondhand/listings/{id}/want': ['get', 'post', 'delete'],
+  '/api/v2/secondhand/listings/{id}/restock-subscription': ['get', 'put'],
   '/api/v2/secondhand/listings/{id}/comments': ['get', 'post'],
   // 2026-10-28 商品举报用户入口（LISTING 目标；下架/跨校 404 与不存在同答、不落库）
   '/api/v2/secondhand/listings/{id}/reports': ['post'],
@@ -173,20 +347,47 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-25 二手卖家关注/浏览历史/询价/目录（新增批）：关注态读写、浏览历史清空、询价、公开分类/成色目录、管理端目录维护与纠纷列表
   '/api/v2/secondhand/sellers/{id}/follow': ['get', 'post', 'delete'],
   '/api/v2/users/me/followed-sellers': ['get'],
+  // 2026-11-29 本人公开名片：GET 读取昵称/版本、PUT 仅改公开昵称。
+  '/api/v2/users/me/public-profile': ['get', 'put'],
   '/api/v2/users/browse-history': ['get', 'delete'],
+  // 2026-11-15 二手足迹单条删除：幂等 204，前端行内删除按钮同批接入。
+  '/api/v2/users/browse-history/{listingId}': ['delete'],
   '/api/v2/secondhand/listings/{id}/inquire': ['post'],
+  '/api/v2/secondhand/campaigns': ['get'],
+  '/api/v2/secondhand/campaigns/subscribable': ['get'],
+  '/api/v2/secondhand/campaigns/{key}': ['get'],
+  '/api/v2/secondhand/campaigns/{key}/subscription': ['get', 'put', 'delete'],
   '/api/v2/secondhand/categories': ['get'],
+  '/api/v2/secondhand/category-disclosure-templates': ['get'],
   '/api/v2/secondhand/conditions': ['get'],
+  '/api/v2/admin/secondhand/campaigns/preview': ['post'],
+  '/api/v2/admin/secondhand/meeting-places': ['get', 'put'],
+  '/api/v2/admin/secondhand/channel-complaints': ['get', 'post'],
+  '/api/v2/admin/secondhand/channel-complaints/assignees': ['get'],
+  '/api/v2/admin/secondhand/channel-complaints/policy': ['get', 'put'],
+  '/api/v2/admin/secondhand/channel-complaints/{id}': ['get', 'put'],
   '/api/v2/admin/secondhand/categories': ['get', 'post'],
   '/api/v2/admin/secondhand/categories/{code}': ['put', 'delete'],
   '/api/v2/admin/secondhand/conditions': ['get', 'post'],
   '/api/v2/admin/secondhand/conditions/{code}': ['put', 'delete'],
   '/api/v2/admin/secondhand/disputes': ['get'],
   '/api/v2/admin/secondhand/disputes/{orderId}/ruling': ['post'],
+  '/api/v2/admin/secondhand/disputes/{orderId}/cases/{caseId}/terms': ['get'],
   '/api/v2/secondhand/orders': ['post', 'get'],
+  '/api/v2/secondhand/orders/quote': ['get'],
   '/api/v2/secondhand/orders/{id}': ['get'],
+  '/api/v2/secondhand/orders/terms': ['get'],
+  '/api/v2/secondhand/orders/{id}/terms': ['get'],
   '/api/v2/secondhand/orders/{id}/ship': ['post'],
   '/api/v2/secondhand/orders/{id}/confirm': ['post'],
+  '/api/v2/secondhand/orders/{id}/handoff': ['get'],
+  '/api/v2/secondhand/orders/{id}/handoff/issue': ['post'],
+  '/api/v2/secondhand/orders/{id}/handoff/revoke': ['post'],
+  '/api/v2/secondhand/orders/{id}/handoff/verify': ['post'],
+  '/api/v2/secondhand/orders/{id}/meeting': ['get'],
+  '/api/v2/secondhand/orders/{id}/meeting/decision': ['post'],
+  '/api/v2/secondhand/orders/{id}/meeting/negotiations': ['get'],
+  '/api/v2/secondhand/orders/{id}/meeting/proposals': ['post'],
   '/api/v2/secondhand/orders/{id}/refund': ['post'],
   // 2026-10-31 M2-1：卖家同意退款（工单/金额由服务端聚合事实给出）
   '/api/v2/secondhand/orders/{id}/refund/approve': ['post'],
@@ -212,23 +413,33 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-29 二手批次（同分支先行改动）：我的发布列表、卖家自助下架、买家取消未支付订单
   '/api/v2/secondhand/listings/mine': ['get'],
   '/api/v2/secondhand/listings/{id}/remove': ['post'],
+  '/api/v2/secondhand/listings/{id}/confirm-on-sale': ['post'],
+  '/api/v2/secondhand/listings/{id}/sold-offline': ['post'],
   '/api/v2/secondhand/orders/{id}/cancel': ['post'],
   '/api/v2/secondhand/publish-policy': ['get'],
   '/api/v2/secondhand/membership': ['get'],
   '/api/v2/secondhand/membership/orders': ['post'],
-  '/api/v2/secondhand/credit-score': ['get'],
   // 2026-09-30 到期处理预览（§8.8 提前通知）：会员到期/额度回落的影响清单
   '/api/v2/secondhand/membership/expiry-preview': ['get'],
   '/api/v2/admin/secondhand/comments/{id}/delete': ['post'],
   '/api/v2/admin/secondhand/settings': ['get', 'put'],
+  '/api/v2/admin/secondhand/settings/seller-count-preview': ['get'],
+  '/api/v2/admin/secondhand/settings/channel-fee-preview': ['post'],
   // 2026-11-12 V173 二手货款到账期：读当前生效 + 改配置（写操作带 Idempotency-Key，改口径即审计）
   '/api/v2/admin/secondhand/payout-hold': ['get', 'put'],
+  '/api/v2/admin/secondhand/order-image-retention/settings': ['get', 'put'],
+  '/api/v2/admin/secondhand/order-image-retention/orders/{orderId}': ['get'],
+  '/api/v2/admin/secondhand/order-image-retention/orders/{orderId}/holds': ['post'],
+  '/api/v2/admin/secondhand/order-image-retention/orders/{orderId}/holds/release': ['post'],
   // 2026-11-12 V182 二手议价时限：读当前生效 + 改配置（写操作带 Idempotency-Key，改口径即审计）
   '/api/v2/admin/secondhand/trade-timing': ['get', 'put'],
   // 2026-11-12 V183 交易节点时限：兜底放款等待 + 仲裁举证窗（读当前生效 + 改配置，写入即审计）
   '/api/v2/admin/secondhand/trade-nodes': ['get', 'put'],
   // 2026-09-30 二手闲置审核流：待审核队列（GET）+ 审核决策（POST）
   '/api/v2/admin/secondhand/listings': ['get'],
+  '/api/v2/admin/secondhand/appeals': ['get'],
+  '/api/v2/admin/secondhand/appeals/{id}': ['get'],
+  '/api/v2/admin/secondhand/appeals/{id}/decision': ['post'],
   '/api/v2/admin/secondhand/listings/order': ['post'],
   '/api/v2/admin/secondhand/listings/{id}': ['get'],
   '/api/v2/admin/secondhand/listings/{id}/review': ['post'],
@@ -283,9 +494,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/orders/{id}/handoff/cancel': ['post'],
   '/api/v2/errand/riders/me': ['get', 'put'],
   '/api/v2/errand/riders/me/eligibility': ['get', 'put'],
-  // 2026-10-17 补登（V91 骑手规则培训考试）：+1 POST /errand/riders/me/training-pass，
-  // 服务端 80 分及以上记 training_passed_at，是 submitMyRiderEligibility 的后端前置。
-  '/api/v2/errand/riders/me/training-pass': ['post'],
+  // 2026-10-17 补登（V91 骑手规则培训考试）：POST 提交作答；2026-11-29 补登 GET 当前版本/题序（服务端判分）。
+  '/api/v2/errand/riders/me/training-pass': ['get', 'post'],
   // 发布者/管理员只读查看骑手位置摘要（GET 无副作用，不要求幂等键；上报走同路由 POST）
   '/api/v2/errand/orders/{id}/location': ['post', 'get'],
   // 2026-11-12 V175 骑手定向邀约（并行线在途）：待我回应的邀约（GET，上限 50 条有界清单）
@@ -339,10 +549,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/rewards/{code}/redeem': ['post'],
   '/api/v2/me/rating': ['get'],
   '/api/v2/users/{id}/rating': ['get'],
+  '/api/v2/media/{id}/status': ['get'],
   '/api/v2/media/{id}/complete': ['post'],
   // 2026-10-12 H5 同源代理上传：浏览器直传被页面 CSP(connect-src 'self') 拦，改由服务端代写
   '/api/v2/media/{id}/bytes': ['post'],
   '/api/v2/media/{id}/download-url': ['get'],
+  '/api/v2/media/{id}/content': ['get'],
   '/api/v2/ai/conversations': ['post'],
   '/api/v2/ai/conversations/{id}/messages': ['post'],
   '/api/v2/ai/usage': ['get'],
@@ -359,6 +571,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/handoffs/incoming': ['get'],
   // 2026-10-24 治理视角评论列表：审核台"查看全文"的评论区半区（不过滤状态、正文给原文）
   '/api/v2/admin/contents/{contentId}/comments': ['get'],
+  // 2026-11-30 论坛互动治理：帖子与评论展示数修正快照（GET）和更新（PUT）。
+  '/api/v2/admin/contents/{contentId}/reaction-adjustment': ['get', 'put'],
+  '/api/v2/admin/comments/{commentId}/reaction-adjustment': ['get', 'put'],
+  // 2026-11-30 管理员评论置顶/取消，与作者置顶使用独立来源槽。
+  '/api/v2/admin/comments/{commentId}/pin': ['post'],
+  '/api/v2/admin/comments/{commentId}/unpin': ['post'],
   // 管理端评论治理：GET 审核预览 + POST 删除（走 hideByModeration，理由必填落审计）
   '/api/v2/admin/comments/{id}': ['get', 'post'],
   // 内容批量治理：一次请求多 id 同动作，逐条成败回执（successCount + failedIds）
@@ -368,6 +586,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/orders': ['get', 'post'],
   // 2026-10-31 M2 残余 订单工作台详情（五轴 + 费用快照 + trade_order_move 时间线）
   '/api/v2/admin/orders/{id}': ['get'],
+  '/api/v2/admin/orders/{id}/reporting-classification': ['get', 'put'],
   // V129 审批中心：申请列表/发起、详情、复核（强操作的二次确认单，单次使用）
   '/api/v2/admin/approvals': ['get', 'post'],
   '/api/v2/admin/approvals/summary': ['get'],
@@ -386,6 +605,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-11-10 二手跑腿计价分项管理端（并行线在途）：读当前分项 + 保存（后者强制 Idempotency-Key）
   '/api/v2/admin/errand/secondhand-pricing': ['get', 'post'],
   '/api/v2/admin/errand/orders/{id}': ['get'],
+  '/api/v2/admin/errand/orders/{id}/action-preview': ['get'],
   '/api/v2/admin/errand/orders/{id}/receipt-code/reset': ['post'],
   '/api/v2/admin/errand/orders/{id}/rating': ['get'],
   '/api/v2/admin/errand/orders/{id}/contact': ['post'],
@@ -401,6 +621,13 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/users/{id}': ['get'],
   '/api/v2/admin/users/{id}/timeline': ['get'],
   '/api/v2/admin/users/{id}/mute': ['post'],
+  '/api/v2/admin/users/{subjectId}/sanctions': ['get', 'post'],
+  '/api/v2/admin/users/{subjectId}/sanctions/preview': ['post'],
+  '/api/v2/admin/users/{subjectId}/sanctions/{sanctionId}/revoke': ['post'],
+  '/api/v2/admin/sanction-appeals': ['get'],
+  '/api/v2/admin/sanction-appeals/{appealId}/decision': ['post'],
+  '/api/v2/me/sanctions': ['get'],
+  '/api/v2/me/sanctions/{sanctionId}/appeals': ['post'],
   '/api/v2/admin/users/{id}/unmute': ['post'],
   '/api/v2/admin/users/{id}/ban': ['post'],
   '/api/v2/admin/users/{id}/unban': ['post'],
@@ -413,7 +640,18 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/config/scheduled/{id}/cancel': ['post'],
   // 2026-09-29 跑腿 V4 第四批（6.2/6.4）：SLA 救援任务三条 + 风险误判申诉三条
   '/api/v2/admin/errand/orders/{id}/sla-tasks': ['post'],
+  // 2026-11-29 交接定位时段元数据（管理端只读，写管理审计；不返回坐标）
+  '/api/v2/admin/errand/orders/{id}/handoff/history': ['get'],
+  '/api/v2/admin/errand/orders/{id}/finance': ['get'],
+  '/api/v2/admin/errand/orders/{id}/finance/facts': ['get'],
+  '/api/v2/admin/errand/orders/{id}/finance/actions/{auditLogId}': ['get'],
   '/api/v2/admin/errand/sla-tasks': ['get'],
+  '/api/v2/admin/errand/sla-tasks/{taskId}/claim': ['post'],
+  '/api/v2/admin/errand/sla-tasks/{taskId}/transfer': ['post'],
+  '/api/v2/admin/errand/sla-tasks/{taskId}/follow-up': ['post'],
+  '/api/v2/admin/errand/sla-tasks/{taskId}/cancel': ['post'],
+  '/api/v2/admin/errand/sla-tasks/{taskId}/history': ['get'],
+  '/api/v2/admin/errand/sla-owner-candidates': ['get'],
   '/api/v2/admin/errand/sla-tasks/{taskId}/close': ['post'],
   '/api/v2/admin/errand/orders/{id}/risk-appeals': ['post'],
   '/api/v2/admin/errand/risk-appeals': ['get'],
@@ -421,6 +659,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-30 跑腿 V4 第五批（6.1）：校园取送区域管理（列表/新建/更新）
   '/api/v2/admin/errand/zones': ['get', 'post'],
   '/api/v2/admin/errand/zones/{id}': ['put'],
+  // 2026-11-29 跑腿开关/时区策略：本校营业策略、保存策略、时区切换影响预览
+  '/api/v2/admin/errand/policy': ['get', 'put'],
+  '/api/v2/admin/errand/policy/timezone-preview': ['get'],
   '/api/v2/admin/boards': ['get', 'post'],
   '/api/v2/admin/boards/{boardId}': ['put'],
   '/api/v2/admin/announcements': ['get', 'post'],
@@ -429,14 +670,19 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-31 M2 打磨 公告撤回（已发布 -> WITHDRAWN，读者列表立即消失）
   '/api/v2/admin/announcements/{id}/withdraw': ['post'],
   '/api/v2/admin/pages': ['get', 'post'],
+  '/api/v2/admin/pages/agreement-references': ['get'],
   '/api/v2/admin/page-skins': ['get', 'put'],
   // 2026-09-29 批次：页面草稿 REST（新建 / 追加修订 / 读 head，修订号与发布版本同线）
   '/api/v2/admin/pages/drafts': ['post'],
   '/api/v2/admin/pages/{pageId}/drafts': ['get', 'put'],
   '/api/v2/admin/pages/{pageId}/revisions': ['get'],
   '/api/v2/admin/pages/{pageId}/revisions/{revision}': ['get'],
+  '/api/v2/admin/pages/{pageId}/releases': ['get'],
+  '/api/v2/admin/pages/releases': ['get'],
   '/api/v2/admin/media': ['get'],
   '/api/v2/admin/media/{mediaId}/download-url': ['get'],
+  // 2026-11-20 管理端素材批量签发（admin 语义，审核队列缩略图一次一签）
+  '/api/v2/admin/media/download-urls': ['post'],
   // 2026-10-08 管理端审核预览（产品拍板）：不限 APPROVED，签发写 media.audit-preview 审计
   '/api/v2/admin/media/{mediaId}/audit-url': ['get'],
   // 2026-10-08 批次：管理端骑手列表（本校全部骑手档案行）
@@ -456,6 +702,13 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   '/api/v2/admin/reports': ['get'],
   '/api/v2/admin/reports/{id}/decision': ['post'],
+  '/api/v2/admin/reports/{id}/dm-evidence': ['get'],
+  // 2026-11-15 内容治理申诉（W2-I-P1-002 收口）：提交/我的列表 + 管理端队列/详情/裁决
+  '/api/v2/appeals': ['post'],
+  '/api/v2/appeals/mine': ['get'],
+  '/api/v2/admin/appeals': ['get'],
+  '/api/v2/admin/appeals/{id}': ['get'],
+  '/api/v2/admin/appeals/{id}/decision': ['post'],
   // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体；CONTENT 目标走 /admin/contents/{id}
   // （POST 删除见上方 admin/comments 条目，同一路由）
   // 2026-10-02 论坛设置中心（B5）：管理端读写 + 小程序 client 键
@@ -466,10 +719,16 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/feedback': ['get', 'post'],
   // 2026-10-31 反馈详情（M2）：列表不解密正文，处置前按 id 取一次
   '/api/v2/admin/feedback/{feedbackId}': ['get'],
-  // V109 协议文档管理：有界清单 + 详情/改写/发布/下线（写操作均声明 Idempotency-Key）
-  '/api/v2/admin/agreements': ['get'],
+  '/api/v2/admin/feedback/{feedbackId}/follow-up': ['get'],
+  // V109 协议文档管理：游标清单 + 任意文章创建 + 详情/改写/发布/下线
+  '/api/v2/admin/agreements': ['get', 'post'],
   '/api/v2/admin/agreements/{docKey}': ['get', 'put'],
+  '/api/v2/admin/agreements/actions/{actionKey}': ['get', 'put'],
   '/api/v2/admin/agreements/{docKey}/publish': ['post'],
+  '/api/v2/admin/agreements/{docKey}/schedule': ['get', 'post'],
+  '/api/v2/admin/agreements/{docKey}/schedule/{scheduleId}/cancel': ['post'],
+  '/api/v2/admin/agreements/{docKey}/revisions': ['get'],
+  '/api/v2/admin/agreements/{docKey}/revisions/{revisionId}': ['get'],
   '/api/v2/admin/agreements/{docKey}/offline': ['post'],
   // V109 底部导航配置：管理端读写 + 小程序端读
   '/api/v2/admin/nav-config': ['get', 'put'],
@@ -543,6 +802,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 契约与两端实现都在，只有这张表漏了 8 条路径 8 个操作。
   '/api/v2/admin/errand/orders/{id}/dispute/resolve': ['post'],
   '/api/v2/admin/errand/orders/{id}/post-completion-dispute/resolve': ['post'],
+  '/api/v2/admin/errand/orders/{id}/rider-candidates': ['get'],
   '/api/v2/admin/errand/orders/{id}/rider-default': ['post'],
   '/api/v2/admin/errand/orders/{id}/risk': ['post'],
   // 2026-11-12 V175 定向邀约（并行线在途）：查该单已发的邀约（GET）+ 点名请某位骑手（POST，
@@ -562,6 +822,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-28 管理端骑手收益明细（对账/申诉取证按骑手电查）
   '/api/v2/admin/errand/riders/{id}/earnings': ['get'],
   '/api/v2/media/download-urls': ['post'],
+  // 2026-11-27 管理端/小程序「最近一笔退款」只读投影（后端 V2PaymentController 已上线，
+  // 契约此前补了这一条而本表漏登记 ⇒ 「路径与方法完全一致」判红）。
+  '/api/v2/payments/{id}/refunds/latest': ['get'],
   '/api/v2/secondhand/orders/{id}/return-goods': ['post'],
   // 2026-10-13 P0-4 媒体审核台接入层收尾：此前队列写入与决策口都在、唯独没有 HTTP 入口，
   // 媒体恒停在 PENDING（证据策略 REQUIRED 时取货/送达 100% 阻断）。
@@ -589,6 +852,22 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 登记在 CONTRACT_ONLY_WITH_REASON 里说明"前端不调用"的理由。
   '/api/v2/health/ready': ['get'],
   '/api/v2/health/migrations': ['get'],
+  '/api/v2/admin/system/health': ['get'],
+  // 2026-12-01 补登 6 条"契约与后端都在、此表漏登记"的路由（legacy 匿名历史内容治理 +
+  // 工单私信证据 + 骑手资金视图）。补登不改口径：幂等键/租户上下文/游标分页这些审计规则
+  // 打印到这里即同样生效，此前它们只是没被扫到。
+  '/api/v2/admin/errand/riders/{id}/finance': ['get'],
+  '/api/v2/admin/feedback/{feedbackId}/dm-evidence': ['post', 'get'],
+  '/api/v2/admin/secondhand/legacy-anonymous-notice-policy': ['get', 'put'],
+  // 2026-12-08 历史匿名策略审批（列表/申请/裁决）与逐条逾期处置审计：3 路径、4 操作。
+  '/api/v2/admin/secondhand/legacy-anonymous-policy-approvals': ['get', 'post'],
+  '/api/v2/admin/secondhand/legacy-anonymous-policy-approvals/{id}/decision': ['post'],
+  '/api/v2/admin/secondhand/legacy-anonymous-overdue-audits': ['get'],
+  '/api/v2/admin/secondhand/legacy-republish-consents': ['get'],
+  '/api/v2/comments/me/legacy-anonymous': ['get'],
+  '/api/v2/secondhand/me/legacy-anonymous-comments': ['get'],
+  '/api/v2/secondhand/meeting-places': ['get'],
+  '/api/v2/secondhand/meeting-places/{placeCode}/slots': ['get'],
 }
 
 const WRITE_METHODS: HttpMethod[] = ['post', 'put', 'patch', 'delete']
@@ -622,7 +901,11 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-10-31 V129 审批中心：+1 游标列表（GET /admin/approvals），77 → 78。
 // 2026-10-31 V131 二手议价：+2 游标列表（我的还价 / 收到的还价），78 → 80。
 // 2026-10-31 V135 积分商城：+2 游标列表（我的兑换记录 / 管理端兑换队列），80 → 82。
-const EXPECTED_LIST_OPERATIONS = 82
+// 2026-11-15 内容治理申诉：+1 游标队列（GET /admin/appeals，x-list），82 → 83。
+// 2026-12-01 legacy 匿名历史内容治理：+2 游标队列（GET /comments/me/legacy-anonymous、
+//   GET /secondhand/me/legacy-anonymous-comments；管理端复投同意队列此前已计入），89 → 91。
+// 2026-12-08 策略审批列表与逐条逾期处置审计各新增一个游标 GET：95 → 97。
+const EXPECTED_LIST_OPERATIONS = 98
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -631,12 +914,16 @@ const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback
  * Every entry must state why entry-level dedup is unnecessary — the default stays "declare the key".
  */
 const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
+  adminUpdateSecondhandChannelComplaintPolicy: 'expectedVersion compare-and-set permits only one write for a policy version. A repeated request returns a conflict and the client reads back the current policy. The request key is validated but not stored.',
   rateSecondhandOrder: 'Database uniqueness on tenant, order, and rater returns 409 for duplicate submissions; this service does not consume request keys.',
   // V101 跑腿双向评价（2026-10-23）：一人一单一次由 (order_id, rater_account_id) 唯一键裁决——
   // 重复提交一律 409（不静默返回旧行），幂等键仅按契约 (vi) 声明，不消费。
   errandRateOrder: 'Database uniqueness on order and rater returns 409 for duplicate ratings; this service does not consume request keys.',
   // V102/P1 催单：重复触达由催单冷却 CAS（last_urge_at 冷却窗）裁决为 429，端点不消费请求键。
   errandUrgeOrder: 'Urge dedup is adjudicated by the per-order cooldown CAS (last_urge_at window returns 429); no request key consumed.',
+  // 工单私信证据关联（2026-12-01）：工单 ↔ 私信举报的一对一由 (tenant, ticket) 唯一键裁决。
+  // 重放同一 reportId 直接返回（replay-safe）；换一个 reportId 因"关联不可修改"被 409 拒绝。
+  adminLinkFeedbackDmEvidence: 'One-to-one ticket/report link is arbitrated by the (tenant, ticket) unique key: replaying the same reportId is a no-op, a different one returns 409. No request key consumed.',
   // V94 活动报名族（2026-10-18）：三态的"拒重复"都在领域层，端点不读请求键——
   // 报名：一人一活动一行（tenant+activity+account 唯一），重放返回 200 + 既有行，仅首次插库 201；
   // 取消：状态机守卫，重复取消/已签到取消一律 409，不静默成功；
@@ -671,10 +958,12 @@ const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
  *    换成信封就等于把"事实不可得"重新变成一个只能靠状态码猜的响应。
  */
 const CUTOVER_PROBE_OPERATIONS = ['healthReady', 'healthMigrations']
+const HEADERLESS_IMAGE_OPERATIONS = ['getPublicAgreementImage']
 /** 不需要 bearer token 的封闭例外清单（含上面两条判据：免鉴权是它们能被发布机读到的前提）。
  *  listPublicCampuses（V78）：注册页拿到令牌前就要选校区、小程序登录前要做就近检测，
  *  响应只有校区 ID/名称/坐标，没有任何账号或业务数据；服务端缺省公开集见 V2GatewayProperties。 */
-const PUBLIC_OPERATIONS = ['getPublishedAgreement', 'authRegister', 'authLogin', 'authWechatSession', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
+const PUBLIC_OPERATIONS = ['getPublishedAgreement', 'listPublishedAgreements', ...HEADERLESS_IMAGE_OPERATIONS,
+  'authRegister', 'authLogin', 'authWechatSession', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
     'listPublicCampuses', 'submitAccountAppeal',
     // V-20 同意闭环：注册页在拿到令牌前就要渲染协议勾选区并缓存版本（与 getPublishedAgreement 同因），
     // 响应只有协议键/版本/名称/正文页路径，没有任何账号或业务数据。
@@ -724,9 +1013,16 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   // 2026-10-31 二手订单状态轨迹：一单的 trade_order_move 事实有界（maxItems 200），
   // 当事人一次拉全、按发生顺序渲染，不翻页。
   'components/schemas/SecondhandOrderTimelineResponse',
+  // 运营每条专题最多精选 30 件，按固定编排顺序一次返回。
+  'components/schemas/SecondhandCampaign',
+  // 2026-11-29 目标消息上下文：items 是目标前后各 ≤20 条的有界窗口（maxItems 41），
+  // 用 olderCursor/newerCursor 续读窗口外侧，不是 items+nextCursor+hasMore 的通用列表信封。
+  'components/schemas/DmMessageContext',
   // 2026-10-30 交接收件箱：只含"给我的、仍 OFFERED"的交接，单账号同时可接要约以个位数计
   // （发起方同一订单同时只能有一条 OPEN，且交接是短时动作），maxItems 100，一次拉全不翻页。
   'components/schemas/ErrandIncomingHandoffList',
+  // 2026-11-29 后台交接定位时段历史：一单交接次数以个位数计，有 errand.orders 权限，不返回坐标。
+  'components/schemas/AdminErrandHandoffLocationHistory',
   // 2026-10-09 地址簿：每账号硬上限 50 条（服务端 QUOTA_EXCEEDED），列表一次拉全、不翻页。
   'components/schemas/AddressBookListResponse',
   // 2026-11-06 组局报名名册（P0-8）：items 有界（上限=容量 maxItems 500），一次拉全、不翻页。
@@ -752,8 +1048,6 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   // 2026-10-24 私信治理：单会话单页有界 ≤200（x-list: false + limit 上限 200 + maxItems 200），
   // 与二手订单聊天查看（AdminOrderConversationView.messages）同口径——取证一次拉全，不翻页。
   'components/schemas/AdminDmMessagesResponse',
-  // V109 协议文档列表：doc_key 由服务端词表封死（固定键集），一次拉全、不翻页（同校区列表因）。
-  'components/schemas/AgreementListResponse',
   // V109 底部导航配置体：槽位硬上限 5（maxItems 5），是配置对象不是数据列表。
   'components/schemas/NavConfigPayload',
   // 2026-10-31 M2-2 订阅模板配置：kind 词表由通知渠道配置封死（maxItems 32），一次拉全、不翻页。
@@ -795,6 +1089,9 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   // 两者都是「按人/按单少量」的有界清单，不是游标流。
   'components/schemas/RiderInvitePage',
   'components/schemas/AdminErrandRiderInvites',
+  // 2026-11-29 评论详情上下文：以目标评论为中心的双向窗口（items 上限 41，另有 olderCursor/newerCursor
+  // 与 hasOlder/hasNewer 表示前后还有没有），不是单向游标流；一次给根评论 + 窗口，避免详情页拼多次请求。
+  'components/schemas/CommentContext',
 ]
 
 // ==================== 小工具 ====================
@@ -983,8 +1280,7 @@ describe('V2 路由表', () => {
     // POST .../handoff/confirm、POST .../handoff/cancel），共 160 条操作。
     // 2026-09-30 二手闲置 V2 批次：+6 发布资格策略（GET /secondhand/publish-policy）、
     // 会员产品与权益（GET /secondhand/membership）、购买会员（POST /secondhand/membership/orders）、
-    // 信用分（GET /secondhand/credit-score）、管理端全局设置（GET+PUT /admin/secondhand/settings），
-    // 共 166 条操作。
+    // 管理端全局设置（GET+PUT /admin/secondhand/settings）。信用分读取端点已按产品要求下线。
     // 2026-09-30 论坛 P0 止血：+1 楼中楼回复读取（GET /comments/{id}/replies，
     // 此前回复只有 POST、全端无法展开楼中楼），共 167 条操作。
     // 2026-09-30 论坛 Phase 1：+1 删除自己的评论（DELETE /comments/{id}，
@@ -1103,7 +1399,34 @@ describe('V2 路由表', () => {
     //   一并按现值计）：485 → 493；同日 V181 拆除风险准备金 GET/PUT 两条，493 → 491。
     // 2026-11-12 V182 议价时限 GET/PUT +2：491 → 493。
     // 2026-11-12 V183 交易节点时限 GET/PUT +2：493 → 495。
-    expect(TABLE_OPERATIONS.length).toBe(495)
+    // 2026-11-15 内容治理申诉 5（提交/我的列表 + 管理端队列/详情/裁决）：495 → 500。
+    // 2026-11-15 二手足迹单条删除 DELETE /users/browse-history/{listingId}：500 → 501。
+    // 2026-11-20 管理端素材批量签发 POST /admin/media/download-urls：501 → 502。
+    // 2026-11-29 作者本人全文读取 +1，503 → 504。
+    // 2026-11-29 骑手考试 GET /errand/riders/me/training-pass +1，页面发布历史 GET +1：504 → 506。
+    // 2026-11-29 发布看板 GET /admin/pages/releases +1：506 → 507。
+    // 2026-11-29 评论上下文 GET /comments/{id}/context +1、通知批量已读 POST /notifications/read-batch +1：507 → 509。
+    // 本人媒体状态 GET /media/{id}/status。
+    // 2026-11-29 聊天页会话详情 GET /dm/conversations/{id} + 目标消息上下文
+    // GET /dm/conversations/{id}/messages/{messageId}/context：510 → 512。
+    // 2026-11-29 认证材料确认冻结 POST /verifications/{id}/evidence/{evidenceVersion}/confirm：512 → 513。
+    // 2026-11-29 交接定位时段历史只经后台 errand.orders 权限路径暴露：513 → 514。
+    // 2026-11-29 跑腿开关/时区策略三条（GET/PUT policy、GET timezone-preview）：518 → 521。
+    // 2026-11-29 本人公开名片 GET/PUT /users/me/public-profile：522 → 524。
+    // 2026-11-29 管理端骑手候选列表 GET /admin/errand/orders/{id}/rider-candidates：524 → 525。
+    // 2026-11-30 论坛互动治理新增 8 个操作，随后私信举报/证据读取新增 2 个操作。
+    // 2026-12-03 公开规则中心增加有界目录：561 → 562。
+    // 2026-12-03 历史匿名评论实名重发：+1 条操作，566 → 567。
+    // 2026-12-04 规则预约发布 GET/POST 与取消 POST：567 → 570。
+    // 2026-12-04 二手下单适用规则配置 GET/PUT：570 → 572。
+    // 2026-12-05 二手品类披露模板公开读取 GET：584 → 585。
+    // 校园专题 3 条，面交核验 4 条，公共地点 5 条，渠道投诉 4 条，降价提醒 2 条，地点协商 3 条。
+    // 2026-12-07 商品审核申诉：卖家 GET/POST + 管理端队列/详情/裁决共 +5。
+    // 2026-12-07 V270 campaign reminder routes (+3 methods) and V271 image retention (+5 methods): 611 → 620.
+    // 2026-12-08 历史匿名策略审批 GET/POST、裁决 POST、逾期处置审计 GET：620 → 624。
+    // 2026-12-08 渠道投诉负责人候选 GET：624 → 625。
+    // V281 普通工单二手来源与补充说明 +4。
+    expect(TABLE_OPERATIONS.length).toBe(632)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1290,7 +1613,25 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     //   （同日 V181 拆除风险准备金，risk-reserve PUT 退场，183 → 182）。
     // 2026-11-12 V182 议价时限 PUT +1：182 → 183。
     // 2026-11-12 V183 交易节点时限 PUT +1：183 → 184。
-    expect(requestBodies.length).toBe(184)
+    // 2026-11-15 内容治理申诉（W2-I-P1-002）：createAppeal POST + adminDecideAppeal POST +2：184 → 186。
+    // 2026-11-20 二手目录/成色字典 +4 请求体（create/update × category/condition，契约此前漏登记）：
+    //   186 → 190；同日管理端素材批量签发 +1（POST admin/media/download-urls）：190 → 191。
+    // 2026-11-29 通知批量已读 POST /notifications/read-batch 带请求体：191 → 192。
+    // 2026-11-29 工作树后续批次补计 3 个带请求体写口（含认证材料确认冻结）：192 → 195。
+    // 2026-11-29 晚批再 +3（实读 198；上一行 197 为当时读数，新增口含校规工作流/证据版本等）。
+    // 2026-11-29 跑腿策略 PUT /admin/errand/policy（ErrandSchoolPolicyUpdateRequest）+1：198 → 199。
+    // 2026-11-29 本人公开名片 PUT /users/me/public-profile（MyPublicProfileUpdateRequest）+1：199 → 200。
+    // 2026-11-30 论坛互动治理新增帖子/评论修正、管理员置顶/取消的 4 个 requestBody：209 → 213。
+    // 2026-11-30 私信举报新增 reportDmMessage requestBody：213 → 214。
+    // 2026-12-01 补登三处漏计请求体（工单私信证据关联 POST、二手匿名提示策略 PUT、
+    //   以及此前只进契约未进统计的一处）：214 → 217。
+    // 2026-12-04 二手下单适用条款配置 PUT 新增请求体，220 → 221。
+    // 2026-12-05 人工渠道投诉登记与更新各新增一个 requestBody，233 → 235。
+    // 2026-12-07 商品申诉提交与终局裁决各新增一个 requestBody，235 → 237。
+    // 2026-12-07 V271 order image retention adds policy PUT and two hold request bodies: 237 → 240.
+    // 2026-12-08 策略审批申请与裁决各新增一个必填 requestBody：240 → 242。
+    // V281 关联工单创建和补充说明各新增一个请求体。
+    expect(requestBodies.length).toBe(245)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1362,6 +1703,8 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
     // 下面第三类成立方式要做"确实没有币种列"的登记，不是给了名字就放行。
     'components/schemas/SecondhandErrandPricingTierInput',
     'components/schemas/AdminSecondhandErrandPricingTier',
+    // 2026-12-03 渠道合同费配置：领域模型以 Money.ofCnyMinor 固定 CNY，配置不接受外部币种。
+    'components/schemas/SecondhandChannelFeeRule',
   ])
   /** 豁免的成立方式之一（封闭名单）：PATCH 部分更新复用行内既有币种，服务端按当前行币种裁决。 */
   const PATCH_REUSE_ROW_CURRENCY = new Set(['components/schemas/SecondhandListingUpdateRequest'])
@@ -1369,6 +1712,13 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
   const SINGLE_CURRENCY_TABLE_SCHEMAS = new Set([
     'components/schemas/SecondhandErrandPricingTierInput',
     'components/schemas/AdminSecondhandErrandPricingTier',
+  ])
+  /**
+   * 豁免的成立方式之四（封闭名单）：配置对象的金额在领域模型中固定为 CNY，
+   * 不接受外部币种，也没有可切换的币种列。该名单只允许明确标注 CNY 的配置 schema。
+   */
+  const FIXED_CURRENCY_CONFIG_SCHEMAS = new Set([
+    'components/schemas/SecondhandChannelFeeRule',
   ])
   /** 豁免不是免检：组件 schema 必须能从自己的 allOf 基座继承到 currency，否则这条豁免在掩盖缺币种的出参。
    *  注意 allObjectSchemas 会钻进 allOf 成员，成员节点上没有 allOf 键，所以按组件名回文档现读。 */
@@ -1380,11 +1730,35 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
     const bases = isObject(component) && Array.isArray(component.allOf) ? (component.allOf as Json[]) : []
     return bases.some((base) => Object.keys(propertiesOf(deref(base) as Json)).includes('currency'))
   }
+  it('跑腿处置影响的可空金额对象保留分单位与币种', () => {
+    const impact = propertiesOf(deref({ $ref: '#/components/schemas/AdminErrandActionImpact' }) as Json)
+    for (const key of ['amount', 'posted']) {
+      const variants = (impact[key] as Json).anyOf as Json[]
+      expect(variants, `${key} 必须是可空 Money 对象`).toHaveLength(2)
+      expect(variants.some((variant) => variant.type === 'null')).toBe(true)
+      const money = variants.find((variant) => variant.$ref === '#/components/schemas/AdminErrandFinanceAmount')
+      expect(money, `${key} 必须引用统一金额对象`).toBeDefined()
+      const schema = deref(money) as Json
+      expect(schema.required).toEqual(expect.arrayContaining(['minor', 'currency']))
+      const props = propertiesOf(schema)
+      expect(schemaType(props.minor)).toContain('integer')
+      expect(schemaType(props.currency)).toContain('string')
+    }
+  })
+  it('固定 CNY 的渠道费用配置明确标注金额币种', () => {
+    const schema = ((doc.components as Json).schemas as Json).SecondhandChannelFeeRule as Json
+    const props = propertiesOf(schema)
+    for (const key of ['fixedCostMinor', 'minimumPlatformMarginMinor']) {
+      expect(String((props[key] as Json).description), `${key} 必须声明固定 CNY 币种`).toContain('CNY')
+    }
+  })
   it('每个金额字段都是整数且同级存在 currency（豁免清单封闭，见 CURRENCY_SIBLING_EXEMPT）', () => {
     const visited: string[] = []
     for (const { schema, name } of allObjectSchemas()) {
       const props = propertiesOf(schema)
-      const moneyKeys = Object.keys(props).filter(isMoneyField)
+      // 该字段由上方的可空 Money 对象断言覆盖，其他金额仍走通用标量检查。
+      const moneyKeys = Object.keys(props).filter((key) => isMoneyField(key)
+        && !(name === 'components/schemas/AdminErrandActionImpact' && key === 'amount'))
       if (moneyKeys.length === 0) continue
       visited.push(name)
       for (const key of moneyKeys) {
@@ -1396,12 +1770,12 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
         expect(types, `${label} 不得是字符串小数`).not.toContain('string')
       }
       if (CURRENCY_SIBLING_EXEMPT.has(name)) {
-        // 豁免必须落在三种成立方式之一，否则红：(a) 从 allOf 基座继承 currency；
-        // (b) PATCH 复用行内币种；(c) 整表单一币种口径（金额列在迁移里就没有 currency 伴列）。
+        // 豁免必须落在四种成立方式之一，否则红：(a) 从 allOf 基座继承 currency；
+        // (b) PATCH 复用行内币种；(c) 整表单一币种口径；(d) 固定 CNY 配置对象。
         if (currencyInheritedFromAllOf(name)) continue
         if (PATCH_REUSE_ROW_CURRENCY.has(name)) continue
-        expect(SINGLE_CURRENCY_TABLE_SCHEMAS.has(name),
-          `${name} 被登记为缺 currency 的豁免，但既无同级 currency、非 PATCH 复用行币种，也非单一币种表`).toBe(true)
+        expect(SINGLE_CURRENCY_TABLE_SCHEMAS.has(name) || FIXED_CURRENCY_CONFIG_SCHEMAS.has(name),
+          `${name} 被登记为缺 currency 的豁免，但既无同级 currency、非 PATCH 复用行币种、非单一币种表，也非固定币种配置对象`).toBe(true)
         continue
       }
       // 币种可以随字段名成对下发（feeMinor + feeCurrency、priceMinor + priceCurrency）：
@@ -1423,6 +1797,9 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
     for (const { schema, name } of allObjectSchemas()) {
       if (LEGACY_PROVIDER_SCHEMAS.test(name)) continue
       for (const [key, value] of Object.entries(propertiesOf(schema))) {
+        // timeZoneId / currentTimeZoneId 是 IANA 区域名（如 Asia/Shanghai），不是时刻；不能按 date-time 校验。
+        // timeZonePreviewChecksum 是预览内容摘要（hex），同样不是时刻。
+        if (/timezone/i.test(key)) continue
         if (!key.endsWith('At') && !/time/i.test(key) && key !== 'date') continue
         const resolved = deref(value) as Json
         const types = schemaType(value)
@@ -1439,6 +1816,18 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
 
 describe('写操作幂等键', () => {
   const writes = operations().filter((view) => WRITE_METHODS.includes(view.method))
+  const readOnlyPosts = new Set(['adminPreviewUserSanction', 'previewSecondhandChannelFee'])
+
+  it('处分预览和渠道费试算是无幂等键的只读 POST', () => {
+    const previews = writes.filter((view) => readOnlyPosts.has(view.operationId))
+    expect(previews.map((view) => [view.method, view.path])).toEqual(expect.arrayContaining([
+      ['post', '/api/v2/admin/users/{subjectId}/sanctions/preview'],
+      ['post', '/api/v2/admin/secondhand/settings/channel-fee-preview'],
+    ]))
+    for (const preview of previews) {
+      expect(mergedParameters(preview).some((parameter) => parameter.name === 'Idempotency-Key')).toBe(false)
+    }
+  })
 
   it('写操作规模与路由表一致', () => {
     expect(writes.length).toBe(TABLE_WRITE_COUNT)
@@ -1514,11 +1903,28 @@ describe('写操作幂等键', () => {
     //   管理端 rider-invites POST：256 → 259（V181 拆除 risk-reserve PUT，260 → 259）。
     // 2026-11-12 V182 议价时限 PUT +1：259 → 260。
     // 2026-11-12 V183 交易节点时限 PUT +1：260 → 261。
-    expect(TABLE_WRITE_COUNT).toBe(261)
+    // 2026-11-15 内容治理申诉：+2 写路由（提交申诉、管理端裁决），261 → 263。
+    // 2026-11-15 二手足迹单条删除 DELETE /users/browse-history/{listingId}：263 → 264。
+    // 2026-11-20 管理端素材批量签发 POST /admin/media/download-urls：264 → 265。
+    // 2026-11-29 通知批量已读 POST /notifications/read-batch 计入写操作：265 → 266。
+    // 2026-11-29 认证材料确认冻结 POST /verifications/{id}/evidence/{evidenceVersion}/confirm 计入：266 → 267。
+    // 2026-11-29 跑腿策略 PUT /admin/errand/policy 计入：269 → 270。
+    // 2026-11-29 本人公开名片 PUT /users/me/public-profile 计入：270 → 271。
+    // 2026-11-30 论坛互动治理：两条修正 PUT、管理员 pin/unpin、作者 pin/unpin 共 +6：280 → 286。
+    // 2026-11-30 私信举报 POST /dm/messages/{id}/reports：286 → 287。
+    // 2026-12-01 补登 6 条路由自带 2 个写操作（工单私信证据 POST、匿名提示策略 PUT）：287 → 289。
+    // 2026-12-03 历史匿名评论实名重发：+1 POST /comments/{id}/legacy-republish，291。
+    // 2026-12-04 适用条款配置 PUT 新增管理端写操作，293 → 294。
+    // 2026-12-05 人工渠道投诉登记和更新各新增一个有幂等键的管理写操作，307 → 309。
+    // 2026-12-07 商品审核申诉新增卖家提交和管理员裁决两个写操作。
+    // 2026-12-07 campaign reminder PUT/DELETE and V271 policy/hold writes add five: 311 → 316.
+    // 2026-12-08 策略审批申请与裁决各新增一个强制 Idempotency-Key 的 POST：316 → 318。
+    expect(TABLE_WRITE_COUNT).toBe(321)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
     for (const view of writes) {
+      if (readOnlyPosts.has(view.operationId)) continue
       if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
       const label = `${view.method.toUpperCase()} ${view.path}`
       const header = mergedParameters(view).find((parameter) => parameter.name === 'Idempotency-Key')
@@ -1533,9 +1939,10 @@ describe('写操作幂等键', () => {
     const derived = writes.filter((view) => typeof view.operation['x-idempotency-source'] === 'string')
     expect(derived.map((view) => view.operationId).sort()).toEqual([...DERIVED_IDEMPOTENCY_OPERATIONS].sort())
     expect(Object.keys(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS)).toEqual(
-        ['rateSecondhandOrder', 'errandRateOrder', 'errandUrgeOrder', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup', 'ensureMyInviteCode', 'redeemInviteCode', 'claimGrowthTaskReward', 'recordConsent', 'declineErrandRiderInvite'])
+        ['adminUpdateSecondhandChannelComplaintPolicy', 'rateSecondhandOrder', 'errandRateOrder', 'errandUrgeOrder', 'adminLinkFeedbackDmEvidence', 'signUpForActivity', 'cancelMyActivitySignup', 'adminCheckInActivitySignup', 'ensureMyInviteCode', 'redeemInviteCode', 'claimGrowthTaskReward', 'recordConsent', 'declineErrandRiderInvite'])
     expect(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS.rateSecondhandOrder.trim().length).toBeGreaterThan(30)
     for (const view of writes) {
+      if (readOnlyPosts.has(view.operationId)) continue
       if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
       const label = `${view.method.toUpperCase()} ${view.path}`
       const header = mergedParameters(view).find((parameter) => parameter.name === 'Idempotency-Key') as Json
@@ -1675,7 +2082,7 @@ describe('客户端版本与安全面', () => {
       const header = mergedParameters(view).find((parameter) => parameter.name === 'X-Client-Version')
       if (!header) {
         withoutHeader.push(view.operationId)
-        expect(CUTOVER_PROBE_OPERATIONS,
+        expect([...CUTOVER_PROBE_OPERATIONS, ...HEADERLESS_IMAGE_OPERATIONS],
           `${view.method.toUpperCase()} ${view.path} 缺 X-Client-Version，也不在切换判据豁免清单里`).toContain(view.operationId)
         continue
       }
@@ -1684,7 +2091,7 @@ describe('客户端版本与安全面', () => {
       expect(schemaType(schema)).toContain('string')
     }
     // 反向：清单里的名字若其实带了头，说明豁免过期
-    for (const id of CUTOVER_PROBE_OPERATIONS) {
+    for (const id of [...CUTOVER_PROBE_OPERATIONS, ...HEADERLESS_IMAGE_OPERATIONS]) {
       expect(withoutHeader, `${id} 其实声明了 X-Client-Version，这条豁免该删掉`).toContain(id)
     }
   })
@@ -1724,6 +2131,7 @@ describe('客户端版本与安全面', () => {
     // 2026-09-30 二手闲置 V2 批次：+2 管理端全局设置（GET+PUT /admin/secondhand/settings）
     // 2026-09-30 论坛治理闭环：+2 举报队列与裁决（GET /admin/reports、POST .../decision）
     // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
+    // 2026-12-05 二手人工渠道投诉：列表/登记/详情/跟进 +4，282 → 286。
     // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
     // 2026-10-06 话题管理：+2 GET/POST /admin/topics（幂等创建 + 全量列表），64 → 66
     // 2026-10-07 页面修订历史：+2 GET /admin/pages/{pageId}/revisions、GET .../revisions/{revision}，66 → 68
@@ -1778,7 +2186,21 @@ describe('客户端版本与安全面', () => {
     //   （V181 拆除 risk-reserve GET/PUT，220 → 218）。
     // 2026-11-12 V182 议价时限 GET/PUT +2：218 → 220。
     // 2026-11-12 V183 交易节点时限 GET/PUT +2：220 → 222。
-    expect(TABLE_ADMIN_COUNT).toBe(222)
+    // 2026-11-15 内容治理申诉：+3 管理端路由（队列/详情/裁决），222 → 225。
+    // 2026-11-20 管理端素材批量签发 POST /admin/media/download-urls：225 → 226。
+    // 2026-11-29 页面发布历史 GET /admin/pages/{pageId}/releases（失败原因/回滚关系）：226 → 227。
+    // 2026-11-29 发布看板 GET /admin/pages/releases（本租户最近 N 条）：227 → 228。
+    // 2026-11-29 交接定位时段历史 GET /admin/errand/orders/{id}/handoff/history（管理端只读）：228 → 229。
+    // 2026-11-29 跑腿开关/时区策略三条（GET/PUT policy、GET timezone-preview）：232 → 235。
+    // 2026-11-29 管理端骑手候选列表 GET 补登角色面：235 → 236。
+    // 2026-11-30 论坛互动治理增加 6 个管理端操作：2 个修正 GET/PUT + 管理员置顶/取消：253 → 259。
+    // 2026-11-30 管理端私信举报证据只读 GET /admin/reports/{id}/dm-evidence：259 → 260。
+    // 2026-12-01 补登 6 条路由里 6 个 /admin 操作（骑手资金 GET、工单私信证据 POST/GET、
+    //   匿名提示策略 GET/PUT、复投同意队列 GET）：260 → 266；另 2 个 /comments/me 与
+    //   /secondhand/me 归用户端，不计入管理端面。
+    // 2026-12-07 商品审核申诉的管理端队列/详情/裁决 +3。
+    // 2026-12-08 策略审批列表/申请/裁决与逾期处置审计共新增四个管理端操作：294 → 298。
+    expect(TABLE_ADMIN_COUNT).toBe(303)
   })
 })
 

@@ -34,10 +34,12 @@ const { taro, identity, mediaApi, campusApi, growthApi } = vi.hoisted(() => ({
     logout: vi.fn(),
     me: vi.fn(),
     myVerification: vi.fn(),
+    myEffectiveActions: vi.fn(),
     register: vi.fn(),
     wechatSession: vi.fn(),
     submitVerification: vi.fn(),
     reissueVerificationEvidenceUploadUrl: vi.fn(),
+    confirmVerificationEvidence: vi.fn(),
     getCaptcha: vi.fn(),
     passwordResetChallenge: vi.fn(),
     passwordResetConfirm: vi.fn(),
@@ -98,12 +100,23 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
   return wrapper
 }
 
+/** 材料操作使用已完成本人认证快照加载的会话。 */
+function stubLoggedInSession(): void {
+  taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
+  identity.me.mockResolvedValue({
+    userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
+  })
+  identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  identity.myEffectiveActions.mockResolvedValue({studentVerificationEnabled:true})
   // session store 是全局单例（模块级 Pinia）：每个用例重置，避免 viewer 跨用例泄漏
   useSessionStore().reset()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  identity.confirmVerificationEvidence.mockImplementation(async (id: string) => ({ id, status: 'PENDING', evidenceProgress: 'READY', version: 2, evidenceVersion: 1, currentEvidenceVersion: 1 }))
   identity.getCaptcha.mockResolvedValue({
     captchaId: '01970000-0000-7000-8000-00000000cap1',
     imagePngDataUrl: 'data:image/png;base64,aGVsbG8=',
@@ -152,7 +165,7 @@ describe('v2 登录/学生认证页', () => {
       tenantId: 't-1',
       tenantName: '肥哥大学',
     })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       state: string
@@ -209,7 +222,7 @@ describe('v2 登录/学生认证页', () => {
   it('登出 → session.viewer 清空（token 仍由既有 token store 封装清）', async () => {
     taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
     identity.me.mockResolvedValue({ userId: 'u-1', nickname: '同学A', role: 'STUDENT', tenantId: 't-1' })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
     identity.logout.mockResolvedValue(undefined)
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { handleLogout: () => Promise<void> }
@@ -455,8 +468,26 @@ describe('v2 登录/学生认证页', () => {
     wrapper.unmount()
   })
 
+  it('暂停受理时不展示或提交新的认证表单，仍可进入本人历史', async () => {
+    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
+    identity.me.mockResolvedValue({userId:'learner',role:'STUDENT',verification:'UNVERIFIED',tenantId:'101'})
+    identity.myVerification.mockResolvedValue({status:'UNVERIFIED'})
+    identity.myEffectiveActions.mockResolvedValue({studentVerificationEnabled:false})
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {showVerifyEntry:boolean;verifyForm:{studentNumber:string};handleVerify:()=>Promise<void>}
+    expect(vm.showVerifyEntry).toBe(false)
+    expect(wrapper.text()).toContain('学校已暂停受理新认证申请')
+    vm.verifyForm.studentNumber='202611292222'
+    await vm.handleVerify()
+    expect(identity.submitVerification).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('重复提交认证（STUDENT_VERIFICATION_DUPLICATE）→ 专属文案，不落入通用错误分支', async () => {
     identity.submitVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_DUPLICATE', '重复提交'))
+    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
+    identity.me.mockResolvedValue({userId:'test',role:'STUDENT',verification:'UNVERIFIED',tenantId:'101'})
+    identity.myVerification.mockResolvedValue({status:'UNVERIFIED'})
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       verifyForm: { studentNumber: string }
@@ -478,7 +509,7 @@ describe('v2 登录/学生认证页', () => {
     identity.me.mockResolvedValue({
       userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
     })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       verifyForm: { studentNumber: string }
@@ -490,24 +521,25 @@ describe('v2 登录/学生认证页', () => {
     vm.verifyForm.studentNumber = '20260001'
 
     // 不带 uploadUrl：PENDING 无槽位 → 没有直传入口，但给出"重新获取上传链接"兜底
-    identity.submitVerification.mockResolvedValue({ id: 'v-1', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' })
+    identity.submitVerification.mockResolvedValue({ id: 'v-1', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z' })
     await vm.handleVerify()
     await flushPromises()
-    expect(vm.verifyFeedback).toBe('已提交，等待学校审核')
+    expect(vm.verifyFeedback).toBe('待补材料')
     expect(vm.pendingUploadUrl).toBe('')
     expect(wrapper.text()).not.toContain('选择图片并上传')
     expect(wrapper.text()).toContain('重新获取上传链接')
 
     // 带 uploadUrl：出现上传入口与有效期提示（有效期必须是未来时间，过期会转入重签入口）
+    vm.verification = {status:'REJECTED'} // 新申请只在上一单审核结束后重新开放。
     identity.submitVerification.mockResolvedValue({
-      id: 'v-2', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      id: 'v-2', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z',
       uploadUrl: 'https://oss.example.com/verification-put',
       uploadExpiresAt: '2999-01-01T09:00:00Z',
     })
     await vm.handleVerify()
     await flushPromises()
     expect(vm.pendingUploadUrl).toBe('https://oss.example.com/verification-put')
-    expect(vm.verifyFeedback).toContain('上传证明材料')
+    expect(vm.verifyFeedback).toBe('待补材料')
     expect(wrapper.text()).toContain('选择图片并上传')
     expect(wrapper.text()).toContain('有效期至')
     wrapper.unmount()
@@ -518,6 +550,7 @@ describe('v2 登录/学生认证页', () => {
     taro.chooseMedia.mockResolvedValue({ tempFiles: [{ tempFilePath: 'wxfile://tmp/card.png' }] })
     mediaApi.readFileBytes.mockResolvedValue(bytes)
     mediaApi.putBytesToUploadUrl.mockResolvedValue(undefined)
+    stubLoggedInSession()
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       verification: Record<string, unknown> | null
@@ -526,14 +559,14 @@ describe('v2 登录/学生认证页', () => {
       verifyFeedback: string
     }
     vm.verification = {
-      id: 'v-3', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      id: 'v-3', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z',
       uploadUrl: 'https://oss.example.com/verification-put',
     }
 
     await vm.chooseAndUploadMaterial()
     await flushPromises()
     expect(taro.chooseMedia).toHaveBeenCalledWith({ count: 1, mediaType: ['image'] })
-        expect(mediaApi.readFileBytes).toHaveBeenCalledWith('wxfile://tmp/card.png', undefined)
+    expect(mediaApi.readFileBytes).toHaveBeenCalledWith('wxfile://tmp/card.png', undefined)
     expect(mediaApi.putBytesToUploadUrl).toHaveBeenCalledWith('https://oss.example.com/verification-put', bytes, 'image/png')
     expect(vm.materialState).toBe('done')
     expect(vm.verifyFeedback).toBe('材料已上传，等待学校审核')
@@ -544,6 +577,7 @@ describe('v2 登录/学生认证页', () => {
     taro.chooseMedia.mockResolvedValue({ tempFiles: [{ tempFilePath: 'wxfile://tmp/card.png' }] })
     mediaApi.readFileBytes.mockResolvedValue(new ArrayBuffer(4))
     mediaApi.putBytesToUploadUrl.mockRejectedValue(new Error('直传失败（HTTP 403），请重试'))
+    stubLoggedInSession()
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       verification: Record<string, unknown> | null
@@ -553,7 +587,7 @@ describe('v2 登录/学生认证页', () => {
       verifyFeedback: string
     }
     vm.verification = {
-      id: 'v-4', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      id: 'v-4', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z',
       uploadUrl: 'https://oss.example.com/verification-put',
     }
 
@@ -568,6 +602,7 @@ describe('v2 登录/学生认证页', () => {
 
   it('用户取消选图 → 不算失败，状态保持 idle', async () => {
     taro.chooseMedia.mockRejectedValue({ errMsg: 'chooseMedia:fail cancel' })
+    stubLoggedInSession()
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       verification: Record<string, unknown> | null
@@ -576,7 +611,7 @@ describe('v2 登录/学生认证页', () => {
       materialError: string
     }
     vm.verification = {
-      id: 'v-5', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      id: 'v-5', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z',
       uploadUrl: 'https://oss.example.com/verification-put',
     }
 
@@ -603,18 +638,9 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
     materialState: string
   }
 
-  /** 重签入口只在已登录 success 态渲染：先给页面一个已登录会话。 */
-  function stubLoggedInSession(): void {
-    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
-    identity.me.mockResolvedValue({
-      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
-    })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
-  }
-
   it('PENDING 无槽位 → 重签成功 → 新 uploadUrl 就位并复用直传卡片流程', async () => {
     stubLoggedInSession()
-    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
+    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({ version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING',
       uploadUrl: 'https://oss.example.com/reissued-put',
       // 远期时间：夹具写死"当天"会随真实时钟过期（slotExpired 判真 → slotUsable 翻 false），
       // 与下方"重签成功后选图直传"用例的 2999 口径一致。
@@ -622,7 +648,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ReissueVm
-    vm.verification = { id: 'v-6', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' }
+    vm.verification = { id: 'v-6', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z' }
     await flushPromises()
     expect(vm.showMaterialCard).toBe(true)
     expect(vm.slotUsable).toBe(false)
@@ -630,7 +656,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
 
     await vm.handleReissueUploadUrl()
     await flushPromises()
-    expect(identity.reissueVerificationEvidenceUploadUrl).toHaveBeenCalledWith('v-6', expect.anything())
+    expect(identity.reissueVerificationEvidenceUploadUrl).toHaveBeenCalledWith('v-6', { expectedVersion: 1, evidenceVersion: 1 }, expect.anything())
     expect(vm.pendingUploadUrl).toBe('https://oss.example.com/reissued-put')
     expect(vm.slotUsable).toBe(true)
     expect(vm.reissueError).toBe('')
@@ -643,7 +669,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
     identity.reissueVerificationEvidenceUploadUrl.mockRejectedValue(apiError('CAPABILITY_NOT_CONFIGURED', '对象存储未装配', 503))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ReissueVm
-    vm.verification = { id: 'v-7', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' }
+    vm.verification = { id: 'v-7', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z' }
     await flushPromises()
 
     await vm.handleReissueUploadUrl()
@@ -656,14 +682,14 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
 
   it('uploadExpiresAt 已过 → slotExpired 判真、直传入口收起；重签后恢复', async () => {
     stubLoggedInSession()
-    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
+    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({ version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING',
       uploadUrl: 'https://oss.example.com/fresh-put',
       uploadExpiresAt: '2999-01-01T00:00:00Z',
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ReissueVm
     vm.verification = {
-      id: 'v-8', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      id: 'v-8', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z',
       uploadUrl: 'https://oss.example.com/stale-put',
       uploadExpiresAt: '2020-01-01T00:00:00Z',
     }
@@ -681,7 +707,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
 
   it('重签成功后选图直传走新 uploadUrl（复用原上传卡片流程）', async () => {
     stubLoggedInSession()
-    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
+    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({ version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING',
       uploadUrl: 'https://oss.example.com/reissued-2',
       uploadExpiresAt: '2999-01-01T00:00:00Z',
     })
@@ -690,7 +716,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
     mediaApi.putBytesToUploadUrl.mockResolvedValue(undefined)
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ReissueVm
-    vm.verification = { id: 'v-9', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' }
+    vm.verification = { id: 'v-9', status: 'PENDING', version: 1, evidenceVersion: 1, evidenceProgress: 'MISSING', submittedAt: '2026-09-28T00:00:00Z' }
     await flushPromises()
 
     await vm.handleReissueUploadUrl()
@@ -1043,7 +1069,7 @@ describe('V137 邀请自动绑定', () => {
       userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
       tenantId: 't-1', tenantName: '肥哥大学',
     })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LoginVm
 
@@ -1069,7 +1095,7 @@ describe('V137 邀请自动绑定', () => {
       userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
       tenantId: 't-1', tenantName: '肥哥大学',
     })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
     growthApi.redeemInviteCode.mockRejectedValue(apiError('CONFLICT', '你已使用过邀请码，不能重复兑换', 409))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LoginVm
@@ -1100,7 +1126,7 @@ describe('V137 邀请自动绑定', () => {
       userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED',
       tenantId: 't-1', tenantName: '肥哥大学',
     })
-    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LoginVm
 

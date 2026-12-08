@@ -60,6 +60,15 @@ describe('V3 lowcode preview channel', () => {
     expect(getLowcodePreviewState(message, 0, 'editor-1')).toBeNull()
   })
 
+  it('接收端不整篇深拷贝：schema 复用消息对象，global 独立一份（P2-7）', () => {
+    const state = getLowcodePreviewState(validMessage, 3, 'editor-1')
+    expect(state).not.toBeNull()
+    expect(state!.schema).toBe(validMessage.schema)
+    expect(state!.global).not.toBe(validMessage.global)
+    state!.global.pageBackground = '#000000'
+    expect(validMessage.global.pageBackground).toBe('#09090b')
+  })
+
   it('creates an immutable snapshot rather than sharing editor state', () => {
     const snapshot = createLowcodePreviewMessage({ schema, theme: 'light', sourceId: 'editor-1', revision: 1 })
     schema.pageMeta.title = 'changed after publish'
@@ -87,6 +96,16 @@ describe('V3 lowcode preview channel', () => {
     expect(isLowcodePreviewTapMessage({ ...tap, regionId: '' })).toBe(false)
     expect(isLowcodePreviewTapMessage({ ...tap, type: 'lowcode-v3-document' })).toBe(false)
     expect(isLowcodePreviewTapMessage(undefined)).toBe(false)
+  })
+
+  it('tap additive（画布加选）为可选布尔；普通点选消息形状不变', () => {
+    const base = { sourceId: 'editor-1', nodeId: 'home-title', regionId: 'header-region' }
+    expect(createLowcodePreviewTapMessage(base)).toEqual({ type: 'lowcode-v3-tap', ...base })
+
+    const additive = createLowcodePreviewTapMessage({ ...base, additive: true })
+    expect(additive.additive).toBe(true)
+    expect(isLowcodePreviewTapMessage(additive)).toBe(true)
+    expect(isLowcodePreviewTapMessage({ ...additive, additive: 'yes' })).toBe(false)
   })
 
   it('move message round-trips and rejects malformed payloads', () => {

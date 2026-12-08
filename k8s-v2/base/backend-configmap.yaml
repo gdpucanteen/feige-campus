@@ -76,6 +76,14 @@ data:
   MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "when_authorized"
   MANAGEMENT_METRICS_TAGS_application: "feige-campus-v2"
 
+  # ---- 运营概况页的可选数据源：留空 / 0 = 该格显示"未接入 / 容量未配置"，不猜数 ----
+  # 集群格（探针存活数、节点 CPU/内存）读 Prometheus HTTP API；overlay 按集群实际地址填，
+  # 例如 http://prometheus.monitoring.svc:9090。留空时该格 available=false 并带原因。
+  PROMETHEUS_URL: ""
+  # 图片存储格的容量分母（桶配额字节）。0 = 自动探测：从 PROMETHEUS_URL 读 minio_cluster_capacity_usable_total_bytes；
+  # 用云 OSS（无 MinIO 指标）时必须填真实套餐容量，否则只能报已用与增速、没有百分比与写满天。
+  OSS_CAPACITY_BYTES: "0"
+
   # ---- 写入口闸门（挂载文件为权威源，见 backend-deployment 的 gate 卷）----
   # 停写 = kubectl patch configmap 把 write-enabled 改成 false（文件同步后应用侧拒绝写方法，
   # 返回 503 + ErrorCode 10007 WRITE_FROZEN）。读路径不受影响。

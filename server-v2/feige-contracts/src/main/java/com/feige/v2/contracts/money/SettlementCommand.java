@@ -38,6 +38,19 @@ public record SettlementCommand(
         }
     }
 
+    /** 幂等键重投只允许时间/trace 变化，资金载荷必须完全一致。 */
+    public boolean hasSameSettlementPayloadAs(SettlementCommand other) {
+        return other != null
+                && businessEventId.equals(other.businessEventId)
+                && kind == other.kind
+                && java.util.Objects.equals(aggregateId, other.aggregateId)
+                && java.util.Objects.equals(aggregateType, other.aggregateType)
+                && java.util.Objects.equals(tenantId, other.tenantId)
+                && java.util.Objects.equals(payerAccountId, other.payerAccountId)
+                && java.util.Objects.equals(payeeAccountId, other.payeeAccountId)
+                && amount.equals(other.amount);
+    }
+
     public enum SettlementKind {
         /** 二手担保放款给卖家。 */
         ESCROW_RELEASE(true, true),

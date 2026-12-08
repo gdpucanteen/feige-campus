@@ -1,9 +1,11 @@
 package com.feige.v2.platform.operation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -11,6 +13,8 @@ import java.util.Optional;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.AdSlotRepository;
@@ -116,6 +120,25 @@ class OperationAuditTrailTest {
     }
 
     @Test
+    @DisplayName("私信证据锁定读取按可信租户收窄，服务层仍执行租户一致性校验")
+    void lockFeedbackForEvidenceLinkUsesTrustedTenantAndRetainsTenantCheck() {
+        when(feedback.findByIdForUpdate(SCHOOL, ticketId)).thenReturn(Optional.of(ticketValue));
+
+        FeedbackTicket loaded = service.lockFeedbackForEvidenceLink(admin, ticketId).orElseThrow();
+
+        assertThat(loaded.id()).isEqualTo(ticketId);
+        verify(feedback).findByIdForUpdate(SCHOOL, ticketId);
+
+        FeedbackTicket unexpectedCrossTenantTicket = FeedbackTicket.open(ticketId, SCHOOL + 1,
+                ticketValue.accountId(), "BUG", "跨租户记录", null, T0);
+        when(feedback.findByIdForUpdate(SCHOOL, ticketId)).thenReturn(Optional.of(unexpectedCrossTenantTicket));
+        assertThatThrownBy(() -> service.lockFeedbackForEvidenceLink(admin, ticketId))
+                .isInstanceOf(V2Exception.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
     @DisplayName("运营动作不带审批引用：门槛是状态机（未发布的公告撤不掉），不是二次确认单")
     void operationRowCarriesNoApprovalRef() {
         service.publishAnnouncement(admin, announcementId, null, null);
@@ -125,6 +148,16 @@ class OperationAuditTrailTest {
             assertThat(entry.beforeSummary()).isEqualTo(Announcement.DRAFT);
             assertThat(entry.afterSummary()).isEqualTo(Announcement.PUBLISHED);
         });
+    }
+
+    @Test
+    @DisplayName("立即发布链路：过去的 expireAt 必须被拒——此前只在显式 publishAt 时比对，会发布出生而已过期的公告")
+    void immediatePublishRejectsPastExpireAt() {
+        assertThatThrownBy(() -> service.publishAnnouncement(admin, announcementId, null, T0.minusSeconds(60)))
+                .isInstanceOf(V2Exception.class)
+                .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED))
+                .hasMessageContaining("过期时间必须晚于发布时间");
+        assertThat(audit.entries).isEmpty();
     }
 
     @Test
@@ -164,11 +197,13 @@ class OperationAuditTrailTest {
     }
 
     @Test
-    @DisplayName("OPEN 也能直接结单：应用层先补受理，终态只写一次库，审计 before 仍是 OPEN")
+    @DisplayName("OPEN 直接结单只推进一次版本，审计 before 仍是 OPEN")
     void openFeedbackCanBeClosedDirectly() {
+        long version = ticketValue.version();
         service.closeFeedback(admin, ticketId, "重复提交，直接驳回", FeedbackTicket.OUTCOME_REJECTED);
 
         assertThat(ticketValue.state()).isEqualTo(FeedbackTicket.CLOSED);
+        assertThat(ticketValue.version()).isEqualTo(version + 1);
         assertThat(ticketValue.outcome()).isEqualTo(FeedbackTicket.OUTCOME_REJECTED);
         assertThat(ticketValue.reply()).isEqualTo("重复提交，直接驳回");
         assertThat(audit.entries).singleElement().satisfies(entry -> {

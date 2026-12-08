@@ -14,12 +14,14 @@ vi.mock('../services/api/client', () => clientMock)
 
 const { setActivePinia, createPinia } = await import('pinia')
 const { useSessionStore, fingerprintAccessToken, syncSessionWithTokensEvent } = await import('./session')
+const { clearCrashReport, crashReport, recordCrash } = await import('../shared/crash-buffer')
 
 describe('session store（Pinia）', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     clientMock.currentAccessToken.mockReset()
     clientMock.currentAccessToken.mockReturnValue(null)
+    clearCrashReport()
   })
 
   it('无 token：未登录、指纹为空', () => {
@@ -76,6 +78,13 @@ describe('session store（Pinia）', () => {
     expect(pageA.viewer).toBeNull()
     expect(pageA.tenantCacheKey).toBe('')
     expect(pageA.authenticated).toBe(false)
+  })
+
+  it('reset 一并清空上一会话的崩溃诊断缓冲（#130 换号/登出不残留旧会话条目）', () => {
+    recordCrash('vue.errorHandler', new Error('old session boom'))
+    expect(crashReport()).toHaveLength(1)
+    useSessionStore().reset()
+    expect(crashReport()).toHaveLength(0)
   })
 
   it('token 生命周期 → session：saved（登录/401 刷新成功）同步登录态，cleared（登出/会话死亡）reset', () => {

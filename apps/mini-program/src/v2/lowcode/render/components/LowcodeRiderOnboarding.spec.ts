@@ -57,6 +57,22 @@ describe('LowcodeRiderOnboarding', () => {
     expect(text).not.toContain('已具备接单资格')
   })
 
+  it('驳回原因剥离内部枚举前缀，不把 RIDER_INACTIVE 直接印给用户', () => {
+    const wrapper = mount(LowcodeRiderOnboarding, {
+      props: {
+        state: 'DENIED',
+        eligible: false,
+        deniedReason: 'RIDER_INACTIVE：尚无骑手档案，先在资质页提交材料',
+        reasons: ['DOC_MISSING：学生证缺失'],
+      },
+    })
+    const text = wrapper.find('.lowcode-rider-onboarding__card').text()
+    expect(text).toContain('尚无骑手档案，先在资质页提交材料')
+    expect(text).toContain('学生证缺失')
+    expect(text).not.toContain('RIDER_INACTIVE')
+    expect(text).not.toContain('DOC_MISSING')
+  })
+
   it('点击只抛一个动作；未配 actionId 不抛、不显示入口', async () => {
     const withAction = mount(LowcodeRiderOnboarding, { props: { ...ready, actionId: 'open-onboarding-native' } })
     await withAction.find('.lowcode-rider-onboarding__card').trigger('tap')

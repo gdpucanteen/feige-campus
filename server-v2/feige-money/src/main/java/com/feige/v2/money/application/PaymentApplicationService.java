@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.money.PaymentBizType;
@@ -83,6 +86,12 @@ public class PaymentApplicationService {
      */
     private volatile String tradeFundsMode = TradeFundsPolicy.MODE_PLATFORM_COLLECT;
 
+    private ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(ActionDecisionPort actions) {
+        this.actionDecisions = Objects.requireNonNull(actions);
+    }
+
     /** 由装配层设置；不在业务调用链里改。 */
     public void setTradeFundsMode(String mode) {
         this.tradeFundsMode = TradeFundsPolicy.normalize(mode);
@@ -121,6 +130,10 @@ public class PaymentApplicationService {
         return merchantRouting.merchantIdOf(tenantId, channel);
     }
 
+    public Optional<String> configuredMerchantId(long tenantId, PaymentChannel channel) {
+        return merchantRouting.configuredMerchantId(tenantId, channel);
+    }
+
     /** 创建支付订单命令：{@code payeeAccountId} 决定这笔钱最终落在钱包还是担保户。 */
     public record CreatePaymentCommand(
             long tenantId,
@@ -134,7 +147,16 @@ public class PaymentApplicationService {
             PublicId bizId,
             IdempotencyKey idempotencyKey,
             String traceId,
-            String payerChannelId) {
+            String payerChannelId,
+            ActiveTenant actor) {
+
+        public CreatePaymentCommand(long tenantId, PublicId userId, PublicId walletAccountId,
+                                    PublicId payeeAccountId, String merchantId, PaymentChannel channel,
+                                    Money amount, String bizType, PublicId bizId,
+                                    IdempotencyKey idempotencyKey, String traceId, String payerChannelId) {
+            this(tenantId, userId, walletAccountId, payeeAccountId, merchantId, channel, amount, bizType, bizId,
+                    idempotencyKey, traceId, payerChannelId, null);
+        }
 
         /**
          * 无渠道付款人形态（{@code payerChannelId=null}）：余额/线下语义与既有测试世界使用；
@@ -168,6 +190,13 @@ public class PaymentApplicationService {
         }
 
         String requestDigest() {
+            return paymentRequestDigest(tenantId, walletAccountId, payeeAccountId, merchantId,
+                    channel, amount, bizType, bizId, payerChannelId);
+        }
+
+        private static String paymentRequestDigest(long tenantId, PublicId walletAccountId,
+                PublicId payeeAccountId, String merchantId, PaymentChannel channel, Money amount,
+                String bizType, PublicId bizId, String payerChannelId) {
             // bizType/bizId 必须在摘要里：缺了它们，同一把幂等键换一个业务对象会被判成"同一笔请求"，
             // 于是调用方拿到的是另一笔业务的订单号——比报错更糟，因为它看起来像成功。
             // （交易类支付的 bizId 由下单方传入，不像充值的 bizId 恒等于钱包账户那样自然同值。）
@@ -241,10 +270,28 @@ public class PaymentApplicationService {
     public CreatePaymentResult createPayment(CreatePaymentCommand command) {
         Objects.requireNonNull(command, "command");
         requireCollectionAllowed(command.bizType());
+        requireSchoolAdmission(command);
         // 一个工作单元：订单 + 两张任务 + 幂等占有与完成 + 审计要么全在要么全无。
         // 崩溃在中间留下的"有订单没任务"或"幂等键被占住但订单不存在"都没有任何自愈路径
         // （前者永远不会调渠道，后者会让同一把键一直 IDEMPOTENT_REPLAY）。
         return unitOfWork.inTransaction(() -> createPaymentInTx(command));
+    }
+
+    private void requireSchoolAdmission(CreatePaymentCommand command) {
+        if (actionDecisions == null || command.bizType() == null) return;
+        BusinessAction action = switch (PaymentBizType.valueOf(command.bizType())) {
+            case SECONDHAND -> BusinessAction.SECONDHAND_ORDER_PAY;
+            case ERRAND -> BusinessAction.ERRAND_ORDER_PAY;
+            case VIP -> BusinessAction.SECONDHAND_MEMBERSHIP_PURCHASE;
+            default -> null;
+        };
+        if (action == null) return;
+        ActiveTenant actor = command.actor();
+        if (actor == null || !actor.actorId().equals(command.userId()) || command.bizId() == null) {
+            throw ErrorCode.ACCESS_DENIED.of("支付业务缺少有效付款人或业务对象");
+        }
+        actor.requireSameTenant(command.tenantId());
+        actionDecisions.require(actor, command.bizId(), null, action);
     }
 
     private CreatePaymentResult createPaymentInTx(CreatePaymentCommand command) {
@@ -562,6 +609,32 @@ public class PaymentApplicationService {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + paymentOrderId);
         }
         return order;
+    }
+
+    /** Read the current resource bound to a participant's original trade payment request. */
+    public Optional<PaymentOrder> completedTradePayment(long tenantId, PublicId payerId,
+            PaymentBizType type, PublicId businessId, IdempotencyKey key) {
+        if (type != PaymentBizType.ERRAND && type != PaymentBizType.SECONDHAND) {
+            throw new IllegalArgumentException("Trade payment type required");
+        }
+        return idempotency.find(key.scopedTo(payerId, "create-payment"))
+                .filter(IdempotentCommandRepository.CommandRecord::completed)
+                .map(record -> {
+                    if (!payerId.equals(record.actorId())) {
+                        throw ErrorCode.RESOURCE_NOT_FOUND.of("Payment not found");
+                    }
+                    PaymentOrder order = findForOwner(tenantId, payerId, PublicId.parse(record.resultRef()));
+                    if (!type.name().equals(order.bizType()) || !businessId.equals(order.bizId())) {
+                        throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("Payment key belongs to a different business object");
+                    }
+                    String expected = CreatePaymentCommand.paymentRequestDigest(order.tenantId(),
+                            order.walletAccountId(), order.payeeAccountId(), order.merchantId(), order.channel(),
+                            order.amount(), order.bizType(), order.bizId(), order.payerChannelId());
+                    if (!expected.equals(record.requestDigest())) {
+                        throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("Original payment request digest mismatch");
+                    }
+                    return order;
+                });
     }
 
     /** Public self-service read; tenant-only reads remain available for trusted internal workflows. */

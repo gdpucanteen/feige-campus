@@ -2,11 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import { V2ApiError } from '../../api/client'
+import zhCnAdmin from '../../../../../../packages/i18n/src/locales/zh-CN/admin.json'
+import zhTwAdmin from '../../../../../../packages/i18n/src/locales/zh-TW/admin.json'
+import enUsAdmin from '../../../../../../packages/i18n/src/locales/en-US/admin.json'
+import jaJpAdmin from '../../../../../../packages/i18n/src/locales/ja-JP/admin.json'
 import Settings from './settings.vue'
 
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
-  return { ...mod, ElMessageBox: { alert: vi.fn(), confirm: vi.fn() } }
+  return { ...mod, ElMessageBox: { alert: vi.fn(), confirm: vi.fn(), prompt: vi.fn() } }
 })
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
@@ -91,6 +95,35 @@ beforeEach(() => {
 })
 
 describe('跑腿配置中心（V2）', () => {
+  it.each([
+    { locale: 'zh-CN', messages: zhCnAdmin, existingOrders: '存量订单', commission: '平台抽成', penalty: '骑手违约扣款', stale: '失联', cooldown: '催单冷却', ceiling: '价值声明上限', newQuote: '新报价', creation: '下单校验' },
+    { locale: 'zh-TW', messages: zhTwAdmin, existingOrders: '既有訂單', commission: '平臺抽成', penalty: '騎手違約扣款', stale: '失聯', cooldown: '催單冷卻', ceiling: '價值聲明上限', newQuote: '新報價', creation: '下單驗證' },
+    { locale: 'en-US', messages: enUsAdmin, existingOrders: 'existing orders', commission: 'platform commission', penalty: 'rider default penalty', stale: 'stale-location', cooldown: 'urge cooldown', ceiling: 'declared item-value ceiling', newQuote: 'new quotes', creation: 'order-creation validation' },
+    { locale: 'ja-JP', messages: jaJpAdmin, existingOrders: '既存の注文', commission: 'プラットフォーム手数料', penalty: '配達員の違約金', stale: '位置情報の失効', cooldown: '催促のクールダウン', ceiling: '申告品物価額の上限', newQuote: '新しい見積', creation: '注文作成時の検証' },
+  ])('$locale 配置说明区分快照、存量动作闸门与新报价/下单校验', async ({ messages, existingOrders, commission, penalty, stale, cooldown, ceiling, newQuote, creation }) => {
+    const text = messages.admin.v2.errandConfig
+    expect(text.note).toContain(existingOrders)
+    // 三句话分别描述快照、存量动作、新报价/下单；不能只断言词项存在而漏掉错误分组。
+    const groups = text.effectTimingNote.split(/[。.]\s*/).filter(Boolean)
+    expect(groups).toHaveLength(3)
+    const [snapshot, existingOrderActions, newOrderValidation] = groups
+    for (const term of [commission, penalty]) expect(snapshot).toContain(term)
+    for (const term of [existingOrders, stale, cooldown]) expect(existingOrderActions).toContain(term)
+    expect(existingOrderActions).not.toContain(ceiling)
+    for (const term of [ceiling, newQuote, creation]) expect(newOrderValidation).toContain(term)
+    expect(newOrderValidation).not.toContain(existingOrders)
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.v2-errand-config__note')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('跑腿设置权限页不加载或保存二手独立价目', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.getSecondhandErrandPricing).not.toHaveBeenCalled()
+    expect(mockAdminApi.saveSecondhandErrandPricing).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('首屏读取看板：发布/草稿/历史三段就位', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.phase).toBe('ready')
@@ -99,12 +132,15 @@ describe('跑腿配置中心（V2）', () => {
     expect(wrapper.vm.history).toHaveLength(1)
   })
 
-  it('无发布版本时 published 为空（新订单走内置缺省，页面如实呈现）', async () => {
+  it('无发布版本时明确未发布状态，新订单由服务端拒绝', async () => {
     mockAdminApi.getErrandConfig.mockResolvedValue(board({ published: null }) as never)
     const empty = await mountPage()
     expect(empty.vm.phase).toBe('ready')
     expect(empty.vm.published).toBeNull()
     expect(empty.vm.history).toHaveLength(1)
+    expect(empty.find('.el-empty').exists()).toBe(true)
+    expect(zhCnAdmin.admin.v2.errandConfig.noPublished)
+      .toContain('发布前系统将拒绝新订单')
   })
 
   it('加载失败进错误相位并可重试；错误原文走 describeLoadFailure（带 code 与 traceId，不甩裸 message）', async () => {
@@ -157,6 +193,22 @@ describe('跑腿配置中心（V2）', () => {
     expect(vi.mocked((await import('element-plus')).ElMessageBox).alert).toHaveBeenCalledWith(
       expect.stringContaining('trace-cfg-1'), expect.anything(),
     )
+  })
+
+  it('发布遇到并发版本冲突后重读服务端看板，不用旧视图继续操作', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openPublish(publishedView)
+    mockAdminApi.publishErrandConfig.mockRejectedValue(new V2ApiError({
+      code: 'OPTIMISTIC_LOCK_CONFLICT', number: 409, httpStatus: 409,
+      message: '配置版本已变化，请重载', traceId: 'trace-errand-config-409',
+      retryable: false, details: {}, envelope: true, retryAfterSeconds: null,
+    }))
+
+    await wrapper.vm.submitApproval()
+
+    expect(mockAdminApi.getErrandConfig).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.phase).toBe('ready')
+    expect(wrapper.vm.published?.version).toBe(2)
   })
 
   it('新建草稿：理由过短不发请求；成功后重载看板', async () => {
@@ -263,9 +315,24 @@ describe('跑腿配置中心（V2）', () => {
     expect(mockAdminApi.cancelScheduledErrandConfig).not.toHaveBeenCalled()
 
     vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm')
+    vi.mocked(ElMessageBox.prompt).mockRejectedValueOnce('cancel')
+    await wrapper.vm.cancelScheduled(scheduledView as never)
+    expect(mockAdminApi.cancelScheduledErrandConfig).not.toHaveBeenCalled()
+
+    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm')
+    vi.mocked(ElMessageBox.prompt).mockResolvedValueOnce({ value: '校历调整，取消本次变更' } as never)
     mockAdminApi.cancelScheduledErrandConfig.mockResolvedValue(undefined as never)
     await wrapper.vm.cancelScheduled(scheduledView as never)
-    expect(mockAdminApi.cancelScheduledErrandConfig).toHaveBeenCalledWith(scheduledView.id)
+    expect(mockAdminApi.cancelScheduledErrandConfig).toHaveBeenCalledWith(scheduledView.id,
+      { changeReason: '校历调整，取消本次变更' })
+    expect(vi.mocked(ElMessageBox.prompt)).toHaveBeenLastCalledWith(
+      '请填写撤销定时配置的理由', '撤销定时',
+      expect.objectContaining({
+        inputType: 'textarea',
+        inputValidator: expect.any(Function),
+        inputErrorMessage: '撤销理由须为 2–500 字',
+      }),
+    )
   })
 
   it('新建草稿：依赖违规 422 的服务端 message 原样展示，不吞错误', async () => {
@@ -279,19 +346,23 @@ describe('跑腿配置中心（V2）', () => {
     )
   })
 
-  it('发布：带审批单按契约 body 提交并重载；回滚 = 以历史版本发布新版本', async () => {
+  it('发布：approvalId 可选透传（D2）按契约 body 提交并重载；回滚 = 以历史版本发布新版本', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openPublish(wrapper.vm.drafts[0] ?? publishedView)
     expect(wrapper.vm.approvalOpen).toBe(true)
 
+    // D2 后发布/回滚的 approvalId 是可选审计备注：缺位不再拦，按 undefined 透传
     wrapper.vm.approvalIdInput = ''
-    await wrapper.vm.submitApproval()
-    expect(mockAdminApi.publishErrandConfig).not.toHaveBeenCalled()
-
-    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
     mockAdminApi.publishErrandConfig.mockResolvedValue(publishedView as never)
     await wrapper.vm.submitApproval()
     expect(mockAdminApi.publishErrandConfig).toHaveBeenCalledWith(
+      publishedView.id, { approvalId: undefined },
+    )
+
+    wrapper.vm.openPublish(wrapper.vm.drafts[0] ?? publishedView)
+    wrapper.vm.approvalIdInput = '018f0000-0000-7000-8000-0000000000c1'
+    await wrapper.vm.submitApproval()
+    expect(mockAdminApi.publishErrandConfig).toHaveBeenLastCalledWith(
       publishedView.id, { approvalId: '018f0000-0000-7000-8000-0000000000c1' },
     )
 
@@ -357,76 +428,4 @@ describe('跑腿配置中心（V2）', () => {
     expect(wrapper.vm.approvalReasonInput).toBe('')
   })
 
-})
-
-// ---------------------------------------------------------------- V164 二手闲置跑腿价目表
-
-describe('二手闲置跑腿价目表（V164）', () => {
-  it('缺省读取：三档价目表按元渲染、默认卖家承担、revision 0（不显示成未启用）', async () => {
-    const wrapper = await mountPage()
-    expect(wrapper.vm.shPricing?.revision).toBe(0)
-    expect(wrapper.vm.shPricingForm.enabled).toBe(true)
-    expect(wrapper.vm.shPricingForm.defaultFeeBearer).toBe('SELLER')
-    expect(wrapper.vm.shPricingForm.tiers).toHaveLength(3)
-    // 分 → 元：300 分必须显示 3 元，页面不允许把分当元渲染
-    expect(wrapper.vm.shPricingForm.tiers[0].feeYuan).toBe(3)
-    expect(wrapper.vm.shPricingError).toBe('')
-  })
-
-  it('保存：元换算成分发出，保存后重读服务端事实（不做本地乐观覆盖）', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.shPricingForm.defaultFeeBearer = 'BUYER'
-    wrapper.vm.shPricingForm.tiers[2].feeYuan = 9
-    mockAdminApi.saveSecondhandErrandPricing.mockResolvedValue({ revision: 4 } as never)
-    mockAdminApi.getSecondhandErrandPricing.mockResolvedValue({
-      tiers: [
-        { tierNo: 1, maxWeightGrams: 1000, feeMinor: 300 },
-        { tierNo: 2, maxWeightGrams: 3000, feeMinor: 500 },
-        { tierNo: 3, maxWeightGrams: 5000, feeMinor: 900 },
-      ],
-      enabled: true,
-      defaultFeeBearer: 'BUYER',
-      revision: 4,
-    } as never)
-    await wrapper.vm.saveShPricing()
-
-    expect(mockAdminApi.saveSecondhandErrandPricing).toHaveBeenCalledWith({
-      tiers: [
-        { maxWeightGrams: 1000, feeMinor: 300 },
-        { maxWeightGrams: 3000, feeMinor: 500 },
-        { maxWeightGrams: 5000, feeMinor: 900 },
-      ],
-      enabled: true,
-      defaultFeeBearer: 'BUYER',
-    })
-    expect(wrapper.vm.shPricing?.revision).toBe(4)
-    expect(wrapper.vm.shPricingForm.tiers[2].feeYuan).toBe(9)
-  })
-
-  it('档位乱序不发请求：当场提示递增，不让服务端 400 变成一句看不懂的报错', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.shPricingForm.tiers = [
-      { maxWeightGrams: 3000, feeYuan: 5 },
-      { maxWeightGrams: 1000, feeYuan: 3 },
-    ]
-    await wrapper.vm.saveShPricing()
-
-    expect(mockAdminApi.saveSecondhandErrandPricing).not.toHaveBeenCalled()
-    expect(wrapper.vm.shPricingError).toBe('')
-  })
-
-  it('启用但一档都没有：不发请求，提示至少要一档', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.shPricingForm.tiers = []
-    await wrapper.vm.saveShPricing()
-
-    expect(mockAdminApi.saveSecondhandErrandPricing).not.toHaveBeenCalled()
-  })
-
-  it('读取失败不影响配置中心相位：错误只落在价目表卡片上', async () => {
-    mockAdminApi.getSecondhandErrandPricing.mockRejectedValue(new Error('V164 读失败'))
-    const wrapper = await mountPage()
-    expect(wrapper.vm.phase).toBe('ready')
-    expect(wrapper.vm.shPricingError).toContain('V164 读失败')
-  })
 })

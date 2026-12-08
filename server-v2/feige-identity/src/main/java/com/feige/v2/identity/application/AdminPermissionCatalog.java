@@ -1,6 +1,7 @@
 package com.feige.v2.identity.application;
 
 import java.util.List;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -8,6 +9,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.access.BusinessAction;
 
 /**
  * 管理端权限点目录（V72，代码即事实源）。
@@ -23,6 +25,20 @@ import com.feige.v2.contracts.tenant.ActorRole;
  * </ol>
  */
 public final class AdminPermissionCatalog {
+
+    public static final String ERRAND_REFUND = "errand.funds.refund";
+    public static final String ERRAND_CANCEL = "errand.funds.cancel";
+    public static final String ERRAND_COMPLETE = "errand.funds.complete";
+    public static final String ERRAND_RETRY_EARNINGS = "errand.funds.retry-earnings";
+    public static final String ERRAND_RESOLVE_DISPUTE = "errand.funds.resolve-dispute";
+    public static final String ERRAND_RIDER_DEFAULT = "errand.funds.rider-default";
+    public static final String ERRAND_CONTACT = "errand.sensitive.contact";
+    public static final String ERRAND_FULFILLMENT = "errand.sensitive.fulfillment";
+    public static final String ERRAND_EVIDENCE = "errand.sensitive.evidence";
+    public static final String ERRAND_LOCATION = "errand.sensitive.location";
+    public static final String ERRAND_RECEIPT_STATUS = "errand.sensitive.receipt-status";
+    public static final String ERRAND_RECEIPT_RESET = "errand.sensitive.receipt-reset";
+    public static final String ERRAND_RIDER_DOCUMENTS = "errand.sensitive.rider-documents";
 
     /** 单个权限点：key 是稳定键，label 是默认展示文案（客户端可按键做本地化）。 */
     public record Option(String key, String label) {
@@ -83,6 +99,7 @@ public final class AdminPermissionCatalog {
     public static final Group GROUP_FORUM = new Group("forum", "论坛社区", List.of(
             new Option("forum.contents", "内容审核"),
             new Option("forum.reports", "举报裁决"),
+            new Option("forum.appeals", "申诉裁决"),
             new Option("forum.topics", "话题管理"),
             new Option("forum.boards", "板块管理"),
             new Option("forum.sensitive-words", "敏感词库"),
@@ -91,13 +108,29 @@ public final class AdminPermissionCatalog {
     public static final Group GROUP_ERRAND = new Group("errand", "跑腿配送", List.of(
             new Option("errand.riders", "骑手列表"),
             new Option("errand.orders", "跑腿工作台（订单/处置/救援队列/风险申诉）"),
+            new Option(ERRAND_REFUND, "跑腿退款"),
+            new Option(ERRAND_CANCEL, "取消已付款跑腿订单"),
+            new Option(ERRAND_COMPLETE, "强制完结跑腿订单"),
+            new Option(ERRAND_RETRY_EARNINGS, "重投骑手收益结算"),
+            new Option(ERRAND_RESOLVE_DISPUTE, "裁决跑腿争议"),
+            new Option(ERRAND_RIDER_DEFAULT, "判定骑手违约"),
+            new Option(ERRAND_CONTACT, "查看跑腿联系方式"),
+            new Option(ERRAND_FULFILLMENT, "查看跑腿地址与履约备注"),
+            new Option(ERRAND_EVIDENCE, "查看跑腿交付证据"),
+            new Option(ERRAND_LOCATION, "查看跑腿定位"),
+            new Option(ERRAND_RECEIPT_STATUS, "查看收货码状态"),
+            new Option(ERRAND_RECEIPT_RESET, "重置收货码"),
+            new Option(ERRAND_RIDER_DOCUMENTS, "查看骑手证件"),
             new Option("errand.settings", "跑腿配置中心")));
 
     public static final Group GROUP_SECONDHAND = new Group("secondhand", "二手闲置", List.of(
             new Option("secondhand.review", "商品审核"),
             new Option("secondhand.profile", "用户档案"),
             new Option("secondhand.settings", "交易设置"),
-            new Option("secondhand.fees", "二手佣金对账（只读）")));
+            new Option("secondhand.retention.approve", "匿名历史内容软删除策略审批"),
+            new Option("secondhand.retention.audit", "匿名历史内容处置审计查询"),
+            new Option("secondhand.fees", "二手佣金对账（只读）"),
+            new Option("secondhand.complaints", "二手渠道投诉登记与跟进")));
 
     public static final Group GROUP_TRADE = new Group("trade", "交易与订单", List.of(
             new Option("trade.orders", "订单管理"),
@@ -112,12 +145,21 @@ public final class AdminPermissionCatalog {
             new Option("users.act", "用户处置（封禁/重置凭据/吊销会话）"),
             // 私信治理（2026-10-24）：查看指定用户的会话列表与聊天正文，PII 高敏读——
             // 单列一枚键，不搭 users.read 的车（能看名单的人不一定能看聊天内容）。
-            new Option("users.dm-view", "私信治理查看（会话列表与聊天记录，理由必填）"),
+            new Option("users.dm-view", "按举报或客服工单授权查看单条私信证据（理由必填）"),
             new Option("verifications.review", "学生认证审核"),
             new Option("access.policy", "学校访问策略"),
             new Option("roles.read", "角色与权限查看"),
             new Option("roles.manage", "角色管理（创建/修改/删除）"),
-            new Option("roles.assign", "给账号分配角色")));
+            new Option("roles.assign", "给账号分配角色"),
+            new Option("users.sanctions.read", "校级个人处分与案件信息查看"),
+            new Option("users.sanctions.manage", "校级个人处分建单与解除")));
+
+    /** 处分写权按当前已接通的每个稳定 BusinessAction 单独分配。 */
+    public static final Group GROUP_SANCTIONS = new Group("user-sanctions", "个人处分动作专项写权",
+            Arrays.stream(BusinessAction.values())
+                    .filter(action -> action.wiring == BusinessAction.Wiring.CONFIGURABLE)
+                    .map(action -> new Option("users.sanction." + action.key, action.label + "处分"))
+                    .toList());
 
     public static final Group GROUP_MINIAPP = new Group("miniapp", "小程序运营", List.of(
             new Option("miniapp.editor", "页面装修编辑器与发布"),
@@ -174,7 +216,7 @@ public final class AdminPermissionCatalog {
     /** 固定目录（顺序稳定）。 */
     private static final List<Group> CATALOG = List.of(
             GROUP_OVERVIEW, GROUP_FORUM, GROUP_ERRAND, GROUP_SECONDHAND, GROUP_TRADE,
-            GROUP_USERS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_GROWTH, GROUP_AI, GROUP_MONITOR,
+            GROUP_USERS, GROUP_SANCTIONS, GROUP_MINIAPP, GROUP_MEDIA, GROUP_SERVICE, GROUP_GROWTH, GROUP_AI, GROUP_MONITOR,
             GROUP_SECURITY, GROUP_SETTINGS);
 
     /** 全部权限键 → 目录项（判"键在不在目录里"的唯一依据）。 */
@@ -204,13 +246,15 @@ public final class AdminPermissionCatalog {
                     "forum.settings").contains(key))
             .collect(Collectors.toUnmodifiableSet());
 
-    /** 内容版主：论坛社区的功能面。 */
+    /** 内容版主：论坛社区的功能面（申诉裁决与举报裁决同属治理链，W2-I-P1-002）。 */
     private static final Set<String> MODERATOR_KEYS = Set.of(
-            "forum.contents", "forum.reports", "forum.topics", "forum.boards");
+            "forum.contents", "forum.reports", "forum.appeals", "forum.topics", "forum.boards");
 
     /** 财务运营：订单、资金流水、提现裁决、导出与概况读取。 */
     private static final Set<String> FINANCE_OPERATOR_KEYS = Set.of(
-            "overview.read", "trade.orders", "finance.ledger", "finance.withdrawals", "monitor.exports");
+            "overview.read", "trade.orders", "finance.ledger", "finance.withdrawals", "monitor.exports",
+            ERRAND_REFUND, ERRAND_CANCEL, ERRAND_COMPLETE, ERRAND_RETRY_EARNINGS, ERRAND_RESOLVE_DISPUTE,
+            ERRAND_RIDER_DEFAULT);
 
     private AdminPermissionCatalog() {
     }

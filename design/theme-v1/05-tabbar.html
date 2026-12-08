@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>底栏与令牌</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .spec { padding: 12px 20px 0; }
+  .spec h1 { margin: 5px 0 0; font-size: 20px; letter-spacing: .4px; }
+  .lead { margin: 6px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--ink-2); }
+  .kicker { font-size: 9.5px; letter-spacing: 2.4px; color: var(--brand-deep); font-weight: 700; }
+  .label { margin: 11px 0 6px; font-size: 10.5px; letter-spacing: 1.2px; color: var(--ink-3); }
+  .bar {
+    position: relative; display: flex; align-items: flex-start; justify-content: space-between;
+    height: 66px; padding: 10px 8px 0; background: #fff; border-radius: 22px; box-shadow: var(--sh-1);
+  }
+  .bar .tab { position: relative; }
+  .bar .tab--create .create { width: 44px; height: 44px; margin-top: -2px; }
+  .note { margin-top: 6px; font-size: 10.5px; line-height: 1.55; color: var(--ink-3); }
+  .swatches { display: flex; gap: 8px; }
+  .sw { flex: 1; }
+  .sw i { display: block; height: 30px; border-radius: 10px; }
+  .sw b { display: block; margin-top: 5px; font-size: 9px; font-weight: 500; color: var(--ink-3); letter-spacing: .3px; }
+  .types div { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line-soft); }
+  .types em { font-style: normal; font-size: 9px; color: var(--ink-4); width: 46px; }
+  .radii { display: flex; gap: 8px; }
+  .radius { flex: 1; text-align: center; }
+  .radius i { display: block; height: 28px; background: #fff; border: 1px solid var(--line); }
+  .radius b { display: block; margin-top: 5px; font-size: 9px; color: var(--ink-3); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <div class="kicker">QINGSONG / 青松</div>
+    <h1>底栏与令牌</h1>
+    <p class="lead">底栏只有三个状态：普通、选中、红点。选中不用整槽实心色块，只在图标背后垫一枚软胶囊——视线落在图标上，而不是色块上。</p>
+
+    <div class="label">01 · 普通</div>
+    <div class="bar">
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+        <span>首页</span>
+      </div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+        <span>消息</span>
+      </div>
+      <div class="tab tab--create"><div class="create"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div></div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span>通知</span>
+      </div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+        <span>我的</span>
+      </div>
+    </div>
+    <div class="note">未选中 #8B969C；图标 23px，文字 10px。中间发布键是全页唯一允许投影的元素。</div>
+
+    <div class="label">02 · 选中（软胶囊）</div>
+    <div class="bar">
+      <div class="tab tab--on">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+        <span>首页</span>
+      </div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+        <span>消息</span>
+      </div>
+      <div class="tab tab--create"><div class="create"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div></div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span>通知</span>
+      </div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+        <span>我的</span>
+      </div>
+    </div>
+    <div class="note">软胶囊 #E6F6EE，46×30；图标与文字同步换成 #0A7D51。不做位移、不做放大——底栏一抖，廉价感就出来了。</div>
+
+    <div class="label">03 · 红点</div>
+    <div class="bar">
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+        <span>首页</span>
+      </div>
+      <div class="tab tab--on">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+        <span>消息</span>
+        <i class="tab__badge">12</i>
+      </div>
+      <div class="tab tab--create"><div class="create"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div></div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span>通知</span>
+      </div>
+      <div class="tab">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+        <span>我的</span>
+      </div>
+    </div>
+    <div class="note">红点压在图标右上，1.5px 白描边把图标与数字隔开；超过 99 折成 99+。</div>
+
+    <div class="label">主色阶</div>
+    <div class="swatches">
+      <div class="sw"><i style="background:#0fa36b"></i><b>0FA36B</b></div>
+      <div class="sw"><i style="background:#0a7d51"></i><b>0A7D51</b></div>
+      <div class="sw"><i style="background:#e6f6ee"></i><b>E6F6EE</b></div>
+      <div class="sw"><i style="background:#f2fbf6;border:1px solid var(--line)"></i><b>F2FBF6</b></div>
+    </div>
+
+    <div class="label">圆角梯度</div>
+    <div class="radii">
+      <div class="radius"><i style="border-radius:30px"></i><b>卡 30</b></div>
+      <div class="radius"><i style="border-radius:24px"></i><b>块 24</b></div>
+      <div class="radius"><i style="border-radius:18px"></i><b>控件 18</b></div>
+      <div class="radius"><i style="border-radius:999px"></i><b>胶囊</b></div>
+    </div>
+
+    <div class="label">字号阶梯（六档）</div>
+    <div class="types">
+      <div><em>21 / h1</em><span style="font-size:21px;font-weight:700">今日上新</span></div>
+      <div><em>17 / h2</em><span style="font-size:17px;font-weight:600">跳蚤市场</span></div>
+      <div><em>15 / 13 / 11</em><span style="font-size:15px">正文 <span style="font-size:13px;color:var(--ink-3)">次要说明</span> <span style="font-size:11px;color:var(--ink-4)">1.2km</span></span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

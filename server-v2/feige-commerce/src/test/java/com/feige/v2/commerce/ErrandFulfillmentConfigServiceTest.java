@@ -32,6 +32,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class ErrandFulfillmentConfigServiceTest {
 
+    @Test
+    void deniedQuoteRefusesAValidPublishedTariff() {
+        var draft = service.draft(TENANT, validPayload(), "发布报价", AUTHOR, "t");
+        service.publish(TENANT, draft.id(), APPROVER, null, "t");
+        var actor = new com.feige.v2.contracts.tenant.ActiveTenant(AUTHOR, TENANT, TENANT,
+                com.feige.v2.contracts.tenant.ActorRole.STUDENT, 1L, null);
+        service.setActionDecisions(request -> {
+            assertThat(request.actor()).isEqualTo(actor);
+            assertThat(request.action()).isEqualTo(com.feige.v2.contracts.access.BusinessAction.ERRAND_QUOTE);
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().unverified, 1);
+        });
+        assertThatThrownBy(() -> service.quote(actor, 1000)).isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+    }
+
+
     private static final long TENANT = 101L;
     private static final Instant T0 = Instant.parse("2026-09-29T08:00:00Z");
     private static final com.feige.v2.kernel.id.PublicId AUTHOR =

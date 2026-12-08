@@ -49,6 +49,16 @@ const ADAPTER_BRIDGES = {
 const ALLOWED_UNWIRED = {
   // 2026-11-14（§12.21）：六个死键已连同注册表条目一并删除，此表当前为空。
   // 以后再有"登记了但没人读"的键，必须在这里写清为什么留，否则门禁直接失败。
+  // 2026-11-22：通知中心版式是纯客户端展示配置，消费方在小程序
+  // apps/mini-program/src/v2/pages/shared/notify-layout.ts（读 client 下发键）；
+  // 本门禁只扫 server-v2 Java 源码，因此登记为已知的服务端无消费者。
+  'notifications.layoutMode': 'client-only: consumed by mini-program notify-layout.ts; server only ships it via forum-settings/client',
+  // 2026-11-22：个人中心入口版式同样是纯客户端展示配置，消费方在
+  // apps/mini-program/src/v2/pages/profile/profile-layout.ts；服务端只负责下发。
+  'profile.menuLayout': 'client-only: consumed by mini-program profile-layout.ts; server only ships it via forum-settings/client',
+  // 2026-11-22：个人中心入口编排也是纯客户端渲染配置，由 admin 低代码编排器写入，
+  // 小程序 profile-layout.ts 解析后交给 profile-menu.ts 渲染；服务端只做结构校验与下发。
+  'profile.menuItems': 'client-only: consumed by mini-program profile-layout.ts/profile-menu.ts; server only validates and ships it via forum-settings/client',
 }
 
 const jsonMode = process.argv.includes('--json')

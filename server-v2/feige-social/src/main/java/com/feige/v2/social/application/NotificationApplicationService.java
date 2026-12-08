@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
@@ -14,6 +16,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.ContentSummary;
 import com.feige.v2.social.domain.Notification;
@@ -58,10 +61,22 @@ public final class NotificationApplicationService {
      * {@code ReportRepository}，不存在跨上下文取数。
      */
     private volatile ReportOutcomeQueryPort reportOutcomes = ReportOutcomeQueryPort.NONE;
+    private volatile ActionDecisionPort actionDecisions;
+    private java.util.function.Function<ViewerAccess, java.util.function.Consumer<Notification>> referenceAccess =
+            viewer -> notice -> {};
+
+    public void setReferenceAccess(java.util.function.Function<ViewerAccess, java.util.function.Consumer<Notification>> access) {
+        referenceAccess = Objects.requireNonNull(access);
+    }
 
     /** 举报结论只读端口：装配期注入。 */
     public void setReportOutcomes(ReportOutcomeQueryPort reportOutcomes) {
         this.reportOutcomes = reportOutcomes == null ? ReportOutcomeQueryPort.NONE : reportOutcomes;
+    }
+
+    /** 私信通知的列表和未读聚合复用商品/普通会话现行历史权限。 */
+    public void setActionDecisions(ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions);
     }
 
     /** 业务指标端口：装配期由 bootstrap 在 compose 后注入。 */
@@ -230,7 +245,8 @@ public final class NotificationApplicationService {
                                                int limit) {
         CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
                 settings.get().clamp(limit, 100));
-        return new CursorPage<>(renderAll(viewer, tenantId, page.items()), page.nextCursor(), page.hasMore());
+        return new CursorPage<>(visibleViews(renderAll(viewer, tenantId, page.items())),
+                page.nextCursor(), page.hasMore());
     }
 
     /**
@@ -278,7 +294,7 @@ public final class NotificationApplicationService {
         List<Notification> matched = page.items().stream()
                 .filter(notification -> actions.contains(notification.action()))
                 .toList();
-        return new CursorPage<>(renderAll(viewer, tenantId, matched), page.nextCursor(), page.hasMore());
+        return new CursorPage<>(visibleViews(renderAll(viewer, tenantId, matched)), page.nextCursor(), page.hasMore());
     }
 
     public NotificationView viewFor(ViewerAccess viewer, PublicId notificationId) {
@@ -303,31 +319,37 @@ public final class NotificationApplicationService {
      * 列表走 {@link #renderAll} 的按页批量，两条路给同一个渲染结果。
      */
     public NotificationView render(ViewerAccess viewer, Notification notification) {
-        return render(viewer, notification, outcomeOf(notification));
+        return render(viewer, notification, outcomeOf(notification), referenceAccess.apply(viewer));
     }
 
     private NotificationView render(ViewerAccess viewer, Notification notification,
-                                    ReportOutcomeQueryPort.Outcome outcome) {
-        if (!notification.recipientId().equals(viewer.actorId()) && !viewer.administrative()) {
+                                    ReportOutcomeQueryPort.Outcome outcome, java.util.function.Consumer<Notification> access) {
+        if (notification.tenantId() != viewer.activeTenantId() || !notification.recipientId().equals(viewer.actorId())) {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能查看自己的通知");
+        }
+        try {
+            access.accept(notification);
+        } catch (V2Exception denied) {
+            if (denied.errorCode().httpStatus() != 403 && denied.errorCode().httpStatus() != 404) throw denied;
+            if (outcome != null) {
+                return new NotificationView(notification.notificationId(), notification.action(), true, null,
+                        templateOf(notification, outcome), null, null, null, null, notification.read(),
+                        notification.createdAt(), notification.readAt(), null, null, ReportApplicationService.REPORT_OUTCOME_ROUTE,
+                        outcome.status(), reasonOf(outcome));
+            }
+            return masked(notification, denied.errorCode());
         }
         if (!notification.bodyBearing()) {
             return presented(notification, outcome);
         }
         AccessDecision decision = contentAccess.decideReadSafely(viewer, notification.contentId());
         if (!decision.allowed()) {
-            return new NotificationView(notification.notificationId(), notification.action(), false,
-                    decision.errorCodeOrDefault(), AccessDecision.MASKED_EXCERPT, null, notification.contentId(),
-                    notification.targetType(), notification.targetId(), notification.read(),
-                    notification.createdAt(), notification.readAt());
+            return masked(notification, decision.errorCodeOrDefault());
         }
         ContentSummary summary = contentSummaries.summaryFor(viewer, notification.contentId());
         if (summary.gated() || summary.deleted()) {
             // 摘要端口自己也判定了一次无权：两条链路的结论必须一致，否则说明有一侧漏判。
-            return new NotificationView(notification.notificationId(), notification.action(), false,
-                    ErrorCode.CONTENT_VISIBILITY_DENIED, AccessDecision.MASKED_EXCERPT, null,
-                    notification.contentId(), notification.targetType(), notification.targetId(),
-                    notification.read(), notification.createdAt(), notification.readAt());
+            return masked(notification, ErrorCode.CONTENT_VISIBILITY_DENIED);
         }
         return new NotificationView(notification.notificationId(), notification.action(), true, null,
                 templateOf(notification, outcome), notification.exposedActorId(), notification.contentId(),
@@ -342,6 +364,12 @@ public final class NotificationApplicationService {
      * 举报结论（{@code outcome}/{@code decisionReason}）只在回读得到终态裁决时出场，
      * 读不到就整对缺席——前端据此退回"没有结论"，不给一个编造出来的结论。
      */
+    private NotificationView masked(Notification notification, ErrorCode denial) {
+        return new NotificationView(notification.notificationId(), notification.action(), false, denial,
+                AccessDecision.MASKED_EXCERPT, null, null, null, null, notification.read(),
+                notification.createdAt(), notification.readAt());
+    }
+
     private NotificationView presented(Notification notification, ReportOutcomeQueryPort.Outcome outcome) {
         return new NotificationView(notification.notificationId(), notification.action(), true, null,
                 templateOf(notification, outcome), notification.exposedActorId(), null,
@@ -371,22 +399,61 @@ public final class NotificationApplicationService {
         if (viewer.anonymous()) {
             throw new V2Exception(ErrorCode.TENANT_CONTEXT_MISSING, "未登录不能查询未读数");
         }
-        return notifications.unreadCount(viewer.actorId(), tenantId);
+        long count = notifications.unreadCount(viewer.actorId(), tenantId);
+        return Math.max(0L, count - deniedDirectMessageCount(viewer, tenantId));
     }
 
     /**
      * 社交未读按类目聚合（P2-10）：一次 GROUP BY action，再按与 {@link #actionsOfCategory} 互逆的
      * 映射归档；六个社交类目恒在（未命中补 0），平台四类目由控制器合并。
      */
-    public java.util.Map<String, Long> unreadCountsByCategory(PublicId recipientId, long tenantId) {
-        java.util.Objects.requireNonNull(recipientId, "recipientId");
+    public java.util.Map<String, Long> unreadCountsByCategory(ViewerAccess viewer, long tenantId) {
+        java.util.Objects.requireNonNull(viewer, "viewer");
+        if (viewer.anonymous() || viewer.activeTenantId() != tenantId) {
+            throw new V2Exception(ErrorCode.TENANT_CONTEXT_MISSING, "未登录或学校上下文不匹配，不能查询通知未读数");
+        }
         java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
         for (String category : java.util.List.of("COMMENT", "REPLY", "REACTION", "FOLLOW", "DM", "SYSTEM")) {
             counts.put(category, 0L);
         }
-        notifications.unreadCountsByAction(recipientId, tenantId)
+        notifications.unreadCountsByAction(viewer.actorId(), tenantId)
                 .forEach((action, count) -> counts.merge(categoryOfAction(action), count, Long::sum));
+        counts.compute("DM", (key, count) -> Math.max(0L, (count == null ? 0L : count)
+                - deniedDirectMessageCount(viewer, tenantId)));
         return counts;
+    }
+
+    private long deniedDirectMessageCount(ViewerAccess viewer, long tenantId) {
+        ActionDecisionPort decisions = actionDecisions;
+        if (decisions == null) return 0L;
+        ActiveTenant actor = ActiveTenant.of(tenantId, viewer.actorId());
+        var contributions = notifications.unreadDirectMessageTargets(viewer.actorId(), tenantId);
+        long denied = contributions.stream()
+                .filter(row -> !row.validParticipantScope())
+                .mapToLong(com.feige.v2.social.port.IdempotentNotificationRepository.UnreadDirectMessageTarget::count)
+                .sum();
+        for (BusinessAction action : List.of(BusinessAction.DM_HISTORY_READ,
+                BusinessAction.SECONDHAND_DM_HISTORY)) {
+            List<ActionDecisionPort.Target> targets = contributions.stream()
+                    .filter(row -> row.validParticipantScope())
+                    .filter(row -> row.consultation() == (action == BusinessAction.SECONDHAND_DM_HISTORY))
+                    .map(row -> new ActionDecisionPort.Target(row.conversationId(), row.peerId(), action))
+                    .toList();
+            var deniedTargets = decisions.deniedTargets(actor, targets).keySet();
+            denied += contributions.stream()
+                    .filter(com.feige.v2.social.port.IdempotentNotificationRepository.UnreadDirectMessageTarget::validParticipantScope)
+                    .filter(row -> row.consultation() == (action == BusinessAction.SECONDHAND_DM_HISTORY))
+                    .filter(row -> deniedTargets.contains(row.conversationId()))
+                    .mapToLong(com.feige.v2.social.port.IdempotentNotificationRepository.UnreadDirectMessageTarget::count)
+                    .sum();
+        }
+        return denied;
+    }
+
+    private static List<NotificationView> visibleViews(List<NotificationView> views) {
+        return views.stream()
+                .filter(view -> view.action() != Notification.NotificationAction.DIRECT_MESSAGE || view.allowed())
+                .toList();
     }
 
     /** 动作 → 契约类目（与 {@link #actionsOfCategory} 同一张表的逆映射）。 */
@@ -410,8 +477,25 @@ public final class NotificationApplicationService {
         notifications.markRead(notificationId, notification.markRead(time.now()));
     }
 
+    void markDirectMessageReadThrough(SocialCommandContext ctx, PublicId conversation, PublicId anchor, java.time.Instant at) {
+        notifications.markDirectMessageReadThrough(ctx.actorId(), ctx.tenantId(), conversation, anchor, at);
+    }
+
+    public int markBatchRead(SocialCommandContext ctx, List<PublicId> ids) {
+        if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(java.util.Objects::isNull)) {
+            throw ErrorCode.VALIDATION_FAILED.of("请选择 1 至 100 条通知");
+        }
+        return notifications.markBatchRead(ctx.actorId(), ctx.tenantId(), ids.stream().distinct().toList(), time.now());
+    }
+
     public int markAllRead(SocialCommandContext ctx, long tenantId) {
         return notifications.markAllRead(ctx.actorId(), tenantId, time.now());
+    }
+
+    public int markAllRead(SocialCommandContext ctx, long tenantId, String category) {
+        ctx.tenant().requireSameTenant(tenantId);
+        if (java.util.Set.of("TRADE", "VERIFICATION", "REMINDER").contains(category)) return 0;
+        return notifications.markAllRead(ctx.actorId(), tenantId, time.now(), actionsOfCategory(category));
     }
 
     // ------------------------------------------------------------------ 内部
@@ -421,10 +505,12 @@ public final class NotificationApplicationService {
      * 1 + N 次举报查询——一页里最多 100 行，那就是一页 100 次查询。
      */
     private List<NotificationView> renderAll(ViewerAccess viewer, long tenantId, List<Notification> items) {
+        if (items.isEmpty()) return List.of();
         java.util.Map<PublicId, ReportOutcomeQueryPort.Outcome> outcomes = outcomesOfPage(tenantId, items);
+        var access = referenceAccess.apply(viewer);
         List<NotificationView> views = new ArrayList<>(items.size());
         for (Notification notification : items) {
-            views.add(render(viewer, notification, outcomeOf(notification, outcomes)));
+            views.add(render(viewer, notification, outcomeOf(notification, outcomes), access));
         }
         return List.copyOf(views);
     }
@@ -549,10 +635,16 @@ public final class NotificationApplicationService {
                 notification.notificationId().value(), notification.tenantId(), notification.createdAt(), null,
                 new IssuedPayload(notification.recipientId().value(), notification.action().name(),
                         notification.targetId().value(), notification.contentId() == null ? null
-                        : notification.contentId().value(), notification.scopedIdempotencyKey())));
+                        : notification.contentId().value(), Notification.scopeOf(notification.recipientId(),
+                        notification.actorMasked() ? notification.exposedActorId() : notification.actorId(),
+                        notification.action(), notification.targetId(), notification.dedupeToken()),
+                        notification.route())));
     }
 
     public record IssuedPayload(String recipientId, String action, String targetId, String contentId,
-                                String scopedIdempotencyKey) {
+                                String scopedIdempotencyKey, String route) {
+        public IssuedPayload(String recipientId, String action, String targetId, String contentId, String scopedIdempotencyKey) {
+            this(recipientId, action, targetId, contentId, scopedIdempotencyKey, null);
+        }
     }
 }

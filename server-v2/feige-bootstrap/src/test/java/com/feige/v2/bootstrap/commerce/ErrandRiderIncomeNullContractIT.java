@@ -118,6 +118,26 @@ class ErrandRiderIncomeNullContractIT {
                 .isEqualTo(Money.ofMinor(1000, "CNY"));
     }
 
+    @Test
+    @DisplayName("售后争议保留原完成单量与冻结收益，未完成订单仍不计入")
+    void postCompletionDisputeRetainsCompletedEarnings() {
+        long tenantId = 9514L;
+        PublicId riderId = PublicId.random();
+        PublicId completedOrder = insertCompletedOrderViaSql(tenantId, riderId);
+        jdbc.update("UPDATE errand_order SET order_state = 'POST_COMPLETION_DISPUTE', settlement_state = 'SETTLED'"
+                        + " WHERE id = ?", bytes(completedOrder));
+        PublicId unsettledOrder = insertCompletedOrderViaSql(tenantId, riderId);
+        jdbc.update("UPDATE errand_order SET rider_income_minor = 500 WHERE id = ?", bytes(unsettledOrder));
+        insertNonCompleteOrderViaSql(tenantId, riderId);
+
+        ErrandOrderRepository.EarningsBucket bucket = errands.riderEarningsSince(tenantId, riderId,
+                Instant.now().minusSeconds(3600));
+
+        assertThat(bucket.completedCount()).as("售后争议和待结算单均保留已发生的完成单量").isEqualTo(2);
+        assertThat(bucket.incomeMinor()).as("只汇总已结算金额，且售后争议不能抹掉已结算收益")
+                .isEqualTo(1000L);
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     /**
@@ -127,6 +147,10 @@ class ErrandRiderIncomeNullContractIT {
      * 资金事实（paid_minor + 双方账户）与聚合不变量对齐，缺了会在读路径先被拒，混淆死因。
      */
     private PublicId insertNonCompleteOrderViaSql(long tenantId) {
+        return insertNonCompleteOrderViaSql(tenantId, PublicId.random());
+    }
+
+    private PublicId insertNonCompleteOrderViaSql(long tenantId, PublicId riderId) {
         PublicId id = PublicId.random();
         Instant now = Instant.now();
         jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, requester_id, rider_id, campus_id,"
@@ -136,7 +160,7 @@ class ErrandRiderIncomeNullContractIT {
                 + " order_state, payment_state, settlement_state, paid_at, version, created_at, updated_at)"
                 + " VALUES (?, ?, 'VC150-R', ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY',"
                 + " 200, 'A1', 'B2', 'PAID', 'PAID', 'NOT_SETTLED', ?, 1, ?, ?)",
-                bytes(id), tenantId, bytes(PublicId.random()), bytes(PublicId.random()), bytes(PublicId.random()),
+                bytes(id), tenantId, bytes(PublicId.random()), bytes(riderId), bytes(PublicId.random()),
                 utc(now.minusSeconds(60)), utc(now.plusSeconds(3600)),
                 bytes(PublicId.random()), bytes(PublicId.random()), utc(now), utc(now), utc(now));
         return id;
@@ -147,6 +171,10 @@ class ErrandRiderIncomeNullContractIT {
      * 满足聚合全部完成态不变量（V37 起完成事实的权威行在 errand_completion_fact，读路径 LEFT JOIN 取回）。
      */
     private PublicId insertCompletedOrderViaSql(long tenantId) {
+        return insertCompletedOrderViaSql(tenantId, PublicId.random());
+    }
+
+    private PublicId insertCompletedOrderViaSql(long tenantId, PublicId riderId) {
         PublicId id = PublicId.random();
         Instant now = Instant.now();
         jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, requester_id, rider_id, campus_id,"
@@ -155,10 +183,11 @@ class ErrandRiderIncomeNullContractIT {
                 + " rider_income_minor, platform_fee_minor, pickup_point, deliver_to_point,"
                 + " order_state, payment_state, settlement_state, paid_at, accepted_at, picked_up_at,"
                 + " delivered_at, completed_at, completion_method, version, created_at, updated_at)"
-                + " VALUES (?, ?, 'VC150-C', ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY',"
+                + " VALUES (?, ?, ?, ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY',"
                 + " 1000, 200, 'A1', 'B2', 'COMPLETED_MANUAL', 'PAID', 'SETTLEMENT_REQUESTED',"
                 + " ?, ?, ?, ?, ?, 'RIDER_RECEIPT_CODE', 1, ?, ?)",
-                bytes(id), tenantId, bytes(PublicId.random()), bytes(PublicId.random()), bytes(PublicId.random()),
+                bytes(id), tenantId, "VC150-C-" + UUID.randomUUID(), bytes(PublicId.random()), bytes(riderId),
+                bytes(PublicId.random()),
                 utc(now.minusSeconds(3600)), utc(now.plusSeconds(3600)),
                 bytes(PublicId.random()), bytes(PublicId.random()),
                 utc(now.minusSeconds(3500)), utc(now.minusSeconds(3400)), utc(now.minusSeconds(3300)),

@@ -61,6 +61,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 import {
@@ -296,7 +297,7 @@ function open(item: ViewItem): void {
 
 function fontCss(value: number | string | undefined): string | undefined {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+    return Number.isFinite(value) && value > 0 ? `calc(${rpxLength(value)} * var(--feige-font-scale, 1))` : undefined
   }
   return value || undefined
 }
@@ -311,16 +312,16 @@ const subjectStyle = computed<CSSProperties>(() => ({
 const cardStyle = computed<CSSProperties>(() => ({
   ...(props.cardBackground ? { background: props.cardBackground } : {}),
   ...(props.cardBorderWidth !== undefined
-    ? { border: `${props.cardBorderWidth}rpx solid ${props.cardBorderColor || 'var(--feige-divider-color)'}` }
+    ? { border: `${rpxLength(props.cardBorderWidth)} solid ${props.cardBorderColor || 'var(--feige-divider-color)'}` }
     : {}),
-  ...(props.cardRadius !== undefined ? { borderRadius: `${props.cardRadius}rpx` } : {}),
-  ...(props.cardPadding !== undefined ? { padding: `${props.cardPadding}rpx` } : {}),
+  ...(props.cardRadius !== undefined ? { borderRadius: `${rpxLength(props.cardRadius)}` } : {}),
+  ...(props.cardPadding !== undefined ? { padding: `${rpxLength(props.cardPadding)}` } : {}),
 }))
 const stateStyle = computed<CSSProperties>(() => ({
   ...(fontCss(props.stateSize) ? { fontSize: fontCss(props.stateSize) } : {}),
   ...(props.stateColor ? { color: props.stateColor } : {}),
   ...(props.stateBackground ? { background: props.stateBackground } : {}),
-  ...(props.stateRadius !== undefined ? { borderRadius: `${props.stateRadius}rpx` } : {}),
+  ...(props.stateRadius !== undefined ? { borderRadius: `${rpxLength(props.stateRadius)}` } : {}),
 }))
 const metaStyle = computed<CSSProperties>(() => ({
   ...(fontCss(props.metaSize) ? { fontSize: fontCss(props.metaSize) } : {}),

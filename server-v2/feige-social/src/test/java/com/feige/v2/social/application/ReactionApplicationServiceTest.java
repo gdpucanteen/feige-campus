@@ -13,6 +13,7 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.SocialFixtures;
 import com.feige.v2.social.domain.ReactionKind;
 import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Comment;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,35 @@ class ReactionApplicationServiceTest {
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.STUDENT_VERIFICATION_REQUIRED);
         assertThat(tally(ReactionKind.LIKE)).as("被拒的表态不得落下事实（否则计数成为存在性探针）").isZero();
+    }
+
+    @Test
+    @DisplayName("历史匿名评论不可通过表态入口重新暴露或通知真实作者")
+    void legacyAnonymousCommentCannotReceiveReactions() {
+        PublicId commentId = PublicId.random();
+        Comment anonymousRoot = Comment.post(commentId, contentId, SocialFixtures.SCHOOL_A,
+                SocialFixtures.CONTENT_OWNER, true, PublicId.random(), VerificationStatus.VERIFIED,
+                "历史匿名评论", java.time.Instant.EPOCH, java.util.List.of(), "秋天的木", "fox");
+        world.comments.insert(anonymousRoot);
+        Comment legacyReply = Comment.reply(anonymousRoot, PublicId.random(), SocialFixtures.VERIFIED_COMMENTER,
+                false, null, VerificationStatus.VERIFIED, "旧楼层回复", java.time.Instant.EPOCH);
+        world.comments.insert(legacyReply);
+
+        var actor = world.verifiedCommenter("react-anon-01");
+        assertThatThrownBy(() -> world.reactionService.react(actor,
+                commentId, ReactionTargetType.COMMENT, ReactionKind.LIKE, null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThatThrownBy(() -> world.reactionService.react(actor,
+                legacyReply.id(), ReactionTargetType.COMMENT, ReactionKind.LIKE, null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(world.reactions.tally(commentId, ReactionTargetType.COMMENT, ReactionKind.LIKE)).isZero();
+        assertThat(world.reactions.tally(legacyReply.id(), ReactionTargetType.COMMENT, ReactionKind.LIKE)).isZero();
+        assertThat(world.notifications.pageOf(SocialFixtures.CONTENT_OWNER, SocialFixtures.SCHOOL_A,
+                false, null, 20).items()).isEmpty();
     }
 
     @Test

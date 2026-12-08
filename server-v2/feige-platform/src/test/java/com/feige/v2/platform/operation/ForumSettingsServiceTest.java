@@ -147,6 +147,18 @@ class ForumSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("整数键拒绝小数、溢出与布尔：不得 intValue 静默截断")
+    void integerSettingsRejectNonIntegralNumbers() {
+        String key = ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE;
+        for (Object bad : java.util.List.of(20.5, 1e20, true, java.math.BigDecimal.valueOf(20.1))) {
+            assertThatThrownBy(() -> ForumSettingRegistry.validated(Map.of(key, bad)))
+                    .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                    .extracting(ex -> ((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                    .isEqualTo(com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED);
+        }
+    }
+
+    @Test
     @DisplayName("CAS 冲突透传：并发方先行保存时 409")
     void casConflictPropagates() {
         ForumSettingsService service = service(new FakeStore(
@@ -358,6 +370,55 @@ class ForumSettingsServiceTest {
         assertThatThrownBy(() -> service.update(
                 Map.of(ForumSettingRegistry.COMMERCE_TRADE_RATING_WINDOW_DAYS, 91), 2, "理由", "admin"))
                 .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("profile.menuItems：登记进 ENTRIES 且下发客户端；空串/合法 JSON 可存，坏结构一律 400")
+    void profileMenuItemsIsRegisteredAndValidated() {
+        ForumSettingsService service = service(new FakeStore());
+
+        ForumSettingRegistry.Entry meta = ForumSettingRegistry.ENTRIES.stream()
+                .filter(entry -> entry.key().equals(ForumSettingRegistry.PROFILE_MENU_ITEMS))
+                .findFirst().orElseThrow(() -> new AssertionError("我的页入口编排键未登记，admin 保存会 400"));
+        assertThat(meta.defaultValue()).isEqualTo("");
+        assertThat(meta.client()).as("小程序需要读取入口编排").isTrue();
+        assertThat(ForumSettingRegistry.clientView(ForumSettingRegistry.DEFAULTS))
+                .containsEntry(ForumSettingRegistry.PROFILE_MENU_ITEMS, "");
+
+        // 空串 = 回落内置默认菜单，必须允许运营一键清空编排
+        service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS, ""), 0, "恢复默认菜单", "admin");
+        assertThat(service.current().values()).containsEntry(ForumSettingRegistry.PROFILE_MENU_ITEMS, "");
+
+        String valid = """
+                [{"key":"settings","group":"account","label":"账号设置","path":"/v2/pages/help/index"},
+                 {"key":"notifications","group":"content","label":"","path":"/v2/pages-trade/notifications/index"}]
+                """;
+        service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS, valid), 1, "按运营要求调整", "admin");
+        String saved = ForumSettingRegistry.stringValue(service.current().values(),
+                ForumSettingRegistry.PROFILE_MENU_ITEMS);
+        assertThat(saved).contains("\"key\":\"settings\"").contains("\"label\":\"账号设置\"")
+                .doesNotContain("\n");
+        assertThat(service.current().version()).isEqualTo(2);
+
+        // 坏 JSON / 空数组 / 重复 key / 非法分组 / 非站内目标 / 超长文案 / 超量条目
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS, "{oops"),
+                2, "坏 JSON", "admin")).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS, "[]"),
+                2, "空数组", "admin")).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS,
+                "[{\"key\":\"settings\",\"group\":\"account\",\"path\":\"/v2/a\"},"
+                        + "{\"key\":\"settings\",\"group\":\"account\",\"path\":\"/v2/b\"}]"),
+                2, "重复 key", "admin")).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS,
+                "[{\"key\":\"settings\",\"group\":\"ads\",\"path\":\"/v2/a\"}]"),
+                2, "非法分组", "admin")).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS,
+                "[{\"key\":\"settings\",\"group\":\"account\",\"path\":\"https://evil.example/x\"}]"),
+                2, "外链目标", "admin")).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.PROFILE_MENU_ITEMS,
+                "[{\"key\":\"settings\",\"group\":\"account\",\"label\":\"" + "长".repeat(25)
+                        + "\",\"path\":\"/v2/a\"}]"),
+                2, "文案超长", "admin")).isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
     }
 
     @Test

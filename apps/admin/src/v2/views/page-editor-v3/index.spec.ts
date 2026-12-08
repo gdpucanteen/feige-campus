@@ -145,6 +145,7 @@ const mocks = vi.hoisted(() => ({
   appendPageDraft: vi.fn(),
   releasePage: vi.fn(),
   listPages: vi.fn(),
+  listPublishedAgreements: vi.fn(),
   getAdminMediaDownloadUrl: vi.fn(),
   getAdminMediaAuditUrl: vi.fn(),
   listPageRevisions: vi.fn(),
@@ -155,6 +156,7 @@ const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, unknown> },
   routeLeaveGuards: [] as Array<(...args: unknown[]) => unknown>,
   confirmBox: vi.fn(),
+  promptBox: vi.fn(),
 }))
 
 vi.mock('../../api/admin', () => ({
@@ -172,6 +174,10 @@ vi.mock('../../api/admin', () => ({
   completeMediaUpload: (...args: unknown[]) => mocks.completeMediaUpload(...args),
 }))
 
+vi.mock('../../api/agreements', () => ({
+  listPublishedAgreements: (...args: unknown[]) => mocks.listPublishedAgreements(...args),
+}))
+
 vi.mock('vue-router', () => ({
   useRoute: () => mocks.route,
   onBeforeRouteLeave: (guard: (...args: unknown[]) => unknown) => {
@@ -182,7 +188,7 @@ vi.mock('vue-router', () => ({
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({
   ElMessage: mockElMessage,
-  ElMessageBox: { confirm: mocks.confirmBox },
+  ElMessageBox: { confirm: mocks.confirmBox, prompt: mocks.promptBox },
 }))
 
 async function mountEditor() {
@@ -197,6 +203,11 @@ beforeEach(() => {
   mocks.releasePage.mockReset()
   mocks.listPages.mockReset()
   mocks.listPages.mockResolvedValue({ items: [] })
+  mocks.listPublishedAgreements.mockReset()
+  mocks.listPublishedAgreements.mockResolvedValue({ items: [
+    { docKey: 'TRADING_RULES', title: '二手交易规则', version: 'v1', updatedAt: '2026-12-03T00:00:00Z' },
+    { docKey: 'USER_AGREEMENT', title: '用户协议', version: 'v1', updatedAt: '2026-12-03T00:00:00Z' },
+  ] })
   mocks.getAdminMediaDownloadUrl.mockReset()
   mocks.getAdminMediaDownloadUrl.mockResolvedValue({ mediaId: 'x', url: 'https://cdn.example/signed.png', expiresAt: '2026-10-07T00:00:00Z' })
   mocks.getAdminMediaAuditUrl.mockReset()
@@ -215,6 +226,7 @@ beforeEach(() => {
   mocks.completeMediaUpload.mockResolvedValue({ id: 'm-new', state: 'SCANNING' })
   mocks.confirmBox.mockReset()
   mocks.confirmBox.mockResolvedValue('confirm')
+  mocks.promptBox.mockReset()
   mocks.route = reactive({ query: {} as Record<string, unknown> })
   mocks.routeLeaveGuards.length = 0
   window.localStorage.clear()
@@ -403,6 +415,93 @@ describe('PageEditorV3', () => {
     // 重读后回到服务端 head 内容，乐观锁推进到重读到的 version
     expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
     expect(wrapper.find('.pe3__dirty').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('保存 409 冲突：确认重读前先留 conflict 备份，重读不再等于静默丢弃本地工作', async () => {
+    mocks.createPageDraft.mockResolvedValue({ pageId: 'p1', revision: 1, version: 3, state: 'DRAFT' })
+    mocks.appendPageDraft.mockRejectedValue({ httpStatus: 409 })
+    mocks.getPageDraft.mockResolvedValue({
+      pageId: 'p1',
+      revision: 2,
+      version: 4,
+      state: 'DRAFT',
+      schema: JSON.stringify(instantiateTemplate('campus-home-v1')),
+    })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="page-title"]').setValue('冲突前的本地标题')
+    await wrapper.find('[data-test="page-title"]').trigger('change')
+    await wrapper.find('[data-test="save-draft"]').trigger('click')
+    await flushPromises()
+
+    const conflictKeys: string[] = []
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (key && key.startsWith('feige-lowcode-v3-conflict::p1::')) conflictKeys.push(key)
+    }
+    expect(conflictKeys).toHaveLength(1)
+    const backup = JSON.parse(window.localStorage.getItem(conflictKeys[0]!)!) as { schema: string; pageKey: string }
+    expect(backup.pageKey).toBe('home')
+    expect(backup.schema).toContain('冲突前的本地标题')
+    // 重读仍然生效：内容回到服务端 head
+    expect(wrapper.find('[data-test="page-title"]').element).toHaveProperty('value', '校园首页')
+    wrapper.unmount()
+  })
+
+  it('键盘：画布内 Tab/Shift+Tab 移节点，页面外 Tab 不劫持、工具栏 Tab 不抢焦点', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    // 从第一个节点开始，Tab 才有“下一个”可去；选中最后一个时应当放行浏览器移出画布。
+    const nodes = wrapper.findAll('.pe3__node-row')
+    await nodes[0].trigger('click')
+    await flushPromises()
+
+    const before = wrapper.find('.pe3__node-row.is-selected').attributes('data-node-id')
+    // wrapper 未挂到 document，元素事件不会冒泡到 window；用 target 覆盖模拟“焦点在画布内”。
+    const canvasTab = new KeyboardEvent('keydown', { key: 'Tab' })
+    Object.defineProperty(canvasTab, 'target', { value: wrapper.find('.pe3__canvas').element })
+    window.dispatchEvent(canvasTab)
+    await flushPromises()
+    const after = wrapper.find('.pe3__node-row.is-selected').attributes('data-node-id')
+    expect(after).not.toBe(before)
+    expect(wrapper.find(`[data-node-id="${after}"]`).attributes('role')).toBe('treeitem')
+    expect(wrapper.find(`[data-node-id="${after}"]`).attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-test="a11y-selection-announcer"]').text()).toContain(after ?? '')
+
+    // 焦点不在画布/节点树（例如 page body）时，Tab 必须走原生焦点顺序，不能改选中。
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    await flushPromises()
+    expect(wrapper.find('.pe3__node-row.is-selected').attributes('data-node-id')).toBe(after)
+
+    const save = wrapper.find('[data-test="save-draft"]')
+    const toolbarTab = new KeyboardEvent('keydown', { key: 'Tab' })
+    Object.defineProperty(toolbarTab, 'target', { value: save.element })
+    window.dispatchEvent(toolbarTab)
+    await flushPromises()
+    expect(wrapper.find('.pe3__node-row.is-selected').attributes('data-node-id')).toBe(after)
+
+    // 画布内部也有按钮（缩放/重载）：焦点在按钮上时 Tab 必须留给浏览器，不能被节点切换吃掉。
+    const zoomTab = new KeyboardEvent('keydown', { key: 'Tab' })
+    Object.defineProperty(zoomTab, 'target', { value: wrapper.find('[data-test="zoom-in"]').element })
+    window.dispatchEvent(zoomTab)
+    await flushPromises()
+    expect(wrapper.find('.pe3__node-row.is-selected').attributes('data-node-id')).toBe(after)
+
+    // 到最后一个节点后不再回卷到第一个：放行浏览器原生的“移出画布”，避免键盘陷阱。
+    const rows = wrapper.findAll('.pe3__node-row')
+    const last = rows[rows.length - 1]
+    await last.trigger('click')
+    await flushPromises()
+    const lastId = last.attributes('data-node-id')
+    const lastTab = new KeyboardEvent('keydown', { key: 'Tab' })
+    Object.defineProperty(lastTab, 'target', { value: wrapper.find('.pe3__canvas').element })
+    window.dispatchEvent(lastTab)
+    await flushPromises()
+    expect(wrapper.find('.pe3__node-row.is-selected').attributes('data-node-id')).toBe(lastId)
     wrapper.unmount()
   })
 
@@ -796,6 +895,92 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('画布 Ctrl/Cmd/Shift 点选 → 加选而不是替换选区（AD-10）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+    const src = wrapper.find('[data-test="canvas-frame"]').attributes('src') ?? ''
+    const sourceId = new URL(src, window.location.origin).searchParams.get('sourceId') ?? ''
+    const tap = (nodeId: string, regionId: string, additive?: boolean) => {
+      window.dispatchEvent(new MessageEvent('message', { origin: window.location.origin, source: null,
+        data: { type: 'lowcode-v3-tap', sourceId, nodeId, regionId, ...(additive ? { additive: true } : {}) },
+      }))
+    }
+
+    tap('home-banner', 'banner-region')
+    await flushPromises()
+    tap('home-title', 'header-region', true)
+    await flushPromises()
+
+    expect(wrapper.find('.pe3__node-row[data-node-id="home-banner"]').classes()).toContain('is-selected')
+    expect(wrapper.find('.pe3__node-row[data-node-id="home-title"]').classes()).toContain('is-selected')
+
+    // 不按键的普通点选仍替换选区：前一枚退出选中
+    tap('home-banner', 'banner-region')
+    await flushPromises()
+    expect(wrapper.find('.pe3__node-row[data-node-id="home-banner"]').classes()).toContain('is-selected')
+    expect(wrapper.find('.pe3__node-row[data-node-id="home-title"]').classes()).not.toContain('is-selected')
+    wrapper.unmount()
+  })
+
+  it('画布缩放：按钮步进、上下限 50%~200%、点百分比重置（AD-11）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const stageZoom = () => wrapper.find('[data-test="canvas-stage"]').attributes('style') ?? ''
+    const click = async (test: string) => { await wrapper.find(`[data-test="${test}"]`).trigger('click') }
+
+    for (let i = 0; i < 20; i += 1) await click('zoom-in')
+    expect(stageZoom()).toContain('--pe3-zoom: 2')
+    await click('zoom-in')
+    expect(stageZoom()).toContain('--pe3-zoom: 2')
+    expect(wrapper.find('[data-test="zoom-reset"]').text()).toBe('200%')
+
+    await click('zoom-reset')
+    expect(stageZoom()).toContain('--pe3-zoom: 1')
+
+    for (let i = 0; i < 20; i += 1) await click('zoom-out')
+    expect(stageZoom()).toContain('--pe3-zoom: 0.5')
+    expect(wrapper.find('[data-test="zoom-reset"]').text()).toBe('50%')
+    wrapper.unmount()
+  })
+
+  it('帮助浮层与历史面板支持 Esc 关闭、点面板外关闭（AD-9）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="toggle-help"]').trigger('click')
+    expect(wrapper.find('[data-test="shortcuts-help"]').exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('[data-test="shortcuts-help"]').exists()).toBe(false)
+
+    await wrapper.find('[data-test="toggle-history"]').trigger('click')
+    expect(wrapper.find('[data-test="history-panel"]').exists()).toBe(true)
+    // 点面板内部不关闭
+    await wrapper.find('[data-test="history-panel"]').trigger('pointerdown')
+    expect(wrapper.find('[data-test="history-panel"]').exists()).toBe(true)
+    // 点面板外（页面主体）关闭
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('[data-test="history-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('机型视口预设驱动画布实际宽度（桌面 1280 / 手机 390）（AD-4）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="canvas-frame"]').attributes('style') ?? '').toContain('width: 1280px')
+    await wrapper.find('[data-test="canvas-device"]').setValue('mobile')
+    await flushPromises()
+    expect(wrapper.find('[data-test="canvas-frame"]').attributes('style') ?? '').toContain('width: 390px')
+    wrapper.unmount()
+  })
+
   it('P2-1：跨源 window 消息不得驱动画布（origin 校验）', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -846,14 +1031,16 @@ describe('PageEditorV3', () => {
       await wrapper.find('[data-test="page-title"]').trigger('change')
       await vi.advanceTimersByTimeAsync(1200)
 
-      const raw = window.localStorage.getItem('feige-lowcode-v3-autosave')
+      // 备份按 pageKey 分槽写入（多标签编辑不同页不再互相覆盖），旧单键不再被新写入使用
+      const slotKey = 'feige-lowcode-v3-autosave::home'
+      const raw = window.localStorage.getItem(slotKey)
       expect(raw).toBeTruthy()
       expect(String((JSON.parse(raw!) as { schema: string }).schema)).toContain('自动保存标题')
 
       await wrapper.find('[data-test="save-draft"]').trigger('click')
       await flushPromises()
       await vi.advanceTimersByTimeAsync(1200)
-      expect(window.localStorage.getItem('feige-lowcode-v3-autosave')).toBeNull()
+      expect(window.localStorage.getItem(slotKey)).toBeNull()
       wrapper.unmount()
     } finally {
       vi.useRealTimers()
@@ -910,6 +1097,114 @@ describe('PageEditorV3', () => {
     expect(wrapper.find('[data-test="event-row-tap"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="event-target-tap"]').text()).toContain('页面跳转（navigate）')
     expect(wrapper.find('[data-test="action-row-navigate"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('规则中心导航可从可搜索文档列表选择指定协议并切回目录', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="action-create"]').trigger('click')
+    const pageSelect = wrapper.find('[data-test="action-field-pageKey"]')
+    expect(pageSelect.attributes()).toHaveProperty('filterable')
+    expect(pageSelect.find('option[value="agreement"]').exists()).toBe(true)
+    await pageSelect.setValue('agreement')
+    await flushPromises()
+    expect(mocks.listPublishedAgreements).toHaveBeenCalledWith(undefined, { skipCache: true })
+    const documentSelect = wrapper.find('[data-test="action-agreement"]')
+    expect(documentSelect.attributes()).toHaveProperty('filterable')
+    expect(documentSelect.find('option[value="TRADING_RULES"]').attributes('label')).toBe('二手交易规则')
+    await documentSelect.setValue('TRADING_RULES')
+    expect(JSON.parse(String((wrapper.find('[data-test="action-params"]').element as HTMLTextAreaElement).value)))
+      .toEqual({ docKey: { type: 'literal', value: 'TRADING_RULES' } })
+    await documentSelect.setValue('')
+    expect((wrapper.find('[data-test="action-params"]').element as HTMLTextAreaElement).value).toBe('{}')
+    await documentSelect.setValue('TRADING_RULES')
+    await wrapper.find('[data-test="action-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-editor"]').exists()).toBe(false)
+    expect(wrapper.findAll('.pe3__issue--error')).toHaveLength(0)
+    await wrapper.findAll('[data-test^="action-edit-"]').at(-1)!.trigger('click')
+    expect((wrapper.find('[data-test="action-agreement"]').element as HTMLSelectElement).value).toBe('TRADING_RULES')
+    wrapper.unmount()
+  })
+
+  it('协议列表加载失败可重试，已有参数不因失败而丢失', async () => {
+    mocks.listPublishedAgreements.mockRejectedValueOnce(new Error('network'))
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="action-create"]').trigger('click')
+    await wrapper.find('[data-test="action-field-pageKey"]').setValue('agreement')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-agreement-error"]').exists()).toBe(true)
+    await wrapper.find('[data-test="action-params"]').setValue('{"docKey":{"type":"literal","value":"TRADING_RULES"}}')
+    await wrapper.find('[data-test="action-agreement-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-agreement"] option[value="TRADING_RULES"]').exists()).toBe(true)
+    expect((wrapper.find('[data-test="action-agreement"]').element as HTMLSelectElement).value).toBe('TRADING_RULES')
+    wrapper.unmount()
+  })
+
+  it('低代码协议选择器按游标加载，避免一次性拉全规则目录', async () => {
+    mocks.listPublishedAgreements.mockResolvedValueOnce({ items: [
+      { docKey: 'ARTICLE_A', title: '规则 A', version: 'v1', updatedAt: '2026-12-03T00:00:00Z' },
+    ], nextCursor: 'ARTICLE_A', hasMore: true }).mockResolvedValueOnce({ items: [
+      { docKey: 'ARTICLE_B', title: '规则 B', version: 'v1', updatedAt: '2026-12-03T00:00:00Z' },
+    ], hasMore: false })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-test="action-create"]').trigger('click')
+    await wrapper.find('[data-test="action-field-pageKey"]').setValue('agreement')
+    await flushPromises()
+    expect(wrapper.find('[data-test="action-agreement"] option[value="ARTICLE_B"]').exists()).toBe(false)
+    await wrapper.find('[data-test="action-agreement-more"]').trigger('click')
+    await flushPromises()
+    expect(mocks.listPublishedAgreements).toHaveBeenLastCalledWith('ARTICLE_A', { skipCache: true })
+    expect(wrapper.find('[data-test="action-agreement"] option[value="ARTICLE_B"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('删除绑定了事件的节点：动作本体保留但提示孤儿动作，避免静默烂在动作面板（AD-2）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-component="button"]').trigger('click')
+
+    await wrapper.find('[data-test="event-add-name"]').setValue('tap')
+    await wrapper.find('[data-test="event-add-submit"]').trigger('click')
+    await wrapper.find('[data-test="action-field-target"]').setValue('internal-page')
+    await wrapper.find('[data-test="action-field-pageKey"]').setValue('activity-detail')
+    await wrapper.find('[data-test="action-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="event-row-tap"]').exists()).toBe(true)
+
+    mockElMessage.warning.mockClear()
+    await wrapper.find('[data-test="toolbar-remove"]').trigger('click')
+    await flushPromises()
+
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('动作'))
+    // 动作本体按设计保留（可能被其他事件续用），不是顺手删除
+    expect(wrapper.find('[data-test="action-row-navigate"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('多选时 Ctrl+C 复制整批节点，不再只取主选中（AD-3）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const rows = wrapper.findAll('.pe3__node-row')
+    expect(rows.length).toBeGreaterThan(1)
+    await rows[0].trigger('click')
+    await rows[1].trigger('click', { ctrlKey: true })
+
+    mockElMessage.success.mockClear()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true }))
+    await flushPromises()
+    expect(mockElMessage.success).toHaveBeenCalled()
+
+    const beforePaste = wrapper.findAll('.pe3__node-row').length
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true }))
+    await flushPromises()
+    expect(wrapper.findAll('.pe3__node-row').length).toBe(beforePaste + 2)
     wrapper.unmount()
   })
 
@@ -1384,6 +1679,31 @@ describe('PageEditorV3', () => {
     wrapper.unmount()
   })
 
+  it('树内拖拽把容器移进自身子树：显式提示且结构原样（不再静默 no-op）', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    // 区域末尾插入一个容器（自动选中），再往容器里插一个 text 子节点
+    await wrapper.find('[data-component="container"]').trigger('click')
+    await wrapper.find('[data-component="text"]').trigger('click')
+    await flushPromises()
+
+    const rowIds = () => wrapper.findAll('.pe3__node-row').map((row) => row.attributes('data-node-id'))
+    const before = rowIds()
+    expect(before).toContain('container')
+    expect(before).toContain('text')
+
+    mockElMessage.warning.mockClear()
+    // 容器行拖起，落在 text 行上半部 ⇒ 插入位置是 container 内 text 之前 = 自身子树
+    await wrapper.find('.pe3__node-row[data-node-id="container"]').trigger('dragstart')
+    await wrapper.find('.pe3__node-row[data-node-id="text"]').trigger('dragover', { clientY: 0 })
+    await wrapper.find('.pe3__node-row[data-node-id="text"]').trigger('drop')
+    await flushPromises()
+
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('该目标位置不可用'))
+    expect(rowIds()).toEqual(before)
+    wrapper.unmount()
+  })
+
   it('页面树叶子行渲染组件显示名而非注册表原文（P3-1：en/ja/tw 不漏语言）', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
@@ -1629,12 +1949,11 @@ describe('PageEditorV3', () => {
       const input = wrapper.find('[data-test="asset-upload-input"]')
       Object.defineProperty(input.element, 'files', { value: [file] })
       await input.trigger('change')
-      // FileReader.onload 是宏任务：真实 tick 等它落地，flushPromises 只清微任务
-      await new Promise((r) => setTimeout(r, 10))
+      // FileReader.onload 是宏任务，耗时随机器负载波动；等真实状态而不是固定睡 10ms
+      await vi.waitFor(() => expect(mocks.createMedia).toHaveBeenCalledTimes(1))
       await flushPromises()
 
       // createMedia 携带哈希/尺寸/用途；直传 PUT 打到 MinIO 预签地址；complete 收尾
-      expect(mocks.createMedia).toHaveBeenCalledTimes(1)
       const body = mocks.createMedia.mock.calls[0][0] as { fileName: string; mimeType: string; sizeBytes: number; checksumSha256: string; purpose: string }
       expect(body.fileName).toBe('smoke.png')
       expect(body.mimeType).toBe('image/png')
@@ -1664,11 +1983,11 @@ describe('PageEditorV3', () => {
     const input = wrapper.find('[data-test="asset-upload-input"]')
     Object.defineProperty(input.element, 'files', { value: [file] })
     await input.trigger('change')
-    // FileReader.onload 是宏任务：等它落地后 createMedia 的拒绝才进 catch
-    await new Promise((r) => setTimeout(r, 10))
+    // FileReader.onload 是宏任务，等错误提示出现而不是固定睡眠
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-test="asset-upload-message"]').text()).toContain('上传失败：配额超限'),
+    )
     await flushPromises()
-
-    expect(wrapper.find('[data-test="asset-upload-message"]').text()).toContain('上传失败：配额超限')
     wrapper.unmount()
   })
 
@@ -1688,6 +2007,7 @@ describe('PageEditorV3', () => {
       expectedVersion: 3,
     })
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('发布已受理'))
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('受理中'))
     wrapper.unmount()
   })
 
@@ -1714,7 +2034,7 @@ describe('PageEditorV3', () => {
     // 清空恢复全量 59 项（2026-11-11 实跑：52 + 钱包账本/邀请阶梯/反馈会话 3 + 帮助 FAQ 1 + 跑腿订单卡片 1 + 二手订单卡片 1 + 骑手入驻卡片 1）
     await search.setValue('')
     expect(wrapper.find('[data-test="palette-empty"]').exists()).toBe(false)
-    expect(visibleItems()).toHaveLength(59)
+    expect(visibleItems()).toHaveLength(60)
     wrapper.unmount()
   })
 
@@ -1928,10 +2248,12 @@ describe('PageEditorV3 页面设置面板', () => {
 
     const themeSelect = wrapper.find('[data-test="page-settings-theme"]')
     const labels = () => themeSelect.findAll('option').map((option) => option.attributes('label'))
-    // 首项是"不指定"，其余来自注册表（契约中文名经 i18n 渲染）
-    expect(labels()[0]).toBe('不指定（用默认主题）')
+    // 首项是"不指定"，其余来自注册表（契约中文名经 i18n 渲染）。
+    // 2026-12-01：不指定 = 跟随小程序皮肤（不是旧的"用默认主题/校园蓝"）。
+    expect(labels()[0]).toBe('不指定（跟随小程序皮肤）')
     expect(labels()).toContain('校园蓝')
     expect(labels()).toContain('深海蓝')
+    expect(labels()).toContain('跟随小程序皮肤')
 
     await themeSelect.setValue('theme-campus-ocean-v1')
     expect(mockElMessage.success).toHaveBeenCalledWith('已设置页面主题')
@@ -1947,20 +2269,46 @@ describe('PageEditorV3 页面设置面板', () => {
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
     await flushPromises()
 
-    // 模板自带 themeRef，色板建页即有
+    // 2026-12-01 起模板默认「跟随小程序皮肤」，色板要靠显式选一套主题才出现。
+    await wrapper.find('[data-test="page-settings-theme"]').setValue('theme-campus-default-v1')
+    await flushPromises()
     expect(wrapper.find('[data-test="page-settings-theme-swatch"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="theme-dot-primary"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="theme-dot-background"]').exists()).toBe(true)
     // 正文色必须在色板上：深色主题的可读性取决于它与 background 的对比
     expect(wrapper.find('[data-test="theme-dot-text"]').exists()).toBe(true)
+    // 显式选了配色，就不再显示"跟随皮肤"的说明
+    expect(wrapper.find('[data-test="page-settings-theme-inherit"]').exists()).toBe(false)
 
-    await wrapper.find('[data-test="page-settings-theme"]').setValue('theme-campus-night-v1')
+    await wrapper.find('[data-test="page-settings-theme"]').setValue('theme-campus-ocean-v1')
     await flushPromises()
     const dots = wrapper.findAll('.pe3__theme-dot')
     expect(dots.length).toBeGreaterThanOrEqual(7)
-    // 换到暗夜：背景色块取到暗夜主题的值（说明色板随选择实时更新）
+    // 换到深海蓝：背景色块取到该主题的值（说明色板随选择实时更新）
     const bgDot = wrapper.find('[data-test="theme-dot-background"]').element as HTMLElement
-    expect(bgDot.style.background).toBe('rgb(20, 22, 28)')
+    expect(bgDot.style.background).toBe('rgb(238, 244, 251)')
+    wrapper.unmount()
+  })
+
+  /**
+   * 「跟随小程序皮肤」没有 token 可摊开：必须换成一句人话说明，
+   * 否则运营只看到下拉名字 + 空白，会以为"这主题没配好"。
+   */
+  it('选「跟随小程序皮肤」时不铺色板，改为说明它会跟着皮肤变', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    // 模板默认就是「跟随小程序皮肤」：新页一进来既没有色板、也不是"空主题"。
+    const hint = () => wrapper.find('[data-test="page-settings-theme-inherit"]')
+    expect(wrapper.find('[data-test="page-settings-theme-swatch"]').exists()).toBe(false)
+    expect(hint().exists()).toBe(true)
+    expect(hint().text()).toContain('跟随')
+
+    await wrapper.find('[data-test="page-settings-theme"]').setValue('theme-inherit-skin')
+    await flushPromises()
+    expect(wrapper.findAll('.pe3__theme-dot')).toHaveLength(0)
+    expect(hint().exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -2091,5 +2439,160 @@ describe('PageEditorV3 页面设置面板', () => {
     await flushPromises()
     expect('pageBackground' in (vm.page?.pageMeta ?? {})).toBe(false)
     wrapper.unmount()
+  })
+
+  /**
+   * 回归：颜色样式键一旦设置就永远删不掉。ColorPicker 清空输入 emit ''，
+   * setStyle 必须把 '' 映射为 undefined（updateNodeStyle 落盘经 JSON.stringify 丢弃该键），
+   * 而不是把空串写进 schema——空串过不了契约 COLOR_RE，发布才炸。
+   */
+  it('颜色样式键清空即删键：setStyle 传空串映射为 undefined，不残留空串', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as {
+      page: { regions: Array<{ nodes: Array<{ id: string; style: Record<string, unknown> }> }> } | null
+      setStyle: (key: string, value: unknown) => void
+    }
+    const styleOfHomeTitle = () =>
+      vm.page!.regions.flatMap((r) => r.nodes).find((n) => n.id === 'home-title')!.style
+
+    vm.setStyle('backgroundColor', '#14161c')
+    await flushPromises()
+    expect(styleOfHomeTitle().backgroundColor).toBe('#14161c')
+
+    // 清空（ColorPicker emit ''）→ 键删除：内存值回 undefined，序列化 JSON 不再含该键
+    vm.setStyle('backgroundColor', '')
+    await flushPromises()
+    expect(styleOfHomeTitle().backgroundColor).toBeUndefined()
+    expect(JSON.stringify(styleOfHomeTitle())).not.toContain('backgroundColor')
+    wrapper.unmount()
+  })
+
+  it('颜色样式键清空即删键（ColorPicker UI 路径）：HEX 输入清空后 style 键从文档消失', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as {
+      page: { regions: Array<{ nodes: Array<{ id: string; style: Record<string, unknown> }> }> } | null
+    }
+    const styleOfHomeTitle = () =>
+      vm.page!.regions.flatMap((r) => r.nodes).find((n) => n.id === 'home-title')!.style
+
+    // 找到 backgroundColor 字段行的 ColorPicker HEX 直输框
+    const colorField = wrapper
+      .findAll('.pe3__field[data-style-kind="color"]')
+      .find((field) => field.find('label').text() === 'backgroundColor')
+    expect(colorField).toBeDefined()
+    const hexInput = colorField!.find('[data-test="color-hex-input"]')
+    expect(hexInput.exists()).toBe(true)
+
+    // 设置一个颜色 → 文档样式键出现
+    await hexInput.setValue('#14161c')
+    await hexInput.trigger('change')
+    await flushPromises()
+    expect(styleOfHomeTitle().backgroundColor).toBe('#14161c')
+
+    // 清空输入 → commitHex emit '' → setStyle 映射为删键
+    await hexInput.setValue('')
+    await hexInput.trigger('change')
+    await flushPromises()
+    expect(styleOfHomeTitle().backgroundColor).toBeUndefined()
+    expect(JSON.stringify(styleOfHomeTitle())).not.toContain('backgroundColor')
+    wrapper.unmount()
+  })
+
+  it('树行 ↑/↓ 在首位/末位置灰，避免点击后无声不动', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await flushPromises()
+
+    const rows = wrapper.findAll('.pe3__node-row')
+    expect(rows.length).toBeGreaterThan(1)
+    const firstId = rows[0].attributes('data-node-id')!
+    // 首位：↑ 置灰；同组还有下一个兄弟 ⇒ ↓ 仍可点
+    expect(wrapper.find(`[data-test="tree-up-${firstId}"]`).attributes('disabled')).toBeDefined()
+    expect(wrapper.find(`[data-test="tree-down-${firstId}"]`).attributes('disabled')).toBeUndefined()
+
+    // 置灰只发生在边界行，不是整列全灰（否则等于把排序功能关掉）
+    const ups = wrapper.findAll('[data-test^="tree-up-"]')
+    const disabledUps = ups.filter((node) => node.attributes('disabled') !== undefined)
+    expect(disabledUps.length).toBeGreaterThan(0)
+    expect(disabledUps.length).toBeLessThan(ups.length)
+    wrapper.unmount()
+  })
+
+  it('颜色字段非法 HEX 就地报错且不写库，改回合法值后错误消失', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      page: { regions: Array<{ nodes: Array<{ id: string; style: Record<string, unknown> }> }> } | null
+    }
+    const styleOfHomeTitle = () =>
+      vm.page!.regions.flatMap((r) => r.nodes).find((n) => n.id === 'home-title')!.style
+
+    const colorField = wrapper
+      .findAll('.pe3__field[data-style-kind="color"]')
+      .find((field) => field.find('label').text() === 'backgroundColor')
+    expect(colorField).toBeDefined()
+    const hexInput = colorField!.find('[data-test="color-hex-input"]')
+
+    // 非法输入（#GGGGGG）：不允许静默回滚——就地出红字，样式键不落库
+    await hexInput.setValue('#GGGGGG')
+    await hexInput.trigger('change')
+    await flushPromises()
+    const errorNode = wrapper.find('[data-test="color-hex-error"]')
+    expect(errorNode.exists()).toBe(true)
+    expect(errorNode.text().trim().length).toBeGreaterThan(0)
+    expect(styleOfHomeTitle().backgroundColor).toBeUndefined()
+
+    // 输入框保留用户原文，方便就地改
+    expect((hexInput.element as HTMLInputElement).value).toBe('#GGGGGG')
+
+    // 改成合法 6 位（可省略 #）后错误消失并写库
+    await hexInput.setValue('14161c')
+    await hexInput.trigger('change')
+    await flushPromises()
+    expect(wrapper.find('[data-test="color-hex-error"]').exists()).toBe(false)
+    expect(styleOfHomeTitle().backgroundColor).toBe('#14161c')
+    wrapper.unmount()
+  })
+
+  it('存为模板：prompt 命名后写入本机模板并渲染在「我的模板」分组', async () => {
+    mocks.promptBox.mockResolvedValue({ value: '我的按钮模板' })
+    const wrapper = await mountEditor()
+    await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
+    // 未选中节点时按钮禁用（:disabled="!selectedNodeId"）：先选中一个树行
+    await wrapper.find('[data-node-id="home-title"]').trigger('click')
+    await wrapper.find('[data-test="toolbar-save-template"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.promptBox).toHaveBeenCalledTimes(1)
+    const raw = window.localStorage.getItem('feige-lowcode-v3-user-templates')
+    expect(raw).not.toBeNull()
+    const stored = JSON.parse(raw!) as Array<{ name: string; componentType: string }>
+    expect(stored[0]?.name).toBe('我的按钮模板')
+    expect(stored[0]?.componentType).toBe('text')
+    // 面板「我的模板」分组渲染新条目
+    expect(wrapper.find('[data-test="panel-group-user-templates"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="user-template-我的按钮模板"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('卸载时清理登记的预览补发延迟定时器，不在死通道上残留回调', async () => {
+    const wrapper = await mountEditor()
+    const vm = wrapper.vm as unknown as { reloadCanvas: () => void }
+    const clearSpy = vi.spyOn(window, 'clearTimeout')
+    // reloadCanvas 补发文档/选中：登记 3 个延迟定时器
+    vm.reloadCanvas()
+    wrapper.unmount()
+    expect(clearSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+    clearSpy.mockRestore()
   })
 })

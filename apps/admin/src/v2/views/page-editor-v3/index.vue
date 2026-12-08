@@ -46,7 +46,7 @@
       <header class="pe3__toolbar">
         <label>{{ pe('toolbar.pageKey') }}
           <el-select v-model="pageKeyDraft" class="pe3__input" data-test="page-key" :placeholder="pe('common.select')" @change="onPageKeyChange">
-            <el-option v-for="registration in pageRoutes" :key="registration.pageKey" :value="registration.pageKey" :label="registration.pageKey" />
+            <el-option v-for="registration in pageKeyOptions" :key="registration.pageKey" :value="registration.pageKey" :label="registration.pageKey" />
           </el-select>
         </label>
         <label>{{ pe('toolbar.title') }} <el-input v-model="titleDraft" class="pe3__input" data-test="page-title" @change="onTitleChange" /></label>
@@ -88,13 +88,20 @@
         </el-select>
         <el-button data-test="save-draft" :disabled="saving || !selectedPageRoute" @click="saveDraft">{{ pe('toolbar.saveDraft') }}</el-button>
         <label class="pe3__preview-theme">{{ pe('toolbar.previewTheme') }} <el-select v-model="previewTheme" data-test="preview-theme"><el-option value="light" :label="pe('toolbar.themeLight')" /><el-option value="dark" :label="pe('toolbar.themeDark')" /></el-select></label>
+        <el-button data-test="open-theme-studio" :title="pe('themeStudio.buttonHint')" @click="themeStudioOpen = true">{{ pe('themeStudio.button') }}</el-button>
         <el-button data-test="open-h5-preview" @click="openH5Preview">{{ pe('toolbar.openH5Preview') }}</el-button>
         <el-button data-test="toggle-help" :title="pe('shortcuts.help')" @click="helpOpen = !helpOpen">{{ pe('toolbar.help') }}</el-button>
+        <el-button
+          v-if="pageKeyDraft === 'profile'"
+          data-test="profile-menu-designer-open"
+          :title="pe('toolbar.profileMenuDesignerHint')"
+          @click="profileMenuDesignerOpen = true"
+        >{{ pe('toolbar.profileMenuDesigner') }}</el-button>
         <el-button type="primary" data-test="save-publish" :disabled="saving || !selectedPageRoute" @click="saveAndPublish">{{ pe('toolbar.savePublish') }}</el-button>
       </header>
 
       <!-- 快捷键帮助浮层：一线编辑器的"?"入口，按新增快捷键同步维护 -->
-      <div v-if="helpOpen" class="pe3__help" data-test="shortcuts-help">
+      <div v-if="helpOpen" ref="helpPanelRef" class="pe3__help" data-test="shortcuts-help">
         <div class="pe3__help-head">
           <h4>{{ pe('shortcuts.title') }}</h4>
           <button type="button" class="pe3__fb-banner-close" data-test="shortcuts-help-close" :title="pe('shortcuts.close')" @click="helpOpen = false">✕</button>
@@ -105,7 +112,7 @@
       </div>
 
       <!-- 编辑历史：点击任意一步跳回该状态（之后的步骤进重做栈） -->
-      <div v-if="historyOpen" class="pe3__history" data-test="history-panel">
+      <div v-if="historyOpen" ref="historyPanelRef" class="pe3__history" data-test="history-panel">
         <div class="pe3__help-head">
           <h4>{{ pe('history.title') }}</h4>
           <button type="button" class="pe3__fb-banner-close" data-test="history-close" :title="pe('history.close')" @click="historyOpen = false">✕</button>
@@ -308,6 +315,10 @@
               v-for="row in rowsByRegion.get(region.id) ?? []"
               :key="row.id"
               class="pe3__node-row"
+              role="treeitem"
+              :aria-selected="selectedNodeId === row.id || selectedNodeIds.includes(row.id)"
+              :aria-level="row.depth + 1"
+              :aria-label="`${componentNameOf(row.componentType)} ${row.id}`"
               :class="{
                 'is-selected': selectedNodeId === row.id || selectedNodeIds.includes(row.id),
                 'is-drop-before': dropHint?.parentId === row.parentId && dropHint?.beforeNodeId === row.id,
@@ -340,13 +351,24 @@
                 ><mark v-if="part.hit" class="pe3__hit">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
               </span>
               <span class="pe3__node-actions">
-                <el-button :title="pe('tree.moveUp')" @click.stop="move(row.id, -1)">↑</el-button>
-                <el-button :title="pe('tree.moveDown')" @click.stop="move(row.id, 1)">↓</el-button>
+                <el-button
+                  :title="pe('tree.moveUp')"
+                  :disabled="siblingPosition.get(row.id)?.first === true"
+                  :data-test="`tree-up-${row.id}`"
+                  @click.stop="move(row.id, -1)"
+                >↑</el-button>
+                <el-button
+                  :title="pe('tree.moveDown')"
+                  :disabled="siblingPosition.get(row.id)?.last === true"
+                  :data-test="`tree-down-${row.id}`"
+                  @click.stop="move(row.id, 1)"
+                >↓</el-button>
                 <el-button :title="pe('tree.duplicate')" @click.stop="duplicate(row.id)">⧉</el-button>
                 <el-button :title="pe('tree.remove')" @click.stop="remove(row.id)">✕</el-button>
               </span>
             </div>
           </div>
+          <p class="pe3__sr-only" aria-live="polite" data-test="a11y-selection-announcer">{{ selectionAnnouncement }}</p>
         </section>
         </aside>
 
@@ -372,7 +394,7 @@
           在此之前，本画布应当被视为"与管理端共享凭据域"的可信内容。
           另：popup 预览那条路径已补 noopener（见 openH5Preview），是这条链上可立即止血的一处。
         -->
-        <section class="pe3__canvas">
+        <section class="pe3__canvas" tabindex="0" :aria-label="pe('canvas.aria')">
           <div class="pe3__canvas-head">
             <h3>{{ pe('canvas.title') }}</h3>
             <span v-if="canvasMode === 'fallback'" class="pe3__canvas-badge" data-test="canvas-mode-badge">{{ pe('canvas.fallbackBadge') }}</span>
@@ -416,6 +438,7 @@
                 :style="canvasFrameStyle"
                 data-test="canvas-frame"
                 :title="pe('canvas.aria')"
+                @load="onCanvasFrameLoad"
               />
               <FallbackCanvas
                 v-else-if="page"
@@ -447,7 +470,7 @@
             <div class="pe3__field">
               <label :title="pe('pageSettings.titleI18nHint')">{{ pe('pageSettings.titleI18nLabel') }}</label>
               <el-input
-                :model-value="titleI18nKeyDraft"
+                v-model="titleI18nKeyDraft"
                 data-test="page-settings-title-i18n"
                 :placeholder="pe('props.i18nKeyPlaceholder')"
                 clearable
@@ -462,7 +485,8 @@
                   v-for="theme in themeOptions"
                   :key="theme.ref"
                   :value="theme.ref"
-                  :label="themeNameOf(theme.ref, theme.displayName)"
+                  :disabled="theme.withdrawn === true"
+                  :label="theme.withdrawn === true ? `${themeNameOf(theme.ref, theme.displayName)} · ${pe('pageSettings.themeWithdrawn')}` : themeNameOf(theme.ref, theme.displayName)"
                 />
               </el-select>
               <div v-if="themeSwatches.length > 0" class="pe3__theme-swatch" data-test="page-settings-theme-swatch">
@@ -474,6 +498,13 @@
                   :style="{ background: swatch.value }"
                   :title="`${swatch.token}: ${swatch.value}`"
                 />
+              </div>
+              <!--
+                「跟随小程序皮肤」没有 token 可摊开：这里给一句话说清它会跟着什么变，
+                否则运营只看到下拉名字，会以为"没配色 = 没有主题"。
+              -->
+              <div v-else-if="activeTheme?.inheritsSkin === true" class="pe3__theme-inherit" data-test="page-settings-theme-inherit">
+                {{ pe('pageSettings.themeInheritHint') }}
               </div>
             </div>
             <div class="pe3__field">
@@ -697,6 +728,7 @@
                         v-else
                         :data-test="`prop-array-${field.key}-${itemIndex}-${itemProp.key}`"
                         :model-value="String(itemValueOf(item, itemProp.key) ?? '')"
+                        @update:model-value="(value: string) => setArrayItemValue(field.key, itemIndex, itemProp.key, value)"
                         @change="(value: string) => setArrayItemValue(field.key, itemIndex, itemProp.key, value)"
                       />
                       <div v-if="isAssetKey(itemProp.key)" class="pe3__asset-line">
@@ -807,13 +839,29 @@
                 :spellcheck="false"
                 :data-test="`prop-json-${field.key}`"
                 :model-value="jsonTextOf(field.key)"
+                @update:model-value="(value: string) => onJsonTextInput(field.key, value)"
                 @change="(value: string) => setJsonProp(field.key, value)"
               />
               <el-input
                 v-else
-                :model-value="String(propOf(field.key) ?? '')"
-                @change="(value: string) => setProp(field.key, value)"
+                :data-test="`prop-input-${field.key}`"
+                :model-value="propTextOf(field.key)"
+                @update:model-value="(value: string) => onPropTextInput(field.key, value)"
+                @change="(value: string) => onPropTextChange(field.key, value)"
               />
+              <!-- 循环条目字段：节点在 repeat-container 子树内时，直接选 `$item.<field>`，不再手写路径 -->
+              <el-select
+                v-if="field.type === 'string' && selectedItemFields.length > 0"
+                class="pe3__item-field"
+                clearable
+                :data-test="`prop-item-field-${field.key}`"
+                :model-value="String(propOf(field.key) ?? '').startsWith('$item.') ? String(propOf(field.key)) : ''"
+                :placeholder="pe('props.itemFieldPlaceholder')"
+                @change="(value: string) => setProp(field.key, String(value))"
+                @clear="() => setProp(field.key, '')"
+              >
+                <el-option v-for="itemField in selectedItemFields" :key="itemField.name" :value="`$item.${itemField.name}`" :label="`$item.${itemField.name}`" />
+              </el-select>
               <!-- 文案语言键：字面值仍是运营兜底，填了 key 后运行时按当前语言取词（见契约 LOWCODE_I18N_KEY_PROP_SUFFIX）。
                    仅文本类字段提供；空串=未配置，校验器按缺键回退处理。 -->
               <el-input
@@ -823,6 +871,7 @@
                 :model-value="String(propOf(`${field.key}I18nKey`) ?? '')"
                 :placeholder="pe('props.i18nKeyPlaceholder')"
                 clearable
+                @update:model-value="(value: string) => setProp(`${field.key}I18nKey`, value)"
                 @change="(value: string) => setProp(`${field.key}I18nKey`, value.trim())"
               />
               <p
@@ -835,10 +884,27 @@
             </div>
 
             <h4>{{ pe('props.styleTitle') }}</h4>
+            <p v-if="styleSurfaceHint" class="pe3__field-hint" data-test="style-surface-hint">
+              {{ pe('props.styleSurfaceHint') }}
+            </p>
+            <div v-if="selectedA11yWarnings.length > 0" class="pe3__a11y-warn" role="status" data-test="a11y-warnings">
+              <p v-for="warning in selectedA11yWarnings" :key="warning.kind">
+                {{ warning.kind === 'fontSize'
+                  ? pe('props.a11yFontSize', { size: warning.size })
+                  : pe('props.a11yContrast', { ratio: warning.ratio }) }}
+              </p>
+            </div>
             <!-- 控件类别由 style-spec 的 kind 决定：颜色用取色器、数字用带值域的步进框、
                  枚举用下拉、padding/margin 用「数值 + 单位」两段、其余走文本。
                  label 仍显示原始键名（画布缩放/自由坐标的既有用例按 label==='width' 定位输入框）。 -->
-            <div v-for="field in styleFields" :key="field.key" class="pe3__field" :data-style-kind="field.kind">
+            <div
+              v-for="field in styleFields"
+              :key="field.key"
+              class="pe3__field"
+              :data-style-kind="field.kind"
+              role="group"
+              :aria-label="field.key"
+            >
               <label :title="styleTitleOf(field.key, field.hint, field.label)">{{ field.key }}</label>
               <!-- 颜色：分组预设色板 + HEX 直输（ColorPicker 输出仍是协议合法的 #RRGGBB） -->
               <ColorPicker
@@ -930,6 +996,8 @@
               :key="`locked-${field.key}`"
               class="pe3__locked"
               :data-test="`style-locked-${field.key}`"
+              role="group"
+              :aria-label="field.key"
             >
               <label :title="styleTitleOf(field.key, field.hint, field.label)">{{ field.key }}</label>
               <el-input disabled :model-value="''" />
@@ -998,6 +1066,7 @@
 
             <h4>{{ pe('props.visibleWhenTitle') }}</h4>
             <p class="pe3__hint">{{ selectedNodeTransactionCritical ? pe('props.visibleWhenBlockedHint') : pe('props.visibleWhenHint') }}</p>
+            <p v-if="selectedItemFields.length > 0" class="pe3__hint" data-test="visible-when-item-hint">{{ pe('props.visibleWhenItemHint') }}</p>
             <div v-if="!selectedNodeVisibleWhen && !visibleWhenEditing" class="pe3__field">
               <el-button v-if="!selectedNodeTransactionCritical" data-test="visible-when-add" @click="startVisibleWhenEdit">{{ pe('props.visibleWhenAdd') }}</el-button>
             </div>
@@ -1007,7 +1076,7 @@
                 <el-input
                   data-test="visible-when-field"
                   :model-value="visibleWhenDraft.fieldPath"
-                  :placeholder="'state'"
+                  :placeholder="selectedItemFields.length > 0 ? '$item.state' : 'state'"
                   @update:model-value="(value: string) => { visibleWhenDraft.fieldPath = value; }"
                 />
               </div>
@@ -1147,6 +1216,7 @@
                   :data-test="`action-field-${field.key}`"
                   :model-value="String(actionEdit.config[field.key] ?? '')"
                   :placeholder="pe('pageActions.selectPage')"
+                  filterable
                   @change="(value: string | number | boolean) => setActionField(field.key, String(value))"
                 >
                   <el-option v-for="registration in pageRoutes" :key="registration.pageKey" :value="registration.pageKey" :label="registration.pageKey" />
@@ -1158,6 +1228,7 @@
                       class="pe3__mapping-param"
                       :model-value="row.paramKey"
                       :placeholder="pe('pageActions.mappingParamPlaceholder')"
+                      @update:model-value="(value: string) => onFieldMappingRowInput(rowIndex, { paramKey: value })"
                       @change="(value: string) => onFieldMappingRowInput(rowIndex, { paramKey: value })"
                     />
                     <span class="pe3__mapping-arrow">→</span>
@@ -1184,17 +1255,51 @@
                   v-else
                   :data-test="`action-field-${field.key}`"
                   :model-value="String(actionEdit.config[field.key] ?? '')"
+                  @update:model-value="(value: string) => setActionField(field.key, value)"
                   @change="(value: string) => setActionField(field.key, value)"
                 />
+              </div>
+              <div v-if="isAgreementAction" class="pe3__field">
+                <label>{{ pe('pageActions.selectAgreement') }}</label>
+                <el-select
+                  data-test="action-agreement"
+                  :model-value="selectedAgreementKey"
+                  :placeholder="pe('pageActions.selectAgreement')"
+                  :loading="agreementsLoading"
+                  :disabled="agreementsLoading || !!agreementsError"
+                  filterable
+                  @change="(value: string | number | boolean) => onSelectAgreement(String(value))"
+                >
+                  <el-option value="" :label="pe('pageActions.agreementDirectory')" />
+                  <el-option v-for="item in agreementOptions" :key="item.docKey" :value="item.docKey" :label="item.title" />
+                </el-select>
+                <el-button
+                  v-if="agreementsHasMore"
+                  size="small"
+                  :loading="agreementsLoadingMore"
+                  :disabled="agreementsLoadingMore"
+                  data-test="action-agreement-more"
+                  @click="loadMoreAgreementOptions"
+                >{{ pe('pageActions.loadMoreAgreements') }}</el-button>
+                <p v-if="agreementsError" class="pe3__field-error" data-test="action-agreement-error">
+                  {{ pe('pageActions.agreementLoadFailed') }}
+                  <el-button data-test="action-agreement-retry" @click="loadAgreementOptions">{{ pe('pageActions.retryAgreement') }}</el-button>
+                </p>
+                <p v-else-if="!agreementsLoading && agreementOptions.length === 0" class="pe3__hint">{{ pe('pageActions.agreementEmpty') }}</p>
+              </div>
+              <div v-if="isAgreementAction && !selectedAgreementKey" class="pe3__field">
+                <label>{{ pe('pageActions.agreementCategory') }}</label>
+                <el-input :model-value="selectedAgreementCategory" maxlength="48" clearable
+                  @change="(category: string) => onSelectAgreementParam('category', category.trim())" />
               </div>
               <div v-if="actionManifest?.supportsParams" class="pe3__field">
                 <label>{{ pe('pageActions.paramsLabel') }}</label>
                 <el-input
+                  v-model="actionEdit.paramsText"
                   type="textarea"
                   class="pe3__json"
                   data-test="action-params"
                   :spellcheck="false"
-                  :model-value="actionEdit.paramsText"
                   @change="(value: string) => onActionParamsInput(value)"
                 />
                 <p class="pe3__hint">{{ pe('pageActions.paramsHint') }}</p>
@@ -1238,7 +1343,7 @@
                 </el-select>
               </div>
               <p v-if="bindingSourceRegistration" class="pe3__hint">
-                {{ pe('bindings.fieldWhitelist', { fields: bindingSourceRegistration.fields.map((f) => f.name).join('、') }) }}
+                {{ pe('bindings.fieldWhitelist', { fields: listJoin(bindingSourceRegistration.fields.map((f) => f.name)) }) }}
               </p>
               <div v-for="(mapping, mi) in bindingEdit.mappings" :key="mi" class="pe3__binding-mapping" :data-test="`binding-mapping-${mi}`">
                 <el-select :data-test="`binding-from-${mi}`" :model-value="mapping.from" :placeholder="pe('bindings.fromPlaceholder')" @change="(value: string | number | boolean) => setBindingMappingValue(mi, 'from', String(value))">
@@ -1265,7 +1370,7 @@
           <p v-else-if="serverRevisions.length === 0" class="pe3__hint">{{ pe('revisions.empty') }}</p>
           <div v-for="item in serverRevisions" :key="item.revision" class="pe3__event-row" :data-test="`server-revision-${item.revision}`">
             <span class="pe3__event-name">r{{ item.revision }}</span>
-            <span class="pe3__event-target">{{ String(item.createdAt).replace('T', ' ').slice(0, 19) }}</span>
+            <span class="pe3__event-target">{{ formatLocalTime(String(item.createdAt)) }}</span>
             <span class="pe3__event-by" :title="pe('revisions.byTitle', { id: item.createdBy })">{{ pe('revisions.by', { id: shortActorId(item.createdBy) }) }}</span>
             <el-button size="small" :data-test="`server-revision-diff-${item.revision}`" :title="pe('revisions.diffTitle', { revision: item.revision })" @click="onPreviewRevisionDiff(item.revision)">
               {{ revisionDiffRevision === item.revision ? pe('revisions.diffClose') : pe('revisions.diff') }}
@@ -1280,16 +1385,16 @@
               <p v-if="isEmptyDiff(revisionDiff)" class="pe3__hint" data-test="revision-diff-empty">{{ pe('revisions.diffEmpty') }}</p>
               <ul v-else class="pe3__diff-list">
                 <li v-if="revisionDiff.nodesAdded.length" class="pe3__diff-add" :data-test="`revision-diff-add-${revisionDiffRevision}`">
-                  {{ pe('revisions.diffAdded', { n: revisionDiff.nodesAdded.length }) }}：{{ revisionDiff.nodesAdded.join('、') }}
+                  {{ pe('revisions.diffAdded', { n: revisionDiff.nodesAdded.length }) }}：{{ listJoin(revisionDiff.nodesAdded) }}
                 </li>
                 <li v-if="revisionDiff.nodesRemoved.length" class="pe3__diff-remove" :data-test="`revision-diff-remove-${revisionDiffRevision}`">
-                  {{ pe('revisions.diffRemoved', { n: revisionDiff.nodesRemoved.length }) }}：{{ revisionDiff.nodesRemoved.join('、') }}
+                  {{ pe('revisions.diffRemoved', { n: revisionDiff.nodesRemoved.length }) }}：{{ listJoin(revisionDiff.nodesRemoved) }}
                 </li>
                 <li v-if="revisionDiff.nodesChanged.length" class="pe3__diff-change" :data-test="`revision-diff-change-${revisionDiffRevision}`">
-                  {{ pe('revisions.diffChanged', { n: revisionDiff.nodesChanged.length }) }}：{{ revisionDiff.nodesChanged.join('、') }}
+                  {{ pe('revisions.diffChanged', { n: revisionDiff.nodesChanged.length }) }}：{{ listJoin(revisionDiff.nodesChanged) }}
                 </li>
                 <li v-if="revisionDiff.settingsChanged.length" class="pe3__diff-settings" :data-test="`revision-diff-settings-${revisionDiffRevision}`">
-                  {{ pe('revisions.diffSettings', { items: revisionDiff.settingsChanged.join('、') }) }}
+                  {{ pe('revisions.diffSettings', { items: listJoin(revisionDiff.settingsChanged) }) }}
                 </li>
               </ul>
             </template>
@@ -1301,12 +1406,15 @@
           <p v-else-if="savedPoints.length === 0" class="pe3__hint">{{ pe('savedPoints.empty') }}</p>
           <div v-for="point in savedPoints" :key="point.revision" class="pe3__event-row" :data-test="`saved-point-${point.revision}`">
             <span class="pe3__event-name">r{{ point.revision }}</span>
-            <span class="pe3__event-target">{{ point.savedAt.replace('T', ' ').slice(0, 19) }}</span>
+            <span class="pe3__event-target">{{ formatLocalTime(point.savedAt) }}</span>
             <el-button :data-test="`saved-point-load-${point.revision}`" @click="onLoadSavedPoint(point)">{{ pe('savedPoints.load') }}</el-button>
           </div>
         </section>
       </div>
     </div>
+    <ProfileMenuDesigner v-model="profileMenuDesignerOpen" />
+    <!-- 换 UI：一套界面风格应用后，小程序全部页面随皮肤令牌一起变（PC 后台不跟随）。 -->
+    <ThemeStudio v-model="themeStudioOpen" />
   </div>
 </template>
 
@@ -1318,19 +1426,20 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDialogFocusReturn } from '../../shared/dialog-focus'
+import { a11yWarningsForStyle, a11yWarningsInPage } from './a11y'
 import { useI18n } from 'vue-i18n'
 import * as vueRouter from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { HomeFilled, Calendar, ShoppingBag, MagicStick, List, Document, User } from '@element-plus/icons-vue'
 import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
-import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
+import { LOWCODE_PAGE_ROUTES, findPageRoute, renderablePageRoutes } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_STYLE_FIELDS, styleFieldSpec } from '../../../../../../packages/api-contract/src/lowcode/style-spec'
 import { LOWCODE_ACTION_TYPES, resolveActionType } from '../../../../../../packages/api-contract/src/lowcode/action-registry'
-import { FORBIDDEN_PARAM_NAMES } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
+import { FORBIDDEN_PARAM_NAMES, LOWCODE_SCHEMA_LIMITS } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { LOWCODE_DATA_SOURCES, findDataSource } from '../../../../../../packages/api-contract/src/lowcode/data-source-registry'
 import { LOWCODE_THEME_DEFINITIONS, LOWCODE_THEME_TOKEN_NAMES, findThemeDefinition } from '../../../../../../packages/api-contract/src/lowcode/theme-registry'
-import { componentPanelGroups, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors, recordRecentComponent, toggleFavoriteComponent, customPanelGroup, RECENT_COMPONENT_LIMIT } from './panel'
+import { componentPanelGroups, hasInnerSurface, lockedStyleDescriptors, propFieldDescriptors, searchPanelItems, styleFieldDescriptors, recordRecentComponent, toggleFavoriteComponent, customPanelGroup, RECENT_COMPONENT_LIMIT } from './panel'
 import { buildContextMenu, contextMenuPosition } from './context-menu'
 import type { ContextMenuActionId, ContextMenuItem } from './context-menu'
 import { diffPageSchemas, isEmptyDiff } from './diff'
@@ -1344,8 +1453,13 @@ import FallbackCanvas from './FallbackCanvas.vue'
 import ColorPicker from './ColorPicker.vue'
 import SizeInput from './SizeInput.vue'
 import FontControls from './FontControls.vue'
+import ProfileMenuDesigner from '../forum/ProfileMenuDesigner.vue'
+import ThemeStudio from './ThemeStudio.vue'
 import { CANVAS_READY_TIMEOUT_MS, isCanvasLivenessMessage, PREVIEW_ROOT_SELECTOR } from './fallback-canvas'
 import { appendPageDraft, completeMediaUpload, createMedia, createPageDraft, getAdminMediaAuditUrl, getAdminMediaDownloadUrl, getPageDraft, getPageRevision, listAdminMedia, listPageRevisions, listPages, releasePage } from '../../api/admin'
+import { listPublishedAgreements } from '../../api/agreements'
+import type { components } from '@api-schema'
+import { listJoin, releaseReceiptStateText } from '../shared/format'
 import { createLowcodePreviewChannel, isLowcodePreviewAbsoluteMoveMessage, isLowcodePreviewInsertMessage, isLowcodePreviewMoveMessage, isLowcodePreviewResizeMessage, isLowcodePreviewTapMessage } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
 import { createLowcodePreviewPublisher } from './preview-sync'
 // P2-1 修复：window 消息接收侧 origin/source 校验（BroadcastChannel 天然同源，不经过此 helper）。
@@ -1418,7 +1532,7 @@ function templateDescOf(tpl: { templateKey: string; description: string }): stri
 function themeNameOf(themeRef: string, fallback: string): string {
   return registryLabel(`themeNames.${themeRef}`, fallback)
 }
-/** 页面主题下拉候选：契约注册表派生，编辑器与端侧共用同一张表。 */
+/** 页面主题下拉候选：契约注册表派生，编辑器与端侧共用同一张表；withdrawn 的主题保留但禁用。 */
 const themeOptions = LOWCODE_THEME_DEFINITIONS
 /**
  * 当前生效主题的定义（未选 themeRef 时为 undefined）。
@@ -1510,6 +1624,21 @@ function templateStats(tpl: { schema: { regions?: ReadonlyArray<{ nodes?: readon
 }
 
 const pageRoutes = LOWCODE_PAGE_ROUTES
+// pageKey 下拉只列"端上真有宿主"的 key：原生-only 的 key（wallet/search/settings 等）发布后
+// 永远不会被渲染，列出来只会让运营配出一张永远不生效的页面。导航目标仍用全量 pageRoutes。
+const renderableRoutes = renderablePageRoutes()
+/**
+ * 下拉选项 = 可渲染 key + 当前页自身的 key。
+ * 后者兜住"历史上已建在原生-only key 上的页面"：直接把它藏掉会让编辑老页面时
+ * select 显示空白、切页后无法回看，等于把存量数据弄丢一半。
+ */
+const pageKeyOptions = computed(() => {
+  const current = pageKeyDraft.value
+  if (current && !renderableRoutes.some((registration) => registration.pageKey === current)) {
+    return [...renderableRoutes, findPageRoute(current) ?? { pageKey: current }]
+  }
+  return renderableRoutes
+})
 // 类目标签走 i18n（labelOf 注入）；computed 以跟随语言切换重算
 const panelGroups = computed(() => componentPanelGroups(undefined, componentCategoryOf))
 
@@ -1583,7 +1712,7 @@ const customPanelGroups = computed<ComponentPanelGroup[]>(() => {
 
 const editor = useLowcodeDocument()
 const {
-  page, dirty, selectedRegionId, selectedNodeId, selectedNode,
+  page, dirty, selectedRegionId, selectedNodeId, selectedNode, ancestorChain,
   selectedNodeIds, selectionGeometry,
   nodeSummaries, locateNode, validationReport: report, byteSize, canUndo, canRedo,
   undo, redo, moveNodeTo, markSaved, updateNodeStyle, pasteNode, insertNodeSnapshot,
@@ -1595,6 +1724,8 @@ const {
 } = editor
 
 const pageKeyDraft = ref('')
+/** “我的”页菜单编排：仅在页面标识为 profile 时从工具栏打开。 */
+const profileMenuDesignerOpen = ref(false)
 const titleDraft = ref('')
 const themeDraft = ref('')
 const routeH5Draft = ref('')
@@ -1639,7 +1770,17 @@ async function onSaveSelectedAsTemplate(): Promise<void> {
   }
 }
 
-function onRemoveUserTemplate(name: string): void {
+async function onRemoveUserTemplate(name: string): Promise<void> {
+  // 删除不可恢复（localStorage 即刻生效）：先确认，取消则原样保留
+  try {
+    await ElMessageBox.confirm(pe('panel.myTemplatesRemoveConfirm', { name }), pe('panel.myTemplates'), {
+      type: 'warning',
+      confirmButtonText: pe('panel.myTemplatesRemove'),
+      cancelButtonText: pe('common.cancel'),
+    })
+  } catch {
+    return
+  }
   userTemplates.value = removeUserTemplate(userTemplates.value, name)
 }
 
@@ -1676,6 +1817,15 @@ const canvasAlive = ref(false)
 const canvasMode = ref<'iframe' | 'fallback'>('iframe')
 const fallbackBannerDismissed = ref(false)
 let canvasProbeTimer: ReturnType<typeof setTimeout> | undefined
+// 预览补发延迟定时器登记：卸载时统一清理，避免组件卸载后死通道上的延迟回调仍触发 publish
+const pendingPreviewTimers = new Set<number>()
+function armPreviewTimer(fn: () => void, ms: number): void {
+  const timer: number = window.setTimeout(() => {
+    pendingPreviewTimers.delete(timer)
+    fn()
+  }, ms)
+  pendingPreviewTimers.add(timer)
+}
 
 // ---------- 画布缩放：外层 stage 承担布局尺寸、内层 scaler 只做 scale（避免双重缩放） ----------
 const ZOOM_MIN = 0.5
@@ -1706,6 +1856,24 @@ const canvasFrameStyle = computed<Record<string, string>>(() => {
 // ---------- 快捷键帮助浮层 / 编辑历史面板 ----------
 const helpOpen = ref(false)
 const historyOpen = ref(false)
+/** 「换 UI」面板：改 nav config 的 skinPolicy，一处改动全站页面生效。 */
+const themeStudioOpen = ref(false)
+const helpPanelRef = ref<HTMLElement | null>(null)
+const historyPanelRef = ref<HTMLElement | null>(null)
+
+/**
+ * 帮助/历史浮层没有全屏遮罩，点面板外任意处关闭（AD-9）。
+ * 排除两个开合按钮：pointerdown 先于 click，若在按钮上关掉，随后的 click 又会把面板重新打开。
+ */
+function onPanelOutsidePointerDown(event: PointerEvent): void {
+  if (!helpOpen.value && !historyOpen.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  const element = target instanceof Element ? target : target.parentElement
+  if (element?.closest('[data-test="toggle-help"], [data-test="toggle-history"]')) return
+  if (helpOpen.value && !helpPanelRef.value?.contains(target)) helpOpen.value = false
+  if (historyOpen.value && !historyPanelRef.value?.contains(target)) historyOpen.value = false
+}
 const shortcutRows = computed<Array<{ keys: string; label: string }>>(() => [
   { keys: 'Ctrl/Cmd + Z', label: pe('shortcuts.undo') },
   { keys: 'Ctrl/Cmd + Shift + Z / Ctrl + Y', label: pe('shortcuts.redo') },
@@ -1718,6 +1886,7 @@ const shortcutRows = computed<Array<{ keys: string; label: string }>>(() => [
   { keys: 'Ctrl/Cmd + ↑/↓/←/→', label: `${pe('shortcuts.nudge')}（Shift ${pe('shortcuts.nudgeFast')}）` },
   { keys: pe('shortcutMultiSelectKeys'), label: pe('shortcuts.multiSelect') },
   { keys: 'Esc', label: pe('shortcuts.deselect') },
+  { keys: 'Tab / Shift + Tab', label: pe('shortcuts.cycleNodes') },
   { keys: '↑ / ↓', label: `${pe('shortcuts.moveUp')} / ${pe('shortcuts.moveDown')}` },
   { keys: 'Alt + ↑ / ↓', label: `${pe('shortcuts.moveTop')} / ${pe('shortcuts.moveBottom')}` },
   { keys: '?', label: pe('shortcuts.help') },
@@ -1759,8 +1928,8 @@ function markCanvasAlive(): void {
   if (canvasMode.value !== 'fallback') return
   canvasMode.value = 'iframe'
   canvasNonce.value += 1
-  window.setTimeout(postPreviewState, 250)
-  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 400)
+  armPreviewTimer(postPreviewState, 250)
+  armPreviewTimer(() => previewPublisher.publishSelection(selectedNodeId.value), 400)
 }
 
 function reloadCanvas(): void {
@@ -1768,14 +1937,27 @@ function reloadCanvas(): void {
   fallbackBannerDismissed.value = false
   canvasNonce.value += 1
   // iframe 重新挂载后通道要重新加入：补发文档与当前选中（延迟双发，命中失败也无害）
-  window.setTimeout(postPreviewState, 250)
-  window.setTimeout(postPreviewState, 900)
-  window.setTimeout(() => previewPublisher.publishSelection(selectedNodeId.value), 300)
+  armPreviewTimer(postPreviewState, 250)
+  armPreviewTimer(postPreviewState, 900)
+  armPreviewTimer(() => previewPublisher.publishSelection(selectedNodeId.value), 300)
 }
 
 /** 顶栏"重试连接"：回切 iframe 并重挂（探测随后重新武装）。 */
 function retryCanvasConnection(): void {
   reloadCanvas()
+}
+
+/**
+ * iframe 文档加载完成后补发：H5 预览页要等 bundle 执行到 onMounted 才加入 BroadcastChannel，
+ * 编辑器挂载时的第一拍可能早于监听注册而丢失。早前构建小、时序刚好命中；包变大后画布会
+ * 停在空态并触发“预览服务未连接”。这里在 load 后立即发，再延迟双发兜住 Taro 路由初始化。
+ */
+function onCanvasFrameLoad(): void {
+  if (canvasMode.value !== 'iframe' || !page.value) return
+  postPreviewState()
+  armPreviewTimer(postPreviewState, 250)
+  armPreviewTimer(postPreviewState, 900)
+  armPreviewTimer(() => previewPublisher.publishSelection(selectedNodeId.value), 300)
 }
 
 // 文档变化时内置画布的数据源（区域树直读文档；visibleWhen 属运行时语义，编辑态全量可见）
@@ -1807,7 +1989,7 @@ function acceptCanvasTap(data: unknown): void {
   if (isLowcodePreviewTapMessage(data)) {
     if (data.sourceId !== previewSourceId) return
     markCanvasAlive()
-    selectNode(data.regionId, data.nodeId)
+    selectNode(data.regionId, data.nodeId, data.additive === true)
     return
   }
   // 画布可视化拖排：shell-drop 组装的 move 消息 → 文档核心移动（等价位置/子树守卫在核心内）
@@ -1952,9 +2134,11 @@ function onKeyDown(event: KeyboardEvent): void {
     else if (selectedNodeId.value) duplicate(selectedNodeId.value)
     return
   }
-  // Ctrl/Cmd+C：复制选中节点到内部剪贴板（与 Ctrl+V 成对；此前只有粘贴没有复制）
+  // Ctrl/Cmd+C：复制选中节点到内部剪贴板（与 Ctrl+V 成对；此前只有粘贴没有复制）。
+  // 用户框选了文本（非输入框，如画布文案）时放行原生复制：只有无选区才拦截为"复制节点"。
   if (mod && event.key.toLowerCase() === 'c') {
     if (typing) return
+    if (window.getSelection()?.toString()) return
     event.preventDefault()
     copySelectionToClipboard()
     return
@@ -1965,6 +2149,25 @@ function onKeyDown(event: KeyboardEvent): void {
     if (typing) return
     event.preventDefault()
     pasteAtAnchor(selectedNodeId.value, selectedRegionId.value)
+    return
+  }
+  // Tab / Shift+Tab：焦点在画布或节点树内时，在节点间前后移动选中。
+  // 不劫持全局 Tab：焦点还在工具栏/页面外边时，Tab 必须走浏览器原生顺序；
+  // 到首/尾节点也不循环，交还浏览器，避免把键盘用户困在画布里（WCAG 键盘陷阱）。
+  if (event.key === 'Tab' && !typing && !mod) {
+    if (!(target instanceof HTMLElement)) return
+    if (target.closest('button, a, input, textarea, select, [contenteditable="true"]') !== null) return
+    const inCanvas = target.closest('.pe3__canvas, .pe3__tree') !== null
+    if (!inCanvas) return
+    const rows = treeRows.value
+    if (rows.length === 0) return
+    const current = rows.findIndex((row) => row.id === selectedNodeId.value)
+    const step = event.shiftKey ? -1 : 1
+    const start = current >= 0 ? current : (step > 0 ? -1 : 0)
+    const next = start + step
+    if (next < 0 || next >= rows.length) return
+    event.preventDefault()
+    selectNode(rows[next].regionId, rows[next].id)
     return
   }
   // Ctrl/Cmd+方向键：微移绝对定位节点坐标（Figma 式 nudge）；Shift 加速。多选整体偏移。
@@ -1978,12 +2181,17 @@ function onKeyDown(event: KeyboardEvent): void {
   }
   if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && selectedNodeId.value) {
     event.preventDefault()
-    if (selectedNodeIds.value.length > 1) removeSelected()
+    if (selectedNodeIds.value.length > 1) removeMultiple()
     else remove(selectedNodeId.value)
     return
   }
-  // Esc：取消选中（输入框中交给控件自己处理，不抢）
+  // Esc：先收浮层（帮助/历史），再关右键菜单、清选中；输入框中交给控件自己处理，不抢
   if (event.key === 'Escape' && !typing) {
+    if (helpOpen.value || historyOpen.value) {
+      helpOpen.value = false
+      historyOpen.value = false
+      return
+    }
     closeContextMenu()
     clearSelection()
     return
@@ -2009,9 +2217,13 @@ function onKeyDown(event: KeyboardEvent): void {
  */
 function pasteAtAnchor(anchorNodeId: string | null, regionId: string | null): void {
   const parentId = anchorNodeId ? parentIdOf(anchorNodeId) : null
-  const result = parentId
-    ? pasteNode(parentId, nextSiblingIdOf(anchorNodeId!), null)
-    : pasteNode(null, null, regionId)
+  // parentIdOf 对顶层节点返回"区域 id"，而 pasteNode 的第一参会按"父容器节点"查找，
+  // 把区域 id 当容器传进去会查不到槽位、整次粘贴静默失败。顶层锚点必须走 region 落点。
+  const parentIsRegion = parentId !== null && nodeSummaries.value.some((region) => region.id === parentId)
+  let result: ReturnType<typeof pasteNode>
+  if (!parentId) result = pasteNode(null, null, regionId)
+  else if (parentIsRegion) result = pasteNode(null, nextSiblingIdOf(anchorNodeId!), parentId)
+  else result = pasteNode(parentId, nextSiblingIdOf(anchorNodeId!), null)
   if (!result.ok && result.code !== 'messages.clipboardEmpty') {
     ElMessage.info(coreMsg(result))
   }
@@ -2065,7 +2277,9 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
 
 function styleSwatch(colorKey: string): string {
   const value = styleOf(colorKey)
-  return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : '#000000'
+  // 未设置返回空串而不是 #000000 假值：ColorPicker 对空串显示"未设置"（transparent + unset 标签），
+  // 若喂 #000000，清空后输入框会被重新同步成黑、下一次 change 又把假值写回 schema——键永远删不掉。
+  return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : ''
 }
 
 function syncMetaDrafts(): void {
@@ -2091,35 +2305,71 @@ function syncMetaDrafts(): void {
 }
 
 // ---------- 草稿 JSON 导入/导出：跨环境迁移与手工备份（载入走 loadFromJson 的 Schema 校验门禁） ----------
+// 自动保存与冲突备份的键前缀集中在此：备份先于"重读"逻辑被引用，避免声明顺序踩 TDZ。
+const AUTOSAVE_STORAGE_KEY = 'feige-lowcode-v3-autosave'
+const AUTOSAVE_SLOT_SEPARATOR = '::'
+const CONFLICT_STORAGE_PREFIX = 'feige-lowcode-v3-conflict'
 const jsonImportOpen = ref(false)
 const jsonImportFocus = useDialogFocusReturn()
 const jsonImportText = ref('')
 
+function downloadJson(text: string, name: string): void {
+  const blob = new Blob([text], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
 function onExportJson(): void {
   if (!page.value) return
   try {
-    const text = editor.toJson()
-    const name = `${page.value.pageKey || 'lowcode-page'}-${serverRevision.value ?? 'draft'}.json`
-    const blob = new Blob([text], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = name
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    downloadJson(editor.toJson(), `${page.value.pageKey || 'lowcode-page'}-${serverRevision.value ?? 'draft'}.json`)
   } catch {
     ElMessage.error(pe('json.exportFailed'))
   }
 }
 
-function onImportJson(): void {
+/**
+ * 409 冲突点"重读"前的兜底：先把本地文档导出成文件、再落一份 conflict 备份。
+ * 没有这一步，`loadExistingDraft` 会重置脏态 → 1s 后 `writeAutosave` 见 dirty=false 直接
+ * `clearAutosave()`，本地未保存副本连同撤销栈一起蒸发（2026-11-28 审查 P1-7）。
+ */
+function backupLocalBeforeReload(pageId: string): void {
+  const current = page.value
+  if (!current) return
+  try {
+    window.localStorage.setItem(
+      `${CONFLICT_STORAGE_PREFIX}${AUTOSAVE_SLOT_SEPARATOR}${pageId}${AUTOSAVE_SLOT_SEPARATOR}${Date.now()}`,
+      JSON.stringify({
+        schema: editor.toJson(),
+        pageKey: current.pageKey,
+        serverRevision: serverRevision.value,
+        savedAt: new Date().toISOString(),
+      }),
+    )
+  } catch {
+    // 配额满等写失败不阻塞重读：文件导出已经保住内容
+  }
+  try {
+    downloadJson(editor.toJson(), `${current.pageKey || 'lowcode-page'}-conflict-${serverRevision.value ?? 'draft'}.json`)
+  } catch {
+    // 下载被浏览器拦截时仍有 conflict 备份与提示文案兜底
+  }
+}
+
+async function onImportJson(): Promise<void> {
   const text = jsonImportText.value.trim()
   if (!text) {
     ElMessage.info(pe('json.importEmpty'))
     return
   }
+  // loadFromJson 会清空撤销历史并重置脏态：带未保存修改时先确认，否则一键导入即静默丢改动
+  if (dirty.value && !(await confirmDiscardChanges())) return
   const result = editor.loadFromJson(text)
   if (!result.ok) {
     ElMessage.error(coreMsg(result))
@@ -2201,6 +2451,12 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 function onPageBackgroundChange(value: string): void {
   pageBackgroundDraft.value = value
+  // ColorPicker 清空输入 emit ''：与"清除"按钮同一语义（null 删键回落主题背景），
+  // 否则选择器显示"未设置"而 schema 仍是旧色，两处状态失联。
+  if (value === '') {
+    editor.updatePageMeta({ pageBackground: null })
+    return
+  }
   if (!HEX_COLOR_RE.test(value)) return
   editor.updatePageMeta({ pageBackground: value })
 }
@@ -2289,9 +2545,11 @@ function selectNode(regionId: string, nodeId: string, additive = false): void {
 /** 内部剪贴板是否有内容：决定上下文菜单「粘贴」是否可用（复制成功即置位）。 */
 const hasClipboard = ref(false)
 function copySelectionToClipboard(): void {
-  const id = selectedNodeId.value
-  if (!id) return
-  const result = editor.copyNode(id)
+  const ids = selectedNodeIds.value.length > 1
+    ? [...selectedNodeIds.value]
+    : (selectedNodeId.value ? [selectedNodeId.value] : [])
+  if (ids.length === 0) return
+  const result = editor.copyNodes(ids)
   if (result.ok) {
     hasClipboard.value = true
     ElMessage.success(coreMsg(result))
@@ -2370,7 +2628,7 @@ function runContextAction(id: ContextMenuActionId): void {
       else if (nodeId) duplicate(nodeId)
       break
     case 'remove':
-      if (selectedNodeIds.value.length > 1) removeSelected()
+      if (selectedNodeIds.value.length > 1) removeMultiple()
       else if (nodeId) remove(nodeId)
       break
     case 'move-up':
@@ -2490,6 +2748,36 @@ const treeRows = computed<TreeRow[]>(() => {
     walk(region.nodes as never[], 0, region.id, region.id)
   }
   return rows
+})
+
+/** 屏幕阅读器播报当前选中节点；Tab 循环选中时也能听到变化，而不是只有视觉高亮。 */
+const selectionAnnouncement = computed(() => {
+  if (!selectedNodeId.value) return ''
+  const row = treeRows.value.find((candidate) => candidate.id === selectedNodeId.value)
+  if (!row) return ''
+  return pe('tree.selectedAnnouncement', { type: row.componentType, id: row.id })
+})
+
+/**
+ * 每个节点在"同一父级内的位置"：用于把树行的 ↑/↓ 在首位/末位置灰。
+ * 之前按钮永远可点，点到边界是无声 no-op（列表没动、也没提示），用户会以为点击丢了。
+ * 注意块内兄弟在两段数组里并不连续（容器的子节点插在中间），所以按 parentId 分组取组内序号，
+ * 不能拿 treeRows 的相邻行当兄弟。
+ */
+const siblingPosition = computed<Map<string, { first: boolean, last: boolean }>>(() => {
+  const groups = new Map<string, string[]>()
+  for (const row of treeRows.value) {
+    const ids = groups.get(row.parentId)
+    if (ids) ids.push(row.id)
+    else groups.set(row.parentId, [row.id])
+  }
+  const positions = new Map<string, { first: boolean, last: boolean }>()
+  for (const ids of groups.values()) {
+    ids.forEach((id, index) => {
+      positions.set(id, { first: index === 0, last: index === ids.length - 1 })
+    })
+  }
+  return positions
 })
 
 /**
@@ -2736,8 +3024,15 @@ function onDropInto(event: DragEvent, fallbackParentId: string): void {
   const parentId = hint?.parentId ?? fallbackParentId
   const beforeNodeId = hint?.parentId === parentId ? hint.beforeNodeId : null
   if (!payload) return
-  if (payload.kind === 'insert') editor.addNode(payload.value, null, beforeNodeId, parentId)
-  else moveNodeTo(payload.value, parentId, beforeNodeId)
+  if (payload.kind === 'insert') {
+    const result = editor.addNode(payload.value, null, beforeNodeId, parentId)
+    // 目标已消失/组件未登记时核心会给 code：必须提示，否则拖上去像"点空"了
+    if (!result.ok) ElMessage.warning(coreMsg(result))
+  } else if (!moveNodeTo(payload.value, parentId, beforeNodeId)) {
+    // 与回退画布/iframe 画布同一条失败出口（如移入自身子树）：
+    // 树内 HTML5 拖放此前静默 no-op，用户只看到节点没动、不知道是被守卫拦了
+    ElMessage.warning(pe('messages.nodeMoved'))
+  }
   dragPayload.value = null
   dropHint.value = null
 }
@@ -2756,8 +3051,59 @@ function move(nodeId: string, delta: -1 | 1): void {
 function duplicate(nodeId: string): void {
   editor.duplicateNode(nodeId)
 }
+/** 删除节点前收集子树事件绑定的动作 id：删除后这些动作可能变成无人引用的孤儿。 */
+function collectSubtreeActionIds(nodeId: string): string[] {
+  const located = editor.locateNode(nodeId)
+  if (!located) return []
+  const ids = new Set<string>()
+  forEachNodeDeepInView([located.node as unknown as Record<string, unknown>], (node) => {
+    for (const event of (node.events ?? []) as Array<{ actionId?: string }>) {
+      if (event.actionId) ids.add(String(event.actionId))
+    }
+  })
+  return [...ids]
+}
+
+/** 动作是否仍被页面内任意节点事件或 login-gate 的 continueActionId 引用。 */
+function isActionReferenced(actionId: string): boolean {
+  const doc = page.value
+  if (!doc) return false
+  for (const action of doc.actions ?? []) {
+    if (action.actionType === 'login-gate'
+      && String((action.config as Record<string, unknown> | undefined)?.continueActionId ?? '') === actionId) {
+      return true
+    }
+  }
+  let hit = false
+  for (const region of doc.regions) {
+    forEachNodeDeepInView([region as unknown as Record<string, unknown>], (node) => {
+      for (const event of (node.events ?? []) as Array<{ actionId?: string }>) {
+        if (String(event.actionId ?? '') === actionId) hit = true
+      }
+    })
+  }
+  return hit
+}
+
+function warnOrphanedActions(boundActionIds: string[]): void {
+  const orphaned = boundActionIds.filter((id) => !isActionReferenced(id))
+  if (orphaned.length > 0) {
+    ElMessage.warning(pe('messages.actionsOrphaned', { count: orphaned.length }))
+  }
+}
+
 function remove(nodeId: string): void {
+  const boundActionIds = collectSubtreeActionIds(nodeId)
   editor.removeNode(nodeId)
+  // 动作本体按设计保留（供其他事件续用），但删除绑定的节点后必须让运营知道有孤儿动作，否则只会烂在动作面板
+  warnOrphanedActions(boundActionIds)
+}
+
+/** 多选删除：先收集整批选区的动作绑定，再交给核心批量删除。 */
+function removeMultiple(): void {
+  const boundActionIds = selectedNodeIds.value.flatMap((id) => collectSubtreeActionIds(id))
+  removeSelected()
+  warnOrphanedActions(boundActionIds)
 }
 
 /** 工具栏复制：多选走批量 duplicateSelected，单选走 duplicateNode（与 Ctrl+D 同径）。 */
@@ -2767,8 +3113,8 @@ function onToolbarDuplicate(): void {
 }
 /** 工具栏删除：多选走批量 removeSelected，单选走 removeNode（与 Delete 同径）。 */
 function onToolbarRemove(): void {
-  if (selectedNodeIds.value.length > 1) removeSelected()
-  else if (selectedNodeId.value) editor.removeNode(selectedNodeId.value)
+  if (selectedNodeIds.value.length > 1) removeMultiple()
+  else if (selectedNodeId.value) remove(selectedNodeId.value)
 }
 
 const selectedManifest = computed(() => {
@@ -2798,6 +3144,37 @@ const propFields = computed(() => {
       )
   return propFieldDescriptors(manifest, resolveDesc)
 })
+
+/**
+ * 选中节点落在循环容器子树内时，找到最近循环容器的数据绑定来源，
+ * 把该来源的标量字段作为 `$item.<field>` 可选项，免去运营手写点号路径。
+ */
+/** 样式面板的可访问性提示：小字号 / 文字色与“自身或最近祖先的 HEX 底色”对比不足。 */
+const selectedInheritedBackground = computed<unknown>(() => {
+  if (!selectedNodeId.value) return undefined
+  const ancestors = ancestorChain(selectedNodeId.value).slice(0, -1).reverse()
+  for (const node of ancestors) {
+    const style = node.style as Record<string, unknown> | null | undefined
+    const bg = style?.backgroundColor
+    if (typeof bg === 'string' && bg !== '') return bg
+  }
+  return undefined
+})
+const selectedA11yWarnings = computed(() => a11yWarningsForStyle(
+  (selectedNode.value?.style ?? null) as Record<string, unknown> | null,
+  selectedInheritedBackground.value,
+))
+
+const selectedItemFields = computed(() => {  if (!selectedNodeId.value) return []
+  const chain = ancestorChain(selectedNodeId.value)
+  const repeat = [...chain.slice(0, -1)].reverse().find((node) => node.componentType === 'repeat-container')
+  if (!repeat) return []
+  const binding = (page.value?.dataBindings ?? []).find((item) => String(item.targetNodeId) === String(repeat.id))
+  if (!binding) return []
+  const source = LOWCODE_DATA_SOURCES.find((item) => item.sourceId === binding.sourceId)
+  return (source?.fields ?? []).filter((field) => field.type === 'string' || field.type === 'number' || field.type === 'boolean')
+})
+
 
 // 属性搜索：按 key 与运营注记 desc 匹配，减少长表单的滚动查找
 const propsSearch = ref('')
@@ -2905,6 +3282,9 @@ const lockedStyleFields = computed(() => {
   const manifest = selectedManifest.value
   return manifest ? lockedStyleDescriptors(manifest) : []
 })
+
+/** 组件自带内层卡片/气泡：背景与边框只会落在被盖住的外框上，面板给一句提示。 */
+const styleSurfaceHint = computed(() => hasInnerSurface(selectedNode.value?.componentType))
 
 // ---------- 多选批量样式：键候选 = 各选中组件 styleSchema 白名单的并集，按支持数排序 ----------
 /**
@@ -3080,8 +3460,37 @@ function styleOf(key: string): unknown {
 function setProp(key: string, value: unknown): void {
   if (selectedNodeId.value) editor.updateNodeProps(selectedNodeId.value, key, value)
 }
+
+/**
+ * 属性文本输入的“输入中原文”。
+ *
+ * 不能只写 `:model-value` + `@change`：Element Plus 的 el-input 在 emit
+ * `update:modelValue` 后，若没有监听方，会在 nextTick 把 native input 回写成
+ * 旧 modelValue，用户每敲一个字就被清掉。也不能每个按键都 setProp：300 节点页面
+ * 每次键入都 clone 整份文档并跑校验，输入会变卡。这里在编辑期保留原文，
+ * 失焦/change 时才提交成一次可撤销的文档修改。
+ */
+const propTextDrafts = ref<Record<string, string>>({})
+
+function propTextOf(key: string): string {
+  const draft = propTextDrafts.value[key]
+  return draft !== undefined ? draft : String(propOf(key) ?? '')
+}
+
+function onPropTextInput(key: string, value: string): void {
+  propTextDrafts.value = { ...propTextDrafts.value, [key]: value }
+}
+
+function onPropTextChange(key: string, value: string): void {
+  const next = { ...propTextDrafts.value }
+  delete next[key]
+  propTextDrafts.value = next
+  setProp(key, value)
+}
 function setStyle(key: string, value: unknown): void {
-  if (selectedNodeId.value) editor.updateNodeStyle(selectedNodeId.value, key, value)
+  // ColorPicker 清空输入会 emit ''：映射为 undefined 让 JSON 落盘时删键——
+  // 空串过不了契约 COLOR_RE（发布才炸），undefined 经 JSON.stringify 丢弃，键真正消失。
+  if (selectedNodeId.value) editor.updateNodeStyle(selectedNodeId.value, key, value === '' ? undefined : value)
 }
 
 // ---------- 数组/对象属性：JSON 文本编辑（坏 JSON 拒绝写入并就地提示；类型错误交给校验面板） ----------
@@ -3122,12 +3531,25 @@ function setJsonProp(key: string, raw: string): void {
   setProp(key, parsed)
 }
 
+/**
+ * JSON textarea 输入中的原文只进 drafts，不在每次按键时解析。
+ *
+ * Element Plus 的 `el-input` 在 `update:modelValue` 发出后、没有监听方时会在 nextTick
+ * 用 `modelValue` 回写 native input（见其 `handleInput`）：只写 `:model-value` + `@change`
+ * 会让用户每敲一个字就被重置成旧值。故输入阶段必须让 `jsonTextOf()` 的 modelValue 跟着
+ * 原文走，失焦/change 时再做 JSON.parse 与写入。
+ */
+function onJsonTextInput(key: string, raw: string): void {
+  jsonDrafts.value = { ...jsonDrafts.value, [key]: raw }
+}
+
 // 属性面板容器：切换选中节点时回到顶部，避免停留在上一个组件的校验/动作区看不见新属性
 const propsPanelRef = ref<HTMLElement | null>(null)
 
 watch(selectedNodeId, () => {
   jsonFieldErrors.value = {}
   jsonDrafts.value = {}
+  propTextDrafts.value = {}
   assetPreviews.value = {}
   assetPicker.value = null
   // 选中新组件后属性面板从顶部开始展示（面包屑 + 基础属性），而不是停留在上一次滚动位置
@@ -3410,6 +3832,83 @@ const pendingEvent = ref('')
 const pendingMode = ref<'new' | 'existing'>('new')
 const pendingExistingActionId = ref('')
 const actionEdit = ref<ActionEditState | null>(null)
+type PublicAgreementSummary = components['schemas']['PublicAgreementSummary']
+const agreementOptions = ref<PublicAgreementSummary[]>([])
+const agreementsLoading = ref(false)
+const agreementsLoadingMore = ref(false)
+const agreementsCursor = ref<string | undefined>()
+const agreementsHasMore = ref(false)
+const agreementsError = ref(false)
+const isAgreementAction = computed(() => actionEdit.value?.actionType === 'navigate'
+  && actionEdit.value.config.target === 'internal-page'
+  && actionEdit.value.config.pageKey === 'agreement')
+const selectedAgreementKey = computed(() => agreementParam('docKey'))
+const selectedAgreementCategory = computed(() => agreementParam('category'))
+
+function agreementParam(key: 'docKey' | 'category'): string {
+  try {
+    const params = JSON.parse(actionEdit.value?.paramsText ?? '{}') as Record<string, unknown>
+    const value = params[key]
+    return value && typeof value === 'object' && 'type' in value && value.type === 'literal'
+      && 'value' in value && typeof value.value === 'string' ? value.value : ''
+  } catch {
+    return ''
+  }
+}
+
+async function loadAgreementOptions(): Promise<void> {
+  if (agreementsLoading.value) return
+  agreementsLoading.value = true
+  agreementsError.value = false
+  try {
+    const response = await listPublishedAgreements(undefined, { skipCache: true })
+    agreementOptions.value = response.items
+    agreementsCursor.value = response.nextCursor ?? undefined
+    agreementsHasMore.value = response.hasMore
+  } catch {
+    agreementsError.value = true
+  } finally {
+    agreementsLoading.value = false
+  }
+}
+
+async function loadMoreAgreementOptions(): Promise<void> {
+  const cursor = agreementsCursor.value
+  if (!cursor || !agreementsHasMore.value || agreementsLoadingMore.value) return
+  agreementsLoadingMore.value = true
+  agreementsError.value = false
+  try {
+    const response = await listPublishedAgreements(cursor, { skipCache: true })
+    agreementOptions.value = [...agreementOptions.value, ...response.items]
+    agreementsCursor.value = response.nextCursor ?? undefined
+    agreementsHasMore.value = response.hasMore
+  } catch {
+    agreementsError.value = true
+  } finally {
+    agreementsLoadingMore.value = false
+  }
+}
+
+function onSelectAgreement(docKey: string): void {
+  onSelectAgreementParam('docKey', docKey)
+}
+
+function onSelectAgreementParam(key: 'docKey' | 'category', value: string): void {
+  const edit = actionEdit.value
+  if (!edit) return
+  try {
+    const params = JSON.parse(edit.paramsText || '{}') as unknown
+    if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error(pe('messages.paramsMustBeObject'))
+    const next = { ...params } as Record<string, unknown>
+    if (value) next[key] = { type: 'literal', value }
+    else delete next[key]
+    if (key === 'docKey' && value) delete next.category
+    edit.paramsText = JSON.stringify(next, null, 2)
+    edit.paramsError = ''
+  } catch (error) {
+    edit.paramsError = pe('messages.paramsInvalidJson', { reason: error instanceof Error ? error.message : pe('messages.parseFailed') })
+  }
+}
 
 function actionDisplayName(actionId: string): string {
   const action = pageActions.value.find((a) => String(a.id) === actionId)
@@ -3486,6 +3985,7 @@ function onStartBindEvent(): void {
     paramsError: '',
   }
   initFieldMappingRows(actionEdit.value)
+  if (isAgreementAction.value) void loadAgreementOptions()
 }
 
 function onUnbindEvent(event: string): void {
@@ -3508,6 +4008,7 @@ function onEditAction(actionId: string): void {
     paramsError: '',
   }
   initFieldMappingRows(actionEdit.value)
+  if (isAgreementAction.value) void loadAgreementOptions()
 }
 
 function onCreateAction(): void {
@@ -3538,6 +4039,7 @@ function setActionField(key: string, value: unknown): void {
   const edit = actionEdit.value
   if (!edit) return
   edit.config[key] = value
+  if (isAgreementAction.value) void loadAgreementOptions()
 }
 
 // ---------- form-submit 字段映射：结构化行编辑（替代手写 JSON，保存即对象） ----------
@@ -3801,8 +4303,9 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined
 
 function postPreviewState(): void {
   if (!page.value) return
+  // 不在这里塞 pageBackground：预览根必须先按页面 themeRef 渲染，否则编辑器会用管理端
+  // `--feige-surface` 把主题背景覆盖掉，暗色页面在画布里变成“管理端灰底”。
   previewPublisher.publish(page.value, previewTheme.value, {
-    pageBackground: previewTheme.value === 'dark' ? 'var(--feige-surface)' : 'var(--feige-surface)',
     fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   })
 }
@@ -3828,8 +4331,8 @@ function openH5Preview(): void {
   // 且按 getWindow?.()?.postMessage(...) 可选链短路（返回 null 即静默跳过）。
   previewWindow.value = window.open(`${path}${joiner}sourceId=${encodeURIComponent(previewSourceId)}`, 'feige-lowcode-v3-preview', 'popup,width=430,height=860,resizable=yes,scrollbars=yes,noopener')
   postPreviewState()
-  window.setTimeout(postPreviewState, 250)
-  window.setTimeout(postPreviewState, 800)
+  armPreviewTimer(postPreviewState, 250)
+  armPreviewTimer(postPreviewState, 800)
 }
 
 async function persistDraft(options: { requireValid?: boolean } = {}): Promise<{ pageId: string; revision: number; version: number | null }> {
@@ -3843,6 +4346,12 @@ async function persistDraft(options: { requireValid?: boolean } = {}): Promise<{
   if (options.requireValid && reportNow.errors.length > 0) {
     ElMessage.error(pe('messages.validationBlocked', { n: reportNow.errors.length }))
     throw new Error('schema validation failed')
+  }
+  // 契约硬上限（MAX_SCHEMA_BYTES=524288）的客户端预检：超限直接拒存，
+  // 不把注定被服务端拒绝的 payload 发出去再等 400。
+  if (byteSize.value > LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES) {
+    ElMessage.error(pe('messages.draftTooLarge', { n: byteSize.value }))
+    throw new Error('draft exceeds schema byte limit')
   }
   saving.value = true
   try {
@@ -3879,19 +4388,31 @@ async function persistDraft(options: { requireValid?: boolean } = {}): Promise<{
       ? errorRecord.httpStatus
       : typeof errorRecord.status === 'number' ? errorRecord.status : undefined
     if (status === 409) {
-      ElMessage.error(pe('messages.draftConflict409'))
-      // 提供一键重读：载入服务端最新 head 草稿（丢弃本地修改）；取消则留在当前状态手工处理
-      try {
-        await ElMessageBox.confirm(pe('messages.draftConflictConfirm'), pe('messages.draftConflictConfirmTitle'), {
-          type: 'warning',
-          confirmButtonText: pe('messages.draftConflictConfirmOk'),
-          cancelButtonText: pe('messages.draftConflictConfirmCancel'),
-        })
-        if (serverPageId.value) await loadExistingDraft(serverPageId.value)
-      } catch {
-        // 保留本地修改，由用户自行合并或另存
+      if (!serverPageId.value) {
+        // 首次保存（createPageDraft）409 = 页面标识/slug 已被占用：此刻 serverPageId 仍为 null，
+        // "重读草稿"入口不可达（loadExistingDraft 需要 pageId），旧的"重读"确认是死循环且文案误导。
+        // 如实告知冲突原因与出路：打开已有草稿，或换一个页面标识。
+        ElMessage.error(pe('messages.slugConflict'))
+      } else {
+        ElMessage.error(pe('messages.draftConflict409'))
+        // 提供一键重读：载入服务端最新 head 草稿（丢弃本地修改）；取消则留在当前状态手工处理
+        try {
+          await ElMessageBox.confirm(pe('messages.draftConflictConfirm'), pe('messages.draftConflictConfirmTitle'), {
+            type: 'warning',
+            confirmButtonText: pe('messages.draftConflictConfirmOk'),
+            cancelButtonText: pe('messages.draftConflictConfirmCancel'),
+          })
+          if (serverPageId.value) {
+            // 先导出本地文档并落 conflict 备份，再载入服务端草稿：重读后脏态被重置，
+            // 自动保存会在 1s 内被清掉，不留这一步等于把本地修改直接删掉。
+            backupLocalBeforeReload(serverPageId.value)
+            await loadExistingDraft(serverPageId.value)
+          }
+        } catch {
+          // 保留本地修改，由用户自行合并或另存
+        }
       }
-    } else if (!(error instanceof Error && (error.message === 'schema validation failed' || error.message === 'page route is not registered'))) ElMessage.error(pe('messages.draftSaveFailed'))
+    } else if (!(error instanceof Error && (error.message === 'schema validation failed' || error.message === 'page route is not registered' || error.message === 'draft exceeds schema byte limit'))) ElMessage.error(pe('messages.draftSaveFailed'))
     throw error
   } finally {
     saving.value = false
@@ -3923,6 +4444,20 @@ async function saveAndPublish(): Promise<void> {
     ElMessage.warning(pe('messages.draftSaved', { revision: draft.revision }))
     return
   }
+  // 发布是面向线上的动作：受理前弹确认，取消则停在"已保存未发布"状态（草稿不丢）。
+  // 可访问性提示不阻断发布，但必须在确认框里出现一次，避免运营完全无感。
+  const a11yCount = a11yWarningsInPage(page.value).length
+  const confirmText = pe('messages.publishConfirm', { revision: draft.revision })
+    + (a11yCount > 0 ? `\n\n${pe('messages.publishA11yWarning', { n: a11yCount })}` : '')
+  try {
+    await ElMessageBox.confirm(confirmText, pe('toolbar.savePublish'), {
+      type: 'warning',
+      confirmButtonText: pe('common.save'),
+      cancelButtonText: pe('common.cancel'),
+    })
+  } catch {
+    return
+  }
   try {
     const receipt = await releasePage({
       pageId: draft.pageId,
@@ -3930,7 +4465,7 @@ async function saveAndPublish(): Promise<void> {
       targetVersion: draft.revision,
       expectedVersion: draft.version,
     })
-    ElMessage.success(pe('messages.publishAccepted', { revision: receipt.revision, state: receipt.state }))
+    ElMessage.success(pe('messages.publishAccepted', { revision: receipt.revision, state: releaseReceiptStateText(receipt.state) }))
   } catch (error) {
     // 草稿已保存，发布调用失败必须让运营看见；不能吞掉后让人以为点漏了。
     ElMessage.error(pe('messages.publishFailed', {
@@ -3972,7 +4507,7 @@ watch(() => route.query.pageId, async (value) => {
 vueRouter.onBeforeRouteLeave(async () => confirmDiscardChanges())
 
 // ---------- 本地自动保存：编辑去抖写入 localStorage，意外关闭后可恢复；保存成功即清除 ----------
-const AUTOSAVE_STORAGE_KEY = 'feige-lowcode-v3-autosave'
+// 键前缀在"JSON 导出/冲突备份"一节声明（备份逻辑先于本段引用）。
 // ---------- 本地保存点：每次保存草稿留快照，可载回编辑器（append-only 模型下再存即新修订） ----------
 const SAVED_POINTS_KEY = 'feige-lowcode-v3-saved-points'
 const SAVED_POINTS_LIMIT = 10
@@ -4088,20 +4623,26 @@ async function onLoadServerRevision(revision: number): Promise<void> {
 const revisionDiffRevision = ref<number | null>(null)
 const revisionDiffLoading = ref(false)
 const revisionDiff = ref<PageDiffSummary | null>(null)
+// 竞态守卫：getPageRevision 在途时用户可切换目标修订或收起面板，陈旧响应不得回写
+let revisionDiffSeq = 0
 
 /** 切换某个修订的差异预览；再次点击同一条 = 收起。 */
 async function onPreviewRevisionDiff(revision: number): Promise<void> {
   if (!serverPageId.value) return
   if (revisionDiffRevision.value === revision) {
+    revisionDiffSeq += 1
     revisionDiffRevision.value = null
     revisionDiff.value = null
+    revisionDiffLoading.value = false
     return
   }
+  const seq = ++revisionDiffSeq
   revisionDiffRevision.value = revision
   revisionDiff.value = null
   revisionDiffLoading.value = true
   try {
     const draft = await getPageRevision(serverPageId.value, revision)
+    if (seq !== revisionDiffSeq) return
     if (!draft.schema) throw new Error(pe('messages.revisionSchemaMissing'))
     let historySchema: unknown = null
     try {
@@ -4119,10 +4660,11 @@ async function onPreviewRevisionDiff(revision: number): Promise<void> {
     // before = 历史修订，after = 当前文档（diff.ts 命名口径）
     revisionDiff.value = diffPageSchemas(historySchema, currentSchema)
   } catch (error) {
+    if (seq !== revisionDiffSeq) return
     revisionDiff.value = null
     ElMessage.error(error instanceof Error ? error.message : pe('revisions.diffFailed'))
   } finally {
-    revisionDiffLoading.value = false
+    if (seq === revisionDiffSeq) revisionDiffLoading.value = false
   }
 }
 
@@ -4148,14 +4690,29 @@ interface AutosavePayload {
   serverVersion: number | null
   serverRevision: number | null
   savedAt: string
+  /** 备份所属页面的 pageKey：恢复前用于识别"这份备份是不是当前这一页的" */
+  pageKey: string
 }
 const pendingRestore = ref<AutosavePayload | null>(null)
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+/**
+ * 最近一次写入的槽位。首次保存会把槽位从 pageKey 变成 pageId；只清"当前槽"会留下
+ * 上一槽的孤儿备份（保存成功后仍能被恢复出来重存一遍）。清除时必须同时覆盖两槽。
+ */
+let lastAutosaveSlot: string | null = null
 
-function readAutosave(): AutosavePayload | null {
+/** 备份槽位：已落库的页按 pageId，未落库的新建页统一进 new 槽。 */
+function autosaveSlot(): string {
+  return serverPageId.value ?? page.value?.pageKey ?? 'new'
+}
+
+function autosaveKeyFor(slot: string): string {
+  return `${AUTOSAVE_STORAGE_KEY}${AUTOSAVE_SLOT_SEPARATOR}${slot}`
+}
+
+function parseAutosave(raw: string | null): AutosavePayload | null {
+  if (!raw) return null
   try {
-    const raw = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY)
-    if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<AutosavePayload>
     if (typeof parsed.schema !== 'string' || parsed.schema.length === 0) return null
     return {
@@ -4164,14 +4721,39 @@ function readAutosave(): AutosavePayload | null {
       serverVersion: typeof parsed.serverVersion === 'number' ? parsed.serverVersion : null,
       serverRevision: typeof parsed.serverRevision === 'number' ? parsed.serverRevision : null,
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+      pageKey: typeof parsed.pageKey === 'string' ? parsed.pageKey : '',
     }
   } catch {
     return null
   }
 }
 
+/**
+ * 读某个槽位的备份。槽位键优先，旧单键只作兼容兜底：多标签同时编辑不同页时，
+ * 各写各的槽，旧单键不再被新代码写入，避免"后保存的标签覆盖前一页的备份"（审查 P2-6）。
+ * new 槽允许恢复任何备份（包括带 serverPageId 的旧格式）——横幅本身已写明"上一次自动保存"，
+ * 恢复后 serverPageId 指回原页，语义仍是"继续那一页"，不是串档。
+ */
+function readAutosave(slot: string): AutosavePayload | null {
+  for (const key of [autosaveKeyFor(slot), AUTOSAVE_STORAGE_KEY]) {
+    const payload = parseAutosave(window.localStorage.getItem(key))
+    if (!payload) continue
+    if (slot === 'new') return payload
+    // 非 new 槽：备份必须属于当前页，pageKey 缺失的旧格式按 serverPageId 判断
+    const currentPageKey = page.value?.pageKey ?? ''
+    const matches = payload.pageKey ? payload.pageKey === currentPageKey : payload.serverPageId === serverPageId.value
+    if (!matches) continue
+    return payload
+  }
+  return null
+}
+
 function clearAutosave(): void {
   try {
+    const slots = [autosaveSlot(), lastAutosaveSlot].filter((slot): slot is string => typeof slot === 'string' && slot.length > 0)
+    for (const slot of slots) window.localStorage.removeItem(autosaveKeyFor(slot))
+    lastAutosaveSlot = null
+    // 旧单键是历史格式：新槽写入后必须清掉，否则它会被当成"上一页的备份"再次交付
     window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
   } catch {
     // 存储不可用时静默：自动保存尽力而为
@@ -4183,14 +4765,18 @@ function writeAutosave(): void {
     clearAutosave()
     return
   }
+  const slot = autosaveSlot()
   try {
-    window.localStorage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify({
+    window.localStorage.setItem(autosaveKeyFor(slot), JSON.stringify({
       schema: editor.toJson(),
+      pageKey: page.value.pageKey ?? '',
       serverPageId: serverPageId.value,
       serverVersion: serverVersion.value,
       serverRevision: serverRevision.value,
       savedAt: new Date().toISOString(),
     }))
+    if (slot !== 'new') window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY)
+    lastAutosaveSlot = slot
   } catch {
     // 配额满等写失败静默：不阻塞编辑
   }
@@ -4231,6 +4817,7 @@ function discardAutosave(): void {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
+  document.addEventListener('pointerdown', onPanelOutsidePointerDown)
   window.addEventListener('beforeunload', onBeforeUnload)
   previewChannel?.addEventListener('message', onChannelMessage)
   window.addEventListener('message', onEditorWindowMessage)
@@ -4245,7 +4832,7 @@ onMounted(() => {
     if (templateKey && LOWCODE_TEMPLATES.some((tpl) => tpl.templateKey === templateKey)) {
       onPickTemplate(templateKey)
     } else {
-      const autosave = readAutosave()
+      const autosave = readAutosave('new')
       if (autosave) pendingRestore.value = autosave
     }
   }
@@ -4253,6 +4840,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
+  document.removeEventListener('pointerdown', onPanelOutsidePointerDown)
   window.removeEventListener('beforeunload', onBeforeUnload)
   previewChannel?.removeEventListener('message', onChannelMessage)
   window.removeEventListener('message', onEditorWindowMessage)
@@ -4266,6 +4854,8 @@ onBeforeUnmount(() => {
   previewWindow.value = null
   previewChannel?.close()
   if (canvasProbeTimer) clearTimeout(canvasProbeTimer)
+  pendingPreviewTimers.forEach((timer) => clearTimeout(timer))
+  pendingPreviewTimers.clear()
 })
 </script>
 
@@ -4291,6 +4881,27 @@ onBeforeUnmount(() => {
   --el-border-color-light: var(--feige-border-color);
 }
 .pe3__hint { color: var(--feige-text-secondary); font-size: 12px; margin: 4px 0; }
+.pe3__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.pe3__a11y-warn {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--feige-warning, #e6a23c);
+  background: var(--feige-warning-surface, #fdf6ec);
+  color: var(--feige-warning-text, #8a5a00);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pe3__a11y-warn p { margin: 0; }
 .pe3__breadcrumb-sep { color: var(--feige-text-secondary); margin: 0 4px; }
 .pe3__breadcrumb-item { cursor: pointer; color: var(--feige-primary-text); }
 .pe3__breadcrumb-item:hover { text-decoration: underline; }
@@ -4322,6 +4933,13 @@ onBeforeUnmount(() => {
 .pe3__preview-theme { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--feige-text-secondary); }
 .pe3__preview-theme .el-select { width: 96px; }
 .pe3__columns { display: grid; grid-template-columns: 300px minmax(360px, 1fr) 360px; gap: 12px; align-items: start; }
+/* 窄屏（1280 及以下）右侧属性栏会被固定三列挤成一条缝：左栏收窄、属性栏整行落到画布下方，
+   组件面板仍可用，画布也不再横向溢出。 */
+@media (max-width: 1280px) {
+  .pe3__columns { grid-template-columns: 240px minmax(0, 1fr); }
+  .pe3__props { grid-column: 1 / -1; max-height: none; }
+  .pe3__page-settings { grid-column: 1 / -1; }
+}
 /* 左栏 = 组件面板 + 页面树 纵向排布（运营动线：先选件、再调结构） */
 .pe3__left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pe3__left .pe3__tree { max-height: 52vh; overflow: auto; }
@@ -4334,10 +4952,14 @@ onBeforeUnmount(() => {
 .pe3__target-group { display: flex; gap: 14px; flex-wrap: wrap; }
 .pe3__theme-swatch { display: flex; gap: 4px; margin-top: 6px; }
 .pe3__theme-dot { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--feige-border-color); }
+/* 「跟随皮肤」没有色板可摊，用一行说明替代：否则运营会以为"没配色 = 没选上"。 */
+.pe3__theme-inherit { margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--feige-text-secondary); }
 .pe3__inline { display: flex; align-items: center; gap: 8px; }
 .pe3__link-btn { border: none; background: none; padding: 0; color: var(--feige-primary-text); font-size: 12px; cursor: pointer; }
 .pe3__link-btn:hover { text-decoration: underline; }
 .pe3__canvas { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+/* 画布自身可聚焦：键盘用户 Tab 进来后按 Tab/Shift+Tab 在节点间移动，焦点环必须可见。 */
+.pe3__canvas:focus-visible { outline: 3px solid var(--feige-primary); outline-offset: 3px; }
 .pe3__canvas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .pe3__canvas-head h3 { margin: 0; }
 /* 手机画布：375pt 逻辑宽度的机身壳；缩放由外层 stage 承担布局尺寸、内层 scaler 只做
@@ -4434,6 +5056,7 @@ onBeforeUnmount(() => {
 .pe3__field .el-select, .pe3__field .el-input { flex: 1; min-width: 0; }
 .pe3__field .el-input-number { flex: none; width: 140px; }
 .pe3__field .pe3__json { flex: 1 100%; }
+.pe3__field .pe3__item-field { flex: 1 100%; margin-top: 2px; }
 .pe3__field .pe3__json .el-textarea__inner { min-height: 72px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
 .pe3__field-error { flex: 1 100%; margin: 0; color: var(--feige-danger-text); font-size: 12px; }
 /* 本组件不开放的协议键：独立类名，不复用 .pe3__field（既有用例按 .pe3__field input 取值） */
@@ -4502,4 +5125,13 @@ html.dark .pe3__template-cta { color: var(--feige-primary-text); }
 html.dark .pe3__template-icon { background: var(--feige-surface-sunken); color: var(--feige-primary-text); }
 html.dark .pe3__issue--error { background: var(--feige-danger-bg); }
 html.dark .pe3__issue--warn { background: var(--feige-warning-bg); color: var(--feige-warning-text); }
+/* G6：系统请求减少动效时，编辑器壳层不做过渡/动画；键盘与选中态仍即时反馈。 */
+@media (prefers-reduced-motion: reduce) {
+  .pe3__layout *, .pe3__layout *::before, .pe3__layout *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 </style>

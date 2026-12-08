@@ -137,7 +137,7 @@ describe('V2 会话入口页', () => {
       captchaId: '01970000-0000-7000-8000-00000000cap1', captchaCode: 'ab7d',
     })
     expect(sessionStorage.getItem('v2_access_token')).toBe('access-token-value')
-    expect(localStorage.getItem('v2_refresh_token')).toBe('refresh-token-value')
+    expect(JSON.parse(localStorage.getItem('v2_refresh_token') ?? 'null')).toMatchObject({ token: 'refresh-token-value' })
     expect(wrapper.vm.credential).toBe('')
     expect(wrapper.vm.phase).toBe('authenticated')
     wrapper.unmount()
@@ -204,6 +204,55 @@ describe('V2 会话入口页', () => {
     expect(mockAuthApi.login).not.toHaveBeenCalled()
     expect(mockElMessage.warning).toHaveBeenCalledWith('手机号/账号和密码都不能为空')
     expect(wrapper.vm.phase).toBe('anonymous')
+    wrapper.unmount()
+  })
+
+  it('提交中重入被拦（Enter 键绕过禁用按钮也不得重复提交）', async () => {
+    let releaseLogin: (() => void) | null = null
+    const gate = new Promise<void>((resolve) => { releaseLogin = resolve })
+    mockAuthApi.login.mockImplementation(() => gate.then(() => tokens()))
+    const wrapper = await mountPage()
+    wrapper.vm.identifier = '13800001111'
+    wrapper.vm.credential = 'Passw0rd' + '-2026'
+    wrapper.vm.captchaCode = 'AB7D'
+    const first = wrapper.vm.signIn()
+    await flushPromises()
+    expect(wrapper.vm.phase).toBe('submitting')
+    // 登录还在途中，连按 Enter / 再点按钮：signIn 必须就地返回，不再发第二笔
+    await wrapper.vm.signIn()
+    await wrapper.vm.signIn()
+    releaseLogin?.()
+    await first
+    await flushPromises()
+    expect(mockAuthApi.login).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('锁定倒计时中的提交被拦（不只靠按钮 disabled）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.identifier = '13800001111'
+    wrapper.vm.credential = 'Passw0rd' + '-2026'
+    wrapper.vm.captchaCode = 'AB7D'
+    wrapper.vm.lockSecondsLeft = 60
+    await wrapper.vm.signIn()
+    expect(mockAuthApi.login).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('验证码对象加载失败：提交被拦并提示刷新重试，不发登录请求', async () => {
+    mockAuthApi.getCaptcha.mockRejectedValue(new Error('captcha service down'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.vm.captcha).toBeNull()
+    wrapper.vm.identifier = '13800001111'
+    wrapper.vm.credential = 'Passw0rd' + '-2026'
+    wrapper.vm.captchaCode = 'AB7D'
+    await wrapper.vm.signIn()
+    await flushPromises()
+    // 空 captchaId/captchaCode 的登录必被服务端拒，还会白耗口令尝试预算——本地拦住
+    expect(mockAuthApi.login).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('验证码加载失败，请点击刷新后重试')
     wrapper.unmount()
   })
 

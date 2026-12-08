@@ -46,11 +46,13 @@ class PlatformNotificationInboxServiceTest {
     void derivesCategoryFromKind() {
         assertThat(PlatformNotificationInboxService.categoryOf("TRADE_ORDER")).isEqualTo("TRADE");
         assertThat(PlatformNotificationInboxService.categoryOf("ERRAND_ACCEPTED")).isEqualTo("TRADE");
+        assertThat(PlatformNotificationInboxService.categoryOf("errand.handoff.offered")).isEqualTo("TRADE");
         assertThat(PlatformNotificationInboxService.categoryOf("RIDER_CERT")).isEqualTo("VERIFICATION");
         assertThat(PlatformNotificationInboxService.categoryOf("STUDENT_VERIFICATION_APPROVED"))
                 .isEqualTo("VERIFICATION");
         assertThat(PlatformNotificationInboxService.categoryOf("REMINDER_BACK_TO_SCHOOL"))
                 .isEqualTo("REMINDER");
+        assertThat(PlatformNotificationInboxService.categoryOf("secondhand.sale.reminder")).isEqualTo("REMINDER");
         assertThat(PlatformNotificationInboxService.categoryOf("SYSTEM_ANNOUNCEMENT"))
                 .isEqualTo("SYSTEM");
         assertThat(PlatformNotificationInboxService.categoryOf("SECURITY_ALERT")).isEqualTo("SYSTEM");
@@ -96,12 +98,13 @@ class PlatformNotificationInboxServiceTest {
     @DisplayName("unreadCounts：按 kind 派生类目聚合，四类恒在且同类别名相加（P2-10）")
     void aggregatesUnreadCountsByCategory() {
         when(facts.unreadInboxCountsByKind(RECIPIENT, TENANT)).thenReturn(java.util.Map.of(
-                "TRADE_ORDER", 2L, "ERRAND_ACCEPTED", 3L, "RIDER_CERT", 1L));
+                "TRADE_ORDER", 2L, "ERRAND_ACCEPTED", 3L, "errand.handoff.offered", 4L,
+                "RIDER_CERT", 1L));
 
         java.util.Map<String, Long> counts = service.unreadCounts(RECIPIENT, TENANT);
 
         assertThat(counts).containsExactlyInAnyOrderEntriesOf(java.util.Map.of(
-                "TRADE", 5L, "SYSTEM", 0L, "VERIFICATION", 1L, "REMINDER", 0L));
+                "TRADE", 9L, "SYSTEM", 0L, "VERIFICATION", 1L, "REMINDER", 0L));
     }
 
     private static NotificationFact fact(String kind, String title) {

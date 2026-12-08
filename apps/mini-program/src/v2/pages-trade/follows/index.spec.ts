@@ -38,6 +38,7 @@ function follow(userId: string, overrides: Record<string, unknown> = {}): Record
     handle: `同学${userId}`,
     verification: 'NONE',
     followedAt: '2026-10-14T11:59:30.000Z',
+    viewerFollows: false,
     ...overrides,
   }
 }
@@ -289,6 +290,20 @@ describe('v2 关注/粉丝列表', () => {
     await flushPromises()
     expect(taro.showToast).toHaveBeenLastCalledWith({ title: '回关失败', icon: 'none' })
     expect(wrapper.findAll('.v2-follows__followback')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('初始态来自契约 viewerFollows：已回关的粉丝首屏直接显示「已关注」，不再失真显示回关', async () => {
+    routerParams({ userId: 'u-self', relation: 'FOLLOWERS' })
+    contentApi.listFollows.mockResolvedValue(page([
+      follow('u-9', { viewerFollows: true }),
+      follow('u-10'),
+    ], false, null))
+    const wrapper = await mountPage()
+    expect(vmOf(wrapper).relation).toBe('FOLLOWERS')
+    // 已回关的 u-9 首屏即「已关注」，回关按钮只剩待回关的 u-10 一个（旧实现此处失真为 2 个回关按钮）
+    expect(wrapper.findAll('.v2-follows__followback')).toHaveLength(1)
+    expect(wrapper.findAll('.v2-follows__followedback')[0]!.text()).toBe('已关注')
     wrapper.unmount()
   })
 

@@ -66,18 +66,20 @@ interface Level {
   labelKey: string
 }
 
+// 等级配色遵循组件注释里的产品口径：弱=红、中=黄、强=绿、极强=深绿。
+// 全部取 styles/index.css 里已定义的 Element Plus 桥接变量（含 dark-2 深色变体）。
 const level = computed<Level>(() => {
   if (props.modelValue === '') return { color: 'var(--feige-text-primary)', percent: 0, labelKey: '' }
   if (score.value <= 2) {
-    return { color: 'var(--feige-text-primary)', percent: score.value === 1 ? 25 : 50, labelKey: 'admin.v2.security.passwordStrength.weak' }
+    return { color: 'var(--el-color-danger)', percent: score.value === 1 ? 25 : 50, labelKey: 'admin.v2.security.passwordStrength.weak' }
   }
   if (score.value === 3) {
-    return { color: 'var(--feige-text-primary)', percent: 66, labelKey: 'admin.v2.security.passwordStrength.medium' }
+    return { color: 'var(--el-color-warning)', percent: 66, labelKey: 'admin.v2.security.passwordStrength.medium' }
   }
   if (isVeryStrong.value) {
-    return { color: 'var(--feige-text-primary)', percent: 100, labelKey: 'admin.v2.security.passwordStrength.veryStrong' }
+    return { color: 'var(--el-color-success-dark-2, var(--el-color-success))', percent: 100, labelKey: 'admin.v2.security.passwordStrength.veryStrong' }
   }
-  return { color: 'var(--feige-text-primary)', percent: 80, labelKey: 'admin.v2.security.passwordStrength.strong' }
+  return { color: 'var(--el-color-success)', percent: 80, labelKey: 'admin.v2.security.passwordStrength.strong' }
 })
 
 const color = computed(() => level.value.color)

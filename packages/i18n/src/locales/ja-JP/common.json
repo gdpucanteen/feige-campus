@@ -1,5 +1,6 @@
 {
   "common": {
+    "@review": "needs-native-review",
     "confirm": "確認",
     "cancel": "キャンセル",
     "save": "保存",

@@ -37,6 +37,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, onMounted, ref } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 import { taroRuntime } from './taro-lazy'
@@ -83,10 +84,13 @@ const deleting = ref(false)
 const loggingOut = ref(false)
 
 async function clearAuthAndExit(): Promise<void> {
-  const [{ apiClient, createTaroTokenStore }, { useSessionStore }] = await Promise.all([
+  const [{ apiClient, createTaroTokenStore }, { useSessionStore }, { markLoggedOut }] = await Promise.all([
     import('../../../services/api/client'),
     import('../../../stores/session'),
+    import('../../../services/auth/silent-login'),
   ])
+  // 与 settings/auth 登出口径一致：先置登出抑制标志，防止 auth 页 onMounted 无感微信重登把已撤销会话签回。
+  markLoggedOut()
   createTaroTokenStore().clear()
   useSessionStore().reset()
   apiClient.clearCache()
@@ -96,13 +100,13 @@ async function clearAuthAndExit(): Promise<void> {
 
 const resolvedText = computed(() => props.textColor || 'var(--feige-text)')
 const resolvedHint = computed(() => props.hintColor || 'var(--feige-text-tertiary)')
-const resolvedDanger = computed(() => props.dangerColor || 'var(--feige-danger)')
+const resolvedDanger = computed(() => props.dangerColor || 'var(--feige-danger-text)')
 
 const cardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.bgColor) style.backgroundColor = props.bgColor
-  if (props.borderColor && props.borderWidth > 0) style.border = `${props.borderWidth}rpx solid ${props.borderColor}`
-  if (props.radius > 0) style.borderRadius = `${props.radius}rpx`
+  if (props.borderColor && props.borderWidth > 0) style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor}`
+  if (props.radius > 0) style.borderRadius = `${rpxLength(props.radius)}`
   return style
 })
 const titleStyle = computed<Record<string, string>>(() => ({ color: resolvedText.value }))
@@ -215,4 +219,5 @@ onMounted(async () => {
 .lowcode-settings-card__chevron { font-size: calc(36rpx * var(--feige-font-scale, 1)); }
 .lowcode-settings-card__logout-zone { margin-top: 12rpx; padding-top: 20rpx; border-top: 1rpx solid var(--feige-divider-color); }
 .lowcode-settings-card__button { width: 100%; height: 88rpx; line-height: 88rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); color: var(--feige-danger-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); }
+.lowcode-settings-card__button::after { border: 0; }
 </style>

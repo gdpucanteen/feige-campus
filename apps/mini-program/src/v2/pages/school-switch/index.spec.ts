@@ -7,7 +7,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, identity } = vi.hoisted(() => ({
+const { taro, identity, session, adminMode } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -22,10 +22,22 @@ const { taro, identity } = vi.hoisted(() => ({
     me: vi.fn(),
     switchSchool: vi.fn(),
   },
+  session: {
+    markViewer: vi.fn(),
+  },
+  adminMode: {
+    resetAdminMode: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identity)
+vi.mock('../../stores/session', () => ({
+  useSessionStore: () => ({ markViewer: session.markViewer }),
+}))
+vi.mock('../shared/admin-mode', () => ({
+  resetAdminMode: (...args: unknown[]) => adminMode.resetAdminMode(...(args as [])),
+}))
 
 function apiError(code: string, message: string): V2ApiError {
   return new V2ApiError({
@@ -149,6 +161,8 @@ describe('v2 学校切换页', () => {
     expect(identity.me).toHaveBeenCalledTimes(2)
     expect(vm.switchOk).toBe(true)
     expect(vm.currentUser?.tenantName).toBe('新学校')
+    expect(session.markViewer).toHaveBeenCalledWith({ id: 'u-0001', tenantId: 't-2', nickname: '同学A' })
+    expect(adminMode.resetAdminMode).toHaveBeenCalledTimes(1)
     expect(taro.showToast).toHaveBeenCalled()
     wrapper.unmount()
   })

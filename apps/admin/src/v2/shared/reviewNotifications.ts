@@ -17,6 +17,7 @@
  * 单副本 fan-out：多副本部署时只有连到发布副本的控制台能收到——staging 单副本可接受，
  * 多副本部署需换成经 Redis 扇出（与服务端注释一致）。
  */
+import { apiClient } from '../api/client'
 import { createSessionTokenStore } from '../api/session'
 
 const STREAM_PATH = '/api/v2/admin/review-notifications/stream'
@@ -81,9 +82,11 @@ export function subscribeReviewNotifications(
       try {
         const accessToken = tokens.getAccessToken()
         const response = await fetch(baseUrl + STREAM_PATH, {
-          headers: accessToken
-            ? { Authorization: `Bearer ${accessToken}`, Accept: 'text/event-stream' }
-            : { Accept: 'text/event-stream' },
+          headers: {
+            Accept: 'text/event-stream',
+            'X-Client-Version': apiClient.options.clientVersion,
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
           signal: controller.signal,
         })
         if (response.status === 401) {

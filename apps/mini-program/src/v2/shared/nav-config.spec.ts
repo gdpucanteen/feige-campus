@@ -44,7 +44,7 @@ describe('parseNavConfig：契约解析', () => {
     const cfg = m.parseNavConfig({
       items: [
         { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index' },
-        { key: 'errand', label: '跑腿', icon: 'media:11111111-2222-3333-4444-555555555555', selectedIcon: 'media:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', iconSize: 56, color: '#333333', selectedColor: '#ff6b00', path: '/v2/pages/errand/index' },
+        { key: 'errand', label: '跑腿', icon: 'media:11111111-2222-3333-4444-555555555555', selectedIcon: 'media:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', iconSize: 56, color: '#333333', selectedColor: '#ff6b00', path: '/v2/pages/errand/index', activeStyle: 'glow', activeBgColor: '#FF00AA', activeBgOpacity: 44, activeBorderOpacity: 66, underlineWidth: 3, glowOpacity: 55, glowRadius: 7, idleOpacity: 64, idleStyle: 'underline', idleBgOpacity: 33, idleBgColor: '#00AA55', idleBorderColor: '#22AA88', idleBorderWidth: 4, idleBorderOpacity: 58, selectedIconSize: 72, badgeColor: '#FF8800', badgeSize: 22 },
       ],
       backgroundColor: '#fafafa',
       color: '#777777',
@@ -55,6 +55,23 @@ describe('parseNavConfig：契约解析', () => {
     expect(cfg.items).toHaveLength(2)
     expect(cfg.items[1]?.iconSize).toBe(56)
     expect(cfg.items[1]?.selectedIcon).toBe('media:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
+    expect(cfg.items[1]?.activeStyle).toBe('glow')
+    expect(cfg.items[1]?.activeBgColor).toBe('#FF00AA')
+    expect(cfg.items[1]?.activeBgOpacity).toBe(44)
+    expect(cfg.items[1]?.activeBorderOpacity).toBe(66)
+    expect(cfg.items[1]?.underlineWidth).toBe(3)
+    expect(cfg.items[1]?.glowOpacity).toBe(55)
+    expect(cfg.items[1]?.glowRadius).toBe(7)
+    expect(cfg.items[1]?.idleOpacity).toBe(64)
+    expect(cfg.items[1]?.idleStyle).toBe('underline')
+    expect(cfg.items[1]?.idleBgOpacity).toBe(33)
+    expect(cfg.items[1]?.idleBgColor).toBe('#00AA55')
+    expect(cfg.items[1]?.idleBorderColor).toBe('#22AA88')
+    expect(cfg.items[1]?.idleBorderWidth).toBe(4)
+    expect(cfg.items[1]?.idleBorderOpacity).toBe(58)
+    expect(cfg.items[1]?.selectedIconSize).toBe(72)
+    expect(cfg.items[1]?.badgeColor).toBe('#FF8800')
+    expect(cfg.items[1]?.badgeSize).toBe(22)
     expect(cfg.backgroundColor).toBe('#fafafa')
     expect(cfg.selectedColor).toBe('#111111')
     expect(cfg.height).toBe(140)
@@ -87,6 +104,43 @@ describe('parseNavConfig：契约解析', () => {
     })
     expect(cfg.items).toHaveLength(5)
     expect(cfg.items.map((i) => i.key)).toEqual(['home', 'c1', 'c2', 'c3', 'c4'])
+  })
+
+  it('逐项选中态：非法形状/透明度丢弃，合法值透传', async () => {
+    const m = await freshModule()
+    const cfg = m.parseNavConfig({
+      items: [
+        { key: 'home', label: '首页', icon: 'home', path: '/v2/pages/feed/index', activeStyle: 'bounce', activeBgColor: 'red', activeBgOpacity: 120, activeBorderOpacity: -1, underlineWidth: 9, glowOpacity: 120, glowRadius: 20, idleOpacity: 0, idleStyle: 'dot', idleBgOpacity: 120, idleBgColor: 'red', idleBorderColor: 'red', idleBorderWidth: 9, idleBorderOpacity: 120, selectedIconSize: 10, badgeColor: 'red', badgeSize: 30 },
+        { key: 'dm', label: '消息', icon: 'dm', path: '/v2/pages/dm-list/index', activeStyle: 'pill', activeBgColor: '#00AAFF', activeBgOpacity: 45, activeBorderOpacity: 70, underlineWidth: 5, glowOpacity: 60, glowRadius: 8, idleOpacity: 55, idleStyle: 'pill', idleBgOpacity: 28 },
+      ],
+    })
+    expect(cfg.items[0]?.activeStyle).toBeUndefined()
+    expect(cfg.items[0]?.activeBgColor).toBeUndefined()
+    expect(cfg.items[0]?.activeBgOpacity).toBeUndefined()
+    expect(cfg.items[0]?.activeBorderOpacity).toBeUndefined()
+    expect(cfg.items[0]?.underlineWidth).toBeUndefined()
+    expect(cfg.items[0]?.glowOpacity).toBeUndefined()
+    expect(cfg.items[0]?.glowRadius).toBeUndefined()
+    expect(cfg.items[0]?.idleOpacity).toBeUndefined()
+    expect(cfg.items[0]?.idleStyle).toBeUndefined()
+    expect(cfg.items[0]?.idleBgOpacity).toBeUndefined()
+    expect(cfg.items[0]?.idleBgColor).toBeUndefined()
+    expect(cfg.items[0]?.idleBorderColor).toBeUndefined()
+    expect(cfg.items[0]?.idleBorderWidth).toBeUndefined()
+    expect(cfg.items[0]?.idleBorderOpacity).toBeUndefined()
+    expect(cfg.items[0]?.selectedIconSize).toBeUndefined()
+    expect(cfg.items[0]?.badgeColor).toBeUndefined()
+    expect(cfg.items[0]?.badgeSize).toBeUndefined()
+    expect(cfg.items[1]?.activeStyle).toBe('pill')
+    expect(cfg.items[1]?.activeBgColor).toBe('#00AAFF')
+    expect(cfg.items[1]?.activeBgOpacity).toBe(45)
+    expect(cfg.items[1]?.activeBorderOpacity).toBe(70)
+    expect(cfg.items[1]?.underlineWidth).toBe(5)
+    expect(cfg.items[1]?.glowOpacity).toBe(60)
+    expect(cfg.items[1]?.glowRadius).toBe(8)
+    expect(cfg.items[1]?.idleOpacity).toBe(55)
+    expect(cfg.items[1]?.idleStyle).toBe('pill')
+    expect(cfg.items[1]?.idleBgOpacity).toBe(28)
   })
 
   it('非法输入（null/字符串/空数组）回落默认五槽', async () => {

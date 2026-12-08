@@ -25,7 +25,7 @@
       <view class="v2-switch__section">
         <text class="v2-switch__label">{{ t('mini.schoolSwitch.switchTo') }}</text>
         <view class="v2-switch__field">
-          <input v-model="targetTenantId" class="v2-switch__input" :placeholder="t('mini.schoolSwitch.targetPlaceholder')" />
+          <input v-model="targetTenantId" placeholder-class="feige-ph" cursor-spacing="20" class="v2-switch__input" :placeholder="t('mini.schoolSwitch.targetPlaceholder')" />
         </view>
         <!-- 切校只提交 targetTenantId 意图；租户上下文由服务端重签的 token 决定 -->
         <button
@@ -59,6 +59,8 @@ import { me, switchSchool } from '../../services/api/identity'
 import type { CurrentUser } from '../../services/api/identity'
 import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromProfile } from '../shared/account-restriction'
+import { resetAdminMode } from '../shared/admin-mode'
+import { useSessionStore } from '../../stores/session'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../shared/FeigeEmpty.vue'
 import FeigeLoading from '../shared/FeigeLoading.vue'
@@ -120,6 +122,13 @@ async function handleSwitch(): Promise<void> {
   try {
     currentUser.value = await me()
     applyRestrictionFromProfile(currentUser.value)
+    // 切校后内存 viewer/租户缓存键必须随新校事实重置，避免残留旧校昵称/租户；能力缓存一并清掉，不带上一身份的管理 UI。
+    useSessionStore().markViewer({
+      id: currentUser.value.userId,
+      tenantId: currentUser.value.tenantId,
+      nickname: currentUser.value.nickname,
+    })
+    resetAdminMode()
     feedback.value = t('mini.tpl.switched-refreshing-campus-info')
   } catch (cause) {
     feedback.value = errorTextOf(cause, t('mini.tpl.switched-refreshing-campus-info'))
@@ -148,6 +157,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-switch {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 28rpx;
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));

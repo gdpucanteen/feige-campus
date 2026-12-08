@@ -30,6 +30,8 @@ public final class JooqSecondhandPayoutHoldSettingsRepository implements Secondh
             Long.class);
     private static final Field<Integer> T_DAYS = field(name("secondhand_payout_hold_settings", "hold_days"),
             Integer.class);
+    private static final Field<Integer> T_REVISION =
+            field(name("secondhand_payout_hold_settings", "revision"), Integer.class);
     private static final Field<LocalDateTime> T_UPDATED = field(name("secondhand_payout_hold_settings", "updated_at"),
             LocalDateTime.class);
     private static final Field<byte[]> T_UPDATED_BY = field(name("secondhand_payout_hold_settings", "updated_by"),
@@ -50,6 +52,31 @@ public final class JooqSecondhandPayoutHoldSettingsRepository implements Secondh
     public Optional<SecondhandPayoutHoldSettings> find(long tenantId) {
         return dsl.select(T_DAYS).from(TERMS).where(T_TENANT.eq(tenantId))
                 .fetchOptional(record -> SecondhandPayoutHoldSettings.of(record.get(T_DAYS)));
+    }
+
+    @Override
+    public Optional<Snapshot> findVersioned(long tenantId) {
+        return dsl.select(T_DAYS, T_REVISION).from(TERMS).where(T_TENANT.eq(tenantId))
+                .fetchOptional(record -> new Snapshot(SecondhandPayoutHoldSettings.of(record.get(T_DAYS)), record.get(T_REVISION)));
+    }
+
+    @Override
+    public boolean saveVersioned(long tenantId, SecondhandPayoutHoldSettings settings, PublicId updatedBy,
+                                 Instant at, long expectedVersion) {
+        Objects.requireNonNull(settings, "settings");
+        if (expectedVersion == 0) {
+            try {
+                dsl.insertInto(TERMS).set(T_TENANT, tenantId).set(T_DAYS, settings.holdDays()).set(T_REVISION, 1)
+                        .set(T_UPDATED, utcOf(at)).set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid())).execute();
+                return true;
+            } catch (RuntimeException ex) {
+                if (!CommerceValues.isDuplicateKey(ex)) { throw ex; }
+                return false;
+            }
+        }
+        return dsl.update(TERMS).set(T_DAYS, settings.holdDays()).set(T_REVISION, Math.toIntExact(expectedVersion) + 1)
+                .set(T_UPDATED, utcOf(at)).set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid()))
+                .where(T_TENANT.eq(tenantId)).and(T_REVISION.eq(Math.toIntExact(expectedVersion))).execute() > 0;
     }
 
     @Override

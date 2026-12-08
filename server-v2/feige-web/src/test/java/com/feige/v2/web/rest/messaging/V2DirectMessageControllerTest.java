@@ -46,7 +46,6 @@ class V2DirectMessageControllerTest {
     private static final String SEND_KEY = "dm-send-20260301-0001";
 
     private DirectMessageApplicationService messages;
-    private com.feige.v2.commerce.application.SecondhandPolicyApplicationService secondhandPolicy;
     private com.feige.v2.commerce.application.SecondhandListingApplicationService secondhandListings;
     private com.feige.v2.social.port.ConversationListingLinkPort listingLinks;
     private MockMvc mvc;
@@ -54,17 +53,15 @@ class V2DirectMessageControllerTest {
     @BeforeEach
     void setUp() {
         messages = mock(DirectMessageApplicationService.class);
-        secondhandPolicy = mock(com.feige.v2.commerce.application.SecondhandPolicyApplicationService.class);
         secondhandListings = mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class);
         listingLinks = mock(com.feige.v2.social.port.ConversationListingLinkPort.class);
-        mvc = V2MessagingEndpointHarness.mvc(new V2DirectMessageController(messages,
-                V2MessagingEndpointHarness.profiles(), secondhandPolicy, secondhandListings, listingLinks));
+        mvc = V2MessagingEndpointHarness.mvc(new V2DirectMessageController(messages, V2MessagingEndpointHarness.profiles(), secondhandListings, listingLinks));
     }
 
     private static DmConversationView conversation() {
         return new DmConversationView(V2MessagingEndpointHarness.CONVERSATION, V2MessagingEndpointHarness.PEER,
                 "同学-0198ab12", "在吗？", V2MessagingEndpointHarness.T1, 3L, true, false, false, false,
-                V2MessagingEndpointHarness.T0);
+                V2MessagingEndpointHarness.T0, null);
     }
 
     private static MessageView message(String body, boolean revoked, boolean card) {
@@ -109,7 +106,7 @@ class V2DirectMessageControllerTest {
     @DisplayName("GET /dm/unread-summary：跨会话未读总览（R-3，tabBar 红点事实源）；契约闭包字段")
     void rendersUnreadSummary() throws Exception {
         when(messages.unreadSummary(any()))
-                .thenReturn(new DirectMessageApplicationService.UnreadSummaryView(7L, 2L));
+                .thenReturn(new DirectMessageApplicationService.UnreadSummaryView(7L, 2L, 3L));
 
         mvc.perform(get("/api/v2/dm/unread-summary").header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
@@ -134,6 +131,43 @@ class V2DirectMessageControllerTest {
                 .andExpect(jsonPath("$.items[0].tenantId").doesNotExist())
                 .andExpect(jsonPath("$.nextCursor").doesNotExist())
                 .andExpect(jsonPath("$.hasMore").value(false));
+    }
+
+    @Test
+    @DisplayName("旧共用会话有历史商品链接时只标记旧上下文，不伪装成当前商品会话")
+    void marksLegacySharedConversationWithoutReturningCurrentListing() throws Exception {
+        PublicId historicalListing = PublicId.random();
+        when(messages.conversationViews(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(conversation()), null, false));
+        when(listingLinks.listingIdsForConversations(V2MessagingEndpointHarness.TENANT,
+                List.of(V2MessagingEndpointHarness.CONVERSATION)))
+                .thenReturn(Map.of(V2MessagingEndpointHarness.CONVERSATION, List.of(historicalListing)));
+
+        mvc.perform(get("/api/v2/dm/conversations").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].listingId").doesNotExist())
+                .andExpect(jsonPath("$.items[0].legacyMixedContext").value(true));
+    }
+
+    @Test
+    @DisplayName("GET /dm/conversations/{id}：旧混合会话详情标记历史上下文且不返回历史商品 ID")
+    void marksLegacySharedConversationDetailWithoutReturningHistoricalListing() throws Exception {
+        PublicId historicalListing = PublicId.random();
+        when(messages.detail(any(), eq(V2MessagingEndpointHarness.CONVERSATION)))
+                .thenReturn(new DirectMessageApplicationService.ConversationDetail(
+                        conversation(), "NONE", null, List.of("block", "restrict"), false, false));
+        when(listingLinks.listingIds(V2MessagingEndpointHarness.TENANT,
+                List.of(V2MessagingEndpointHarness.CONVERSATION))).thenReturn(Map.of());
+        when(listingLinks.listingIdsForConversations(V2MessagingEndpointHarness.TENANT,
+                List.of(V2MessagingEndpointHarness.CONVERSATION)))
+                .thenReturn(Map.of(V2MessagingEndpointHarness.CONVERSATION, List.of(historicalListing)));
+
+        mvc.perform(get("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2MessagingEndpointHarness.CONVERSATION.value()))
+                .andExpect(jsonPath("$.listingId").doesNotExist())
+                .andExpect(jsonPath("$.legacyMixedContext").value(true));
     }
 
     @Test
@@ -163,6 +197,47 @@ class V2DirectMessageControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(messages);
+    }
+
+    @Test
+    @DisplayName("订单联系入口缺商品范围时拒绝开普通论坛会话")
+    void orderSourceWithoutListingCannotOpenForumConversation() throws Exception {
+        mvc.perform(post("/api/v2/dm/conversations").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", SEND_KEY).contentType("application/json")
+                        .content("{\"peerUserId\":\"" + V2MessagingEndpointHarness.PEER.value()
+                                + "\",\"source\":\"ORDER\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(messages);
+    }
+
+    @Test
+    @DisplayName("商品咨询入口缺商品范围时拒绝开普通论坛会话")
+    void listingSourceWithoutListingCannotOpenForumConversation() throws Exception {
+        mvc.perform(post("/api/v2/dm/conversations").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", SEND_KEY).contentType("application/json")
+                        .content("{\"peerUserId\":\"" + V2MessagingEndpointHarness.PEER.value()
+                                + "\",\"source\":\"LISTING\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(messages);
+    }
+
+    @Test
+    @DisplayName("订单联系入口带商品范围时按商品准入并开启商品会话")
+    void orderSourceWithListingOpensProductConversation() throws Exception {
+        PublicId listingId = PublicId.random();
+        when(messages.openListingView(any(), eq(V2MessagingEndpointHarness.PEER), eq(listingId)))
+                .thenReturn(conversation());
+
+        mvc.perform(post("/api/v2/dm/conversations").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", SEND_KEY).contentType("application/json")
+                        .content("{\"peerUserId\":\"" + V2MessagingEndpointHarness.PEER.value()
+                                + "\",\"source\":\"ORDER\",\"listingId\":\"" + listingId.value() + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.listingId").value(listingId.value()));
+        verify(secondhandListings).requireConversationParty(any(), eq(listingId), eq(V2MessagingEndpointHarness.PEER));
+        verify(messages).openListingView(any(), eq(V2MessagingEndpointHarness.PEER), eq(listingId));
     }
 
     // ------------------------------------------------------------------ 消息
@@ -202,7 +277,7 @@ class V2DirectMessageControllerTest {
     @Test
     @DisplayName("POST /dm/conversations/{id}/messages：201 + 卡片消息按 CARD 出线上，quotedContentId 下传")
     void sendsCardMessage() throws Exception {
-        when(messages.sendIn(any(), any(), any(), any(), any()))
+        when(messages.sendIn(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION, message("看这条", false, true),
                         false));
 
@@ -217,7 +292,26 @@ class V2DirectMessageControllerTest {
                 .andExpect(jsonPath("$.id").value(V2MessagingEndpointHarness.MESSAGE.value()));
 
         verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("看这条"),
-                eq(V2MessagingEndpointHarness.CONTENT), eq(null));
+                eq(V2MessagingEndpointHarness.CONTENT), eq(null), eq(null));
+    }
+
+    @Test
+    @DisplayName("POST 私信消息带订单范围时透传订单 ID 作为消息归属事实")
+    void sendsMessageWithOrderScope() throws Exception {
+        PublicId orderId = PublicId.random();
+        when(messages.sendIn(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION,
+                        message("这笔订单在哪里交接？", false, false), false));
+
+        mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
+                        + "/messages").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", SEND_KEY).contentType("application/json")
+                        .content("{\"clientMessageId\":\"" + V2MessagingEndpointHarness.MESSAGE.value()
+                                + "\",\"kind\":\"TEXT\",\"body\":\"这笔订单在哪里交接？\",\"orderId\":\""
+                                + orderId.value() + "\"}"))
+                .andExpect(status().isCreated());
+        verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION),
+                eq("这笔订单在哪里交接？"), eq(null), eq(null), eq(orderId));
     }
 
     @Test
@@ -229,7 +323,7 @@ class V2DirectMessageControllerTest {
                         V2MessagingEndpointHarness.MESSAGE, V2MessagingEndpointHarness.CONVERSATION,
                         V2MessagingEndpointHarness.PEER, V2MessagingEndpointHarness.STUDENT, "回复你", false,
                         V2MessagingEndpointHarness.T1, null, null, null, false, null, "READ", null, replyTo);
-        when(messages.sendIn(any(), any(), any(), any(), any()))
+        when(messages.sendIn(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION, view, false));
 
         mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
@@ -242,7 +336,7 @@ class V2DirectMessageControllerTest {
                 .andExpect(jsonPath("$.replyToMessageId").value(replyTo.value()));
 
         verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("回复你"), eq(null),
-                eq(replyTo));
+                eq(replyTo), eq(null));
     }
 
     @Test
@@ -256,7 +350,7 @@ class V2DirectMessageControllerTest {
         when(secondhandListings.detail(any(), eq(listingId)))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("listing unavailable"));
         when(messages.sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null),
-                eq(null))).thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION,
+                eq(null), eq(null))).thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION,
                         message("still available", false, false), false));
 
         mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
@@ -268,7 +362,7 @@ class V2DirectMessageControllerTest {
                 .andExpect(jsonPath("$.body").value("still available"));
 
         verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null),
-                eq(null));
+                eq(null), eq(null));
     }
 
     @Test
@@ -301,7 +395,8 @@ class V2DirectMessageControllerTest {
     @Test
     @DisplayName("POST /dm/conversations/{id}/messages：域内参与者判定抛 403，交付面原样透出")
     void surfacesDomainDenial() throws Exception {
-        when(messages.sendIn(any(), any(), any(), any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("不是该会话参与者"));
+        when(messages.sendIn(any(), any(), any(), any(), any(), any()))
+                .thenThrow(ErrorCode.ACCESS_DENIED.of("不是该会话参与者"));
 
         mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
                         + "/messages").header("Authorization", "Bearer student-token")

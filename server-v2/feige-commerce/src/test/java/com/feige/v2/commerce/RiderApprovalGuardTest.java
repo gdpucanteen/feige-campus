@@ -2,6 +2,11 @@ package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.time.Instant;
 import java.time.LocalTime;
@@ -72,6 +77,27 @@ class RiderApprovalGuardTest {
     }
 
     private final PublicId rider = PublicId.random();
+
+    @Test
+    void schoolDenialOnPendingRiderPreventsAdminApproval() {
+        var observedProfiles = spy(profiles);
+        observedProfiles.put(platformRow(RiderQualification.Level.BASIC, null, null, 1L));
+        var guardedService = new RiderApplicationService(observedProfiles, documents, eligibility, orders, media,
+                events, identifiers, time, "terms-2026-v1");
+        guardedService.setCampusZoneService(zoneService());
+        guardedService.setActionDecisions(request -> {
+            assertThat(request.actor().actorId()).isEqualTo(rider);
+            assertThat(request.actor().tenantId()).isEqualTo(TENANT);
+            assertThat(request.actor().role()).isEqualTo(ActorRole.STUDENT);
+            assertThat(request.action()).isEqualTo(com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_APPLY);
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().verified, 2);
+        });
+        assertDenied(() -> guardedService.approve(admin(), rider, null), ErrorCode.SCHOOL_ACTION_DENIED);
+        assertThat(observedProfiles.findByRider(TENANT, rider).orElseThrow().qualification().approvedAt()).isNull();
+        verify(observedProfiles, never()).setApproval(anyLong(), any(), any(), any(), anyLong());
+        assertThat(events.all()).isEmpty();
+    }
 
     @Test
     @DisplayName("审批：待审 → 可接单（ACTIVE），approved_at/approved_by 落库且版本推进")
@@ -320,8 +346,11 @@ class RiderApprovalGuardTest {
         }
 
         @Override
-        public boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt) {
-            return delegate.markTrainingPassed(tenantId, riderId, passedAt);
+        public java.util.Optional<Instant> recordTrainingAttempt(long tenantId, PublicId riderId, String examVersion,
+                                                                 int score, String answerFactsJson,
+                                                                 Instant attemptedAt, boolean passed) {
+            return delegate.recordTrainingAttempt(tenantId, riderId, examVersion, score, answerFactsJson,
+                    attemptedAt, passed);
         }
     }
 

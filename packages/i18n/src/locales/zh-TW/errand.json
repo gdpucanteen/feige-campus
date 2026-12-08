@@ -1,5 +1,19 @@
 {
   "errand": {
+    "candidateReason": {
+      "ELIGIBLE": "可邀約",
+      "RIDER_INACTIVE": "未獲資格",
+      "RIDER_BANNED": "暫停接單",
+      "RIDER_DENIED": "審核未通過",
+      "RIDER_OFFLINE": "騎手離線",
+      "TIER_TOO_LOW": "等級不足",
+      "CAMPUS_MISMATCH": "非本校騎手",
+      "OUT_OF_SERVICE_WINDOW": "不在服務時段",
+      "ZONE_NOT_ALLOWED": "不在服務區域",
+      "DISTANCE_EXCEEDED": "超出配送距離",
+      "DAILY_QUOTA_EXCEEDED": "當日配額已滿",
+      "ORDER_PARTICIPANT": "訂單參與方不能自接"
+    },
     "create": "發布跑腿",
     "accept": "接單",
     "complete": "完成",

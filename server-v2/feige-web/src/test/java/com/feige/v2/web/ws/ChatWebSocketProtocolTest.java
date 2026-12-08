@@ -103,9 +103,9 @@ class ChatWebSocketProtocolTest {
                 new StudentVerificationApplicationService.VerificationSnapshot(
                         STUDENT, TENANT, VerificationStatus.VERIFIED, TENANT, SchoolAccessPolicyMode.OFF,
                         7L, null));
-        handler = new ChatWebSocketHandler(messages, profiles, secondhandPolicy, secondhandListings,
-                listingLinks, gateway, connectionLimiter,
-                new com.feige.v2.web.config.V2RealtimeJson(mapper), tenants);
+        handler = new ChatWebSocketHandler(messages, profiles, gateway, connectionLimiter,
+                new com.feige.v2.web.config.V2RealtimeJson(mapper), tenants,
+                mock(com.feige.v2.platform.notification.NotificationApplicationService.class));
     }
 
     // ------------------------------------------------------------------ 夹具
@@ -334,14 +334,14 @@ class ChatWebSocketProtocolTest {
         DirectMessageApplicationService.MessageView view = mock(
                 DirectMessageApplicationService.MessageView.class);
         when(view.messageId()).thenReturn(messageId);
-        when(messages.sendIn(any(), eq(conversationId), eq("hello there"), eq(null)))
+        when(messages.sendIn(any(), eq(conversationId), eq("hello there"), eq(null), eq(null), eq(null)))
                 .thenReturn(new DirectMessageApplicationService.SentMessage(conversationId, view, false));
 
         frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + conversationId
                 + "\",\"clientMessageId\":\"" + clientMessageId + "\",\"body\":\"hello there\"}");
 
         ArgumentCaptor<SocialCommandContext> ctx = ArgumentCaptor.forClass(SocialCommandContext.class);
-        verify(messages).sendIn(ctx.capture(), eq(conversationId), eq("hello there"), eq(null));
+        verify(messages).sendIn(ctx.capture(), eq(conversationId), eq("hello there"), eq(null), eq(null), eq(null));
         assertThat(ctx.getValue().idempotencyKey()).isEqualTo(IdempotencyKey.of(clientMessageId.value()));
         assertThat(ctx.getValue().actorId()).isEqualTo(STUDENT);
         assertThat(session.sent).hasSize(1);
@@ -353,25 +353,49 @@ class ChatWebSocketProtocolTest {
     }
 
     @Test
-    @DisplayName("二手商品关联会话在 WebSocket 发送时重验双方学生身份")
-    void linkedSecondhandConversationRejectsUnverifiedPeer() {
+    @DisplayName("订单聊天帧透传订单 ID 到服务层")
+    void orderChatSendDelegatesWithOrderId() {
+        TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
         PublicId conversationId = PublicId.random();
-        PublicId listingId = PublicId.random();
-        PublicId peerId = PublicId.random();
-        when(listingLinks.listingIdsForConversations(TENANT, List.of(conversationId)))
-                .thenReturn(Map.of(conversationId, List.of(listingId)));
-        when(messages.peerIdForConversation(any(SocialCommandContext.class), eq(conversationId))).thenReturn(peerId);
-        when(profiles.snapshotFor(eq(peerId), eq(TENANT))).thenReturn(
-                new StudentVerificationApplicationService.VerificationSnapshot(
-                        peerId, TENANT, VerificationStatus.UNVERIFIED, null, SchoolAccessPolicyMode.OFF,
-                        7L, null));
+        PublicId orderId = PublicId.random();
+        when(messages.sendIn(any(), eq(conversationId), eq("本单交接"), eq(null), eq(null), eq(orderId)))
+                .thenReturn(new DirectMessageApplicationService.SentMessage(conversationId, null, false));
+
+        frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + conversationId
+                + "\",\"clientMessageId\":\"" + PublicId.random()
+                + "\",\"orderId\":\"" + orderId + "\",\"body\":\"本单交接\"}");
+
+        verify(messages).sendIn(any(), eq(conversationId), eq("本单交接"), eq(null), eq(null), eq(orderId));
+        assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("chat.ack");
+    }
+
+    @Test
+    @DisplayName("错误订单 ID 不降级成普通咨询消息")
+    void malformedOrderIdIsRejectedBeforeSend() {
+        TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
+        frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + PublicId.random()
+                + "\",\"clientMessageId\":\"" + PublicId.random()
+                + "\",\"orderId\":\"invalid\",\"body\":\"本单交接\"}");
+
+        JsonNode error = read(session.sent.get(0));
+        assertThat(error.get("type").asText()).isEqualTo("chat.error");
+        assertThat(error.get("code").asText()).isEqualTo("VALIDATION_FAILED");
+        verify(messages, never()).sendIn(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("咨询收件人被学校禁用，WebSocket 返回匿名错误")
+    void linkedSecondhandConversationRejectsDeniedRecipient() {
+        PublicId conversationId = PublicId.random();
+        when(messages.sendIn(any(), eq(conversationId), any(), any(), any(), any()))
+                .thenThrow(com.feige.v2.kernel.error.ErrorCode.CONTACT_UNAVAILABLE.of("无法向此联系人投递消息"));
         TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
 
         frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + conversationId
                 + "\",\"clientMessageId\":\"" + PublicId.random() + "\",\"body\":\"hello\"}");
 
         assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("chat.error");
-        verify(messages, never()).sendIn(any(), eq(conversationId), any(), any());
+        verify(messages).sendIn(any(), eq(conversationId), any(), any(), any(), any());
     }
 
     @Test
@@ -390,7 +414,7 @@ class ChatWebSocketProtocolTest {
                         7L, null));
         when(secondhandListings.detail(any(), eq(listingId)))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("商品已下架"));
-        when(messages.sendIn(any(), eq(conversationId), eq("仍可沟通"), eq(null)))
+        when(messages.sendIn(any(), eq(conversationId), eq("仍可沟通"), eq(null), eq(null), eq(null)))
                 .thenReturn(new DirectMessageApplicationService.SentMessage(conversationId, null, false));
         TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
 
@@ -398,14 +422,14 @@ class ChatWebSocketProtocolTest {
                 + "\",\"clientMessageId\":\"" + clientMessageId + "\",\"body\":\"仍可沟通\"}");
 
         assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("chat.ack");
-        verify(messages).sendIn(any(), eq(conversationId), eq("仍可沟通"), eq(null));
+        verify(messages).sendIn(any(), eq(conversationId), eq("仍可沟通"), eq(null), eq(null), eq(null));
     }
     @Test
     @DisplayName("重复 clientMessageId：仍回 ack 且 replay=true（不重复投递由服务层保证）")
     void duplicateClientMessageIdAcksReplay() {
         TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
         PublicId conversationId = PublicId.random();
-        when(messages.sendIn(any(), any(), any(), any()))
+        when(messages.sendIn(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new DirectMessageApplicationService.SentMessage(conversationId, null, true));
 
         frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + conversationId
@@ -421,7 +445,7 @@ class ChatWebSocketProtocolTest {
     @DisplayName("DM 服务拒绝（409）转 chat.error 帧：连接保持")
     void dmRejectionBecomesErrorFrame() {
         TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
-        when(messages.sendIn(any(), any(), any(), any()))
+        when(messages.sendIn(any(), any(), any(), any(), any(), any()))
                 .thenThrow(ErrorCode.CONFLICT.of("会话不存在"));
 
         frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + PublicId.random()
@@ -459,7 +483,7 @@ class ChatWebSocketProtocolTest {
         JsonNode error = read(session.sent.get(0));
         assertThat(error.get("type").asText()).isEqualTo("chat.error");
         assertThat(error.get("code").asText()).isEqualTo("VALIDATION_FAILED");
-        verify(messages, never()).sendIn(any(), any(), any(), any());
+        verify(messages, never()).sendIn(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -471,7 +495,22 @@ class ChatWebSocketProtocolTest {
                 + "\",\"clientMessageId\":\"" + PublicId.random() + "\",\"body\":\"" + "x".repeat(4096) + "\"}");
 
         assertThat(session.closedWith).isEqualTo(TOO_LARGE);
-        verify(messages, never()).sendIn(any(), any(), any(), any());
+        verify(messages, never()).sendIn(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("已不存在的通知不向 socket 投递历史负载")
+    void missingNotificationIsNotWritten() {
+        var wired = mock(ChatSessionGateway.class);
+        var session = connectedSession(ActorRole.STUDENT, wired);
+        var sink = ArgumentCaptor.forClass(ChatSessionGateway.ChatFrameSink.class);
+        verify(wired).registerSession(eq(STUDENT), sink.capture());
+        String event = PublicId.random().value();
+        var queued = mapper.createObjectNode().put("notificationId", event).put("tenantId", TENANT)
+                .put("recipientId", STUDENT.value()).put("body", "历史投递快照");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sink.getValue().push(queued.toString(), event))
+                .hasMessageContaining("projection");
+        assertThat(session.sent).isEmpty();
     }
 
     @Test
@@ -485,6 +524,11 @@ class ChatWebSocketProtocolTest {
 
         String payloadText = "{\"messageId\":\"" + PublicId.random() + "\",\"kind\":\"TEXT\",\"body\":\"hi\"}";
         String eventId = PublicId.random().value();
+        when(messages.socketPayload(any(), any(), eq(false))).thenReturn(payloadText);
+        when(messages.socketPayload(any(), any(), eq(false)))
+                .thenThrow(ErrorCode.STUDENT_VERIFICATION_REQUIRED.of("认证变更")).thenReturn(payloadText);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sink.getValue().push(payloadText, "denied"))
+                .hasMessageContaining("projection");
         boolean delivered = sink.getValue().push(payloadText, eventId);
 
         assertThat(delivered).isTrue();

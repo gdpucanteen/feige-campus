@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   clearToken: vi.fn(),
   reset: vi.fn(),
   syncFromStorage: vi.fn(),
+  markLoggedOut: vi.fn(),
   authenticated: false,
 }))
 
@@ -51,9 +52,13 @@ vi.mock('../../../stores/session', () => ({
   }),
 }))
 
-async function mountCard() {
+vi.mock('../../../services/auth/silent-login', () => ({
+  markLoggedOut: (...args: unknown[]) => mocks.markLoggedOut(...(args as [])),
+}))
+
+async function mountCard(props: Record<string, unknown> = {}) {
   const mod = await import('./LowcodeSettingsAccount.vue')
-  const wrapper = mount(mod.default)
+  const wrapper = mount(mod.default, { props })
   await flushPromises()
   return wrapper
 }
@@ -103,6 +108,7 @@ describe('LowcodeSettingsAccount', () => {
     expect(mocks.clearToken).toHaveBeenCalled()
     expect(mocks.reset).toHaveBeenCalled()
     expect(mocks.clearCache).toHaveBeenCalled()
+    expect(mocks.markLoggedOut).toHaveBeenCalledTimes(1)
     expect(mocks.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
   })
 
@@ -129,6 +135,19 @@ describe('LowcodeSettingsAccount', () => {
     await flushPromises()
     expect(mocks.logout).toHaveBeenCalledWith({ scope: 'CURRENT_SESSION' }, { skipRetry: true })
     expect(mocks.clearToken).toHaveBeenCalled()
+    expect(mocks.markLoggedOut).toHaveBeenCalledTimes(1)
     expect(mocks.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+  })
+
+  it('注销标签文字色缺省走 danger-text 档（非填充档 danger）；dangerColor 透传覆盖时原样使用', async () => {
+    const wrapper = await mountCard()
+    const label = wrapper.findAll('.lowcode-settings-card__label').at(-1)!
+    expect(label.attributes('style')).toContain('var(--feige-danger-text)')
+    expect(label.attributes('style')).not.toContain('var(--feige-danger)')
+
+    const override = await mountCard({ dangerColor: '#abcdef' })
+    const overrideLabel = override.findAll('.lowcode-settings-card__label').at(-1)!
+    // Vue 内联样式把 hex 规范化为 rgb()：#abcdef = rgb(171, 205, 239)
+    expect(overrideLabel.attributes('style')).toContain('rgb(171, 205, 239)')
   })
 })

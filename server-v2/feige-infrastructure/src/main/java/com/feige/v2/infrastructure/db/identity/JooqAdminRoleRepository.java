@@ -59,6 +59,41 @@ public final class JooqAdminRoleRepository implements AdminRoleRepository {
 
     private final DSLContext dsl;
 
+    @Override
+    public List<Candidate> eligibleMembers(long school, String permission, List<String> builtIns,
+            String query, PublicId after, PublicId exact, int limit) {
+        var account = field(name("a", "id"), byte[].class);
+        var display = field(name("a", "display_name"), String.class);
+        var membershipRole = field(name("m", "role"), String.class);
+        var customRole = field(name("r", "id"), byte[].class);
+        var condition = field(name("a", "home_school_id"), Long.class).eq(school)
+                .and(field(name("a", "status"), String.class).eq("ACTIVE"))
+                .and(field(name("m", "tenant_id"), Long.class).eq(school))
+                .and(field(name("m", "id"), byte[].class).eq(org.jooq.impl.DSL.select(field(name("chosen", "id"), byte[].class))
+                        .from(table(name("tenant_membership")).as("chosen"))
+                        .where(field(name("chosen", "account_id"), byte[].class).eq(account))
+                        .and(field(name("chosen", "tenant_id"), Long.class).eq(school))
+                        .and(field(name("chosen", "status"), String.class).eq("ACTIVE"))
+                        .and(field(name("chosen", "platform_wide"), Boolean.class).eq(false))
+                        .orderBy(field(name("chosen", "role"), String.class).eq("STUDENT").desc(),
+                                field(name("chosen", "id"), byte[].class).asc()).limit(1)))
+                .and(customRole.isNull().and(membershipRole.in(builtIns))
+                        .or(field(name("p", "permission_key"), String.class).eq(permission)));
+        if (after != null) condition = condition.and(account.gt(UuidBytes.toBytes(after.uuid())));
+        if (exact != null) condition = condition.and(account.eq(UuidBytes.toBytes(exact.uuid())));
+        if (!query.isEmpty()) condition = condition.and(display.contains(query));
+        return dsl.selectDistinct(account, display).from(table(name("account")).as("a"))
+                .join(table(name("tenant_membership")).as("m")).on(field(name("m", "account_id"), byte[].class).eq(account))
+                .leftJoin(ACCOUNT_ROLE.as("ar")).on(field(name("ar", "account_id"), byte[].class).eq(account))
+                .and(field(name("ar", "tenant_id"), Long.class).eq(school))
+                .leftJoin(ROLE.as("r")).on(customRole.eq(field(name("ar", "role_id"), byte[].class)))
+                .and(field(name("r", "tenant_id"), Long.class).eq(school)).and(field(name("r", "status"), String.class).eq("ACTIVE"))
+                .leftJoin(ROLE_PERMISSION.as("p")).on(field(name("p", "role_id"), byte[].class).eq(customRole))
+                .and(field(name("p", "permission_key"), String.class).eq(permission))
+                .where(condition).orderBy(account.asc()).limit(limit)
+                .fetch(row -> new Candidate(UuidBytes.toString(row.value1()), row.value2()));
+    }
+
     public JooqAdminRoleRepository(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
     }

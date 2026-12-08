@@ -17,6 +17,9 @@ public interface SchoolAccessPolicyRepository {
     /** 没有显式策略时返回空，由应用层以 {@link SchoolAccessPolicy#initial} 落一条，避免读到别人的默认值。 */
     Optional<SchoolAccessPolicy> findBySchoolId(long schoolId);
 
+    /** 新认证最终落库前锁住本校当前策略，与策略发布构成同一写入顺序。 */
+    SchoolAccessPolicy lockForIntake(long schoolId);
+
     /** 列表/搜索批量取策略；未落策略的学校不出现在结果里，调用方按缺省 OFF 处理。 */
     List<SchoolAccessPolicy> findBySchoolIds(Collection<Long> schoolIds);
 

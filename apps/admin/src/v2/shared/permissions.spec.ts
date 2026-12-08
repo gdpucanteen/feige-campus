@@ -57,4 +57,28 @@ describe('权限点前端单例', () => {
     expect(sessionStorage.getItem('v2_permission_keys')).toBeNull()
     expect(usePermissions().has('x')).toBe(true)
   })
+
+  it('同一页签刷新：模块初始化即恢复 sessionStorage 缓存，force=false 不打网络', async () => {
+    // 模拟上一轮 SPA 已 persist；刷新后模块重新初始化，必须同步恢复而不是等网络
+    sessionStorage.setItem('v2_permission_keys', JSON.stringify(['content:approve', 'order:view']))
+    authApi.myPermissions.mockResolvedValue({ source: 'BUILTIN', keys: ['from-network'], permissions: [] })
+    vi.resetModules()
+    const restored = await import('./permissions')
+    const { has, loaded } = restored.usePermissions()
+    expect(loaded.value).toBe(true)
+    expect(has('content:approve')).toBe(true)
+    expect(has('order:view')).toBe(true)
+    expect(has('other')).toBe(false)
+    await restored.reloadPermissions()
+    expect(authApi.myPermissions).not.toHaveBeenCalled()
+  })
+
+  it('缓存损坏或为空数组：视同没有，保持未加载（fail-open），reload 照常兜底', async () => {
+    sessionStorage.setItem('v2_permission_keys', '{oops')
+    vi.resetModules()
+    const restored = await import('./permissions')
+    const { has, loaded } = restored.usePermissions()
+    expect(loaded.value).toBe(false)
+    expect(has('x')).toBe(true)
+  })
 })

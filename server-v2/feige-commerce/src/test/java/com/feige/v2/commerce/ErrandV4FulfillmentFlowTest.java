@@ -1,10 +1,13 @@
 package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+
+import com.feige.v2.commerce.application.ErrandFundsPreview.Action;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +16,7 @@ import java.util.Set;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandApplicationService.AcceptErrand;
+import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.AdminComplete;
 import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
 import com.feige.v2.commerce.application.ErrandApplicationService.PaymentSucceededNotice;
@@ -53,6 +57,9 @@ import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.fakes.CommerceFakes;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyAudit;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyRow;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigRow;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository.ConfigStatus;
 import com.feige.v2.commerce.port.ErrandReceiptCodeRepository.ReceiptCode;
@@ -83,6 +90,22 @@ import org.junit.jupiter.api.Test;
  */
 @DisplayName("跑腿履约 V4 流程：同意→证据→收货码→三种完成→异议→售后")
 class ErrandV4FulfillmentFlowTest {
+
+    @Test
+    void deniedPoolAndSearchRejectBeforeReturningAPage() {
+        var seen = new java.util.ArrayList<com.feige.v2.contracts.access.BusinessAction>();
+        service.setActionDecisions(request -> {
+            assertThat(request.actor()).isEqualTo(rider);
+            seen.add(request.action());
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().unverified, 1);
+        });
+        assertDenied(() -> service.openPool(rider, null, 20), ErrorCode.SCHOOL_ACTION_DENIED);
+        assertDenied(() -> service.searchVisibleTasks(rider, "图书馆", null, 20), ErrorCode.SCHOOL_ACTION_DENIED);
+        assertThat(seen).containsExactly(com.feige.v2.contracts.access.BusinessAction.ERRAND_POOL_READ,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_SEARCH);
+    }
+
 
     private static final long TENANT = 55L;
     private static final Instant T0 = Instant.parse("2026-09-20T08:00:00Z");
@@ -177,6 +200,28 @@ class ErrandV4FulfillmentFlowTest {
     }
 
     @Test
+    @DisplayName("骑手资格停用阻止新接单，但不截断已承接订单的取货和送达")
+    void eligibilityChangeAfterAcceptanceDoesNotBlockAssignedFulfillment() {
+        ErrandOrder accepted = accept(paid(placed()));
+        riders.decide(riderId, com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.RIDER_BANNED);
+
+        submitStageEvidence(accepted.orderId(), ErrandEvidenceStage.PICKUP);
+        ErrandOrder pickedUp = service.markPickedUp(new RecordPickup(TENANT, accepted.orderId(), "after-ban-pickup",
+                null, "t"), rider);
+        assertThat(pickedUp.orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
+
+        submitStageEvidence(accepted.orderId(), ErrandEvidenceStage.DELIVERY);
+        ErrandOrder delivered = service.markDelivered(new RecordDelivery(TENANT, accepted.orderId(),
+                "after-ban-delivery", null, "t"), rider);
+        assertThat(delivered.orderState()).isEqualTo(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION);
+
+        ErrandOrder otherPaid = paid(placed());
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, otherPaid.orderId(), consent(), "t"), rider),
+                ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertThat(orders.findById(otherPaid.orderId()).orElseThrow().riderId()).isNull();
+    }
+
+    @Test
     @DisplayName("REQUIRED 证据缺张被拒（ERRAND_EVIDENCE_POLICY_VIOLATED），提交合格证据后送达成功并生成收货码")
     void deliveryEvidenceGateAndReceiptCodeGeneration() {
         ErrandOrder accepted = accept(paid(placed()));
@@ -221,6 +266,33 @@ class ErrandV4FulfillmentFlowTest {
         assertDenied(() -> receiptCodeService.viewForPublisher(TENANT, accepted.orderId(), rider),
                 ErrorCode.ACCESS_DENIED);
         assertThat(locations.find(TENANT, accepted.orderId()).orElseThrow().status().name()).isEqualTo("STOPPED");
+    }
+
+    @Test
+    @DisplayName("阶段照片上限计入待审核证据：已有 PENDING 时拒绝额外提交")
+    void pendingEvidenceConsumesSnapshotMaximum() {
+        ErrandFulfillmentPolicy onePhotoPolicy = new ErrandFulfillmentPolicy(1,
+                new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 1),
+                new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 1),
+                30, 48, 5, 180, 7, false);
+        ErrandOrder accepted = accept(paid(placedWith(onePhotoPolicy)));
+        int locksBeforeSubmission = orders.forUpdateLookups;
+        PublicId pendingMediaId = PublicId.random();
+        evidence.insert(new com.feige.v2.commerce.domain.errand.ErrandEvidence(
+                PublicId.random(), TENANT, accepted.orderId(), ErrandEvidenceStage.PICKUP, pendingMediaId,
+                riderId, time.now(), "sha256-pending", com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.PENDING,
+                null, com.feige.v2.commerce.domain.errand.ErrandEvidence.VISIBILITY_PARTICIPANTS,
+                time.now().plus(Duration.ofDays(180)), 1L, time.now(), time.now()));
+        PublicId secondMediaId = PublicId.random();
+        media.publish(TENANT, secondMediaId, riderId, "sha256-second-approved");
+
+        assertDenied(() -> evidenceService.submit(new EvidenceSubmission(TENANT, accepted.orderId(),
+                ErrandEvidenceStage.PICKUP, List.of(secondMediaId), time.now(), "t"), rider,
+                key("evidence-over-pending-limit")), ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED);
+        assertThat(evidence.findByOrder(TENANT, accepted.orderId(), ErrandEvidenceStage.PICKUP))
+                .as("超过快照上限的照片不能被部分登记")
+                .hasSize(1);
+        assertThat(orders.forUpdateLookups).isEqualTo(locksBeforeSubmission + 1);
     }
 
     @Test
@@ -343,6 +415,14 @@ class ErrandV4FulfillmentFlowTest {
                 "没收到货", "t"), publisher);
         assertThat(disputed.orderState()).isEqualTo(ErrandOrderState.DISPUTED);
         assertThat(disputed.dispute().status()).isEqualTo(ErrandDisputeStatus.OPEN);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.dispute.opened"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(riderId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(disputed.orderId());
+                });
         // 重复提交拒绝：一次打开，等裁决（用契约登记在册的 ERRAND_DISPUTE_ALREADY_OPEN 而不是泛化 CONFLICT，
         // 见 P2-38——否则契约承诺的码永不出现、前端专属文案成死分支）
         assertDenied(() -> service.openDispute(new OpenDispute(TENANT, delivered.orderId(), "NOT_DELIVERED",
@@ -361,11 +441,23 @@ class ErrandV4FulfillmentFlowTest {
         // 管理员裁决驳回用户 → 回到待确认：争议裁决耗时不计入用户确认窗口，
         // 自动完结截止时间从裁决时刻重新顺延 48h（不是送达时的原值）
         Instant resolvedAt = time.now();
+        var resolvedPlan = service.previewFunds(orders.findById(delivered.orderId()).orElseThrow(),
+                Action.ERRAND_CONFIRM_DISPUTE_REJECT, null, admin);
         ErrandOrder resolved = service.resolveDispute(new ResolveDispute(TENANT, delivered.orderId(), false,
                 "骑手已提供送达证据", "AP-DISPUTE-1", "客服裁决", "t"), admin);
+        assertThat(resolvedPlan.target()).isEqualTo(resolved.orderState());
+        assertThat(resolvedPlan.legs()).isEmpty();
         assertThat(resolved.orderState()).isEqualTo(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION);
         assertThat(resolved.autoCompleteDeadlineAt()).isEqualTo(resolvedAt.plusSeconds(48 * 3600L));
         assertThat(resolved.dispute().status()).isEqualTo(ErrandDisputeStatus.REJECTED);
+        assertThat(notifications.all())
+                .as("notices after dispute resolution: %s", notifications.templates())
+                .filteredOn(notice -> notice.templateKey().equals("errand.dispute.resolved"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(publisherId, riderId);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.dispute.opened"))
+                .hasSize(1);
 
         // 旧截止时刻不再触发：新窗口未到期，到期扫描空转（争议处理耗时不再被自动打款）
         assertThat(service.applyTimeout(new ErrandApplicationService.TimeoutTask(
@@ -397,8 +489,13 @@ class ErrandV4FulfillmentFlowTest {
         assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
 
         // 管理员裁决支持用户：订单终止为 CANCELLED(ADMIN_CANCEL) 并派生全额退款
+        var resolvedPlan = service.previewFunds(orders.findById(delivered.orderId()).orElseThrow(),
+                Action.ERRAND_CONFIRM_DISPUTE_UPHOLD, null, admin);
         ErrandOrder resolved = service.resolveDispute(new ResolveDispute(TENANT, delivered.orderId(), true,
                 "骑手未送达，支持用户", "AP-DISPUTE-2", "客服裁决", "t"), admin);
+        assertThat(resolvedPlan.target()).isEqualTo(resolved.orderState());
+        assertThat(resolvedPlan.legs().getFirst().amount()).isEqualTo(
+                settlements.acceptedOf(SettlementKind.ESCROW_REFUND).getFirst().amount());
         assertThat(resolved.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
         assertThat(resolved.closeKind()).isEqualTo(ErrandCloseKind.ADMIN_CANCEL);
         assertThat(resolved.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
@@ -435,8 +532,12 @@ class ErrandV4FulfillmentFlowTest {
         // 单 A：维持原判 —— 不应产生任何退款
         service.openPostCompletionDispute(new OpenDispute(TENANT, completedA.orderId(), "DAMAGED",
                 "商品破损", "t"), publisher);
+        var rejectedPlan = service.previewFunds(orders.findById(completedA.orderId()).orElseThrow(),
+                Action.ERRAND_POSTSALE_DISPUTE_REJECT, null, admin);
         ErrandOrder rejected = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
                 completedA.orderId(), false, "证据不足，维持原判", "AP-POST-2", "售后裁决", "t"), admin);
+        assertThat(rejectedPlan.target()).isEqualTo(rejected.orderState());
+        assertThat(rejectedPlan.legs()).isEmpty();
         assertThat(rejected.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
         assertThat(rejected.paymentState()).isEqualTo(PaymentState.PAID);
         assertThat(rejected.pendingRefundTicket()).isNull();
@@ -460,8 +561,13 @@ class ErrandV4FulfillmentFlowTest {
                 .findFirst().orElseThrow();
         service.recordSettlementResult(new SettlementReceipt(TENANT, completedB.orderId(),
                 earning.businessEventId(), false, "渠道拒绝", "t"));
+        var upheldPlan = service.previewFunds(orders.findById(completedB.orderId()).orElseThrow(),
+                Action.ERRAND_POSTSALE_DISPUTE_UPHOLD, null, admin);
         ErrandOrder upheld = service.resolvePostCompletionDispute(new ResolveDispute(TENANT,
                 completedB.orderId(), true, "复核成立，退款", "AP-POST-3", "售后裁决", "t"), admin);
+        assertThat(upheldPlan.target()).isEqualTo(upheld.orderState());
+        assertThat(upheldPlan.legs().getFirst().amount()).isEqualTo(
+                settlements.acceptedOf(SettlementKind.ESCROW_REFUND).getFirst().amount());
         assertThat(upheld.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
         assertThat(upheld.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
         assertThat(upheld.pendingRefundTicket()).isNotNull();
@@ -529,6 +635,10 @@ class ErrandV4FulfillmentFlowTest {
         assertThat(autoCompleted.orderState()).isEqualTo(ErrandOrderState.COMPLETED_AUTO);
         assertThat(autoCompleted.completion().method()).isEqualTo(ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM);
         assertThat(autoCompleted.completion().jobId()).startsWith("auto-");
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.auto-completed"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(publisherId, riderId);
         assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
 
         // 售后期（完成 + 7 天内）争议：只增争议事实，不改完成方式
@@ -536,6 +646,14 @@ class ErrandV4FulfillmentFlowTest {
                 autoCompleted.orderId(), "DAMAGED", "商品破损", "t"), publisher);
         assertThat(postSale.orderState()).isEqualTo(ErrandOrderState.POST_COMPLETION_DISPUTE);
         assertThat(postSale.completion().method()).isEqualTo(ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.dispute.post-sale.opened"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(riderId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(postSale.orderId());
+                });
         assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
 
         // 售后窗口外：拒绝普通争议（走客服/仲裁路径）
@@ -555,9 +673,46 @@ class ErrandV4FulfillmentFlowTest {
         assertThat(restored.dispute().status()).isEqualTo(ErrandDisputeStatus.RESOLVED);
         assertThat(restored.settlementState()).isEqualTo(SettlementState.SETTLEMENT_FAILED);
         assertThat(restored.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(notifications.all())
+                .as("notices after post-sale resolution: %s", notifications.templates())
+                .filteredOn(notice -> notice.templateKey().equals("errand.dispute.postsale.resolved"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(publisherId, riderId);
         assertThat(restored.pendingRefundTicket()).isNotNull();
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND).get(0).amount()).isEqualTo(FEE);
+    }
+
+    @Test
+    @DisplayName("高风险订单阻断自动完结时只通知发布者，并保留订单关联")
+    void autoCompletionRiskBlockNotifiesPublisherOnly() {
+        ErrandOrder delivered = delivered();
+        service.markRisk(new ErrandApplicationService.MarkRisk(TENANT, delivered.orderId(),
+                com.feige.v2.commerce.domain.errand.ErrandRiskLevel.HIGH, "AP-RISK-1", "待人工复核", "t"), admin);
+        time.advance(Duration.ofHours(49));
+
+        ErrandOrder blocked = service.applyTimeout(new TimeoutTask(delivered.orderId(), TENANT,
+                TimeoutKind.CONFIRMATION_TIMEOUT, delivered.autoCompleteDeadlineAt()), "t").orElseThrow();
+
+        assertThat(blocked.orderState()).isEqualTo(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION);
+        assertThat(blocked.blockReason()).isEqualTo(ErrandAutoCompletionBlockReason.HIGH_RISK);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.auto-completion.blocked"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(publisherId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(delivered.orderId());
+                });
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.auto-completion.blocked"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .doesNotContain(riderId);
+        assertThat(service.applyTimeout(new TimeoutTask(delivered.orderId(), TENANT,
+                TimeoutKind.CONFIRMATION_TIMEOUT, delivered.autoCompleteDeadlineAt()), "t")).isEmpty();
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.auto-completion.blocked"))
+                .hasSize(1);
     }
 
     @Test
@@ -605,6 +760,32 @@ class ErrandV4FulfillmentFlowTest {
         assertDenied(() -> service.placeOrder(changedFee, publisher, key), ErrorCode.IDEMPOTENT_KEY_REUSED);
     }
 
+    @Test
+    @DisplayName("履约通知按参与方投递，并始终关联原跑腿订单")
+    void lifecycleNotificationsReachOnlyTheIntendedOrderParticipants() {
+        ErrandOrder order = placed();
+        ErrandOrder paid = paid(order);
+        ErrandOrder accepted = accept(paid);
+        submitStageEvidence(accepted.orderId(), ErrandEvidenceStage.PICKUP);
+        ErrandOrder pickedUp = service.markPickedUp(new RecordPickup(TENANT, accepted.orderId(),
+                "notify-pickup", null, "t"), rider);
+        submitStageEvidence(pickedUp.orderId(), ErrandEvidenceStage.DELIVERY);
+        service.markDelivered(new RecordDelivery(TENANT, pickedUp.orderId(), "notify-delivery", null, "t"), rider);
+
+        assertThat(notifications.all())
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::templateKey)
+                .containsExactly("errand.order.paid", "errand.order.picked-up", "errand.order.delivered");
+        assertThat(notifications.all())
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactly(publisherId, publisherId, publisherId);
+        assertThat(notifications.all())
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::relatedId)
+                .containsOnly(order.orderId());
+        assertThat(notifications.all())
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::tenantId)
+                .containsOnly(TENANT);
+    }
+
     private ErrandOrder paid(ErrandOrder order) {
         PublicId paymentId = PublicId.random();
         payments.recordPayment(paymentId, order.orderId(), TENANT, order.fee(), payerAccount, holdingAccount,
@@ -615,12 +796,66 @@ class ErrandV4FulfillmentFlowTest {
         return paidOrder;
     }
 
+    @Test
+    @DisplayName("本校暂停新发单和新接单不丢弃已发订单的迟到支付回调")
+    void latePaymentCallbackRemainsAvailableAfterSchoolPause() {
+        ErrandOrder awaitingPayment = placed();
+        PublicId paymentId = PublicId.random();
+        payments.recordPayment(paymentId, awaitingPayment.orderId(), TENANT, awaitingPayment.fee(), payerAccount,
+                holdingAccount, time.now());
+        ErrandCampusPolicyRepository pausedPolicy = new ErrandCampusPolicyRepository() {
+            @Override
+            public Optional<PolicyRow> find(long tenantId) {
+                return Optional.of(new PolicyRow(tenantId, false, false, ZoneId.of("UTC"), 1,
+                        systemOperator, time.now(), "本校暂停接单"));
+            }
+
+            @Override
+            public boolean save(PolicyRow next, long expectedVersion, PolicyAudit auditRow) {
+                throw new UnsupportedOperationException("回调路径不会写学校策略");
+            }
+        };
+        service.setCampusZoneService(new ErrandCampusZoneService(new CommerceFakes.ErrandCampusZones(),
+                pausedPolicy, time, UnitOfWork.passthrough()));
+
+        PaymentSucceededNotice delayedCallback = new PaymentSucceededNotice(TENANT,
+                awaitingPayment.orderId(), paymentId, awaitingPayment.fee(), "late-payment-after-pause", "t");
+        ErrandOrder paid = service.consumePaymentSucceeded(delayedCallback);
+        ErrandOrder replayed = service.consumePaymentSucceeded(delayedCallback);
+
+        assertThat(paid.orderState()).isEqualTo(ErrandOrderState.PAID);
+        assertThat(paid.paymentState()).isEqualTo(PaymentState.PAID);
+        assertThat(replayed.version()).isEqualTo(paid.version());
+        assertThat(orders.size()).isEqualTo(1);
+    }
+
     private ErrandOrder.LocationConsent consent() {
         Instant at = time.now();
         return new ErrandOrder.LocationConsent(1, "rider-terms-2026-09", at, 30.6586D, 104.0634D, 20, at);
     }
 
     // ------------------------------------------------------------------ 骑手放弃接单（P2-31）
+
+    @Test
+    @DisplayName("管理员取消进行中跑腿通知发布者与当前骑手，且不通知无关用户")
+    void adminCancellationNotifiesCurrentParticipants() {
+        ErrandOrder accepted = accept(paid(placed()));
+
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, accepted.orderId(),
+                ErrandCloseKind.ADMIN_CANCEL, "AP-ADMIN-CANCEL", "运营人工终止履约", "t"), admin);
+
+        assertThat(cancelled.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.order.admin-cancelled"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(publisherId, riderId);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.order.admin-cancelled"))
+                .allSatisfy(notice -> {
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(accepted.orderId());
+                });
+    }
 
     /**
      * 误接之后的出口：订单退回接单广场，发布者不用重新下单付款，定位事实随放弃作废。
@@ -651,6 +886,14 @@ class ErrandV4FulfillmentFlowTest {
                 .isEmpty();
         assertThat(audit.withAction("errand.released")).hasSize(1);
         assertThat(notifications.templates()).contains("errand.order.released");
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.order.released"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(publisherId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(orderId);
+                });
         assertThat(orders.findById(orderId).orElseThrow().riderId()).isNull();
 
         // 退回池子后另一位骑手可以正常接单（接单门槛要求 PAID + 无骑手）
@@ -707,6 +950,27 @@ class ErrandV4FulfillmentFlowTest {
 
     // ------------------------------------------------------------------ 骑手接单后不履约（P1-15）
 
+    @Test
+    @DisplayName("接单超时关闭通知仅发给仍在等待的发布者")
+    void acceptanceTimeoutNotifiesPublisherOnly() {
+        ErrandOrder paidOrder = paid(placed());
+        time.advance(Duration.between(time.now(), paidOrder.acceptanceDeadline()).plusSeconds(1));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.ACCEPTANCE_TIMEOUT,
+                new ScanQuery(null, 10));
+        assertThat(due.items()).extracting(TimeoutTask::orderId).containsExactly(paidOrder.orderId());
+
+        service.applyTimeout(due.items().get(0), "acceptance-timeout").orElseThrow();
+
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.order.expired"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(publisherId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(paidOrder.orderId());
+                });
+    }
+
     /**
      * 接单后不取货：自动违约回退。这一条修的是"订单永久卡死 + 钱无限期滞留担保户"——
      * 货从未离开过发布者，所以自动全额退款是无歧义的；同时把 P2-30 的违约回退链接上
@@ -733,6 +997,14 @@ class ErrandV4FulfillmentFlowTest {
         assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).as("发布者的钱退回").hasSize(1);
         assertThat(settlements.acceptedOf(SettlementKind.RIDER_DEBIT)).as("违约有成本").hasSize(1);
         assertThat(notifications.templates()).contains("errand.rider.defaulted");
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.rider.defaulted"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(publisherId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(accepted.orderId());
+                });
         assertThat(audit.withAction("errand.expire")).hasSize(1);
 
         // 重放同一条扫描任务：状态已改、谓词不再命中 ⇒ 不再退款、不再扣款、不再落审计
@@ -993,14 +1265,34 @@ class ErrandV4FulfillmentFlowTest {
         ErrandOrder accepted = accept(paid(placed()));
         ErrandUrgeService limited = urgeServiceWith(operations(30, 120, 3, 150, 2));
 
-        limited.urge(publisher, accepted.orderId());
+        limited.urge(publisher, accepted.orderId(), key("urge-1"));
         time.advance(Duration.ofMinutes(1));
-        limited.urge(publisher, accepted.orderId());
+        limited.urge(publisher, accepted.orderId(), key("urge-2"));
         time.advance(Duration.ofMinutes(1));
-        assertDenied(() -> limited.urge(publisher, accepted.orderId()), ErrorCode.CONFLICT);
+        assertDenied(() -> limited.urge(publisher, accepted.orderId(), key("urge-3")), ErrorCode.CONFLICT);
 
         ErrandUrgeService unlimited = urgeServiceWith(operations(30, 120, 3, 150, 0));
-        assertThat(unlimited.urge(publisher, accepted.orderId()).urgeCount()).isEqualTo(3);
+        assertThat(unlimited.urge(publisher, accepted.orderId(), key("urge-4")).urgeCount()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("首次催单通知只到当前骑手；同键重放不重复触达")
+    void firstUrgeNotifiesAssignedRiderOnce() {
+        ErrandOrder accepted = accept(paid(placed()));
+        ErrandUrgeService urgeService = urgeServiceWith(operations(30, 120, 3, 150, 0));
+        var idempotencyKey = key("urge-notice-once");
+        var first = urgeService.urge(publisher, accepted.orderId(), idempotencyKey);
+        var replay = urgeService.urge(publisher, accepted.orderId(), idempotencyKey);
+
+        assertThat(replay).isEqualTo(first);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.order.urged"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(riderId);
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(accepted.orderId());
+                });
     }
 
     /** 快照：窗口/抽成/违约比例按给定值，证据与时长同 V4_POLICY。 */
@@ -1040,8 +1332,26 @@ class ErrandV4FulfillmentFlowTest {
         ConfigRow published = new ConfigRow(PublicId.random(), TENANT, 1, ConfigStatus.PUBLISHED,
                 "REQUIRED", 1, 3, "REQUIRED", 1, 3, 30, 48, 5, 180, 7, false, 200L, 10_000_000L, null,
                 300, 100, 1, operations, "测试发布行", PublicId.random(), null, "checksum", T0, T0, 1L);
+        var receipts = new com.feige.v2.commerce.port.ErrandUrgeReceiptRepository() {
+            private final Map<String, Receipt> stored = new HashMap<>();
+
+            @Override
+            public Optional<Receipt> find(long tenantId, PublicId actorId, String keyHash) {
+                return Optional.ofNullable(stored.get(tenantId + ":" + actorId + ":" + keyHash));
+            }
+
+            @Override
+            public Optional<Receipt> findCurrent(long tenantId, PublicId actorId, String keyHash) {
+                return find(tenantId, actorId, keyHash);
+            }
+
+            @Override
+            public boolean insert(Receipt receipt) {
+                return stored.putIfAbsent(receipt.tenantId() + ":" + receipt.actorId() + ":" + receipt.keyHash(), receipt) == null;
+            }
+        };
         return new ErrandUrgeService(orders, new ErrandFulfillmentConfigService(new PublishedOnlyConfigs(published),
-                time, UnitOfWork.passthrough()), notifications, time);
+                time, UnitOfWork.passthrough()), notifications, time, receipts, UnitOfWork.passthrough());
     }
 
     /** 只回答"本校当前发布行"的配置仓储：催单/动作时闸门只读这一条，其余写路径不该被碰到。 */
@@ -1129,6 +1439,13 @@ class ErrandV4FulfillmentFlowTest {
                     }
 
                     @Override
+                    public List<com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow> findAllByTenant(
+                            long tenantId, int limit) {
+                        return zoneStore.values().stream().filter(row -> row.tenantId() == tenantId)
+                                .limit(limit).toList();
+                    }
+
+                    @Override
                     public CursorPage<com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow> page(
                             long tenantId, PublicId campus, String cursor, int limit) {
                         return new CursorPage<>(List.of(), null, false);
@@ -1140,12 +1457,13 @@ class ErrandV4FulfillmentFlowTest {
                                 .anyMatch(row -> row.tenantId() == tenantId && row.name().equals(name));
                     }
                 };
+        ErrandOrder paid = paid(placed());
         var zoneService = new ErrandCampusZoneService(zoneRepo, time, UnitOfWork.passthrough());
 
-        // 开放窗口设在别处（22:00~次日 06:00 跨零点），T0（08:00）不在其中
+        // 订单创建后才暂停该区域，存量订单仍在；开放窗口设在别处（22:00~次日 06:00 跨零点），
+        // T0（08:00）不在其中，因此新骑手受理动作应被挡住。
         zoneService.upsert(TENANT, null, campusId, "夜班专区", 1320, 360, true, systemOperator);
         service.setCampusZoneService(zoneService);
-        ErrandOrder paid = paid(placed());
         riders.decide(riderId, com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.ELIGIBLE);
         Throwable rejected = catchThrowable(() -> service.accept(
                 new AcceptErrand(TENANT, paid.orderId(), consent(), "t"), rider));

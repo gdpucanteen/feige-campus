@@ -159,6 +159,18 @@ public final class JooqSecondhandTransactionRatingRepository implements Secondha
                 .fetch(this::map);
     }
     @Override
+    public List<SecondhandTransactionRating> findRecentForUser(long tenantId, PublicId userId, int limit) {
+        Objects.requireNonNull(userId, "userId");
+        return dsl.select(RATING_COLUMNS)
+                .from(RATINGS)
+                .where(TENANT.eq(tenantId))
+                .and(RATEE.eq(UuidBytes.toBytes(userId.uuid())))
+                .orderBy(CREATED_AT.desc(), ID.desc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    @Override
     public List<PendingCommentEncryption> pendingCommentEncryption(int limit) {
         if (limit < 1) {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("重加密扫描批次必须为正");

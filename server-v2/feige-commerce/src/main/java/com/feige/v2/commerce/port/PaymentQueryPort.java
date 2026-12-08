@@ -19,6 +19,9 @@ public interface PaymentQueryPort {
 
     Optional<PaymentFacts> findPayment(PublicId paymentId);
 
+    /** 调用方已锁定二手订单行后，检查同单是否仍有非终态支付意图。 */
+    boolean hasLiveSecondhandPayment(long tenantId, PublicId orderId);
+
     /** 用户在该租户下的结算账户；不存在时抛 {@link ErrorCode#RESOURCE_NOT_FOUND}，不得静默返回 null。 */
     PublicId settlementAccountOf(long tenantId, PublicId userId);
 

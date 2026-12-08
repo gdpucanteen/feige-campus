@@ -96,11 +96,16 @@ public class V2AdminTopicController {
         if (reason == null || reason.strip().length() < 2) {
             throw ErrorCode.VALIDATION_FAILED.of("停用理由必填（至少 2 字，随操作审计落库）");
         }
+        // 契约 reason 2..512：此前只闸了下限，超长理由会整段进审计（本轮补齐）。
+        String trimmedReason = reason.strip();
+        if (trimmedReason.length() > 512) {
+            throw ErrorCode.VALIDATION_FAILED.of("停用理由过长（最多 512 字）");
+        }
         PublicId id = requireTopicId(topicId);
         var before = topics.topicDetail(admin.tenantId(), id);
         boolean archived = topics.archiveTopic(admin.tenantId(), id);
         adminAudit.record(admin, AdminAuditService.SensitiveAction.TOPIC_ARCHIVE, "topic", id,
-                reason.strip(), null, "name=" + before.name(), "archived=" + archived,
+                trimmedReason, null, "name=" + before.name(), "archived=" + archived,
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return new AdminTopicArchived(
                 new TopicView(before.id().value(), before.name(), before.contentCount()), archived);

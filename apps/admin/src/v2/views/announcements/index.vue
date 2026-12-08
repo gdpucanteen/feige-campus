@@ -80,7 +80,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :title="dialogTitle" width="560px">
+    <el-dialog v-model="dialogVisible" :close-on-click-modal="false" :before-close="beforeDialogClose" :title="dialogTitle" width="560px">
       <el-form>
         <el-form-item :label="t('admin.v2.announcements.labelTitle')">
           <el-input v-model="form.title" maxlength="120" show-word-limit />
@@ -95,7 +95,9 @@
           </el-select>
           <p class="v2-announcements__dialog-note">{{ t('admin.v2.announcements.audienceHint') }}</p>
         </el-form-item>
-        <el-form-item v-if="dialogMode === 'create'" :label="t('admin.v2.announcements.labelOfflineAt')">
+        <!-- 服务端只在发布路径收 offlineAt（草稿创建体根本没有该字段）：关掉立即发布就不渲染，
+             否则管理员填了也会被静默丢弃，形成"看起来设置成功"的假象 -->
+        <el-form-item v-if="dialogMode === 'create' && form.publishImmediately" :label="t('admin.v2.announcements.labelOfflineAt')">
           <el-input v-model="form.offlineAt" :placeholder="t('admin.v2.announcements.offlinePlaceholder')" />
         </el-form-item>
         <el-form-item v-if="dialogMode === 'create'" :label="t('admin.v2.announcements.labelPublishNow')">
@@ -107,7 +109,7 @@
       </p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="list.busy.value" @click="closeDialog">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ form.publishImmediately ? t('admin.v2.announcements.publish') : t('admin.v2.announcements.saveDraft') }}</el-button>
       </template>
     </el-dialog>
@@ -133,6 +135,7 @@ import { createAnnouncement, getAnnouncementDetail, listAnnouncements, updateAnn
 import { generateIdempotencyKey } from '../../api/client'
 import { ANNOUNCEMENT_STATE_DOMAIN, formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
@@ -174,6 +177,18 @@ const form = ref({
   offlineAt: '',
   publishImmediately: true,
 })
+const formBaseline = ref('')
+const dialogDirty = computed(() => dialogVisible.value
+  && JSON.stringify(form.value) !== formBaseline.value)
+const { guardClose: guardDialogClose } = useUnsavedDialogGuard(() => dialogDirty.value)
+
+function beforeDialogClose(done: () => void): void {
+  guardDialogClose(done)
+}
+
+function closeDialog(): void {
+  guardDialogClose(() => { dialogVisible.value = false })
+}
 
 const dialogTitle = computed(() => dialogMode.value === 'edit'
   ? t('admin.v2.announcements.editTitle')
@@ -186,12 +201,15 @@ function openCreate(): void {
   // 只有创建成功后才清空，下一次创建才换新键。
   if (createKey.value === '') createKey.value = generateIdempotencyKey()
   form.value = { title: '', body: '', audience: 'ALL', offlineAt: '', publishImmediately: true }
+  formBaseline.value = JSON.stringify(form.value)
   dialogVisible.value = true
 }
 
 /**
  * 编辑草稿/已撤回公告（M2 打磨）：列表不带正文，按 id 取详情回填。
  * 已发布/已过期不提供入口（必须先撤回），服务端另有 409 兜底。
+ * 弹窗必须在详情取回之后再打开：先开窗后回填会和管理员正在输入的内容赛跑，
+ * 慢到的响应会把已输入的标题/正文整个覆盖掉（对齐 activities openEdit 的做法）。
  */
 async function openEdit(row: AnnouncementRow): Promise<void> {
   if (row.state !== 'DRAFT' && row.state !== 'WITHDRAWN') return
@@ -199,11 +217,12 @@ async function openEdit(row: AnnouncementRow): Promise<void> {
   editingId.value = row.id
   editKey.value = generateIdempotencyKey()
   form.value = { title: row.title, body: '', audience: row.audience ?? 'ALL', offlineAt: '', publishImmediately: false }
-  dialogVisible.value = true
   editLoading.value = true
   try {
     const detail = await getAnnouncementDetail(row.id)
     form.value = { ...form.value, title: detail.title, body: detail.body ?? '' }
+    formBaseline.value = JSON.stringify(form.value)
+    dialogVisible.value = true
   } catch (cause) {
     dialogVisible.value = false
     ElMessage.error(describeActionFailure(cause))
@@ -222,6 +241,11 @@ function prepare(): { ok: true; body: Schemas['AnnouncementCreateRequest'] } | {
   const offlineAt = form.value.offlineAt.trim()
   if (offlineAt !== '' && !isRfc3339(offlineAt)) {
     return { ok: false as const, warning: t('admin.v2.announcements.offlineAtFormat') }
+  }
+  // 下线时刻只在未来才有意义：过去时刻会被读者侧语义直接判死（刚发就下线），
+  // 客户端先拦住，别让一条必然立即失效的公告悄悄落库。
+  if (offlineAt !== '' && !(Date.parse(offlineAt) > Date.now())) {
+    return { ok: false as const, warning: t('admin.v2.announcements.offlineMustBeFuture') }
   }
   return {
     ok: true as const,
@@ -329,6 +353,9 @@ defineExpose({
   createKey,
   editKey,
   form,
+  dialogDirty,
+  closeDialog,
+  beforeDialogClose,
   openCreate,
   prepare,
   confirm,

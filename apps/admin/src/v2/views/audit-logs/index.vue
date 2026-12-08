@@ -382,11 +382,25 @@ function queryGuard(): string | undefined {
   return undefined
 }
 
+/**
+ * 上一次「查询」实际生效的筛选快照。自由文本条件（动作码/时间窗/操作人）只随「查询」生效，
+ * 而 loadMore 是发请求那一刻才读 filter()——不拦的话，敲了字还没点查询就去点「加载更多」，
+ * 新条件会拼着旧游标发出去，两种条件的行混进同一条翻页链。
+ */
+const queriedFilters = ref({ actorId: '', action: '', from: '', to: '', state: '' as '' | AuditStateFilter })
+
 async function runQuery(): Promise<void> {
   const warning = queryGuard()
   if (warning !== undefined) {
     ElMessage.warning(warning)
     return
+  }
+  queriedFilters.value = {
+    actorId: actorId.value.trim(),
+    action: actionFilter.value.trim(),
+    from: timeFrom.value.trim(),
+    to: timeTo.value.trim(),
+    state: stateFilter.value,
   }
   await list.reload()
 }
@@ -398,6 +412,21 @@ async function runQuery(): Promise<void> {
  * 与 activities / announcements / feedback / page-release / ratings 五页对 stateFilter 的处理同形。
  */
 watch(stateFilter, () => void runQuery())
+
+/*
+ * 自由文本条件已偏离上次查询 ⇒ 作废游标：nextCursor/hasMore 清掉，「加载更多」按钮随之
+ * 消失，直到重新点「查询」用新条件建立新翻页链。stateFilter 不在此列（上面已自动重查，
+ * 重查会同步刷新快照，这里比对不到漂移）。
+ */
+watch([actionFilter, timeFrom, timeTo, actorId], () => {
+  const drifted = actionFilter.value.trim() !== queriedFilters.value.action
+    || timeFrom.value.trim() !== queriedFilters.value.from
+    || timeTo.value.trim() !== queriedFilters.value.to
+    || actorId.value.trim() !== queriedFilters.value.actorId
+  if (!drifted) return
+  list.nextCursor.value = null
+  list.hasMore.value = false
+})
 
 // keep-alive（2026-10-24）下 onMounted 只跑一次：用户档案页第二次带 ?actorId= 跳进来时
 // 挂载钩子不会再执行——深链改由路由 watcher 承接（形状仍先过 isUuidV7，非法不预填）。

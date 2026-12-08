@@ -60,9 +60,10 @@ class JooqSettlementCommandQueueTest {
     @DisplayName("冲突 + 既有行 PENDING：DUPLICATE，不得再次产生资金事实")
     void pendingDuplicateReturnsDuplicate() {
         db.enqueueDuplicateKey("PRIMARY");
-        db.enqueueRows(new Field<?>[] {STATE}, new Object[] {"PENDING"});
+        SettlementCommand command = command(SettlementCommand.SettlementKind.ESCROW_RELEASE);
+        db.enqueueRows(DUPLICATE_PROJECTION, existingRow(command, "PENDING"));
 
-        assertThat(queue.submit(command(SettlementCommand.SettlementKind.ESCROW_RELEASE))).isEqualTo(
+        assertThat(queue.submit(command)).isEqualTo(
                 SettlementCommandPort.Outcome.DUPLICATE);
         assertThat(db.statementCount()).isEqualTo(2);
     }
@@ -71,20 +72,39 @@ class JooqSettlementCommandQueueTest {
     @DisplayName("冲突 + 既有行 APPLIED：DUPLICATE")
     void appliedDuplicateReturnsDuplicate() {
         db.enqueueDuplicateKey("PRIMARY");
-        db.enqueueRows(new Field<?>[] {STATE}, new Object[] {"APPLIED"});
+        SettlementCommand command = command(SettlementCommand.SettlementKind.RIDER_EARNING);
+        db.enqueueRows(DUPLICATE_PROJECTION, existingRow(command, "APPLIED"));
 
-        assertThat(queue.submit(command(SettlementCommand.SettlementKind.RIDER_EARNING))).isEqualTo(
+        assertThat(queue.submit(command)).isEqualTo(
                 SettlementCommandPort.Outcome.DUPLICATE);
+    }
+
+    @Test
+    @DisplayName("同幂等键换金额必须显式冲突，不得按旧行静默 DUPLICATE 或复位")
+    void duplicateWithDifferentAmountConflicts() {
+        db.enqueueDuplicateKey("PRIMARY");
+        SettlementCommand command = command(SettlementCommand.SettlementKind.ESCROW_RELEASE);
+        db.enqueueRows(DUPLICATE_PROJECTION, existingRow(command, "PENDING"));
+        SettlementCommand changed = new SettlementCommand(command.businessEventId(), command.kind(),
+                command.aggregateId(), command.aggregateType(), command.tenantId(), command.payerAccountId(),
+                command.payeeAccountId(), Money.ofCnyMinor(4_701), command.requestedAt(), command.traceId());
+
+        assertThatExceptionOfType(com.feige.v2.kernel.error.V2Exception.class)
+                .isThrownBy(() -> queue.submit(changed))
+                .satisfies(error -> assertThat(error.errorCode())
+                        .isEqualTo(ErrorCode.IDEMPOTENT_KEY_REUSED));
+        assertThat(db.statementCount()).isEqualTo(2);
     }
 
     @Test
     @DisplayName("冲突 + 既有行 REJECTED：条件复位 REJECTED→PENDING 成功即重新 ACCEPTED（同键重投）")
     void rejectedCommandIsRequeued() {
         db.enqueueDuplicateKey("PRIMARY");
-        db.enqueueRows(new Field<?>[] {STATE}, new Object[] {"REJECTED"});
+        SettlementCommand command = command(SettlementCommand.SettlementKind.RIDER_EARNING);
+        db.enqueueRows(DUPLICATE_PROJECTION, existingRow(command, "REJECTED"));
         db.enqueueUpdateCount(1);
 
-        assertThat(queue.submit(command(SettlementCommand.SettlementKind.RIDER_EARNING))).isEqualTo(
+        assertThat(queue.submit(command)).isEqualTo(
                 SettlementCommandPort.Outcome.ACCEPTED);
 
         String reset = db.executed().get(2).normalised();
@@ -97,10 +117,11 @@ class JooqSettlementCommandQueueTest {
     @DisplayName("复位被并发抢先（0 行）：按 DUPLICATE 收敛")
     void lostResetRaceReturnsDuplicate() {
         db.enqueueDuplicateKey("PRIMARY");
-        db.enqueueRows(new Field<?>[] {STATE}, new Object[] {"REJECTED"});
+        SettlementCommand command = command(SettlementCommand.SettlementKind.RIDER_EARNING);
+        db.enqueueRows(DUPLICATE_PROJECTION, existingRow(command, "REJECTED"));
         db.enqueueUpdateCount(0);
 
-        assertThat(queue.submit(command(SettlementCommand.SettlementKind.RIDER_EARNING))).isEqualTo(
+        assertThat(queue.submit(command)).isEqualTo(
                 SettlementCommandPort.Outcome.DUPLICATE);
     }
 
@@ -117,6 +138,23 @@ class JooqSettlementCommandQueueTest {
         db.enqueueFailure(new IllegalStateException("storage failure"));
         assertThatExceptionOfType(IllegalStateException.class)
                 .isThrownBy(() -> queue.submit(command(SettlementCommand.SettlementKind.RIDER_DEBIT)));
+    }
+
+    @Test
+    @DisplayName("同一聚合有两条 PENDING：只领取最早一条，退款/放款不得越过前序命令并行出账")
+    void claimSerializesCommandsByAggregate() {
+        PublicId orderId = PublicId.random();
+        Object[] payout = candidateRow(orderId, T0, "order-1:ESCROW_RELEASE");
+        Object[] refund = candidateRow(orderId, T0.plusSeconds(1), "order-1:ESCROW_REFUND:ticket-1");
+        db.enqueueRows(COMMAND_PROJECTION, payout, refund);
+        db.enqueueUpdateCount(1);
+        db.enqueueUpdateCount(0);
+
+        List<SettlementCommand> claimed = queue.claimPending("w-1", 10);
+
+        assertThat(claimed).hasSize(1);
+        assertThat(claimed.get(0).businessEventId()).isEqualTo("order-1:ESCROW_RELEASE");
+        assertThat(db.statementCount()).as("第二条同聚合候选不得再抢租约").isEqualTo(2);
     }
 
     private static SettlementCommand command(SettlementCommand.SettlementKind kind) {
@@ -194,6 +232,35 @@ class JooqSettlementCommandQueueTest {
                 .count()).isEqualTo(1);
     }
 
+    /** submit 唯一键冲突后重读的完整资金载荷投影。 */
+    private static final Field<?>[] DUPLICATE_PROJECTION = {
+            field(name("commerce_settlement_command", "business_event_id"), String.class),
+            field(name("commerce_settlement_command", "kind"), String.class),
+            field(name("commerce_settlement_command", "aggregate_id"), byte[].class),
+            field(name("commerce_settlement_command", "aggregate_type"), String.class),
+            field(name("commerce_settlement_command", "tenant_id"), Long.class),
+            field(name("commerce_settlement_command", "payer_account_id"), byte[].class),
+            field(name("commerce_settlement_command", "payee_account_id"), byte[].class),
+            field(name("commerce_settlement_command", "amount_minor"), Long.class),
+            field(name("commerce_settlement_command", "currency"), String.class),
+            field(name("commerce_settlement_command", "state"), String.class),
+    };
+
+    private static Object[] existingRow(SettlementCommand command, String state) {
+        return new Object[] {
+                command.businessEventId(),
+                command.kind().name(),
+                UuidBytes.toBytes(command.aggregateId().uuid()),
+                command.aggregateType(),
+                command.tenantId(),
+                command.payerAccountId() == null ? null : UuidBytes.toBytes(command.payerAccountId().uuid()),
+                command.payeeAccountId() == null ? null : UuidBytes.toBytes(command.payeeAccountId().uuid()),
+                command.amount().minor(),
+                command.amount().currency(),
+                state,
+        };
+    }
+
     /** claimPending 的候选投影（与仓储 COMMAND_COLUMNS 同名同序）。 */
     private static final Field<?>[] COMMAND_PROJECTION = {
             field(name("commerce_settlement_command", "business_event_id"), String.class),
@@ -211,19 +278,23 @@ class JooqSettlementCommandQueueTest {
     };
 
     private static Object[] candidateRow() {
+        return candidateRow(PublicId.random(), T0, "order-1:ESCROW_RELEASE");
+    }
+
+    private static Object[] candidateRow(PublicId aggregateId, Instant requestedAt, String eventId) {
         return new Object[] {
-                "order-1:ESCROW_RELEASE",
+                eventId,
                 1001L,
-                "ESCROW_RELEASE",
+                eventId.substring(eventId.indexOf(':') + 1).split(":")[0],
                 "secondhand_order",
-                UuidBytes.toBytes(PublicId.random().uuid()),
+                UuidBytes.toBytes(aggregateId.uuid()),
                 UuidBytes.toBytes(PublicId.random().uuid()),
                 UuidBytes.toBytes(PublicId.random().uuid()),
                 4700L,
                 "CNY",
                 "PENDING",
                 "trace-1",
-                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
+                java.time.LocalDateTime.ofInstant(requestedAt, java.time.ZoneOffset.UTC),
         };
     }
 }

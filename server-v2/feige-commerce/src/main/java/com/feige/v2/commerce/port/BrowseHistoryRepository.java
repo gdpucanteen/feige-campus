@@ -22,6 +22,13 @@ public interface BrowseHistoryRepository {
     /** 清空当前用户的全部足迹。 */
     int clearAll(PublicId userId, long tenantId);
 
+    /**
+     * 删除当前用户的单条足迹（按 listingId）。
+     *
+     * @return 是否确有行被删；幂等：行不存在返回 false（接口层同样以 204 收敛）
+     */
+    boolean remove(long tenantId, PublicId userId, PublicId listingId);
+
     /** 足迹行投影。 */
     record Record(PublicId id, PublicId listingId, Instant firstAt, Instant lastAt) {
     }

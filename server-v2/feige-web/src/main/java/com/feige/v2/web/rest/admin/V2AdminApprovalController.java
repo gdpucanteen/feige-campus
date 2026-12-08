@@ -10,6 +10,7 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.ApprovalApplicationService;
 import com.feige.v2.platform.operation.ApprovalDecision;
 import com.feige.v2.platform.operation.ApprovalRequest;
+import com.feige.v2.web.config.V2ApprovalJson;
 import com.feige.v2.web.error.TraceIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -45,8 +46,16 @@ public class V2AdminApprovalController {
 
     private final ApprovalApplicationService approvals;
 
-    public V2AdminApprovalController(ApprovalApplicationService approvals) {
+    private final V2AdminErrandPreviewController preview;
+    private final V2ApprovalJson json;
+    private final com.feige.v2.kernel.tx.UnitOfWork transactions;
+
+    public V2AdminApprovalController(ApprovalApplicationService approvals, V2AdminErrandPreviewController preview,
+                                     V2ApprovalJson json, com.feige.v2.kernel.tx.UnitOfWork transactions) {
         this.approvals = approvals;
+        this.preview = preview;
+        this.json = json;
+        this.transactions = transactions;
     }
 
     @GetMapping("/approvals")
@@ -70,12 +79,41 @@ public class V2AdminApprovalController {
     public ApprovalView create(@RequestBody @Valid ApprovalCreateRequest body, HttpServletRequest request) {
         requireIdempotencyKey(request);
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
+        if (body.targetType() == ApprovalTargetType.ERRAND_ORDER) {
+            return transactions.inTransaction(() -> createErrand(operator, body, request));
+        }
         ApprovalApplicationService.ApprovalView created = approvals.create(operator,
                 new ApprovalApplicationService.CreateApprovalCommand(body.action().actionCode(),
                         body.targetType().wireName(), body.targetId(), body.amountMinor(), body.currency(),
                         body.reason()),
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return view(created);
+    }
+
+    private ApprovalView createErrand(ActiveTenant actor, ApprovalCreateRequest body, HttpServletRequest request) {
+        com.feige.v2.commerce.application.ErrandFundsPreview.Action action;
+        try {
+            action = com.feige.v2.commerce.application.ErrandFundsPreview.Action.valueOf(body.action().name());
+        } catch (IllegalArgumentException legacy) {
+            throw ErrorCode.VALIDATION_FAILED.of("请选择具体跑腿处置决定");
+        }
+        com.feige.v2.kernel.money.Money amount = null;
+        if (action == com.feige.v2.commerce.application.ErrandFundsPreview.Action.FORCE_REFUND) {
+            if (body.amountMinor() == null || body.currency() == null || !body.currency().matches("[A-Z]{3}")) {
+                throw ErrorCode.VALIDATION_FAILED.of("退款审批需要明确金额和币种");
+            }
+            amount = com.feige.v2.kernel.money.Money.ofMinor(body.amountMinor(),body.currency());
+        } else if (body.amountMinor() != null || body.currency() != null) {
+            throw ErrorCode.VALIDATION_FAILED.of("派生动作金额由服务端决定");
+        }
+        var frozen = preview.read(actor,body.targetId(),action,amount);
+        if (!frozen.feasible() || !frozen.approvalRequired()) throw ErrorCode.CONFLICT.of("本动作当前不能申请资金审批");
+        var commitment = new com.feige.v2.platform.port.ApprovalRepository.ErrandCommitment(
+                frozen.orderVersion(),frozen.impactRevision(),json.write(frozen));
+        var created = approvals.create(actor,new ApprovalApplicationService.CreateApprovalCommand(action.name(),
+                "errand_order",body.targetId(),body.amountMinor(),body.currency(),body.reason()),
+                V2AdminRequests.clientIp(request),TraceIdFilter.of(request),commitment);
+        return view(created,frozen);
     }
 
     @GetMapping("/approvals/summary")
@@ -87,7 +125,12 @@ public class V2AdminApprovalController {
     @GetMapping("/approvals/{id}")
     public ApprovalView detail(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
-        return view(approvals.detail(operator, requireId(id)));
+        var approvalId = requireId(id);
+        var current = approvals.detail(operator, approvalId);
+        var frozen = approvals.errandCommitment(operator,approvalId)
+                .map(binding -> json.read(binding.decisionJson(),V2AdminErrandPreviewController.Preview.class))
+                .orElse(null);
+        return view(current,frozen);
     }
 
     @PostMapping("/approvals/{id}/decisions")
@@ -120,7 +163,8 @@ public class V2AdminApprovalController {
                                Long amountMinor, String currency, String reason, int requiredApprovals,
                                int approvedCount, String requestedBy, String requestedRole, Instant requestedAt,
                                Instant expiresAt, Instant executedAt, String executedBy,
-                               List<ApprovalDecisionView> decisions) {
+                               List<ApprovalDecisionView> decisions,
+                               V2AdminErrandPreviewController.Preview errandCommitment) {
     }
 
     public record ApprovalPageView(List<ApprovalView> items, String nextCursor, boolean hasMore) {
@@ -135,7 +179,8 @@ public class V2AdminApprovalController {
         FORCE_REFUND, ESCROW_RELEASE, ORDER_FORCE_COMPLETE, ORDER_FORCE_CANCEL, ORDER_CLOSE,
         ARBITRATION_RULE, ARBITRATION_EXECUTE,
         // P1-03/D2：两个真实出资金的跑腿动作也必须能建单（目标同为 errand_order）。
-        ERRAND_DISPUTE_RESOLVE, ERRAND_RIDER_DEFAULT;
+        ERRAND_DISPUTE_RESOLVE, ERRAND_RIDER_DEFAULT, ERRAND_CONFIRM_DISPUTE_UPHOLD, ERRAND_CONFIRM_DISPUTE_REJECT,
+        ERRAND_POSTSALE_DISPUTE_UPHOLD, ERRAND_POSTSALE_DISPUTE_REJECT;
 
         public String actionCode() {
             return name();
@@ -164,6 +209,11 @@ public class V2AdminApprovalController {
     // ------------------------------------------------------------------ 私有
 
     private static ApprovalView view(ApprovalApplicationService.ApprovalView view) {
+        return view(view,null);
+    }
+
+    private static ApprovalView view(ApprovalApplicationService.ApprovalView view,
+                                     V2AdminErrandPreviewController.Preview frozen) {
         ApprovalRequest request = view.request();
         List<ApprovalDecisionView> decisions = view.decisions().stream().map(V2AdminApprovalController::decision)
                 .toList();
@@ -177,7 +227,7 @@ public class V2AdminApprovalController {
                 request.reason(), request.requiredApprovals(), request.approvedCount(),
                 request.requestedBy().value(), request.requestedRole(), request.requestedAt(),
                 request.expiresAt(), request.executedAt(),
-                request.executedBy() == null ? null : request.executedBy().value(), decisions);
+                request.executedBy() == null ? null : request.executedBy().value(), decisions,frozen);
     }
 
     private static ApprovalDecisionView decision(ApprovalDecision decision) {

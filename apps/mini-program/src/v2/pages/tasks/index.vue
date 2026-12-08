@@ -88,7 +88,9 @@ const TASK_NAME_KEYS: Record<string, string> = {
 }
 
 function taskName(code: string): string {
-  return t(TASK_NAME_KEYS[code] ?? 'mini.tasks.name.TRADE')
+  const key = TASK_NAME_KEYS[code]
+  // 未登记任务码原样展示，不兜底成"成交"等固定业务标签，避免未来扩枚举时误标
+  return key ? t(key) : code
 }
 
 function progressWidth(task: GrowthTaskItem): string {
@@ -131,7 +133,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style scoped>
-.v2-tasks { min-height: 100vh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
+.v2-tasks { min-height: 100vh; min-height: 100dvh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
 .v2-tasks__hero { padding: 8rpx 4rpx 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
 .v2-tasks__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
 .v2-tasks__date { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
@@ -144,7 +146,9 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 .v2-tasks__bar-fill { height: 100%; border-radius: var(--feige-radius-full); background: var(--feige-primary); }
 .v2-tasks__side { display: flex; flex-direction: column; align-items: flex-end; gap: 8rpx; }
 .v2-tasks__reward { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600; }
-.v2-tasks__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 64rpx; padding: 0 28rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); color: var(--feige-text-tertiary); text-align: center; }
+.v2-tasks__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 76rpx; padding: 0 32rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); color: var(--feige-text-tertiary); text-align: center; }
+/* 小程序原生 button 自带 ::after 半像素描边（rgba(0,0,0,.2) + scale(.5)），自定义圆角/底色上会多一圈灰环 */
+.v2-tasks__btn::after { border: 0; }
 .v2-tasks__btn--primary { color: var(--feige-primary-contrast); background: var(--feige-primary); }
 .v2-tasks__btn--done { color: var(--feige-text-tertiary); background: var(--feige-surface-muted); }
 .v2-tasks__note { display: block; margin-top: 24rpx; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); text-align: center; line-height: 1.5; }

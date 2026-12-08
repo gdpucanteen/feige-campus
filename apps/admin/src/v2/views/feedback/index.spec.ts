@@ -20,6 +20,9 @@ const mockAdminApi = {
   listFeedback: vi.fn(),
   replyFeedback: vi.fn(),
   getFeedbackDetail: vi.fn(),
+  getFeedbackFollowUp: vi.fn(),
+  linkFeedbackDmEvidence: vi.fn(),
+  getFeedbackDmEvidence: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -59,9 +62,27 @@ beforeEach(() => {
   // 受理后落在行上的真状态是 HANDLING（feedback_ticket.state 没有 IN_PROGRESS 那一格）
   mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'HANDLING' }))
   mockAdminApi.getFeedbackDetail.mockResolvedValue(row({ content: '支付页白屏', reply: '已修复，请更新到最新版本' }))
+  mockAdminApi.getFeedbackFollowUp.mockResolvedValue({ supplements: [], canSupplement: true })
+  mockAdminApi.linkFeedbackDmEvidence.mockResolvedValue({ feedbackId: ID, reportId: ID, auditLogId: ID })
+  mockAdminApi.getFeedbackDmEvidence.mockResolvedValue({
+    feedbackId: ID, sourceMessageId: ID, senderId: ID, body: '退款协商消息', sentAt: '2026-11-30T00:00:00Z',
+    contentState: 'AVAILABLE', attachmentPresent: false, auditLogId: ID,
+  })
 })
 
 describe('反馈工单页（V2）', () => {
+  it('在普通工单详情读取关联来源和提交人说明', async () => {
+    mockAdminApi.getFeedbackFollowUp.mockResolvedValueOnce({ source: { id: 'trade-order-id', type: 'SECONDHAND_ORDER' },
+      supplements: [{ id: 'note-1', body: '提交人添加的说明', createdAt: '2026-12-07T04:00:00Z' }], canSupplement: false })
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(mockAdminApi.getFeedbackFollowUp).toHaveBeenCalledWith(ID)
+    expect(mockAdminApi.getFeedbackDmEvidence).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('trade-order-id')
+    expect(wrapper.text()).toContain('提交人添加的说明')
+    wrapper.unmount()
+  })
   it('查看详情：按 id 取正文与已有回复；失败如实显示，不把空正文当事实', async () => {
     const wrapper = await mountPage()
     await wrapper.vm.openDetail(wrapper.vm.list.rows.value[0])
@@ -76,6 +97,26 @@ describe('反馈工单页（V2）', () => {
     await flushPromises()
     expect(wrapper.vm.detailError).not.toBe('')
     expect(wrapper.vm.detailRow).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('客服取证只关联报告案件并按工单读取单条消息，关联和读取都要求理由', async () => {
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(wrapper.vm.list.rows.value[0])
+    wrapper.vm.dmReportId = ID
+    wrapper.vm.dmReason = '核实工单所述骚扰消息'
+    await wrapper.vm.linkEvidence()
+    await wrapper.vm.readEvidence()
+    expect(mockAdminApi.linkFeedbackDmEvidence).toHaveBeenCalledWith(ID, {
+      reportId: ID, reason: '核实工单所述骚扰消息',
+    })
+    expect(mockAdminApi.getFeedbackDmEvidence).toHaveBeenCalledWith(ID, '核实工单所述骚扰消息')
+    expect(wrapper.vm.evidenceMessage.body).toBe('退款协商消息')
+
+    wrapper.vm.dmReason = ' '
+    await wrapper.vm.readEvidence()
+    expect(mockAdminApi.getFeedbackDmEvidence).toHaveBeenCalledTimes(1)
+    expect(wrapper.vm.evidenceError).toBe('请填写举报案件 ID 和至少 2 个字符的理由')
     wrapper.unmount()
   })
 

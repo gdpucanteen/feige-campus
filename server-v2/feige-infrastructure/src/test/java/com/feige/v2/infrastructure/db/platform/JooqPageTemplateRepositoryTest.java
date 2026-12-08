@@ -256,4 +256,17 @@ class JooqPageTemplateRepositoryTest {
         assertThat(repository.insertTemplate(
                 PageModel.Template.create(PublicId.random(), 7L, "home", "首页", T0))).isFalse();
     }
+
+    @Test
+    @DisplayName("updateTemplate：撞 uk_page_key_applied 转 CONFLICT 并点名 pageKey（P2-1 唯一绑定）")
+    void updateTemplateConflictsOnAppliedBinding() {
+        PageModel.Template template = PageModel.Template.create(PublicId.random(), 7L, "home-alt", "home", "首页B", T0);
+        db.enqueueDuplicateKey("uk_page_key_applied");
+
+        assertThatThrownBy(() -> repository.updateTemplate(template, template.version() - 1))
+                .as("同租户同 pageKey 已有另一份已发布方案时，不能落成第二条 PUBLISHED")
+                .isInstanceOf(V2Exception.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
 }

@@ -33,8 +33,8 @@ import org.springframework.scheduling.annotation.Scheduled;
  *       SETTLEMENT_FAILED 可重试态）；ESCROW_REFUND → 交易域退款回执（工单号从幂等键
  *       {@code <orderId>:ESCROW_REFUND:<ticketId>} 尾段解析）；RIDER_* → 跑腿侧回执；</li>
  *   <li><b>拒绝语义</b>：可判定拒绝（余额不足等）→ 队列行 REJECTED + 订单退回可重试态，
- *       由 SETTLEMENT_SUBMIT 超时任务按同一幂等键自然重投；退款命令的拒绝同样只落队列
- *       REJECTED 并打 ERROR（订单保持 REFUND_REQUESTED）——P1-5 起该超时扫描也覆盖中止单的
+ *       由 SETTLEMENT_SUBMIT 超时任务按同一幂等键自然重投；退款命令的拒绝保持订单
+ *       REFUND_REQUESTED，并由跑腿/二手应用层各记拒绝事实——P1-5 起该超时扫描也覆盖中止单的
  *       在途退款，所以退款不再只能等人工：下一轮扫描会按同一幂等键重新入队（队列对 REJECTED
  *       行做条件复位、给全新预算），管理员以同一工单号 FORCE_REFUND 退回纯人工兜底
  *       （见 V26 头注）；</li>
@@ -97,6 +97,8 @@ public final class CommerceSettlementWorker {
 
         ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt);
 
+        ErrandOrder refundRejected(ErrandApplicationService.RefundRejection rejection);
+
         static ErrandSettlementReceipts of(ErrandApplicationService service) {
             Objects.requireNonNull(service, "service");
             return new ErrandSettlementReceipts() {
@@ -108,6 +110,11 @@ public final class CommerceSettlementWorker {
                 @Override
                 public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
                     return service.confirmRefund(receipt);
+                }
+
+                @Override
+                public ErrandOrder refundRejected(ErrandApplicationService.RefundRejection rejection) {
+                    return service.refundRejected(rejection);
                 }
             };
         }
@@ -196,19 +203,11 @@ public final class CommerceSettlementWorker {
                                          boolean fundsMoved) {
         try {
             switch (command.kind()) {
-                // 佣金腿与放款腿是两条独立资金命令，但只有 ESCROW_RELEASE 能推进订单结算态：
-                // 佣金成功仅确认平台收入，不能让订单提前 SETTLED；佣金失败才退回可重试态。
-                case ESCROW_RELEASE -> secondhand.recordSettlementResult(
+                // 佣金腿与放款腿都路由真实资金回执；交易域用持久分腿事实决定何时整体完成。
+                case ESCROW_RELEASE, SECONDHAND_PLATFORM_FEE -> secondhand.recordSettlementResult(
                         new TradeApplicationService.SettlementReceipt(
                                 command.tenantId(), command.aggregateId(), command.businessEventId(), fundsMoved,
-                                reason(receipt), command.traceId()));
-                case SECONDHAND_PLATFORM_FEE -> {
-                    if (!fundsMoved) {
-                        secondhand.recordSettlementResult(new TradeApplicationService.SettlementReceipt(
-                                command.tenantId(), command.aggregateId(), command.businessEventId(), false,
-                                reason(receipt), command.traceId()));
-                    }
-                }
+                                reason(receipt), command.traceId(), command.amount(), command.payeeAccountId()));
                 case ESCROW_REFUND -> confirmRefund(command, fundsMoved, reason(receipt));
                 case RIDER_EARNING -> errands.recordSettlementResult(
                         new ErrandApplicationService.SettlementReceipt(command.tenantId(), command.aggregateId(),
@@ -250,8 +249,12 @@ public final class CommerceSettlementWorker {
             // V177：二手侧被拒不等于"什么都不用做"。如果这笔退款的付款方是卖家自己的收款钱包
             //（货款早已放给他、他提走钱了），这就是一笔"卖家欠买家"的债：记进台账，
             // 提现/发布两处闸门立刻生效，等他有新进账时这条命令仍按同一幂等键重投成交。
-            // 跑腿侧不记（骑手收益与差价另走补偿工单，见 RIDER_DEBIT 分支的既有口径）。
-            if (SECONDHAND_AGGREGATE.equals(command.aggregateType())) {
+            // 跑腿侧只记拒绝事实，不改退款状态；骑手收益与差价另走补偿工单。
+            if (ERRAND_AGGREGATE.equals(command.aggregateType())) {
+                errands.refundRejected(new ErrandApplicationService.RefundRejection(command.tenantId(),
+                        command.aggregateId(), refundTicketOf(command), command.businessEventId(),
+                        rejectionReason, command.traceId()));
+            } else if (SECONDHAND_AGGREGATE.equals(command.aggregateType())) {
                 secondhand.refundRejected(new TradeApplicationService.RefundRejection(command.tenantId(),
                         command.aggregateId(), command.payerAccountId(), command.amount(),
                         refundTicketOrNull(command), rejectionReason, command.traceId()));

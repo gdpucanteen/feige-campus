@@ -51,10 +51,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2ReactionController {
 
     private final ReactionApplicationService reactions;
+    private final com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService adjustments;
     private final StudentVerificationApplicationService profiles;
 
-    public V2ReactionController(ReactionApplicationService reactions, StudentVerificationApplicationService profiles) {
+    public V2ReactionController(ReactionApplicationService reactions,
+            com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService adjustments,
+            StudentVerificationApplicationService profiles) {
         this.reactions = reactions;
+        this.adjustments = adjustments;
         this.profiles = profiles;
     }
 
@@ -64,8 +68,10 @@ public class V2ReactionController {
         SocialCommandContext ctx = commandContext(request);
         ReactionApplicationService.ReactionFactView fact = reactions.apply(ctx, body.targetId(),
                 body.targetType().toDomain(), body.kind().toDomain());
+        var aggregate = adjustments.get(ctx.tenantId(), body.targetType().toDomain(), body.targetId());
         return new ReactionView(fact.reactionId().value(), fact.targetType().name(), fact.targetId().value(),
-                fact.kind().name(), fact.totalCounter(), fact.createdAt());
+                fact.kind().name(), fact.totalCounter(), aggregate.actualReactionCount(), aggregate.reactionCount(),
+                fact.createdAt());
     }
 
     /**
@@ -123,7 +129,7 @@ public class V2ReactionController {
 
     /** 契约 {@code Reaction}。{@code created}（幂等重放标志）是领域内部事实，契约里没有它。 */
     public record ReactionView(String id, String targetType, String targetId, String kind, Long totalCounter,
-                               Instant createdAt) {
+                               Long actualReactionCount, Long reactionCount, Instant createdAt) {
     }
 
     /** 契约 {@code Reaction.targetType} 取值域。 */

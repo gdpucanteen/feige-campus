@@ -10,7 +10,8 @@ import { describe, it, expect, vi } from 'vitest'
 vi.setConfig({ clearMocks: false, restoreMocks: false, mockReset: false })
 
 const { mockApp, mockCreateApp, mockInitLocale, mockSyncLocale, mockSentryInit } = vi.hoisted(() => ({
-  mockApp: { use: vi.fn().mockReturnThis(), mount: vi.fn().mockReturnThis() },
+  // config 是 P3-29 全局错误兜底的挂载点（app.config.errorHandler）
+  mockApp: { use: vi.fn().mockReturnThis(), mount: vi.fn().mockReturnThis(), config: {} },
   mockCreateApp: vi.fn(() => mockApp),
   mockInitLocale: vi.fn().mockResolvedValue(undefined),
   mockSyncLocale: vi.fn(),
@@ -23,7 +24,8 @@ vi.mock('@sentry/vue', () => ({ init: mockSentryInit, browserTracingIntegration:
 vi.mock('element-plus/dist/index.css', () => ({}))
 vi.mock('element-plus/theme-chalk/dark/css-vars.css', () => ({}))
 vi.mock('@feige/i18n', () => ({
-  default: { global: { locale: { value: 'zh-CN' } } },
+  // t 供 P3-29 的 errorHandler 取兜底标题（本文件不断言 toast，只要求可调用）
+  default: { global: { locale: { value: 'zh-CN' }, t: (key: string) => key } },
   initLocaleModules: mockInitLocale,
   syncLocaleToBackend: mockSyncLocale,
 }))

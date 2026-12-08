@@ -17,16 +17,55 @@ public interface CommentRepository {
 
     void insert(Comment comment);
 
+    default void storeMentions(PublicId id, List<com.feige.v2.social.domain.CommentMention> mentions) {
+        throw new UnsupportedOperationException("mentions unavailable");
+    }
+
+    default List<com.feige.v2.social.domain.CommentMention> readMentions(PublicId id) {
+        return List.of();
+    }
+
     /** CAS 更新：expectedLockVersion 不匹配时抛 {@code OPTIMISTIC_LOCK_CONFLICT}。 */
     void update(Comment comment, long expectedLockVersion);
 
     Optional<Comment> findById(PublicId commentId);
+
+    default List<Comment> findByIds(java.util.Collection<PublicId> ids) {
+        return ids.stream().distinct().map(this::findById).flatMap(Optional::stream).toList();
+    }
+
+    /** Protect target visibility until the new reply commits. */
+    default Optional<Comment> findForReply(PublicId id) {
+        return findById(id);
+    }
+
+    /** Exclusive source-row lock for a one-time legacy anonymous comment republish command. */
+    default Optional<Comment> findForLegacyRepublish(PublicId id) {
+        return findById(id);
+    }
+
+    /** Permanent source-to-public-comment mapping; mappings survive idempotency-record expiry. */
+    default Optional<PublicId> legacyRepublishTarget(long tenantId, PublicId authorId, PublicId sourceCommentId) {
+        return Optional.empty();
+    }
+
+    /** Attach a legacy source to the newly inserted public comment in the caller's transaction. */
+    default void linkLegacyRepublish(long tenantId, PublicId authorId, PublicId sourceCommentId,
+                                     PublicId publishedCommentId) {
+        throw new UnsupportedOperationException("legacy comment republish mapping unavailable");
+    }
 
     /**
      * 顶层评论（parentId 为 null）。{@code hottest} 时按回复数降序、id 降序收尾（热度平局新在前）；
      * 游标恒为末位评论 id——热评随回复数变化可能轻微重排，消费方按 id 去重兜底。
      */
     CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest);
+
+    /** Order rows nearest the exclusive anchor first. A null anchor starts at that end of the thread. */
+    default List<Comment> contextSide(long tenantId, PublicId contentId, PublicId rootId,
+                                      PublicId anchor, boolean newer, int limit) {
+        throw new UnsupportedOperationException("Comment context query unavailable");
+    }
 
     /** 楼中楼回复。 */
     CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit);
@@ -42,6 +81,18 @@ public interface CommentRepository {
                                                                  int perRootLimit);
 
     CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit);
+
+    /** 作者自助治理页：只含同校本人仍保留的历史匿名评论/回复，ID 倒序游标分页。 */
+    default CursorPage<Comment> legacyAnonymousByAuthor(long tenantId, PublicId authorId, String cursor, int limit) {
+        return CursorPage.empty();
+    }
+
+    /** 扫描仍保留的历史匿名评论/回复作者提醒候选；通知去重键决定重入扫描的跳过口径。 */
+    default CursorPage<LegacyAnonymousNotice> findLegacyAnonymousNoticePage(String cursor, int limit) {
+        return CursorPage.empty();
+    }
+
+    record LegacyAnonymousNotice(long tenantId, PublicId authorId, PublicId commentId) { }
 
     long countOf(PublicId contentId);
 

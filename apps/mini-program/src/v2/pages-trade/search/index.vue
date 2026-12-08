@@ -9,8 +9,8 @@
       </view>
       <view class="v2-search__field">
         <view class="feige-i feige-i-search-gray v2-search__glyph" />
-        <input
-          v-model="query"
+        <input v-model="query" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-search__input"
           :placeholder="placeholder"
           confirm-type="search"
@@ -36,6 +36,7 @@
          未搜时浏览进行中跑腿单（listOpenErrandOrders 真实端点），
          输入关键词搜索时如实标注「待接线」，不造假结果。 -->
     <view class="v2-search__scopes">
+      <text class="v2-search__scope" :class="{ 'v2-search__scope--active': scope === 'all' }" @tap="switchScope('all')">{{ t('mini.common.all') }}</text>
       <text
         class="v2-search__scope"
         :class="{ 'v2-search__scope--active': scope === 'content' }"
@@ -63,6 +64,8 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="handleSearch" />
 
     <view v-else-if="state === 'empty'" class="v2-search__empty-zone">
+      <feige-error-phase v-if="!searched && suggestionError" :text="suggestionError.text" :kind="suggestionError.kind" @retry="loadHotWords" />
+      <feige-error-phase v-if="!searched && scope === 'content' && topicError" :text="topicError.text" :kind="topicError.kind" @retry="loadHotTopics" />
       <FeigeEmpty class="v2-search__empty" icon="feige-i-search-gray" :title="emptyTitle">
         <text v-if="searched" class="v2-search__empty-desc">{{ t('mini.search.noResults') }}</text>
       </FeigeEmpty>
@@ -112,7 +115,80 @@
     </view>
 
     <!-- 闲置商品结果：封面 + 标题 + 卖家 + 价格，点击进商品视图 -->
+    <view v-else-if="scope === 'all' && aggregate" class="v2-search__list">
+      <text class="v2-search__summary">{{ t('mini.search.tabContent') }}</text>
+      <view v-if="remedies.contents" class="v2-search__restriction">
+        <text>{{ t('mini.shared.forbiddenTitle') }}</text>
+        <text class="v2-search__restriction-link feige-press" @tap="openRemedy('contents')">{{ remedies.contents.label }}</text>
+      </view>
+      <view v-for="post in aggregate.contents.items" :key="post.id" class="v2-search__goods-row feige-press" @tap="openDetail(post.id)">{{ post.title || bodyOf(post) }}</view>
+      <text v-if="aggregate.contents.hasMore" @tap="switchScope('content')">{{ t('mini.common.moreLabel') }}</text>
+      <text class="v2-search__summary">{{ t('mini.search.tabUsers') }}</text>
+      <view v-if="remedies.users" class="v2-search__restriction">
+        <text>{{ t('mini.shared.forbiddenTitle') }}</text>
+        <text class="v2-search__restriction-link feige-press" @tap="openRemedy('users')">{{ remedies.users.label }}</text>
+      </view>
+      <view v-for="user in aggregate.users.items" :key="user.userId" class="v2-search__goods-row feige-press" @tap="openUser(user.userId)">{{ user.displayName }}</view>
+      <text v-if="aggregate.users.hasMore" @tap="switchScope('user')">{{ t('mini.common.moreLabel') }}</text>
+      <text class="v2-search__summary">{{ t('mini.search.tabListings') }}</text>
+      <view v-if="remedies.goods" class="v2-search__restriction">
+        <text>{{ t('mini.shared.forbiddenTitle') }}</text>
+        <text class="v2-search__restriction-link feige-press" @tap="openRemedy('goods')">{{ remedies.goods.label }}</text>
+      </view>
+      <view v-for="listing in aggregate.goods.items" :key="listing.listingId" class="v2-search__goods-row feige-press" @tap="openListing(listing.listingId)">{{ listing.title }}</view>
+      <text v-if="aggregate.goods.hasMore" @tap="switchScope('goods')">{{ t('mini.common.moreLabel') }}</text>
+    </view>
     <view v-else-if="scope === 'goods'" class="v2-search__list">
+      <!-- 筛选三件套（2026-11-15 补齐）：类目/成色 chips + 价格区间输入 + 排序 chips；
+           无关键词也可按筛选浏览全部在售（loadMore 对 goods 域放开空词闸）。 -->
+      <scroll-view class="v2-search__filters" scroll-x :show-scrollbar="false">
+        <view class="v2-search__filters-track">
+          <text
+            class="v2-search__filter-chip"
+            :class="{ 'v2-search__filter-chip--active': goodsSort !== 'LATEST' }"
+            @tap="goodsSort = goodsSort === 'LATEST' ? 'PRICE_ASC' : goodsSort === 'PRICE_ASC' ? 'PRICE_DESC' : 'LATEST'; onGoodsFilterChanged()"
+          >{{ sortLabelOf(goodsSort) }}</text>
+          <text
+            v-for="cat in GOODS_CATEGORIES"
+            :key="cat"
+            class="v2-search__filter-chip"
+            :class="{ 'v2-search__filter-chip--active': goodsCategory === cat }"
+            @tap="goodsCategory = goodsCategory === cat ? '' : cat; onGoodsFilterChanged()"
+          >{{ cat }}</text>
+          <text
+            v-for="cond in GOODS_CONDITIONS"
+            :key="cond.value"
+            class="v2-search__filter-chip"
+            :class="{ 'v2-search__filter-chip--active': goodsCondition === cond.value }"
+            @tap="goodsCondition = goodsCondition === cond.value ? '' : cond.value; onGoodsFilterChanged()"
+          >{{ cond.label }}</text>
+          <view class="v2-search__filter-price">
+            <input v-model="goodsMinPrice" placeholder-class="feige-ph"
+              cursor-spacing="20"
+              class="v2-search__filter-input"
+              type="digit"
+              maxlength="9"
+              :placeholder="t('mini.search.priceFrom')"
+              @blur="onGoodsFilterChanged"
+            />
+            <text class="v2-search__filter-dash">-</text>
+            <input v-model="goodsMaxPrice" placeholder-class="feige-ph"
+              cursor-spacing="20"
+              class="v2-search__filter-input"
+              type="digit"
+              maxlength="9"
+              :placeholder="t('mini.search.priceTo')"
+              @blur="onGoodsFilterChanged"
+            />
+            <text
+              class="v2-search__filter-chip"
+              :class="{ 'v2-search__filter-chip--active': goodsCategory || goodsCondition || goodsMinPrice || goodsMaxPrice || goodsSort !== 'LATEST' }"
+              @tap="clearGoodsFilters"
+            >{{ t('mini.tpl.clear') }}</text>
+          </view>
+        </view>
+        <text v-if="goodsPriceRangeError" class="v2-search__filter-error">{{ goodsPriceRangeError }}</text>
+      </scroll-view>
       <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ goodsItems.length }} {{ t('mini.tpl.results') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
       <view
         v-for="listing in goodsItems"
@@ -188,41 +264,38 @@
 
     <view v-else class="v2-search__list">
       <text class="v2-search__summary">{{ t('mini.tpl.total-2') }} {{ items.length }} {{ t('mini.tpl.results-2') }}{{ hasMore ? t('mini.tpl.pull-up-for-more') : '' }}</text>
-      <view
+      <!-- 帖子简卡收口（2026-11-15）：标题/正文高亮段、状态 pill、话题 chips 归 FeigePostCard；
+           板块名+@handle meta 行（作者可点进主页）仍归本页（#head 插槽） -->
+      <FeigePostCard
         v-for="item in items"
         :key="item.id"
         class="v2-search__card feige-press"
-        @tap="openDetail(item.id)"
+        :item="item"
+        :title-segments="highlightSegments(item.title ?? '', lastQuery)"
+        :body-segments="highlightSegments(bodyOf(item), lastQuery)"
+        :body-clamp="2"
+        show-topics
+        @open="openDetail(item.id)"
+        @topic-tap="openTopic"
       >
-        <view class="v2-search__card-meta">
-          <text class="v2-search__board">{{ item.boardName || t('mini.tpl.square') }}</text>
-          <text
-            v-if="item.author?.handle"
-            class="v2-search__author"
-            :class="{ 'v2-search__author--link': canOpenAuthor(item) }"
-            @tap.stop="openAuthor(item)"
-          >@{{ item.author.handle }}</text>
-          <!-- 内容状态标签（F3 §5.1 第 8 条）：检索同样过访问策略与租户收窄，
-               作者本人会搜到自己未过审/已下架的帖子；与 feed/话题流同一枚工具 -->
-          <text v-if="!isPublicContentState(item.state)" class="v2-search__state-tag">{{ contentStateLabel(item.state) }}</text>
-        </view>
-        <text v-if="item.title" class="v2-search__title"><text v-for="(seg, i) in highlightSegments(item.title, lastQuery)" :key="i" :class="{ 'v2-search__hit': seg.hit }">{{ seg.text }}</text></text>
-        <text class="v2-search__body"><text v-for="(seg, i) in highlightSegments(bodyOf(item), lastQuery)" :key="i" :class="{ 'v2-search__hit': seg.hit }">{{ seg.text }}</text></text>
-        <!-- 话题 chips（话题系统 v1）：检索列表同 feed 口径，tap 进话题流 -->
-        <view v-if="(item.topics?.length ?? 0) > 0" class="v2-search__card-topics" @tap.stop>
-          <text
-            v-for="topic in item.topics"
-            :key="topic.id"
-            class="v2-search__chip v2-search__chip--result-topic feige-press"
-            @tap="openTopic(topic)"
-          ># {{ topic.name }}</text>
-        </view>
-      </view>
+        <template #head>
+          <view class="v2-search__card-meta">
+            <text class="v2-search__board">{{ item.boardName || t('mini.tpl.square') }}</text>
+            <text
+              v-if="item.author?.handle"
+              class="v2-search__author"
+              :class="{ 'v2-search__author--link': canOpenAuthor(item) }"
+              @tap.stop="openAuthor(item)"
+            >@{{ item.author.handle }}</text>
+          </view>
+        </template>
+      </FeigePostCard>
       <view v-if="loadingMore" class="feige-more">{{ t('mini.tpl.loading-more') }}</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
       <view v-else-if="!hasMore" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-results') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
+    <LowcodeShell page-key="search-bottom-slot" />
   </view>
 </template>
 
@@ -235,18 +308,21 @@ import { useFontScale } from '../../shared/theme'
  * ES 不可用时服务端自行降级 search_mirror 读取——前端只渲染结果，不感知降级。
  * 空关键词不发请求；结果卡与瀑布流同构，accessGranted=false 渲染认证引导占位。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
-import { getMediaDownloadUrl, searchContents, searchUsers, topicsPager, searchHotWords, type Content, type HotWordItem, type TopicSummary, type UserSummary } from '../../services/api/content'
+import { aggregateSearch, type AggregateSearchResult, getMediaDownloadUrl, searchContents, searchUsers, topicsPager, searchHotWords, type Content, type HotWordItem, type TopicSummary, type UserSummary } from '../../services/api/content'
 import { listListings, listOpenErrandOrders, searchErrandOrders, type ErrandOrder } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
-import { errorTextOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
-import { contentDetailPath, contentStateLabel, isPublicContentState } from '../../pages/shared/content-status'
+import { schoolActionRemedyFor, errorTextOf, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { contentDetailPath } from '../../pages/shared/content-status'
 import { highlightSegments } from '../../shared/search-highlight'
+import { forumDraftScope } from '../../stores/forum-draft-owner'
+import { onTokensLifecycle, V2ApiError } from '../../services/api/client'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
 import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
 import FeigeImage from '../../pages/shared/FeigeImage.vue'
+import FeigePostCard from '../../pages/shared/FeigePostCard.vue'
 import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -270,7 +346,9 @@ const moreError = ref('')
 
 // ---------- 搜索历史（本地最近 10 条，纯客户端无需契约） ----------
 const HISTORY_KEY = 'v2_search_history'
-const history = ref<string[]>(readHistory())
+let activeSession = forumDraftScope().session
+let detachTokens: (() => void) | undefined
+const history = ref<string[]>([])
 
 // ---------- 热门话题（话题系统 v1 入口）：未搜索时展示，失败静默不打扰搜索 ----------
 const hotTopics = ref<TopicSummary[]>([])
@@ -305,22 +383,45 @@ const emptyTitle = computed(() => {
   return scope.value === 'user' ? t('mini.tpl.no-matching-users') : t('mini.tpl.no-matching-content')
 })
 
+let topicRequest = 0
+let suggestionRequest = 0
+const topicError = ref<ReturnType<typeof describePageError> | null>(null)
+const suggestionError = ref<ReturnType<typeof describePageError> | null>(null)
+
 async function loadHotTopics(): Promise<void> {
+  const session = activeSession
+  const request = ++topicRequest
+  const current = () => request === topicRequest && session === activeSession && session === forumDraftScope().session
   try {
     const first = await topicsPager({ limit: 8 }).next()
+    if (!current()) return
+    topicError.value = null
     hotTopics.value = first?.items ?? []
-  } catch {
-    // 话题未配置/接口异常：入口自然缺席，不给搜索页制造错误态
+  } catch (cause) {
+    if (!current()) return
+    topicError.value = describePageError(cause, t('mini.common.loadMoreFailed'))
+    if (cause instanceof V2ApiError && [401, 403].includes(cause.httpStatus)) hotTopics.value = []
   }
 }
 
 /** 近 7 天热搜词（项2）：失败静默，区块自然缺席（同热门话题口径）。 */
 async function loadHotWords(): Promise<void> {
+  const session = activeSession
+  const request = ++suggestionRequest
+  const current = () => request === suggestionRequest && session === activeSession && session === forumDraftScope().session
   try {
     const words: HotWordItem[] = await searchHotWords({ limit: 10 })
+    if (!current()) return
+    suggestionError.value = null
+    history.value = readHistory()
     hotWords.value = words.map((w) => w.keyword).filter((w) => typeof w === 'string' && w.trim())
-  } catch {
-    // 热搜词是增强入口：失败静默，不打扰搜索
+  } catch (cause) {
+    if (!current()) return
+    suggestionError.value = describePageError(cause, t('mini.common.loadMoreFailed'))
+    if (cause instanceof V2ApiError && [401, 403].includes(cause.httpStatus)) {
+      history.value = []
+      hotWords.value = []
+    }
   }
 }
 
@@ -332,17 +433,20 @@ function readHistory(): string[] {
   try {
     const raw = Taro.getStorageSync(HISTORY_KEY)
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed.filter((word) => typeof word === 'string' && word.trim()).slice(0, 10) : []
+    const owner = forumDraftScope().owner
+    if (!owner || parsed?.owner !== owner || !Array.isArray(parsed.words)) return []
+    return parsed.words.filter((word: unknown) => typeof word === 'string' && word.trim()).slice(0, 10)
   } catch {
     return []
   }
 }
 
 function saveHistory(keyword: string): void {
-  const next = [keyword, ...history.value.filter((word) => word !== keyword)].slice(0, 10)
-  history.value = next
+  const owner = forumDraftScope().owner
+  if (!owner || activeSession !== forumDraftScope().session) return
+  const next = [keyword, ...readHistory().filter((word) => word !== keyword)].slice(0, 10)
   try {
-    Taro.setStorageSync(HISTORY_KEY, JSON.stringify(next))
+    Taro.setStorageSync(HISTORY_KEY, JSON.stringify({ owner, words: next }))
   } catch {
     // 存储不可用静默：历史是增强功能，不是关键数据
   }
@@ -378,6 +482,8 @@ function onQueryInput(): void {
 
 /** 清空输入：复位空态（历史+热门话题重新出现），不写空关键词请求。 */
 function clearQuery(): void {
+  searchGeneration += 1
+  loadingMore.value = false
   if (queryDebounceTimer) clearTimeout(queryDebounceTimer)
   query.value = ''
   searched.value = false
@@ -395,6 +501,11 @@ function clearQuery(): void {
   errandCursor.value = null
   hasMore.value = false
   moreError.value = ''
+  aggregate.value = null
+  history.value = []
+  hotWords.value = []
+  void loadHotWords()
+  void loadHotTopics()
   // 清空后停在跑腿域时：回到浏览进行中单
   if (scope.value === 'errand') void loadOpenErrands()
 }
@@ -431,6 +542,18 @@ async function handleSearch(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   try {
+    if (scope.value === 'all') {
+      aggregate.value = null
+      const result = await aggregateSearch({ q: keyword, limit: 20 }, { skipCache: true })
+      if (generation !== searchGeneration) return
+      aggregate.value = result
+      hasMore.value = false
+      searched.value = true
+      saveHistory(keyword)
+      state.value = result.contents.items.length || result.users.items.length || result.goods.items.length
+        || Object.keys(result.restrictions ?? {}).length ? 'success' : 'empty'
+      return
+    }
     if (scope.value === 'errand') {
       // 跑腿域：GET /errand/orders/search?q=（可接单+进行中任务池模糊搜索）
       errandPending.value = false
@@ -446,16 +569,8 @@ async function handleSearch(): Promise<void> {
       return
     }
     if (scope.value === 'goods') {
-      // 闲置商品域：走商品标题子串搜索（与二手页同一契约端点）
-      const page = await listListings({ keyword, limit: 20 })
-      if (generation !== searchGeneration) return
-      goodsItems.value = page.items
-      goodsCursor.value = page.nextCursor
-      hasMore.value = page.hasMore && page.nextCursor !== null
-      searched.value = true
-      saveHistory(keyword)
-      state.value = page.items.length === 0 ? 'empty' : 'success'
-      for (const listing of page.items) void ensureGoodsCover(listing)
+      // 闲置商品域：关键词 + 筛选三件套同源加载（与二手页同一契约端点）
+      await runGoodsSearch(keyword)
       return
     }
     // 用户域：走 /api/v2/search/users（注意参数是 query，不是内容域的 q）
@@ -487,6 +602,39 @@ async function handleSearch(): Promise<void> {
   }
 }
 
+function searchPageFailed(cause: unknown, generation: number): void {
+  if (generation !== searchGeneration || activeSession !== forumDraftScope().session) return
+  const fallback = t('mini.common.loadMoreFailed')
+  if (cause instanceof V2ApiError && (cause.httpStatus === 403 || cause.httpStatus === 401)) {
+    switch (scope.value) {
+      case 'content':
+        items.value = []
+        nextCursor.value = null
+        break
+      case 'user':
+        userItems.value = []
+        userCursor.value = null
+        break
+      case 'goods':
+        goodsItems.value = []
+        goodsCursor.value = null
+        break
+      case 'errand':
+        errandItems.value = []
+        errandCursor.value = null
+        break
+    }
+    moreError.value = ''
+    hasMore.value = false
+    const info = describePageError(cause, fallback)
+    errorKind.value = info.kind
+    errorText.value = info.text
+    state.value = 'error'
+    return
+  }
+  moreError.value = errorTextOf(cause, fallback)
+}
+
 async function loadMore(): Promise<void> {
   const keyword = lastQuery.value
   if (loadingMore.value) return
@@ -507,30 +655,21 @@ async function loadMore(): Promise<void> {
       errandCursor.value = page.nextCursor
       hasMore.value = page.hasMore && page.nextCursor !== null
     } catch (cause) {
-      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+      searchPageFailed(cause, generation)
     } finally {
-      loadingMore.value = false
+      if (generation === searchGeneration) loadingMore.value = false
     }
     return
   }
-  if (!keyword) return
+  if (!keyword && scope.value !== 'goods') return
   if (scope.value === 'goods') {
     if (!goodsCursor.value) return
     loadingMore.value = true
     moreError.value = ''
     try {
-      const page = await listListings({ keyword, limit: 20, cursor: goodsCursor.value })
-      if (generation !== searchGeneration) return
-      const merged = new Map(goodsItems.value.map((item) => [item.id, item]))
-      for (const item of page.items) merged.set(item.id, item)
-      goodsItems.value = [...merged.values()]
-      goodsCursor.value = page.nextCursor
-      hasMore.value = page.hasMore && page.nextCursor !== null
-      for (const listing of page.items) void ensureGoodsCover(listing)
-    } catch (cause) {
-      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+      await runGoodsSearch(lastQuery.value, goodsCursor.value)
     } finally {
-      loadingMore.value = false
+      if (generation === searchGeneration) loadingMore.value = false
     }
     return
   }
@@ -548,9 +687,9 @@ async function loadMore(): Promise<void> {
       userCursor.value = page.nextCursor
       hasMore.value = page.hasMore && page.nextCursor !== null
     } catch (cause) {
-      moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+      searchPageFailed(cause, generation)
     } finally {
-      loadingMore.value = false
+      if (generation === searchGeneration) loadingMore.value = false
     }
     return
   }
@@ -567,19 +706,146 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+    searchPageFailed(cause, generation)
   } finally {
-    loadingMore.value = false
+    if (generation === searchGeneration) loadingMore.value = false
   }
 }
 
 // ---------- 闲置商品域（对标闲鱼全局搜索搜商品）：复用商品标题搜索契约 ----------
 
-const scope = ref<'content' | 'goods' | 'user' | 'errand'>('content')
+const scope = ref<'all' | 'content' | 'goods' | 'user' | 'errand'>('content')
+const aggregate = ref<AggregateSearchResult | null>(null)
+const remedies = computed(() => {
+  const restrictions = aggregate.value?.restrictions
+  return {
+    contents: restrictions?.contents && schoolActionRemedyFor('SCHOOL_ACTION_DENIED', restrictions.contents.recovery),
+    users: restrictions?.users && schoolActionRemedyFor('SCHOOL_ACTION_DENIED', restrictions.users.recovery),
+    goods: restrictions?.goods && schoolActionRemedyFor('SCHOOL_ACTION_DENIED', restrictions.goods.recovery),
+  }
+})
+function openRemedy(group: 'contents' | 'users' | 'goods'): void {
+  const remedy = remedies.value[group]
+  if (remedy) void Taro.navigateTo({ url: remedy.url })
+}
 const goodsItems = ref<SecondhandListing[]>([])
 const goodsCursor = ref<string | null>(null)
 /** 封面直链缓存（mediaId → 短时效 URL），与商品页同一取链机制。 */
 const goodsCovers = reactive<Record<string, { url: string; failed: boolean }>>({})
+
+// ---------- 闲置域筛选（2026-11-15 补齐）：类目/成色/价格区间/排序，契约早已支持，此前只有关键词 ----------
+
+const goodsCategory = ref('')
+const goodsCondition = ref('')
+const goodsMinPrice = ref('')
+const goodsMaxPrice = ref('')
+/** 价格区间反向的就地提示（AV-8）：筛选面板内一行红字，不弹 toast、不阻塞搜索。 */
+const goodsPriceRangeError = ref('')
+const goodsSort = ref<'LATEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING_DESC' | 'CURATED'>('LATEST')
+
+/** 类目/成色与二手页同源（同一批 i18n 键）；排序三档覆盖最常用意图。 */
+const GOODS_CATEGORIES = [t('mini.tpl.textbooks'), t('mini.tpl.electronics'), t('mini.tpl.daily-goods'), t('mini.tpl.beauty'), t('mini.tpl.clothing'), t('mini.tpl.sports'), t('mini.tpl.instruments'), t('mini.tpl.other')] as const
+const GOODS_CONDITIONS = [
+  { value: 'NEW', get label() { return t('mini.enums.data.brand-new') } },
+  { value: 'LIKE_NEW', get label() { return t('mini.enums.data.like-new') } },
+  { value: 'GOOD', get label() { return t('mini.enums.data.minor-wear') } },
+  { value: 'FAIR', get label() { return t('mini.enums.data.visible-wear') } },
+  { value: 'BROKEN', get label() { return t('mini.enums.data.needs-repair') } },
+] as const
+
+/** 元字符串 → 分整数（非法/空 → null），与二手页 discoverQuery 同一口径。 */
+function goodsMinorOf(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(trimmed)) return null
+  const [yuanPart, fractionPart = ''] = trimmed.split('.')
+  return Number(yuanPart) * 100 + Number(`${fractionPart}00`.slice(0, 2))
+}
+
+/** 闲置域统一加载：首搜与翻页共用同源参数（漏带筛选的翻页会把"无筛选"的下一页拼进筛选结果）。 */
+async function runGoodsSearch(keyword: string, cursor?: string | null): Promise<void> {
+  const generation = cursor ? searchGeneration : ++searchGeneration
+  if (!cursor) {
+    state.value = 'loading'
+    errorText.value = ''
+  }
+  const minMinor = goodsMinorOf(goodsMinPrice.value)
+  const maxMinor = goodsMinorOf(goodsMaxPrice.value)
+  // 价格区间反向（下限 > 上限）时不能再静默丢上限：筛选面板要明说"只按最低价筛"，
+  // 否则用户看到的条数对不上，也不知道自己是筛错了还是没搜到（AV-8）。翻页沿用首搜口径，
+  // 不重复提示，所以只在无游标的首搜更新这条错误。
+  if (!cursor) {
+    goodsPriceRangeError.value = minMinor !== null && maxMinor !== null && maxMinor < minMinor
+      ? t('mini.search.priceRangeInverted')
+      : ''
+  }
+  try {
+    const page = await listListings({
+      limit: 20,
+      ...(keyword ? { keyword } : {}),
+      ...(goodsCategory.value ? { category: goodsCategory.value } : {}),
+      ...(goodsCondition.value ? { conditionLevel: goodsCondition.value as SecondhandListing['conditionLevel'] } : {}),
+      ...(minMinor !== null ? { minPriceMinor: minMinor } : {}),
+      ...(maxMinor !== null && (minMinor === null || maxMinor >= minMinor) ? { maxPriceMinor: maxMinor } : {}),
+      ...(goodsSort.value !== 'LATEST' ? { sort: goodsSort.value } : {}),
+      ...(cursor ? { cursor } : {}),
+    })
+    if (generation !== searchGeneration) return
+    if (cursor) {
+      const merged = new Map(goodsItems.value.map((item) => [item.id, item]))
+      for (const item of page.items) merged.set(item.id, item)
+      goodsItems.value = [...merged.values()]
+      for (const item of page.items) void ensureGoodsCover(item)
+    } else {
+      goodsItems.value = page.items
+      for (const listing of page.items) void ensureGoodsCover(listing)
+    }
+    goodsCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
+    searched.value = true
+    if (keyword) saveHistory(keyword)
+    state.value = goodsItems.value.length === 0 ? 'empty' : 'success'
+  } catch (cause) {
+    if (generation !== searchGeneration) return
+    if (cursor) {
+      if (cause instanceof V2ApiError && [401, 403].includes(cause.httpStatus)) {
+        searchPageFailed(cause, generation)
+      } else {
+        moreError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
+      }
+    } else {
+      const info = describePageError(cause, t('mini.tpl.failed-to-load-listings'))
+      errorText.value = info.text
+      errorKind.value = info.kind
+      state.value = 'error'
+    }
+  }
+}
+
+/** 筛选变化：游标归零并重搜——有词按词搜，无词按筛选浏览全部在售。 */
+function onGoodsFilterChanged(): void {
+  goodsCursor.value = null
+  goodsItems.value = []
+  hasMore.value = false
+  moreError.value = ''
+  void runGoodsSearch(lastQuery.value.trim())
+}
+
+/** 清空筛选：同样重搜一次，回到"只按关键词"的口径。 */
+function clearGoodsFilters(): void {
+  goodsCategory.value = ''
+  goodsCondition.value = ''
+  goodsMinPrice.value = ''
+  goodsMaxPrice.value = ''
+  goodsSort.value = 'LATEST'
+  onGoodsFilterChanged()
+}
+
+/** 排序 chip 文案：LATEST 档显示"最新"（当前档），非默认档显示目标排序名。 */
+function sortLabelOf(sort: 'LATEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING_DESC' | 'CURATED'): string {
+  if (sort === 'PRICE_ASC') return t('mini.search.sortPriceAsc')
+  if (sort === 'PRICE_DESC') return t('mini.search.sortPriceDesc')
+  return t('mini.search.sortLatest')
+}
 
 // ---------- 用户域（F4 搜索三维度之「用户」）：GET /api/v2/search/users ----------
 // 契约 UserSummary 只有 userId + handle 两个字段——**没有认证状态、没有关注状态**
@@ -606,11 +872,13 @@ function goBack(): void {
   Taro.navigateBack().catch(() => Taro.switchTab({ url: '/v2/pages/feed/index' }))
 }
 
-function switchScope(next: 'content' | 'goods' | 'user' | 'errand'): void {
+function switchScope(next: typeof scope.value): void {
   if (scope.value === next) return
   scope.value = next
   // 使在途的旧域响应失效：后到不得写进新域
   searchGeneration += 1
+  loadingMore.value = false
+  moreError.value = ''
   errandPending.value = false
   errandIsSearch.value = false
   // 已有搜索词：切域即重搜；否则回到该域的初始态
@@ -776,20 +1044,38 @@ defineExpose({
 })
 
 onMounted(() => {
+  detachTokens = onTokensLifecycle(() => {
+    const session = forumDraftScope().session
+    if (session === activeSession) return
+    activeSession = session
+    errorText.value = ''
+    hotTopics.value = []
+    for (const key of Object.keys(goodsCovers)) delete goodsCovers[key]
+    clearQuery()
+  })
   // 作用域直达：?scope=goods|user|errand 决定初始 tab，非法值保持默认 content（不猜）。
   const initialScope = Taro.useRouter?.().params?.scope
-  if (initialScope === 'goods' || initialScope === 'user' || initialScope === 'errand') {
+  if (initialScope === 'all' || initialScope === 'goods' || initialScope === 'user' || initialScope === 'errand') {
     scope.value = initialScope
   }
   // 初始态即 empty：搜索页没有"自动加载全部"的语义
   void loadHotTopics()
   void loadHotWords()
 })
+
+onUnmounted(() => {
+  suggestionRequest += 1
+  topicRequest += 1
+  detachTokens?.()
+  searchGeneration += 1
+  if (queryDebounceTimer) { clearTimeout(queryDebounceTimer); queryDebounceTimer = undefined }
+})
 </script>
 
 <style lang="scss">
 .v2-search {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
 
   /* 搜索域 Tab（内容 / 闲置） */
@@ -830,6 +1116,7 @@ onMounted(() => {
     font-weight: 600;
     color: var(--feige-text);
     line-height: 1.45;
+    word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
   &__goods-seller {
@@ -867,7 +1154,7 @@ onMounted(() => {
   &__hotwords-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__hotwords-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__chip--hot { display: flex; align-items: center; gap: 8rpx; }
-  &__hotwords-rank { color: var(--feige-cta); font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  &__hotwords-rank { color: var(--feige-primary); font-weight: 700; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   /* 搜索栏：与公共 FeigeTopbar 同高（88rpx = 46px）——返回键 64rpx、字段 68rpx、上下各 10rpx */
   &__bar {
     position: sticky; top: 0; z-index: 20;
@@ -917,7 +1204,7 @@ onMounted(() => {
     line-height: 68rpx;
     padding: 0 30rpx;
     background: var(--feige-cta);
-    color: var(--feige-primary-contrast);
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
@@ -937,6 +1224,40 @@ onMounted(() => {
   &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__list { padding: 26rpx 28rpx; display: flex; flex-direction: column; }
   &__summary { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 闲置域筛选行（2026-11-15 补齐）：横向滚动 chips + 价格区间输入，与二手页筛选同一形制 */
+  &__filters {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+    margin-bottom: 16rpx;
+  }
+  &__filters-track { display: flex; align-items: center; gap: 14rpx; padding-right: 12rpx; }
+  &__filter-chip {
+    flex-shrink: 0; padding: 8rpx 22rpx; border-radius: var(--feige-radius-full);
+    border: var(--feige-divider-width) solid var(--feige-divider-color);
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
+    background: var(--feige-surface);
+  }
+  &__filter-chip--active {
+    color: var(--feige-primary); border-color: var(--feige-primary); font-weight: 700;
+  }
+  &__filter-price { flex-shrink: 0; display: flex; align-items: center; gap: 10rpx; }
+  &__filter-error {
+    display: block; margin-top: 10rpx;
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); line-height: 1.5;
+    color: var(--feige-danger-text);
+  }
+  &__filter-input {
+    width: 132rpx; height: 56rpx; padding: 0 14rpx; box-sizing: border-box;
+    border: var(--feige-divider-width) solid var(--feige-divider-color); border-radius: var(--feige-radius-md);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    background: var(--feige-surface); color: var(--feige-text);
+  }
+  &__filter-dash { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
   /* 用户域结果项：与内容结果卡通栏同口径，只放昵称 + 右箭头（契约只给 handle） */
   &__user-card {
     display: flex;
@@ -949,15 +1270,9 @@ onMounted(() => {
   &__user-glyph { flex: none; width: 36rpx; height: 36rpx; opacity: 0.75; }
   &__user-handle { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__user-arrow { flex: none; width: 26rpx; height: 26rpx; opacity: 0.45; }
-  /* 结果项：Threads 式通栏 + 发丝线分隔（同 dm-list 口径） */
-  &__card {
-    border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
-    padding: 26rpx 4rpx;
-    display: flex;
-    flex-direction: column;
-    gap: 12rpx;
-    &:last-child { border-bottom: 0; }
-  }
+  /* 结果项容器形制（Threads 式通栏 + 发丝线分隔）、标题/正文高亮段、状态 pill、
+     话题 chips 已归 pages/shared/FeigePostCard.vue；页面只保留 #head meta 行样式。
+     __hit 仍归本页：闲置商品结果行（goods 卡）的标题高亮不走帖子卡组件。 */
   &__card-meta {
     display: flex;
     gap: 16rpx;
@@ -967,22 +1282,6 @@ onMounted(() => {
   &__board { color: var(--feige-primary); font-weight: 600; }
   &__author { color: var(--feige-text-secondary); }
   &__author--link { color: var(--feige-primary); font-weight: 600; }
-  /* 内容状态标签：与 feed / 话题流卡片、详情横幅同色同形（shared/content-status） */
-  &__state-tag {
-    margin-left: auto; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
-  }
-  &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__body {
-    font-size: calc(26rpx * var(--feige-font-scale, 1));
-    color: var(--feige-text-secondary);
-    line-height: 1.6;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
   &__history { padding: 8rpx 28rpx 40rpx; display: flex; flex-direction: column; gap: 18rpx; }
   &__topics { padding: 8rpx 28rpx 8rpx; display: flex; flex-direction: column; gap: 14rpx; }
   &__topics-head { display: flex; align-items: center; }
@@ -1000,20 +1299,12 @@ onMounted(() => {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
     color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums;
     text-align: center;
-    &--top { color: var(--feige-cta); }
+    &--top { color: var(--feige-primary); }
   }
   &__hot-name {
     flex: 1; min-width: 0;
     font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  &__card-topics { display: flex; flex-wrap: wrap; gap: 12rpx; }
-  &__chip--result-topic {
-    padding: 6rpx 18rpx;
-    background: var(--feige-accent-soft);
-    border: 0;
-    color: var(--feige-primary);
-    font-weight: 600;
   }
   &__history-head { display: flex; justify-content: space-between; align-items: center; }
   &__history-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
@@ -1027,5 +1318,22 @@ onMounted(() => {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     color: var(--feige-text-secondary);
   }
+}
+.v2-search__restriction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 0 24rpx;
+  color: var(--feige-text-secondary);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+}
+.v2-search__restriction-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 80rpx;
+  padding: 0 12rpx;
+  color: var(--feige-text-primary);
+  text-decoration: underline;
 }
 </style>

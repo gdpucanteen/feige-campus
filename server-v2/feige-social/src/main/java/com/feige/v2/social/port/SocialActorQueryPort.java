@@ -16,6 +16,18 @@ public interface SocialActorQueryPort {
 
     Optional<AuthorSnapshot> findActor(PublicId actorId);
 
+    /**
+     * 批量解析展示名（读取路径的 N+1 收口，评论列表/楼中楼预览用）：
+     * 返回的 Map 只含"按账号 ID 读到行"的作者——注销/读不到的账号不进 Map，
+     * 由调用方按自己的缺席口径兜底（评论面为 authorId 前 8 位占位）。
+     *
+     * <p>default 空 Map = 未实现批量能力的替身（测试切片）零感知；生产实现必须提供，
+     * 否则评论列表每条实名评论一次单查，整页退化成 N+1。
+     */
+    default java.util.Map<PublicId, String> handlesOf(java.util.Collection<PublicId> actorIds) {
+        return java.util.Map.of();
+    }
+
     /** 匿名评论/发帖使用的稳定别名：按 (用户, 学校) 稳定，服务端生成，客户端不可自选。 */
     PublicId pseudonymFor(PublicId actorId, long schoolId);
 

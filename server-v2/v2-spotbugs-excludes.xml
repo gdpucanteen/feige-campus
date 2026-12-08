@@ -4,6 +4,185 @@
   任何资金/租户/访问策略相关告警一律不得排除。
 -->
 <FindBugsFilter>
+    <!-- Constructor-only Spring infrastructure collaborators. They are private transaction/query ports and
+         are never returned or replaced by callers. Evidence: seller terms and feedback follow-up slices. -->
+    <Match>
+        <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerTermsAdapter"/>
+        <Field name="dsl"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.infrastructure.db.platform.JooqFeedbackFollowUpRepository"/>
+        <Field name="dsl"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- Both private repository ports are shared transaction participants for ticket and append-only facts.
+         The service never exposes either reference. Evidence: audit-evidence/20261208-feedback-follow-up-v281.txt. -->
+    <Match>
+        <Class name="com.feige.v2.platform.operation.FeedbackFollowUpService"/>
+        <Or>
+            <Field name="tickets"/>
+            <Field name="followUps"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- Constructor-only retention of a private Spring-managed repository port, not caller-owned data.
+         The service never exposes or replaces the port; tenant-scoped query predicates and authorization
+         remain checked normally. Evidence: audit-evidence/20261208-legacy-overdue-audit-spotbugs-review.txt. -->
+    <Match>
+        <Class name="com.feige.v2.commerce.application.LegacyContentOverdueAuditService"/>
+        <Field name="audits"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- The service retains its private injected persistence port for transactional domain operations. -->
+    <Match>
+        <Class name="com.feige.v2.commerce.application.SecondhandCampaignSubsidyService"/>
+        <Field name="repository"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- Workers use private Spring-managed dependencies for the same transactions as synchronous callers. -->
+    <Match>
+        <Class name="com.feige.v2.bootstrap.event.ErrandRiskSweepWorker"/>
+        <Field name="ledger"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.bootstrap.event.ImAttachmentRetirementWorker"/>
+        <Field name="media"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.bootstrap.event.SchoolUserSanctionNoticeDispatcher"/>
+        <Field name="notifications"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.bootstrap.event.SecondhandArbitrationProjectionWorker"/>
+        <Field name="~(dsl|ledger|orders)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- The scheduled worker retains its private Spring-managed subsidy service. -->
+        <Class name="com.feige.v2.bootstrap.event.SecondhandCampaignSubsidyRestorationWorker"/>
+        <Field name="subsidies"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Or>
+            <Class name="com.feige.v2.bootstrap.event.SecondhandPriceDropNoticeWorker"/>
+            <Class name="com.feige.v2.bootstrap.event.SecondhandRestockNoticeWorker"/>
+        </Or>
+        <Field name="subscriptions"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.bootstrap.event.SecondhandSaleReminderWorker"/>
+        <Field name="~(listings|offers|orders)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- MVC supplies the configured JSON mapper to both approval readers and writers. -->
+        <Class name="com.feige.v2.web.config.V2ApprovalJson"/>
+        <Field name="mapper"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- The probe records metrics in the private, container-owned registry. -->
+        <Class name="com.feige.v2.web.observability.SystemHealthProbe"/>
+        <Field name="meters"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- The private jOOQ contexts are injected by Spring and share the transaction provider. -->
+        <Or>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqAdminErrandFinanceReadPort"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqAdminErrandRiderFinanceReadPort"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqErrandActionReceiptRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqErrandRiskSignalRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandChannelComplaintRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampaignReminderRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandHandoffRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandMeetingRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandPriceDropSubscriptionRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandRestockSubscriptionRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampaignSubsidyRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.content.JooqContentEngagementStatsQuery"/>
+            <Class name="com.feige.v2.infrastructure.db.social.JooqCommentPinRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.social.JooqCommentReactionStatsQuery"/>
+            <Class name="com.feige.v2.infrastructure.db.social.JooqConsultationFirstContactRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.social.JooqReactionDisplayAdjustmentRepository"/>
+        </Or>
+        <Field name="dsl"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- The platform notification service is a private Spring-managed transaction participant. -->
+        <Class name="com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier"/>
+        <Field name="platformNotifications"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- Both repositories keep the injected transaction-bound jOOQ context private. -->
+        <Or>
+            <Class name="com.feige.v2.infrastructure.db.identity.JooqSchoolUserSanctionNoticeRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.identity.JooqSchoolUserSanctionRepository"/>
+        </Or>
+        <Field name="db"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- Spring wires the private repository and query ports used by comment pinning. -->
+        <Class name="com.feige.v2.social.application.CommentPinApplicationService"/>
+        <Field name="~(comments|contents|pins)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- These private fields hold container-owned ports for reading reaction and content facts. -->
+        <Class name="com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService"/>
+        <Field name="~(comments|contents|reactions)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- Both services keep the same container-owned persistence port used by the rest of commerce. -->
+        <Or>
+            <Class name="com.feige.v2.commerce.application.ErrandAdminOrderAccess"/>
+            <Class name="com.feige.v2.commerce.application.ErrandRiskMonitor"/>
+        </Or>
+        <Field name="orders"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- The worker shares container-managed repository ports with checkout transactions.
+             These fields stay private and provide no caller with mutable subscription state. -->
+        <Class name="com.feige.v2.commerce.application.SecondhandRestockSubscriptionService"/>
+        <Field name="~(subscriptions|listings|offers)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- Private constructor-injected repository ports are shared with the transaction wiring.
+         These fields never expose domain data or return the repository to callers. -->
+    <Match>
+        <Class name="com.feige.v2.commerce.application.SecondhandChannelComplaintService"/>
+        <Field name="~(entries|orders)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.commerce.application.SecondhandHandoffService"/>
+        <Field name="orders"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Or>
+            <Class name="com.feige.v2.commerce.application.SecondhandMeetingService"/>
+            <Class name="com.feige.v2.commerce.application.SecondhandMeetingNegotiationService"/>
+        </Or>
+        <Field name="~(meetings|orders)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.feige.v2.commerce.application.SecondhandPriceDropSubscriptionService"/>
+        <Field name="~(subscriptions|listings)"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
     <Match>
         <!-- 伸缩 DI 构造器（12 参便捷重载 → 16 参全参 canonical）：委托构造器只做 this(...) 转发，
              异常全部来自 canonical 构造器入口处的 Objects.requireNonNull 参数校验——
@@ -236,6 +415,70 @@
              租户生效值由该单例读配置表得出。与前两条同型：对无状态 Spring 单例做防御性拷贝没有定义，
              也不能每次 new（会丢配置缓存与租户级设置）。逐类点名，不扩到 commerce.application.*。 -->
         <Class name="com.feige.v2.commerce.application.SecondhandListingReadService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：学校准入策略工作流的构造器只收 Spring 单例协作者
+             （SchoolPolicyWorkflowRepository / StudentVerificationApplicationService /
+             AdminMfaService / TimeProvider / UnitOfWork），装配期 requireNonNull 后只读转发；
+             "防御性拷贝"对无状态单例端口没有定义。与 TradeApplicationService /
+             JooqRiderEligibility 的 EI_EXPOSE_REP2 豁免同型，逐类点名。 -->
+        <Class name="com.feige.v2.identity.application.SchoolPolicyWorkflow"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：工作流三个读模型 record 的 List 组件已在紧凑构造器里 List.copyOf 固化；
+             accessor 返回的是不可变快照，没有调用方可变外泄面。与 ErrandRating 同口径。 -->
+        <Or>
+            <Class name="com.feige.v2.identity.application.SchoolPolicyWorkflow$Workspace"/>
+            <Class name="com.feige.v2.identity.application.SchoolPolicyWorkflow$Preview"/>
+            <Class name="com.feige.v2.identity.application.SchoolPolicyWorkflow$EffectiveActions"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：评论/私信读模型 record 的 List/Map 组件已在紧凑构造器里
+             List.copyOf/Map.copyOf 固化；accessor 返回不可变快照，没有调用方可变外泄面。
+             与 ErrandRating / SchoolPolicyWorkflow 读模型同口径。 -->
+        <Or>
+            <Class name="com.feige.v2.social.application.CommentApplicationService$CommentContext"/>
+            <Class name="com.feige.v2.social.application.DirectMessageApplicationService$ConversationDetail"/>
+            <Class name="com.feige.v2.social.application.DirectMessageApplicationService$DmConversationView"/>
+            <Class name="com.feige.v2.social.application.DirectMessageApplicationService$MessageContext"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：setMentionFollows 是 compose 之后注入 Spring 单例 FollowRepository
+             的接线位（评论 @ 提及的批量关注判定），防御性拷贝对无状态端口没有定义。
+             与 SecondhandListingApplicationService 等 setter 注入豁免同型。 -->
+        <Class name="com.feige.v2.social.application.CommentApplicationService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：跑腿管理端读模型 record 的 List 组件已在紧凑构造器里 List.copyOf 固化；
+             accessor 返回不可变快照，没有调用方可变外泄面。与 ErrandRating 同口径。 -->
+        <Or>
+            <Class name="com.feige.v2.commerce.application.ErrandCampusZoneService$TimeZoneMigrationPreview"/>
+            <Class name="com.feige.v2.commerce.application.ErrandRiderInviteService$AdminInviteView"/>
+            <Class name="com.feige.v2.commerce.application.RiderApplicationService$TrainingExamCatalog"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：学校策略工作流仓储构造注入 DSLContext，与 20+ jOOQ 仓储同口径。 -->
+        <Class name="com.feige.v2.infrastructure.db.identity.JooqSchoolPolicyWorkflowRepository"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-11-29：bootstrap 装配层的 Spring 单例（事件桥/扫描 worker）构造入参全是容器
+             管理协作者，防御性拷贝会切断单例接线，对无状态 bean 也没有定义。
+             逐类点名，与 MoneyDurableJobWorker/ContentModerationNotificationHandler 同口径。 -->
+        <Or>
+            <Class name="com.feige.v2.bootstrap.config.ReportModerationBridge"/>
+            <Class name="com.feige.v2.bootstrap.event.ErrandLocationSweepWorker"/>
+            <Class name="com.feige.v2.bootstrap.event.VerificationEvidenceReclaimWorker"/>
+        </Or>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
 </FindBugsFilter>

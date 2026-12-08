@@ -2,7 +2,6 @@ package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.bytes;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
-import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.pageOf;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
@@ -64,13 +63,32 @@ public final class JooqBrowseHistoryRepository implements BrowseHistoryRepositor
         Condition predicate = TENANT_ID.eq(tenantId).and(USER_ID.eq(bytes(userId)));
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate
-                : predicate.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+                : predicate.and(cursorCondition(cursor));
         List<Record> fetched = dsl.select().from(TABLE)
                 .where(condition)
-                .orderBy(ID.desc())
+                .orderBy(LAST_AT.desc(), ID.desc())
                 .limit(limit + 1)
                 .fetch(this::map);
-        return pageOf(fetched, limit, r -> r.id().value());
+        return pageOf(fetched, limit, r -> java.time.temporal.ChronoUnit.MICROS.between(
+                java.time.Instant.EPOCH, r.lastAt()) + "|" + r.id().value());
+    }
+
+    /** 倒序复合键集：同一次访问时间可能有多行，ID 是唯一的第二排序键。 */
+    private static Condition cursorCondition(String cursor) {
+        String[] parts = cursor.split("\\|", -1);
+        if (parts.length != 2 || parts[0].isEmpty() || parts[1].isEmpty()) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("非法足迹游标");
+        }
+        try {
+            long epochMicros = Long.parseLong(parts[0]);
+            long seconds = Math.floorDiv(epochMicros, 1_000_000L);
+            int nanos = (int) Math.floorMod(epochMicros, 1_000_000L) * 1_000;
+            LocalDateTime lastAt = utc(java.time.Instant.ofEpochSecond(seconds, nanos));
+            byte[] id = UuidBytes.toBytes(PublicId.parse(parts[1]).uuid());
+            return LAST_AT.lt(lastAt).or(LAST_AT.eq(lastAt).and(ID.lt(id)));
+        } catch (IllegalArgumentException | java.time.DateTimeException ex) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("非法足迹游标");
+        }
     }
 
     @Override
@@ -81,11 +99,43 @@ public final class JooqBrowseHistoryRepository implements BrowseHistoryRepositor
                 .execute();
     }
 
+    @Override
+    public boolean remove(long tenantId, PublicId userId, PublicId listingId) {
+        return dsl.deleteFrom(TABLE)
+                .where(TENANT_ID.eq(tenantId))
+                .and(USER_ID.eq(bytes(userId)))
+                .and(LISTING_ID.eq(bytes(listingId)))
+                .execute() > 0;
+    }
+
+    /**
+     * MySQL DATETIME 走 JDBC 读回来可能是 {@link java.sql.Timestamp}，也可能是 LocalDateTime，
+     * map 里的列是按名字取值、没有列类型可依，所以两种都要接，否则真实库分页直接 CCE 500。
+     */
+    private static java.time.Instant readInstant(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof LocalDateTime local) {
+            return local.toInstant(java.time.ZoneOffset.UTC);
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            // 库内时间列按 UTC 声明（见 CommerceValues.utc）：JDBC 给的 Timestamp 只当作 UTC 墙钟，
+            // 不能走 Timestamp.toInstant()，那会再叠一层 JVM 时区偏移
+            return timestamp.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC);
+        }
+        if (value instanceof java.time.Instant instant) {
+            return instant;
+        }
+        throw com.feige.v2.kernel.error.ErrorCode.INTERNAL_ERROR.of(
+                "无法解析 browse_history 时间列: " + value.getClass().getName());
+    }
+
     private Record map(org.jooq.Record row) {
         return new Record(
                 id(row.get(ID)),
                 id(row.get(LISTING_ID)),
-                instant(row.get(FIRST_AT)),
-                instant(row.get(LAST_AT)));
+                readInstant(row.get(FIRST_AT)),
+                readInstant(row.get(LAST_AT)));
     }
 }

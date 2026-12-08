@@ -21,14 +21,30 @@ import com.feige.v2.kernel.error.ErrorCode;
  * <p>取值域：兜底等待 1~30 天、举证 1~168 小时。0 不表达"不兜底/不举证"——前者会让结算故障永久悬置，
  * 后者会让仲裁无法收齐凭证；真要关掉兜底应停用结算任务，不在这个配置里表达。
  */
-public record SecondhandTradeNodeSettings(int autoReleaseGraceDays, int evidenceHours) {
+public record SecondhandTradeNodeSettings(int autoReleaseGraceDays, int evidenceHours, int giftClaimHours,
+                                          int checkoutQuoteMinutes) {
 
     public static final int MIN_AUTO_RELEASE_GRACE_DAYS = 1;
     public static final int MAX_AUTO_RELEASE_GRACE_DAYS = 30;
     public static final int MAX_EVIDENCE_HOURS = 168;
+    public static final int MIN_GIFT_CLAIM_HOURS = 1;
+    public static final int MAX_GIFT_CLAIM_HOURS = 168;
+    public static final int DEFAULT_CHECKOUT_QUOTE_MINUTES = 10;
+    public static final int MAX_CHECKOUT_QUOTE_MINUTES = 60;
 
-    /** 运营没配过时的种子值：7 天 / 48 小时（与 V183 之前的固定常量一致）。 */
-    public static final SecondhandTradeNodeSettings DEFAULTS = new SecondhandTradeNodeSettings(7, 48);
+    /** 运营没配过时的种子值：兜底放款 7 天、举证 48 小时、赠送领取 48 小时。 */
+    public static final SecondhandTradeNodeSettings DEFAULTS = new SecondhandTradeNodeSettings(7, 48, 48);
+
+    /** 兼容已有调用方：赠送领取期限使用系统默认 48 小时。 */
+    public SecondhandTradeNodeSettings(int autoReleaseGraceDays, int evidenceHours) {
+        this(autoReleaseGraceDays, evidenceHours, DEFAULTS_GIFT_CLAIM_HOURS);
+    }
+
+    public SecondhandTradeNodeSettings(int autoReleaseGraceDays, int evidenceHours, int giftClaimHours) {
+        this(autoReleaseGraceDays, evidenceHours, giftClaimHours, DEFAULT_CHECKOUT_QUOTE_MINUTES);
+    }
+
+    private static final int DEFAULTS_GIFT_CLAIM_HOURS = 48;
 
     public SecondhandTradeNodeSettings {
         Invariant.check(autoReleaseGraceDays >= 1 && autoReleaseGraceDays <= MAX_AUTO_RELEASE_GRACE_DAYS,
@@ -37,10 +53,19 @@ public record SecondhandTradeNodeSettings(int autoReleaseGraceDays, int evidence
         Invariant.check(evidenceHours >= 1 && evidenceHours <= MAX_EVIDENCE_HOURS,
                 ErrorCode.VALIDATION_FAILED,
                 "举证时限必须在 1~" + MAX_EVIDENCE_HOURS + " 小时之间，收到 " + evidenceHours);
+        Invariant.check(giftClaimHours >= MIN_GIFT_CLAIM_HOURS && giftClaimHours <= MAX_GIFT_CLAIM_HOURS,
+                ErrorCode.VALIDATION_FAILED,
+                "赠送领取时限必须在 1~" + MAX_GIFT_CLAIM_HOURS + " 小时之间，收到 " + giftClaimHours);
+        Invariant.check(checkoutQuoteMinutes >= 1 && checkoutQuoteMinutes <= MAX_CHECKOUT_QUOTE_MINUTES,
+                ErrorCode.VALIDATION_FAILED, "下单报价有效期必须在 1~60 分钟之间");
     }
 
     public static SecondhandTradeNodeSettings of(int autoReleaseGraceDays, int evidenceHours) {
-        return new SecondhandTradeNodeSettings(autoReleaseGraceDays, evidenceHours);
+        return of(autoReleaseGraceDays, evidenceHours, DEFAULTS_GIFT_CLAIM_HOURS);
+    }
+
+    public static SecondhandTradeNodeSettings of(int autoReleaseGraceDays, int evidenceHours, int giftClaimHours) {
+        return new SecondhandTradeNodeSettings(autoReleaseGraceDays, evidenceHours, giftClaimHours);
     }
 
     public Duration autoReleaseGrace() {
@@ -49,5 +74,13 @@ public record SecondhandTradeNodeSettings(int autoReleaseGraceDays, int evidence
 
     public Duration evidenceWindow() {
         return Duration.ofHours(evidenceHours);
+    }
+
+    public Duration giftClaimWindow() {
+        return Duration.ofHours(giftClaimHours);
+    }
+
+    public Duration checkoutQuoteWindow() {
+        return Duration.ofMinutes(checkoutQuoteMinutes);
     }
 }

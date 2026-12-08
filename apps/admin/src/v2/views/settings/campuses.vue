@@ -116,6 +116,7 @@
       :title="t('admin.v2.campuses.newCampus')"
       width="560px"
       :close-on-click-modal="false"
+      :before-close="beforeCreateClose"
     >
       <el-form label-width="128px">
         <el-form-item
@@ -151,7 +152,7 @@
       <template #footer>
         <el-button
           :disabled="creating"
-          @click="createVisible = false"
+          @click="closeCreate"
         >{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button
           type="primary"
@@ -167,6 +168,7 @@
       :title="editRow ? t('admin.v2.campuses.editTitleWith', { name: editRow.name, id: editRow.tenantId }) : t('admin.v2.campuses.editTitle')"
       width="560px"
       :close-on-click-modal="false"
+      :before-close="beforeEditClose"
     >
       <p class="v2-campuses__fact">
         {{ t('admin.v2.campuses.editVersionFact', { version: editVersion }) }}
@@ -223,7 +225,7 @@
       <template #footer>
         <el-button
           :disabled="submitting"
-          @click="editVisible = false"
+          @click="closeEdit"
         >{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button
           type="primary"
@@ -254,6 +256,7 @@ import type { components } from '@api-schema'
 type Schemas = components['schemas']
 import { V2ApiError } from '../../api/client'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
 import { formatRfc3339 } from '../shared/format'
 
 const { t } = useI18n()
@@ -298,6 +301,21 @@ const createName = ref('')
 const createPolicy = ref<MemberSwitchPolicy>('LOCKED')
 const createLat = ref<number | undefined>(undefined)
 const createLng = ref<number | undefined>(undefined)
+const createBaseline = ref('')
+
+const createSnapshot = () => JSON.stringify({
+  name: createName.value, policy: createPolicy.value, lat: createLat.value ?? null, lng: createLng.value ?? null,
+})
+const createDirty = computed(() => createVisible.value && createSnapshot() !== createBaseline.value)
+const { guardClose: guardCreateClose } = useUnsavedDialogGuard(() => createDirty.value)
+
+function beforeCreateClose(done: () => void): void {
+  guardCreateClose(done)
+}
+
+function closeCreate(): void {
+  guardCreateClose(() => { createVisible.value = false })
+}
 
 function openCreateDialog(): void {
   createName.value = ''
@@ -305,6 +323,7 @@ function openCreateDialog(): void {
   // 坐标与名称同型：一次性输入，跨弹窗残留会让下一个校区误带上一次的坐标
   createLat.value = undefined
   createLng.value = undefined
+  createBaseline.value = createSnapshot()
   createVisible.value = true
 }
 
@@ -345,6 +364,22 @@ const editReason = ref('')
 const editVersion = ref(0)
 const editLat = ref<number | undefined>(undefined)
 const editLng = ref<number | undefined>(undefined)
+const editBaseline = ref('')
+
+const editSnapshot = () => JSON.stringify({
+  name: editName.value, status: editStatus.value, policy: editPolicy.value,
+  reason: editReason.value, lat: editLat.value ?? null, lng: editLng.value ?? null,
+})
+const editDirty = computed(() => editVisible.value && editSnapshot() !== editBaseline.value)
+const { guardClose: guardEditClose } = useUnsavedDialogGuard(() => editDirty.value)
+
+function beforeEditClose(done: () => void): void {
+  guardEditClose(done)
+}
+
+function closeEdit(): void {
+  guardEditClose(() => { editVisible.value = false })
+}
 
 function openEditDialog(row: CampusRecord): void {
   editRow.value = row
@@ -355,6 +390,7 @@ function openEditDialog(row: CampusRecord): void {
   editVersion.value = row.version
   editLat.value = row.latitude ?? undefined
   editLng.value = row.longitude ?? undefined
+  editBaseline.value = editSnapshot()
   editVisible.value = true
 }
 
@@ -457,8 +493,10 @@ defineExpose({
   load, rows, loading, creating, submitting, POLICY_HINTS,
   openCreateDialog, submitCreate,
   createVisible, createName, createPolicy, createLat, createLng,
+  createDirty, closeCreate, beforeCreateClose,
   openEditDialog, submitEdit,
   editVisible, editRow, editName, editStatus, editPolicy, editReason, editVersion, editLat, editLng,
+  editDirty, closeEdit, beforeEditClose,
   toggleStatus,
 })
 

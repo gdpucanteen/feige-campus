@@ -37,8 +37,8 @@
       </picker>
 
       <text class="v2-appeal__label">{{ t('mini.appeal.identifierLabel') }}</text>
-      <input
-        v-model="identifier"
+      <input v-model="identifier" placeholder-class="feige-ph"
+        cursor-spacing="20"
         class="v2-appeal__input"
         :placeholder="t('mini.appeal.identifierPlaceholder')"
         maxlength="64"
@@ -46,8 +46,8 @@
 
       <text class="v2-appeal__label">{{ t('mini.appeal.detailLabel') }}</text>
       <view class="v2-appeal__textarea-wrap">
-        <textarea
-          v-model="detail"
+        <textarea v-model="detail" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-appeal__textarea"
           :placeholder="t('mini.appeal.detailPlaceholder')"
           :maxlength="DETAIL_MAX"
@@ -198,6 +198,7 @@ defineExpose({
 <style lang="scss">
 .v2-appeal {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
@@ -210,6 +211,8 @@ defineExpose({
   &__title { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; }
   &__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.65; }
   &__label { margin-top: 8rpx; font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; }
+  /* 工单号取值行：原先漏样式，text 退回默认 16px 纯黑（深色下不可读）；号码用等宽数字、可折行 */
+  &__value { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-variant-numeric: tabular-nums; word-break: break-word; }
   &__picker, &__input {
     width: 100%; box-sizing: border-box; padding: 0 28rpx;
     border-radius: var(--feige-radius-md); background: var(--feige-field-bg);

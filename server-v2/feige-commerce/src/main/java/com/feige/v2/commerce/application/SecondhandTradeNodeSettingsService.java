@@ -31,11 +31,36 @@ public class SecondhandTradeNodeSettingsService {
         return settings.find(tenantId).orElse(SecondhandTradeNodeSettings.DEFAULTS);
     }
 
+    public record Versioned(SecondhandTradeNodeSettings settings, long version, boolean configured) { }
+
+    public Versioned versioned(long tenantId) {
+        return settings.findVersioned(tenantId)
+                .map(row -> new Versioned(row.settings(), row.revision(), true))
+                .orElseGet(() -> new Versioned(SecondhandTradeNodeSettings.DEFAULTS, 0, false));
+    }
+
     public SecondhandTradeNodeSettings saveSettings(long tenantId, int autoReleaseGraceDays, int evidenceHours,
-                                                    PublicId updatedBy, Instant at) {
-        SecondhandTradeNodeSettings next =
-                SecondhandTradeNodeSettings.of(autoReleaseGraceDays, evidenceHours);
-        settings.save(tenantId, next, updatedBy, at);
+                                                    int giftClaimHours, PublicId updatedBy, Instant at,
+                                                    long expectedVersion) {
+        return saveSettings(tenantId, autoReleaseGraceDays, evidenceHours, giftClaimHours,
+                settings(tenantId).checkoutQuoteMinutes(), updatedBy, at, expectedVersion);
+    }
+
+    public SecondhandTradeNodeSettings saveSettings(long tenantId, int autoReleaseGraceDays, int evidenceHours,
+                                                    int giftClaimHours, int checkoutQuoteMinutes,
+                                                    PublicId updatedBy, Instant at, long expectedVersion) {
+        SecondhandTradeNodeSettings next = new SecondhandTradeNodeSettings(autoReleaseGraceDays, evidenceHours,
+                giftClaimHours, checkoutQuoteMinutes);
+        if (!settings.saveVersioned(tenantId, next, updatedBy, at, expectedVersion)) {
+            throw com.feige.v2.kernel.error.ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("交易节点设置已被并发修改，请刷新后重试");
+        }
         return next;
+    }
+
+    /** 兼容现有内部调用方：赠送领取期限使用默认值。 */
+    public SecondhandTradeNodeSettings saveSettings(long tenantId, int autoReleaseGraceDays, int evidenceHours,
+                                                    PublicId updatedBy, Instant at, long expectedVersion) {
+        return saveSettings(tenantId, autoReleaseGraceDays, evidenceHours,
+                SecondhandTradeNodeSettings.DEFAULTS.giftClaimHours(), updatedBy, at, expectedVersion);
     }
 }

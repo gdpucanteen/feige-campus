@@ -129,6 +129,7 @@ type ReportsVmFull = ReportsVm & {
   targetLabel: (type: string) => string
   hasMore: boolean
   loadingMore: boolean
+  moreError: string
   loadMore: () => Promise<void>
 }
 
@@ -148,7 +149,7 @@ describe('我的举报结果页 · 分支补齐', () => {
     }
     const reasons = ['SPAM', 'HARASSMENT', 'FRAUD', 'PRIVACY_LEAK', 'ILLEGAL', 'OTHER']
     for (const r of reasons) expect(vm.reasonLabel(r)).not.toBe('')
-    const targets = ['CONTENT', 'COMMENT', 'LISTING', 'COURSE', 'USER']
+    const targets = ['CONTENT', 'COMMENT', 'LISTING', 'COURSE', 'USER', 'DIRECT_MESSAGE']
     for (const tt of targets) expect(vm.targetLabel(tt)).not.toBe('')
     // 状态样式四档互不相同（避免退化成同一个底色）
     expect(new Set(statuses.map((s) => vm.statusClass(s))).size).toBe(4)
@@ -209,7 +210,7 @@ describe('我的举报结果页 · 分支补齐', () => {
     wrapper.unmount()
   })
 
-  it('加载更多失败：toast 如实提示，已有列表不被清空', async () => {
+  it('加载更多失败：底部持久错误行可点击重试，已有列表不被清空', async () => {
     contentApi.listMyReports
       .mockResolvedValueOnce({ items: [report({ id: 'rp-c' })], nextCursor: 'c1', hasMore: true })
       .mockRejectedValueOnce(new Error('flaky'))
@@ -217,9 +218,10 @@ describe('我的举报结果页 · 分支补齐', () => {
     const vm = wrapper.vm as unknown as ReportsVmFull
     await vm.loadMore()
     await flushPromises()
-    expect(taro.showToast).toHaveBeenCalled()
+    expect(vm.moreError).toBeTruthy()
     expect(vm.items.map((item) => item.id)).toEqual(['rp-c'])
     expect(vm.loadingMore).toBe(false)
+    expect(wrapper.text()).toContain(vm.moreError)
     wrapper.unmount()
   })
 })

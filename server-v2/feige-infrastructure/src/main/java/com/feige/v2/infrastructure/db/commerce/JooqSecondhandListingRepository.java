@@ -16,10 +16,15 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
@@ -64,6 +69,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<String> TITLE = field(name("secondhand_listing", "title"), String.class);
     private static final Field<byte[]> DESCRIPTION =
             field(name("secondhand_listing", "description_ciphertext"), byte[].class);
+    private static final Field<byte[]> DISCLOSURE =
+            field(name("secondhand_listing", "disclosure_ciphertext"), byte[].class);
     private static final Field<String> CONDITION_LEVEL =
             field(name("secondhand_listing", "condition_level"), String.class);
     private static final Field<String> CATEGORY = field(name("secondhand_listing", "category"), String.class);
@@ -97,10 +104,45 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<java.time.LocalDateTime> DELETED_AT =
             field(name("secondhand_listing", "deleted_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("secondhand_listing", "version"), Long.class);
+    private static final Field<java.time.LocalDateTime> LAST_CONFIRMED_ON_SALE_AT =
+            field(name("secondhand_listing", "last_confirmed_on_sale_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> SOLD_OFFLINE_AT =
+            field(name("secondhand_listing", "sold_offline_at"), java.time.LocalDateTime.class);
+    private static final Field<LocalDateTime> SALE_CYCLE_STARTED_AT =
+            field(name("secondhand_listing", "sale_cycle_started_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SALE_FRESHNESS_ANCHOR_AT =
+            field(name("secondhand_listing", "sale_freshness_anchor_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SALE_REMINDER_CYCLE_AT =
+            field(name("secondhand_listing", "sale_reminder_cycle_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SALE_REMINDED_AT =
+            field(name("secondhand_listing", "sale_reminded_at"), LocalDateTime.class);
+    private static final Field<Integer> SALE_REMINDER_COUNT =
+            field(name("secondhand_listing", "sale_reminder_count"), Integer.class);
+    private static final Field<LocalDateTime> SALE_EXPIRY_WARNED_AT =
+            field(name("secondhand_listing", "sale_expiry_warned_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SALE_EXPIRY_DEADLINE_AT =
+            field(name("secondhand_listing", "sale_expiry_deadline_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SALE_EXPIRED_AT =
+            field(name("secondhand_listing", "sale_expired_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> TAKEDOWN_AT =
+            field(name("secondhand_listing", "takedown_at"), LocalDateTime.class);
+    private static final Field<Boolean> FIRST_SALE_OBSERVED =
+            field(name("secondhand_listing", "first_sale_observed"), Boolean.class);
+    private static final Field<LocalDateTime> FIRST_ON_SALE_AT =
+            field(name("secondhand_listing", "first_on_sale_at"), LocalDateTime.class);
+    private static final Field<Long> FIRST_ON_SALE_PRICE =
+            field(name("secondhand_listing", "first_on_sale_price_minor"), Long.class);
+    private static final Field<String> FIRST_ON_SALE_CATEGORY =
+            field(name("secondhand_listing", "first_on_sale_category"), String.class);
+    private static final Field<String> FIRST_ON_SALE_TRADE_MODE =
+            field(name("secondhand_listing", "first_on_sale_trade_mode"), String.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
             MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, ORIGINAL_PRICE_MINOR, TRADE_MODE,
-            CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION, TRADE_LOCATION, WEIGHT_GRAMS};
+            CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION, TRADE_LOCATION, WEIGHT_GRAMS, LAST_CONFIRMED_ON_SALE_AT,
+            SOLD_OFFLINE_AT, SALE_EXPIRED_AT, TAKEDOWN_AT};
+    private static final Field<?>[] DETAIL_COLUMNS = java.util.stream.Stream.concat(
+            java.util.Arrays.stream(COLUMNS), java.util.stream.Stream.of(DISCLOSURE)).toArray(Field<?>[]::new);
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -117,24 +159,144 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     /**
-     * 租户判定只读 {@code tenant_id} 一列，跨校不再发出取行语句——端口默认实现会先按主键取行、
-     * 把 {@code description_ciphertext} 解成明文，才在 {@code TENANT_MISMATCH} 里丢掉它。
-     * 口径不变（存在但不属于你 / 不存在 仍是两个答案），只是判据不再依赖整行解密。
+     * 主键、租户与软删谓词在同一条 SQL 中收口；只有命中行才映射和解密正文。
+     * 跨校与不存在都返回空，不向调用方泄露资源是否存在。
      */
     @Override
     public Optional<SecondhandListing> findByIdInTenant(PublicId listingId, long tenantId) {
         Objects.requireNonNull(listingId, "listingId");
-        Long owner = dsl.select(TENANT_ID).from(LISTINGS)
+        return fetchOne(ID.eq(UuidBytes.toBytes(listingId.uuid())).and(TENANT_ID.eq(tenantId)));
+    }
+
+    @Override
+    public Optional<SecondhandListing> findByIdInTenantForUpdate(PublicId listingId, long tenantId) {
+        Objects.requireNonNull(listingId, "listingId");
+        return dsl.select(DETAIL_COLUMNS)
+                .from(LISTINGS)
                 .where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
-                .limit(1)
-                .fetchOne(0, long.class);
-        if (owner == null) {
-            return Optional.empty();
+                .and(TENANT_ID.eq(tenantId))
+                .and(DELETED_AT.isNull())
+                .forUpdate()
+                .fetchOptional(this::map);
+    }
+
+    @Override
+    public boolean recordSaleConfirmation(long tenantId, PublicId listingId, Instant confirmedAt) {
+        return dsl.update(LISTINGS)
+                .set(LAST_CONFIRMED_ON_SALE_AT, utc(confirmedAt))
+                .where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                .and(ANONYMOUS.isFalse())
+                .and(DELETED_AT.isNull())
+                .execute() == 1;
+    }
+
+    @Override
+    public boolean recordOfflineSale(long tenantId, PublicId listingId, long expectedVersion, Instant soldAt) {
+        return dsl.update(LISTINGS)
+                .set(STATE, SecondhandListing.State.SOLD.name())
+                .set(SOLD_OFFLINE_AT, utc(soldAt))
+                .set(UPDATED_AT, utc(soldAt))
+                .set(VERSION, expectedVersion + 1)
+                .where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(TENANT_ID.eq(tenantId))
+                .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                .and(VERSION.eq(expectedVersion))
+                .and(ANONYMOUS.isFalse())
+                .and(DELETED_AT.isNull())
+                .execute() == 1;
+    }
+
+    @Override
+    public List<SaleReminderItem> scanSaleReminders(long tenantId, Instant firstCutoff, SaleReminderCursor after,
+                                                  int limit) {
+        Condition range = saleReminderScope(tenantId).and(SALE_FRESHNESS_ANCHOR_AT.le(utc(firstCutoff)));
+        if (after != null) {
+            LocalDateTime anchor = utc(after.anchor());
+            range = range.and(SALE_FRESHNESS_ANCHOR_AT.gt(anchor).or(SALE_FRESHNESS_ANCHOR_AT.eq(anchor)
+                    .and(ID.gt(UuidBytes.toBytes(after.listingId().uuid())))));
         }
-        if (owner != tenantId) {
-            throw ErrorCode.TENANT_MISMATCH.of("商品 " + listingId + " 不属于租户 " + tenantId);
-        }
-        return findById(listingId);
+        return dsl.select(ID, SALE_FRESHNESS_ANCHOR_AT, SALE_REMINDER_CYCLE_AT, SALE_REMINDED_AT,
+                        SALE_REMINDER_COUNT, CATEGORY, SALE_EXPIRY_WARNED_AT, SALE_EXPIRY_DEADLINE_AT)
+                .from(LISTINGS).where(range)
+                .orderBy(SALE_FRESHNESS_ANCHOR_AT.asc(), ID.asc()).limit(limit)
+                .fetch(row -> {
+                    LocalDateTime anchor = row.get(SALE_FRESHNESS_ANCHOR_AT);
+                    boolean sameCycle = anchor.equals(row.get(SALE_REMINDER_CYCLE_AT));
+                    LocalDateTime lastSent = sameCycle ? row.get(SALE_REMINDED_AT) : null;
+                    var cursor = new SaleReminderCursor(anchor.toInstant(ZoneOffset.UTC), id(row.get(ID)));
+                    return new SaleReminderItem(cursor, sameCycle ? row.get(SALE_REMINDER_COUNT) : 0,
+                            instant(lastSent), row.get(CATEGORY),
+                            sameCycle ? instant(row.get(SALE_EXPIRY_WARNED_AT)) : null,
+                            sameCycle ? instant(row.get(SALE_EXPIRY_DEADLINE_AT)) : null);
+                });
+    }
+
+    @Override
+    public Optional<SaleReminderCandidate> findSaleReminderForUpdate(long tenantId, PublicId listingId) {
+        return dsl.select(SELLER_ID, SALE_FRESHNESS_ANCHOR_AT, SALE_REMINDER_CYCLE_AT, SALE_REMINDED_AT,
+                        SALE_REMINDER_COUNT, CATEGORY, SALE_EXPIRY_WARNED_AT, SALE_EXPIRY_DEADLINE_AT)
+                .from(LISTINGS).where(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(saleReminderScope(tenantId)).and(hasSellableStock(tenantId)).forUpdate().fetchOptional(row -> {
+                    LocalDateTime anchor = row.get(SALE_FRESHNESS_ANCHOR_AT);
+                    boolean sameCycle = anchor.equals(row.get(SALE_REMINDER_CYCLE_AT));
+                    LocalDateTime lastSent = sameCycle ? row.get(SALE_REMINDED_AT) : null;
+                    return new SaleReminderCandidate(id(row.get(SELLER_ID)), anchor.toInstant(ZoneOffset.UTC),
+                            sameCycle ? row.get(SALE_REMINDER_COUNT) : 0, instant(lastSent), row.get(CATEGORY),
+                            sameCycle ? instant(row.get(SALE_EXPIRY_WARNED_AT)) : null,
+                            sameCycle ? instant(row.get(SALE_EXPIRY_DEADLINE_AT)) : null);
+                });
+    }
+
+    @Override
+    public boolean recordSaleReminder(long tenantId, PublicId listingId, Instant anchor, Instant sentAt, int ordinal) {
+        return dsl.update(LISTINGS)
+                .set(SALE_EXPIRY_WARNED_AT, ordinal == 1 ? org.jooq.impl.DSL.val(null, LocalDateTime.class)
+                        : SALE_EXPIRY_WARNED_AT)
+                .set(SALE_EXPIRY_DEADLINE_AT, ordinal == 1 ? org.jooq.impl.DSL.val(null, LocalDateTime.class)
+                        : SALE_EXPIRY_DEADLINE_AT)
+                .set(SALE_REMINDER_CYCLE_AT, utc(anchor))
+                .set(SALE_REMINDED_AT, utc(sentAt)).set(SALE_REMINDER_COUNT, ordinal)
+                .where(TENANT_ID.eq(tenantId)).and(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(SALE_FRESHNESS_ANCHOR_AT.eq(utc(anchor))).execute() == 1;
+    }
+
+    @Override
+    public boolean recordSaleExpiryWarning(long tenantId, PublicId listingId, Instant anchor,
+                                           Instant warnedAt, Instant deadline) {
+        return dsl.update(LISTINGS).set(SALE_EXPIRY_WARNED_AT, utc(warnedAt))
+                .set(SALE_EXPIRY_DEADLINE_AT, utc(deadline))
+                .where(saleReminderScope(tenantId)).and(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(SALE_FRESHNESS_ANCHOR_AT.eq(utc(anchor))).and(SALE_REMINDER_CYCLE_AT.eq(utc(anchor)))
+                .and(SALE_EXPIRY_DEADLINE_AT.isNull()).execute() == 1;
+    }
+
+    @Override
+    public boolean hideExpiredSale(long tenantId, PublicId listingId, Instant anchor, Instant at) {
+        return dsl.update(LISTINGS).set(STATE, SecondhandListing.State.REMOVED.name())
+                .set(SALE_EXPIRED_AT, utc(at)).set(UPDATED_AT, utc(at)).set(VERSION, VERSION.add(1L))
+                .where(saleReminderScope(tenantId)).and(ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(SALE_FRESHNESS_ANCHOR_AT.eq(utc(anchor))).and(SALE_REMINDER_CYCLE_AT.eq(utc(anchor)))
+                .and(SALE_EXPIRY_DEADLINE_AT.le(utc(at))).execute() == 1;
+    }
+
+    private static Instant instant(LocalDateTime value) {
+        return value == null ? null : value.toInstant(ZoneOffset.UTC);
+    }
+
+    private static Condition saleReminderScope(long tenantId) {
+        return TENANT_ID.eq(tenantId).and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                .and(ANONYMOUS.isFalse()).and(DELETED_AT.isNull());
+    }
+
+    private static Condition hasSellableStock(long tenantId) {
+        var stock = table(name("secondhand_listing_stock"));
+        var stockListing = field(name("secondhand_listing_stock", "listing_id"), byte[].class);
+        var stockTenant = field(name("secondhand_listing_stock", "tenant_id"), Long.class);
+        var available = field(name("secondhand_listing_stock", "available"), Integer.class);
+        return org.jooq.impl.DSL.exists(org.jooq.impl.DSL.selectOne().from(stock)
+                .where(stockListing.eq(ID)).and(stockTenant.eq(tenantId)).and(available.gt(0)));
     }
 
     @Override
@@ -146,6 +308,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         requireWidth(listing.category(), CATEGORY_WIDTH, "category", "二手商品");
         requireWidth(mediaCsv, MEDIA_CSV_WIDTH, "media_ids", "二手商品");
         try {
+            boolean publicSale = listing.state() == SecondhandListing.State.ON_SALE && !listing.anonymous();
             dsl.insertInto(LISTINGS)
                     .set(ID, UuidBytes.toBytes(listing.listingId().uuid()))
                     .set(TENANT_ID, listing.tenantId())
@@ -165,9 +328,16 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                     .set(WEIGHT_GRAMS, listing.weightGrams())
                     .set(CURRENCY, listing.price().currency())
                     .set(STATE, listing.state().name())
+                    .set(FIRST_SALE_OBSERVED, true)
+                    .set(FIRST_ON_SALE_AT, publicSale ? utc(listing.createdAt()) : null)
+                    .set(FIRST_ON_SALE_PRICE, publicSale ? listing.price().minor() : null)
+                    .set(FIRST_ON_SALE_CATEGORY, publicSale ? listing.category() : null)
+                    .set(FIRST_ON_SALE_TRADE_MODE, publicSale && listing.tradeMode() != null ? listing.tradeMode().name() : null)
                     .set(CREATED_AT, utc(listing.createdAt()))
                     .set(UPDATED_AT, utc(listing.updatedAt()))
                     .set(VERSION, listing.version())
+                    .set(DISCLOSURE, ListingDisclosureCodec.encrypt(listing.categoryDisclosure(), cipher,
+                            disclosureAad(listing.tenantId(), listing.listingId())))
                     .execute();
         } catch (RuntimeException ex) {
             // 正常 INSERT、错误照抛，只把数据库判定的唯一键冲突当成 false：
@@ -193,6 +363,13 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         requireWidth(next.title(), TITLE_WIDTH, "title", "二手商品");
         requireWidth(next.category(), CATEGORY_WIDTH, "category", "二手商品");
         requireWidth(mediaCsv, MEDIA_CSV_WIDTH, "media_ids", "二手商品");
+        boolean restartedSale = next.state() == SecondhandListing.State.ON_SALE
+                && (expectedState == SecondhandListing.State.REMOVED || expectedState == SecondhandListing.State.REVIEWING);
+        boolean opensPublicSale = restartedSale && !next.anonymous();
+        boolean relisted = expectedState == SecondhandListing.State.REMOVED
+                && (next.state() == SecondhandListing.State.ON_SALE || next.state() == SecondhandListing.State.REVIEWING);
+        Condition firstPublicSale = opensPublicSale
+                ? FIRST_SALE_OBSERVED.isTrue().and(FIRST_ON_SALE_AT.isNull()) : org.jooq.impl.DSL.falseCondition();
         int affected = dsl.update(LISTINGS)
                 .set(TITLE, next.title())
                 .set(DESCRIPTION, cipher.encrypt(next.description().getBytes(StandardCharsets.UTF_8),
@@ -201,11 +378,26 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(CATEGORY, next.category())
                 .set(TRADE_LOCATION, next.tradeLocation())
                 .set(MEDIA_IDS, mediaCsv)
+                .set(DISCLOSURE, relisted ? org.jooq.impl.DSL.val(ListingDisclosureCodec.encrypt(
+                        next.categoryDisclosure(), cipher, disclosureAad(next.tenantId(), next.listingId()))) : DISCLOSURE)
                 .set(CONTACT_POLICY, next.contactPolicy().name())
                 .set(ORIGINAL_PRICE_MINOR, next.originalPrice() == null ? null : next.originalPrice().minor())
                 .set(TRADE_MODE, next.tradeMode() == null ? null : next.tradeMode().name())
                 .set(WEIGHT_GRAMS, next.weightGrams())
                 .set(STATE, next.state().name())
+                .set(SALE_EXPIRED_AT, next.state() == SecondhandListing.State.REMOVED ? SALE_EXPIRED_AT
+                        : org.jooq.impl.DSL.val(null, LocalDateTime.class))
+                .set(TAKEDOWN_AT, utc(next.takedownAt()))
+                .set(SALE_CYCLE_STARTED_AT, restartedSale ? org.jooq.impl.DSL.val(utc(next.updatedAt())) : SALE_CYCLE_STARTED_AT)
+                .set(FIRST_ON_SALE_PRICE, org.jooq.impl.DSL.when(firstPublicSale, PRICE_MINOR)
+                        .otherwise(FIRST_ON_SALE_PRICE))
+                .set(FIRST_ON_SALE_CATEGORY, org.jooq.impl.DSL.when(firstPublicSale, next.category())
+                        .otherwise(FIRST_ON_SALE_CATEGORY))
+                .set(FIRST_ON_SALE_TRADE_MODE,
+                        org.jooq.impl.DSL.when(firstPublicSale, next.tradeMode() == null ? null : next.tradeMode().name())
+                                .otherwise(FIRST_ON_SALE_TRADE_MODE))
+                .set(FIRST_ON_SALE_AT, org.jooq.impl.DSL.when(firstPublicSale, utc(next.updatedAt()))
+                        .otherwise(FIRST_ON_SALE_AT))
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.listingId().uuid())))
@@ -256,10 +448,97 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     @Override
+    public CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId,
+                                                          SecondhandListingRepository.SellerState state,
+                                                          String cursor, int pageSize) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        Objects.requireNonNull(state, "state");
+        Condition predicate = TENANT_ID.eq(tenantId)
+                .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())));
+        predicate = predicate.and(switch (state) {
+            case ON_SALE -> STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name(),
+                    SecondhandListing.State.REVIEWING.name());
+            case REMOVED -> STATE.eq(SecondhandListing.State.REMOVED.name());
+            case OFFLINE_SOLD -> STATE.eq(SecondhandListing.State.SOLD.name()).and(SOLD_OFFLINE_AT.isNotNull());
+        });
+        String prefix = state.name() + "|";
+        String idCursor = decodeSellerCursor(cursor, prefix);
+        CursorPage<SecondhandListing> page = scanDesc(predicate, idCursor, pageSize);
+        return new CursorPage<>(page.items(), page.nextCursor() == null ? null : prefix + page.nextCursor(),
+                page.hasMore());
+    }
+
+    private static String decodeSellerCursor(String cursor, String prefix) {
+        if (cursor == null || cursor.isBlank()) {
+            return null;
+        }
+        if (!cursor.startsWith(prefix) || !PublicId.isValid(cursor.substring(prefix.length()))) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标与商品状态筛选不匹配");
+        }
+        return cursor.substring(prefix.length());
+    }
+
+    @Override
     public CursorPage<SecondhandListing> findAdminTimelinePage(long tenantId, PublicId sellerId, String cursor,
                                                               int limit) {
         Objects.requireNonNull(sellerId, "sellerId");
         return scanDesc(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid()))), cursor, limit);
+    }
+
+    @Override
+    public PhotoReviewSample sampleSellerPhotos(long tenantId, PublicId sellerId, PublicId listingId,
+            String category, List<PublicId> currentMedia, Instant since, Instant until, int limit) {
+        byte[] seller = CommerceValues.bytes(sellerId);
+        LocalDateTime from = utc(since);
+        LocalDateTime through = utc(until);
+        // This index reads the newest seller rows in order. Apply the eligibility filters after the limit
+        // so a seller with only old or ineligible goods cannot force a long scan for matching rows.
+        var sample = dsl.select(ID, TITLE, CATEGORY, CREATED_AT, DELETED_AT, ANONYMOUS, PRICE_MINOR, MEDIA_IDS, STATE)
+                .from(LISTINGS.forceIndex("idx_sh_photo_review_school_seller"))
+                .where(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(seller)))
+                .orderBy(ID.desc())
+                .limit(limit + 1)
+                .fetch();
+        var candidates = sample.stream().limit(limit)
+                .filter(row -> SecondhandListing.State.ON_SALE.name().equals(row.get(STATE))
+                        || SecondhandListing.State.LOCKED.name().equals(row.get(STATE)))
+                .filter(row -> row.get(DELETED_AT) == null && !row.get(ANONYMOUS)
+                        && row.get(PRICE_MINOR) > 0 && category.equals(row.get(CATEGORY)))
+                .filter(row -> !row.get(CREATED_AT).isBefore(from) && !row.get(CREATED_AT).isAfter(through))
+                .filter(row -> row.get(MEDIA_IDS) != null && !row.get(MEDIA_IDS).isBlank())
+                .map(row -> {
+                    PublicId id = id(row.get(ID));
+                    return new PhotoReviewCandidate(id, row.get(TITLE), row.get(CREATED_AT).toInstant(ZoneOffset.UTC),
+                            reviewMediaIds(row.get(MEDIA_IDS)));
+                })
+                .filter(row -> !row.listingId().equals(listingId))
+                .toList();
+        List<byte[]> media = Stream.concat(currentMedia.stream(), candidates.stream().flatMap(row -> row.mediaIds().stream()))
+                .distinct().map(CommerceValues::bytes).toList();
+        var digests = verifiedPhotoDigests(tenantId, seller, media);
+        return new PhotoReviewSample(candidates, digests, Math.min(limit, sample.size()), sample.size() > limit);
+    }
+
+    private static List<PublicId> reviewMediaIds(String csv) {
+        List<String> tokens = splitCsv(csv);
+        return tokens.stream().allMatch(PublicId::isValid) ? tokens.stream().map(PublicId::parse).toList() : List.of();
+    }
+
+    private Map<PublicId, String> verifiedPhotoDigests(long tenantId, byte[] sellerId, List<byte[]> ids) {
+        if (ids.isEmpty()) return Map.of();
+        Table<?> media = table(name("media_object"));
+        Field<byte[]> id = field(name("media_object", "id"), byte[].class);
+        Field<String> sha256 = field(name("media_object", "sha256"), String.class);
+        return dsl.select(id, sha256).from(media)
+                .where(id.in(ids))
+                .and(field(name("media_object", "tenant_id"), Long.class).eq(tenantId))
+                .and(field(name("media_object", "owner_id"), byte[].class).eq(sellerId))
+                .and(field(name("media_object", "moderation_state"), String.class).eq("APPROVED"))
+                .and(field(name("media_object", "mime_type"), String.class).like("image/%"))
+                .and(field(name("media_object", "quarantine"), Boolean.class).isFalse())
+                .and(field(name("media_object", "deleted_at"), LocalDateTime.class).isNull())
+                .fetch().stream().filter(row -> row.value2().matches("[0-9a-f]{64}"))
+                .collect(Collectors.toMap(row -> id(row.value1()), row -> row.value2()));
     }
 
     @Override
@@ -271,11 +550,10 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 filter == null ? new SecondhandListingRepository.ListingFilter(null, null, null, null, null, null)
                         : filter;
         Condition predicate = TENANT_ID.eq(tenantId)
-                .and(STATE.eq(SecondhandListing.State.ON_SALE.name()));
-        // keyword 只搜标题明文列：描述是密文列，密文不参与 LIKE（与 admin 读模型同一口径）。
-        // % 与 _ 按字面量转义，反斜杠先转义（MySQL 默认 LIKE 转义符）——搜"7折(50%)"不该变成全表。
+                .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                .and(ANONYMOUS.isFalse());
         if (effective.keyword() != null && !effective.keyword().isBlank()) {
-            predicate = predicate.and(TITLE.likeIgnoreCase("%" + likeEscape(effective.keyword().trim()) + "%"));
+            predicate = predicate.and(SecondhandSearchPredicate.matches(dsl, tenantId, effective.keyword(), TITLE, CATEGORY));
         }
         // category 是明文展示列：同样不区分大小写子串、元字符按字面量（契约口径：与 keyword 取交集）。
         if (effective.category() != null && !effective.category().isBlank()) {
@@ -297,6 +575,38 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
             return scanDesc(predicate, cursor, pageSize);
         }
         return compositeScan(tenantId, predicate, effective.sort(), cursor, pageSize);
+    }
+
+    @Override
+    public List<HomeCandidate> homeCandidates(long tenantId, PublicId anchor, boolean featured, int limit) {
+        Condition scope = homeScope(tenantId);
+        if (anchor != null) scope = scope.and(ID.le(CommerceValues.bytes(anchor)));
+        if (featured) scope = scope.and(RANK.isNotNull());
+        var candidates = dsl.select(ID, SELLER_ID).from(LISTINGS).where(scope);
+        return (featured ? candidates.orderBy(RANK.asc(), ID.asc()) : candidates.orderBy(ID.desc()))
+                .limit(limit).fetch(row -> new HomeCandidate(id(row.get(ID)), id(row.get(SELLER_ID))));
+    }
+
+    @Override
+    public List<SecondhandListing> homeListings(long tenantId, List<PublicId> ids) {
+        if (ids.isEmpty()) return List.of();
+        var rows = dsl.select(COLUMNS).from(LISTINGS)
+                .where(homeScope(tenantId).and(ID.in(ids.stream().map(CommerceValues::bytes).toList())))
+                .fetch(this::map);
+        var byId = rows.stream().collect(java.util.stream.Collectors.toMap(SecondhandListing::listingId, row -> row));
+        return ids.stream().map(byId::get).filter(Objects::nonNull).toList();
+    }
+
+    @Override
+    public CursorPage<SecondhandListing> homeRemainder(long tenantId, PublicId anchor, List<PublicId> excluded,
+                                                      PublicId after, int limit) {
+        Condition scope = homeScope(tenantId).and(ID.le(CommerceValues.bytes(anchor)));
+        if (!excluded.isEmpty()) scope = scope.and(ID.notIn(excluded.stream().map(CommerceValues::bytes).toList()));
+        return scanDesc(scope, after == null ? null : after.value(), limit);
+    }
+
+    private static Condition homeScope(long tenantId) {
+        return saleReminderScope(tenantId).and(TAKEDOWN_AT.isNull()).and(hasSellableStock(tenantId));
     }
 
     /**
@@ -438,6 +748,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(TITLE, next.title())
                 .set(DESCRIPTION, cipher.encrypt(next.description().getBytes(StandardCharsets.UTF_8),
                         aad(next.listingId())))
+                .set(DISCLOSURE, ListingDisclosureCodec.encrypt(next.categoryDisclosure(), cipher,
+                        disclosureAad(next.tenantId(), next.listingId())))
                 .set(CONDITION_LEVEL, next.conditionLevel().name())
                 .set(PRICE_MINOR, next.price().minor())
                 .set(CURRENCY, next.price().currency())
@@ -501,6 +813,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .where(TENANT_ID.eq(tenantId))
                 .and(ID.in(uuids.stream().map(UuidBytes::toBytes).toList()))
                 .and(DELETED_AT.isNull())
+                .and(TAKEDOWN_AT.isNull())
                 .fetch()
                 .forEach(row -> {
                     java.util.List<String> tokens = splitCsv(row.get(MEDIA_IDS, String.class));
@@ -576,6 +889,23 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .where(STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name()))
                 .and(DELETED_AT.isNull())
                 .fetch(row -> row.get(TENANT_ID));
+    }
+
+    @Override
+    public CursorPage<SecondhandListingRepository.LegacyListingNotice> findLegacyAnonymousNoticePage(
+            String cursor, int pageSize) {
+        Condition condition = ANONYMOUS.isTrue().and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
+                .and(DELETED_AT.isNull());
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<SecondhandListingRepository.LegacyListingNotice> fetched = dsl
+                .select(TENANT_ID, SELLER_ID, ID).from(LISTINGS).where(condition).orderBy(ID)
+                .limit(pageSize + 1)
+                .fetch(row -> new SecondhandListingRepository.LegacyListingNotice(
+                        requireColumn(row.get(TENANT_ID), "tenant_id", "LegacyListingNotice", null),
+                        id(row.get(SELLER_ID)), id(row.get(ID))));
+        return pageOf(fetched, pageSize, item -> item.listingId().value());
     }
 
     /** 档案状态统计（V45）：GROUP BY state 一条聚合，软删过滤固定成立。 */
@@ -686,7 +1016,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     private Optional<SecondhandListing> fetchOne(Condition condition) {
-        return dsl.select(COLUMNS)
+        return dsl.select(DETAIL_COLUMNS)
                 .from(LISTINGS)
                 .where(condition.and(DELETED_AT.isNull()))
                 .limit(1)
@@ -698,6 +1028,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private SecondhandListing map(Record row) {
         PublicId listingId = requireColumn(id(row.get(ID)), "id", "二手商品", null);
         Long originalPriceMinor = row.get(ORIGINAL_PRICE_MINOR);
+        var saleConfirmation = row.get(LAST_CONFIRMED_ON_SALE_AT);
+        var soldOffline = row.get(SOLD_OFFLINE_AT);
         return new SecondhandListing(
                 listingId,
                 requireColumn(row.get(TENANT_ID), "tenant_id", "二手商品", listingId),
@@ -726,7 +1058,16 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                                 requireColumn(row.get(CURRENCY), "currency", "二手商品", listingId)),
                 tradeModeOf(row.get(TRADE_MODE), listingId),
                 // V169：列是 NOT NULL DEFAULT 0，历史行读回 0 = 没填；不编造"默认 1kg"这种假事实。
-                row.get(WEIGHT_GRAMS) == null ? 0 : row.get(WEIGHT_GRAMS));
+                row.get(WEIGHT_GRAMS) == null ? 0 : row.get(WEIGHT_GRAMS),
+                saleConfirmation == null ? null : saleConfirmation.toInstant(java.time.ZoneOffset.UTC),
+                instant(soldOffline), instant(row.get(SALE_EXPIRED_AT)), instant(row.get(TAKEDOWN_AT)),
+                row.field(DISCLOSURE) == null ? SecondhandListing.CategoryDisclosure.empty()
+                        : ListingDisclosureCodec.decrypt(row.get(DISCLOSURE), cipher,
+                                disclosureAad(row.get(TENANT_ID), listingId)));
+    }
+
+    private static String disclosureAad(long tenantId, PublicId listingId) {
+        return "secondhand-listing-disclosure:" + tenantId + ":" + listingId.value();
     }
 
     /** 交易方式枚举读侧：NULL=历史行未指定（合法）；非空但不在枚举内 = 数据漂移，报错而不是静默放行。 */

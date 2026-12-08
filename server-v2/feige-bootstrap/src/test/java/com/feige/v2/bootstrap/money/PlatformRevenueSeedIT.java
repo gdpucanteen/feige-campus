@@ -128,6 +128,44 @@ class PlatformRevenueSeedIT {
     }
 
     @Test
+    @DisplayName("V273 为存量学校幂等播种补贴负债池，U273 仅移除空账户")
+    void subsidySeedIsReadableIdempotentAndReversible() throws IOException {
+        seedSchool(TENANT + 10);
+        String seed = statementOf("src/main/resources/db/migration/V273__seed_platform_subsidy_account.sql");
+        String rollback = statementOf("src/main/resources/db/migration/rollback/U273__seed_platform_subsidy_account.sql");
+
+        jdbc.execute(seed);
+        jdbc.execute(seed);
+
+        assertThat(subsidyRows(TENANT + 10)).as("重跑迁移语句不能重复开户").isEqualTo(1);
+        LedgerAccount account = ledger.findPlatformAccount(TENANT + 10, LedgerAccountType.PLATFORM_SUBSIDY,
+                        AccountNature.LIABILITY)
+                .orElseThrow(() -> new AssertionError("V273 播种的补贴负债池必须能由账本读取"));
+        assertThat(account.currency()).isEqualTo("CNY");
+        assertThat(account.ownerId()).isNull();
+        assertThat(account.frozen()).isFalse();
+        assertThat(account.accountId().value())
+                .isEqualTo(String.format("00000000-0000-7000-8001-%012x", TENANT + 10));
+
+        jdbc.execute(rollback);
+        assertThat(subsidyRows(TENANT + 10)).as("未使用的空补贴池可安全回滚").isZero();
+    }
+
+    @Test
+    @DisplayName("U273 不移除已有账面余额的补贴账户")
+    void subsidyRollbackKeepsAccountsWithBalance() throws IOException {
+        long tenant = TENANT + 11;
+        seedSchool(tenant);
+        jdbc.execute(statementOf("src/main/resources/db/migration/V273__seed_platform_subsidy_account.sql"));
+        jdbc.update("UPDATE ledger_account SET balance_minor = 1 WHERE tenant_id = ? AND kind = 'PLATFORM_SUBSIDY'",
+                tenant);
+
+        jdbc.execute(statementOf("src/main/resources/db/migration/rollback/U273__seed_platform_subsidy_account.sql"));
+
+        assertThat(subsidyRows(tenant)).as("不得删除承载余额的账务科目").isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("播种出的收入户让佣金腿真的可计划：担保持有户 → 平台收入户，借贷金额相等")
     void seededRevenueAccountMakesTheCommissionLegPlannable() throws IOException {
         final long tenant = 9703L;
@@ -208,6 +246,12 @@ class PlatformRevenueSeedIT {
     private static int revenueRows(long tenantId) {
         Integer rows = jdbc.queryForObject("SELECT COUNT(*) FROM ledger_account"
                 + " WHERE tenant_id = ? AND kind = 'PLATFORM_REVENUE'", Integer.class, tenantId);
+        return rows == null ? 0 : rows;
+    }
+
+    private static int subsidyRows(long tenantId) {
+        Integer rows = jdbc.queryForObject("SELECT COUNT(*) FROM ledger_account"
+                + " WHERE tenant_id = ? AND kind = 'PLATFORM_SUBSIDY'", Integer.class, tenantId);
         return rows == null ? 0 : rows;
     }
 

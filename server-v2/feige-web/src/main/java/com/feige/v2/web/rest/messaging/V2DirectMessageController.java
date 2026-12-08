@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
-import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService.ExpiredListingSummary;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
@@ -75,26 +75,50 @@ public class V2DirectMessageController {
 
     private final DirectMessageApplicationService messages;
     private final StudentVerificationApplicationService profiles;
-    /** 二手准入策略：商品咨询的"双方均须认证学生"判据（执行文档 §1.4），不在私信域重抄一份。 */
-    private final SecondhandPolicyApplicationService secondhandPolicy;
-    /** 商品聚合读取：LISTING 卡片与会话绑定都要先确认商品在本校可见；咨询双方准入也下沉在这里 */
+    /** 商品聚合读取：LISTING 卡片与会话绑定都要先确认商品在本校可见。 */
     private final SecondhandListingApplicationService secondhandListings;
     /** 会话 ↔ 商品绑定（V41 conversation.listing_id）。 */
     private final ConversationListingLinkPort listingLinks;
 
     public V2DirectMessageController(DirectMessageApplicationService messages,
                                      StudentVerificationApplicationService profiles,
-                                     SecondhandPolicyApplicationService secondhandPolicy,
                                      SecondhandListingApplicationService secondhandListings,
                                      ConversationListingLinkPort listingLinks) {
         this.messages = messages;
         this.profiles = profiles;
-        this.secondhandPolicy = secondhandPolicy;
         this.secondhandListings = secondhandListings;
         this.listingLinks = listingLinks;
     }
 
     // ------------------------------------------------------------------ 会话
+
+    @GetMapping("/conversations/{conversationId}")
+    public DmConversation detail(@PathVariable String conversationId, HttpServletRequest request) {
+        var ctx = readContext(request);
+        var id = parseId(conversationId);
+        var detail = messages.detail(ctx, id);
+        PublicId listingId = listingLinks.listingIds(ctx.tenantId(), List.of(id)).get(id);
+        boolean legacyMixedContext = legacyMixedContext(ctx.tenantId(), id, listingId);
+        ExpiredListingSummary listingHistory = listingId == null || !detail.view().historyRestriction().isEmpty()
+                ? null : secondhandListings.expiredListingSummary(ctx.tenant(), listingId, detail.view().peerUserId())
+                        .orElse(null);
+        return toWire(detail.view(), listingId, detail, legacyMixedContext, listingHistory);
+    }
+
+    @GetMapping("/conversations/{conversationId}/messages/{messageId}/context")
+    public DmMessageContext context(@PathVariable String conversationId, @PathVariable String messageId,
+                                    @RequestParam(defaultValue = "20") int before,
+                                    @RequestParam(defaultValue = "20") int after, @RequestParam(required = false) String olderCursor,
+                                    @RequestParam(required = false) String newerCursor, HttpServletRequest request) {
+        var result = messages.context(readContext(request), parseId(conversationId), parseId(messageId), before, after,
+                olderCursor == null ? null : parseId(olderCursor), newerCursor == null ? null : parseId(newerCursor));
+        return new DmMessageContext(toWire(result.target()), result.targetState(),
+                result.items().stream().map(V2DirectMessageController::toWire).toList(),
+                result.olderCursor(), result.newerCursor(), result.hasOlder(), result.hasNewer());
+    }
+
+    public record DmMessageContext(DmMessage target, String targetState, List<DmMessage> items,
+                                   PublicId olderCursor, PublicId newerCursor, boolean hasOlder, boolean hasNewer) {}
 
     @GetMapping("/conversations")
     public DmConversationListResponse conversations(@RequestParam(required = false) String cursor,
@@ -108,8 +132,15 @@ public class V2DirectMessageController {
                 query == null || query.isBlank() ? null : query.strip());
         Map<PublicId, PublicId> listings = listingLinks.listingIds(ctx.tenantId(),
                 page.items().stream().map(DmConversationView::conversationId).toList());
+        Map<PublicId, List<PublicId>> historicalListings = listingLinks.listingIdsForConversations(ctx.tenantId(),
+                page.items().stream().map(DmConversationView::conversationId).toList());
         return new DmConversationListResponse(page.items().stream()
-                .map(view -> toWire(view, listings.get(view.conversationId()))).toList(),
+                .map(view -> {
+                    PublicId listingId = listings.get(view.conversationId());
+                    boolean legacyMixedContext = listingId == null && historicalListings != null
+                            && !historicalListings.getOrDefault(view.conversationId(), List.of()).isEmpty();
+                    return toWire(view, listingId, null, legacyMixedContext);
+                }).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -121,11 +152,11 @@ public class V2DirectMessageController {
     @GetMapping("/unread-summary")
     public DmUnreadSummary unreadSummary(HttpServletRequest request) {
         DirectMessageApplicationService.UnreadSummaryView view = messages.unreadSummary(readContext(request));
-        return new DmUnreadSummary(view.totalUnread(), view.pendingRequests());
+        return new DmUnreadSummary(view.totalUnread(), view.pendingRequests(), view.unreadConversations());
     }
 
     /** 契约 {@code DmUnreadSummary}。 */
-    public record DmUnreadSummary(long totalUnread, long pendingRequests) {
+    public record DmUnreadSummary(long totalUnread, long pendingRequests, long unreadConversations) {
     }
 
     /** 契约 {@code acceptDmRequest}：接受陌生消息请求（幂等，仅接收方语义生效）。 */
@@ -191,12 +222,12 @@ public class V2DirectMessageController {
         DirectMessageApplicationService.ReadStateView view =
                 messages.readState(readContext(request), parseId(conversationId));
         return new DmReadState(view.conversationId().value(), view.peerUserId().value(), view.peerReadAt(),
-                view.readMessageCount(), view.unreadByPeer());
+                view.readMessageCount(), view.unreadByPeer(), view.readThrough() == null ? null : view.readThrough().value());
     }
 
     /** 契约 {@code DmReadState}：已读回执聚合（1:1 会话"对方读了我哪些消息"）。 */
     public record DmReadState(String conversationId, String peerUserId, Instant peerReadAt,
-                              long readMessageCount, long unreadByPeer) {
+                              long readMessageCount, long unreadByPeer, String peerReadThroughMessageId) {
     }
 
     @PostMapping("/conversations")
@@ -204,17 +235,15 @@ public class V2DirectMessageController {
     public DmConversation openConversation(@RequestBody @Valid DmConversationCreateRequest body,
                                            HttpServletRequest request) {
         SocialCommandContext ctx = commandContext(request);
+        if ((body.source() == ConversationSource.ORDER || body.source() == ConversationSource.LISTING)
+                && body.listingId() == null) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("商品咨询入口缺少商品范围");
+        }
         if (body.listingId() != null) {
-            // 商品咨询：双方均须认证学生，商品必须在本校可读，且双方须为该商品的交易双方——
-            // 准入判据下沉在二手商品应用服务，交付层不复制规则。
-            secondhandPolicy.requireCertified(ctx.tenant(), "商品咨询私聊");
-            requirePeerCertified(ctx, body.peerUserId());
             secondhandListings.requireConversationParty(ctx.tenant(), body.listingId(), body.peerUserId());
         }
-        DmConversationView view = messages.openView(ctx, body.peerUserId());
-        if (body.listingId() != null) {
-            listingLinks.bind(ctx.tenantId(), view.conversationId(), body.listingId());
-        }
+        DmConversationView view = body.listingId() == null ? messages.openView(ctx, body.peerUserId())
+                : messages.openListingView(ctx, body.peerUserId(), body.listingId());
         return toWire(view, body.listingId());
     }
 
@@ -233,7 +262,10 @@ public class V2DirectMessageController {
     public record DmConversation(String id, String peerUserId, String peerHandle, String listingId,
                                  String lastMessagePreview, Instant lastMessageAt, Long unreadCount,
                                  Boolean blocked, Boolean pendingRequest,
-                                 Boolean pinned, Boolean muted, Instant createdAt) {
+                                 Boolean pinned, Boolean muted, Instant createdAt, String requestRole, Integer requestRemaining,
+                                 List<String> availableActions, Boolean restrictedByMe, Boolean hidden,
+                                 boolean legacyMixedContext, Map<String, Object> historyRestriction,
+                                 ExpiredListingSummary listingHistory) {
     }
 
     /**
@@ -260,7 +292,6 @@ public class V2DirectMessageController {
                                         HttpServletRequest request) {
         PublicId id = parseId(conversationId);
         SocialCommandContext ctx = readContext(request);
-        requireSecondhandConversationAccess(ctx, id);
         CursorPage<MessageView> page = messages.thread(ctx, id, cursor, limit);
         return new DmMessageListResponse(page.items().stream().map(V2DirectMessageController::toWire).toList(),
                 page.nextCursor(), page.hasMore());
@@ -268,7 +299,7 @@ public class V2DirectMessageController {
 
     /**
      * 会话内消息搜索（V113，契约 {@code GET /dm/conversations/{id}/search}）：
-     * 按 body_search（小写归一化正文副本）做 LIKE，最新优先；参与者与租户闸与 thread 同口径。
+     * 服务端按页读取并解密当前会话的密文后做子串匹配；参与者与租户闸与 thread 同口径。
      */
     @GetMapping("/conversations/{conversationId}/search")
     public DmMessageListResponse searchThread(@PathVariable String conversationId,
@@ -278,7 +309,6 @@ public class V2DirectMessageController {
                                               HttpServletRequest request) {
         PublicId id = parseId(conversationId);
         SocialCommandContext ctx = readContext(request);
-        requireSecondhandConversationAccess(ctx, id);
         CursorPage<MessageView> page = messages.searchThread(ctx, id, keyword, cursor, limit);
         return new DmMessageListResponse(page.items().stream().map(V2DirectMessageController::toWire).toList(),
                 page.nextCursor(), page.hasMore());
@@ -318,15 +348,8 @@ public class V2DirectMessageController {
         // 幂等键以 clientMessageId 为准：WS 帧没有 HTTP 头，只能用这个字段；REST 若继续用头，
         // 同一条消息在 WS ack 丢失后回退 REST 会因换键而落第二行（P1-29）。
         SocialCommandContext ctx = context(request, IdempotencyKey.of(body.clientMessageId().value()));
-        // 会话绑定了二手商品：双方均须认证学生（现行绑定口径，历史绑定不参与发送闸门）
-        List<PublicId> linkedListings = listingLinks.listingIdsForConversations(ctx.tenantId(), List.of(id))
-                .getOrDefault(id, List.of());
-        if (!linkedListings.isEmpty()) {
-            secondhandPolicy.requireCertified(ctx.tenant(), "二手商品会话");
-            requirePeerCertified(ctx, messages.peerIdForConversation(ctx, id));
-        }
         SentMessage sent = messages.sendIn(ctx, id, body.body(), quotedContentOf(ctx.tenant(), body),
-                body.replyToMessageId());
+                body.replyToMessageId(), body.orderId());
         return toWire(sent.message());
     }
 
@@ -356,7 +379,7 @@ public class V2DirectMessageController {
      */
     public record DmMessageSendRequest(@NotNull PublicId clientMessageId, @NotNull MessageKind kind,
                                        @Size(max = 2000) String body, CardType cardType, PublicId cardId,
-                                       PublicId replyToMessageId) {
+                                       PublicId replyToMessageId, PublicId orderId) {
     }
 
     /** 契约 {@code DmMessageSendRequest.kind} 的取值域。 */
@@ -391,35 +414,32 @@ public class V2DirectMessageController {
     // ------------------------------------------------------------------ 私有
 
     private static DmConversation toWire(DmConversationView view, PublicId listingId) {
+        return toWire(view, listingId, null, false);
+    }
+
+    private static DmConversation toWire(DmConversationView view, PublicId listingId,
+                                          DirectMessageApplicationService.ConversationDetail detail,
+                                          boolean legacyMixedContext) {
+        return toWire(view, listingId, detail, legacyMixedContext, null);
+    }
+
+    private static DmConversation toWire(DmConversationView view, PublicId listingId,
+                                          DirectMessageApplicationService.ConversationDetail detail,
+                                          boolean legacyMixedContext, ExpiredListingSummary listingHistory) {
         return new DmConversation(view.conversationId().value(), view.peerUserId().value(), view.peerHandle(),
                 listingId == null ? null : listingId.value(), view.lastMessagePreview(), view.lastMessageAt(),
                 view.unreadCount(), view.blocked(), view.pendingRequest(), view.pinned(), view.muted(),
-                view.createdAt());
+                view.createdAt(), detail == null ? null : detail.role(), detail == null ? null : detail.remaining(),
+                detail == null ? null : detail.actions(), detail == null ? null : detail.restrictedByMe(),
+                detail == null ? null : detail.hidden(), legacyMixedContext,
+                view.historyRestriction().isEmpty() ? null : view.historyRestriction(), listingHistory);
     }
 
-    /**
-     * 商品关联会话的读闸门：建会话时通过不代表认证永不过期；每次打开会话/拉取消息都重新校验。
-     * 普通论坛 IM 没有关联商品时不走该闸门。
-     */
-    private void requireSecondhandConversationAccess(SocialCommandContext ctx, PublicId conversationId) {
-        List<PublicId> linkedListings = listingLinks.listingIdsForConversations(ctx.tenantId(), List.of(conversationId))
-                .getOrDefault(conversationId, List.of());
-        if (linkedListings.isEmpty()) {
-            return;
-        }
-        secondhandPolicy.requireCertified(ctx.tenant(), "商品咨询私聊");
-        requirePeerCertified(ctx, messages.peerIdForConversation(ctx, conversationId));
-    }
-
-    /** 商品咨询的收件人准入：买方开口之前，卖方也必须是本校认证学生（执行文档 §1.4）。 */
-    private void requirePeerCertified(SocialCommandContext ctx, PublicId peerUserId) {
-        StudentVerificationApplicationService.VerificationSnapshot snapshot =
-                profiles.snapshotFor(peerUserId, ctx.tenantId());
-        if (!snapshot.status().verified()
-                || snapshot.verificationSchoolId() == null
-                || snapshot.verificationSchoolId() != ctx.tenantId()) {
-            throw ErrorCode.STUDENT_VERIFICATION_REQUIRED.of("对方尚未完成本校学生认证，暂不可发起咨询");
-        }
+    private boolean legacyMixedContext(long tenantId, PublicId conversationId, PublicId currentListingId) {
+        if (currentListingId != null) return false;
+        Map<PublicId, List<PublicId>> historical = listingLinks.listingIdsForConversations(tenantId,
+                List.of(conversationId));
+        return historical != null && !historical.getOrDefault(conversationId, List.of()).isEmpty();
     }
 
     private static DmMessage toWire(MessageView view) {
@@ -451,7 +471,6 @@ public class V2DirectMessageController {
                     throw ErrorCode.VALIDATION_FAILED.of("CARD 消息必须携带 cardType 与 cardId");
                 }
                 if (body.cardType() == CardType.LISTING) {
-                    secondhandPolicy.requireCertified(actor, "商品咨询");
                     secondhandListings.detail(actor, body.cardId());
                 }
                 yield body.cardId();
@@ -478,8 +497,7 @@ public class V2DirectMessageController {
 
     private SocialCommandContext context(HttpServletRequest request, IdempotencyKey key) {
         ActiveTenant tenant = V2Requests.tenant(request);
-        StudentVerificationApplicationService.VerificationSnapshot snapshot =
-                profiles.snapshotFor(tenant.actorId(), tenant.tenantId());
+        var snapshot = profiles.snapshotFor(tenant.actorId(), tenant.tenantId());
         return new SocialCommandContext(tenant, snapshot.status(), snapshot.verificationSchoolId(), key,
                 snapshot.policyVersion(), TraceIdFilter.of(request));
     }

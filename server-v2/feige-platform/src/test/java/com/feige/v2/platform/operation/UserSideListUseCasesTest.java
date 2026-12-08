@@ -75,6 +75,18 @@ class UserSideListUseCasesTest {
     }
 
     @Test
+    @DisplayName("活动列表执行 CAMPUS_ACTIVITY_READ 学校动作决定")
+    void visibleActivitiesRequiresConfiguredAction() {
+        activities.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().unverified, 4L));
+
+        assertThatThrownBy(() -> activities.visibleActivities(student(), null, 20))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        org.mockito.Mockito.verifyNoInteractions(activityRepo);
+    }
+
+    @Test
     @DisplayName("visibleActivities：游标原样透传给仓储")
     void visibleActivitiesCursorPassThrough() {
         PublicId cursor = PublicId.random();

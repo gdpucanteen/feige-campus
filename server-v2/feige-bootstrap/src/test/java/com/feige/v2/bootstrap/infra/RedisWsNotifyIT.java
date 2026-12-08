@@ -62,6 +62,51 @@ class RedisWsNotifyIT {
     }
 
     @Test
+    void chatFanoutRecordsOnlyTheReceivingReplicaSuccessfulWrites() throws Exception {
+        var time = com.feige.v2.kernel.time.TimeProvider.system();
+        var senderId = PublicId.random();
+        var receiverId = PublicId.random();
+        var peer = PublicId.random();
+        var conversation = PublicId.random();
+        try (var sending = new com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery(senderId, time);
+             var receiving = new com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery(receiverId, time)) {
+            var written = new LinkedBlockingQueue<PublicId>();
+            var marked = new LinkedBlockingQueue<PublicId>();
+            receiving.onDelivered(receipt -> marked.add(receipt.messageId()));
+            var subscriber = new com.feige.v2.infrastructure.realtime.RedisChatFanoutSubscriber(receiving);
+            var publisher = new com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher(sending, redis);
+            var channel = new ChannelTopic(com.feige.v2.infrastructure.realtime.RedisChatFanoutPublisher.CHANNEL);
+            listenerContainer.addMessageListener(subscriber, channel);
+            try {
+                var first = PublicId.random();
+                var second = PublicId.random();
+                var now = Instant.now();
+                receiving.registerSession(new com.feige.v2.social.domain.RealtimeRouteToken(peer, receiverId, 1,
+                        now, now.plusSeconds(300)), payload -> {
+                            written.add(payload.messageId());
+                            return payload.messageId().equals(first);
+                        });
+                for (var id : java.util.List.of(first, second)) {
+                    var receipt = new com.feige.v2.social.port.RealtimeDeliveryPort.Receipt(peer, conversation,
+                            id, "{\"kind\":\"TEXT\"}", id.value());
+                    assertThat(publisher.deliver(receipt).outcome())
+                            .isEqualTo(com.feige.v2.social.port.RealtimeDeliveryPort.Outcome.ROUTED_REMOTE);
+                    assertThat(written.poll(5, TimeUnit.SECONDS)).isEqualTo(id);
+                }
+                assertThat(marked.poll(5, TimeUnit.SECONDS)).isEqualTo(first);
+                assertThat(marked.poll(100, TimeUnit.MILLISECONDS)).isNull();
+                receiving.registerSession(new com.feige.v2.social.domain.RealtimeRouteToken(peer, receiverId, 2,
+                        now, now.plusSeconds(300)), payload -> true);
+                publisher.deliver(new com.feige.v2.social.port.RealtimeDeliveryPort.Receipt(peer, conversation,
+                        second, "{\"kind\":\"TEXT\"}", second.value()));
+                assertThat(marked.poll(5, TimeUnit.SECONDS)).isEqualTo(second);
+            } finally {
+                listenerContainer.removeMessageListener(subscriber);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("deliver → 订阅侧收到同租户频道上的完整通知负载")
     void deliverFansOutToSubscriber() throws Exception {
         NotificationDelivery delivery = new NotificationDelivery(PublicId.random(), 7L, PublicId.random(),

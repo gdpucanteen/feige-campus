@@ -1,5 +1,5 @@
 <template>
-  <view class="lowcode-swiper-banner" :style="{ height: `${height}rpx` }">
+  <view class="lowcode-swiper-banner" :style="{ height: `${rpxLength(height)}` }">
     <swiper :autoplay="autoplay" :interval="intervalMs" circular>
       <swiper-item v-for="slide in slides" :key="slide.assetId">
         <lowcode-image
@@ -14,6 +14,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import LowcodeImage from './LowcodeImage.vue'
 
 type Slide = { assetId: string; alt?: string }

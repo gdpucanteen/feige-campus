@@ -197,6 +197,27 @@ describe('uploadMediaFile（H5 同源代理上传）', () => {
     vi.restoreAllMocks()
   })
 
+  it.each(['read', 'create', 'bytes'])('原编辑会话在 %s 失效后停止下一步上传', async stage => {
+    process.env.TARO_ENV = 'h5'
+    let active = true
+    mockReadFile.mockImplementation(({ success }) => {
+      if (stage === 'read') active = false
+      success({ data: arrayBufferOf('fixture') })
+    })
+    const post = vi.spyOn(apiClient, 'post').mockImplementation(async () => {
+      if (stage === 'create') active = false
+      return { id: 'held' } as never
+    })
+    const bytes = vi.spyOn(apiClient, 'postBytes').mockImplementation(async () => {
+      if (stage === 'bytes') active = false
+      return {} as never
+    })
+    const assertCurrent = () => { if (!active) throw new Error('closed') }
+    await expect(uploadMediaFile({ filePath: 'tmp://fixture', purpose: 'CONTENT_IMAGE' }, { assertCurrent })).rejects.toThrow('closed')
+    expect(post).toHaveBeenCalledTimes(stage === 'read' ? 0 : 1)
+    expect(bytes).toHaveBeenCalledTimes(stage === 'bytes' ? 1 : 0)
+  })
+
   it('H5 走同源 /media/{id}/bytes 代理，不做跨域直传，且不要求 uploadUrl', async () => {
     process.env.TARO_ENV = 'h5'
     mockReadFile.mockImplementation(({ success }: { success: (res: { data: ArrayBuffer }) => void }) =>

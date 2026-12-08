@@ -108,6 +108,22 @@ public final class CommerceFakes {
     public static final class SecondhandOrders implements SecondhandOrderRepository {
 
         private final Map<PublicId, SecondhandOrder> store = new ConcurrentHashMap<>();
+        private final Map<Long, Integer> giftClaimHoursByTenant = new ConcurrentHashMap<>();
+        private int unscopedReads;
+        private int tenantScopedReads;
+
+        public synchronized void resetReadCalls() {
+            unscopedReads = 0;
+            tenantScopedReads = 0;
+        }
+
+        public synchronized int unscopedReads() {
+            return unscopedReads;
+        }
+
+        public synchronized int tenantScopedReads() {
+            return tenantScopedReads;
+        }
 
         public synchronized void put(SecondhandOrder order) {
             store.put(order.orderId(), order);
@@ -132,7 +148,14 @@ public final class CommerceFakes {
 
         @Override
         public synchronized Optional<SecondhandOrder> findById(PublicId orderId) {
+            unscopedReads++;
             return Optional.ofNullable(store.get(orderId));
+        }
+
+        @Override
+        public synchronized Optional<SecondhandOrder> findByIdInTenant(PublicId orderId, long tenantId) {
+            tenantScopedReads++;
+            return Optional.ofNullable(store.get(orderId)).filter(order -> order.tenantId() == tenantId);
         }
 
         @Override
@@ -163,8 +186,25 @@ public final class CommerceFakes {
                                                                                  String cursor, int limit) {
             return page(store.values().stream()
                     .filter(order -> order.orderState().awaitingPayment())
+                    .filter(SecondhandOrder::paymentRequired)
                     .filter(order -> !order.createdAt().isAfter(createdBefore))
                     .toList(), SecondhandOrder::orderId, cursor, limit);
+        }
+
+        @Override
+        public synchronized CursorPage<FreeGiftClaimCandidate> findDueFreeGiftClaims(Instant now, String cursor,
+                                                                                      int limit) {
+            return page(store.values().stream()
+                    .filter(SecondhandOrder::freeGift)
+                    .filter(order -> order.orderState().awaitingPayment())
+                    .filter(order -> order.giftClaimDeadlineAt() != null)
+                    .map(order -> new FreeGiftClaimCandidate(order, order.giftClaimDeadlineAt()))
+                    .filter(candidate -> !candidate.deadline().isAfter(now))
+                    .toList(), candidate -> candidate.order().orderId(), cursor, limit);
+        }
+
+        public synchronized void giftClaimHours(long tenantId, int hours) {
+            giftClaimHoursByTenant.put(tenantId, hours);
         }
 
         @Override
@@ -278,6 +318,22 @@ public final class CommerceFakes {
     public static final class SecondhandListings implements SecondhandListingRepository {
 
         private final Map<PublicId, SecondhandListing> store = new ConcurrentHashMap<>();
+        private int unscopedReads;
+        private int tenantScopedReads;
+
+        public synchronized void resetReadCalls() {
+            unscopedReads = 0;
+            tenantScopedReads = 0;
+        }
+
+        public synchronized int unscopedReads() {
+            return unscopedReads;
+        }
+
+        public synchronized int tenantScopedReads() {
+            return tenantScopedReads;
+        }
+
         /** 软删集合（P2-4）：与真库 deleted_at IS NULL 同口径，所有读路径固定排除。 */
         private final Set<PublicId> deleted = ConcurrentHashMap.newKeySet();
 
@@ -305,7 +361,15 @@ public final class CommerceFakes {
 
         @Override
         public synchronized Optional<SecondhandListing> findById(PublicId listingId) {
+            unscopedReads++;
             return Optional.ofNullable(store.get(listingId)).filter(item -> !deleted.contains(listingId));
+        }
+
+        @Override
+        public synchronized Optional<SecondhandListing> findByIdInTenant(PublicId listingId, long tenantId) {
+            tenantScopedReads++;
+            return Optional.ofNullable(store.get(listingId))
+                    .filter(item -> !deleted.contains(listingId) && item.tenantId() == tenantId);
         }
 
         @Override
@@ -337,10 +401,24 @@ public final class CommerceFakes {
         @Override
         public synchronized CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId,
                                                                           String cursor, int pageSize) {
+            return findPageBySeller(tenantId, sellerId, null, cursor, pageSize);
+        }
+
+        @Override
+        public synchronized CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId,
+                                                                          SellerState state, String cursor, int pageSize) {
+            String prefix = state == null ? "" : state.name() + "|";
+            String idCursor = cursor == null || cursor.isBlank() ? null
+                    : state != null && cursor.startsWith(prefix) ? cursor.substring(prefix.length()) : cursor;
             return page(store.values().stream()
                     .filter(listing -> !deleted.contains(listing.listingId()))
                     .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
-                    .toList(), SecondhandListing::listingId, cursor, pageSize);
+                    .filter(listing -> state == null
+                            || state == SellerState.REMOVED && listing.state() == SecondhandListing.State.REMOVED
+                            || state == SellerState.ON_SALE && (listing.state() == SecondhandListing.State.ON_SALE
+                                    || listing.state() == SecondhandListing.State.LOCKED
+                                    || listing.state() == SecondhandListing.State.REVIEWING))
+                    .toList(), SecondhandListing::listingId, idCursor, pageSize);
         }
 
         @Override
@@ -357,6 +435,7 @@ public final class CommerceFakes {
                     .filter(listing -> !deleted.contains(listing.listingId()))
                     .filter(listing -> listing.tenantId() == tenantId)
                     .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
+                    .filter(listing -> !listing.anonymous())
                     .filter(listing -> keyword == null || keyword.isBlank()
                             || listing.title().toLowerCase(java.util.Locale.ROOT)
                                     .contains(keyword.trim().toLowerCase(java.util.Locale.ROOT)))
@@ -622,6 +701,12 @@ public final class CommerceFakes {
         public java.util.List<ReviewRecord> all() {
             return java.util.List.copyOf(records);
         }
+
+        @Override
+        public java.util.Optional<ReviewRecord> findLatestForListing(long tenantId, PublicId listingId) {
+            return records.stream().filter(row -> row.tenantId() == tenantId && row.listingId().equals(listingId))
+                    .max(java.util.Comparator.comparing(ReviewRecord::decisionAt));
+        }
     }
 
     /** 二手全局设置假件：默认无行（策略服务回落文档默认口径），put 可注入指定版本。 */
@@ -734,6 +819,10 @@ public final class CommerceFakes {
 
         /** V91：培训考试通过时刻，独立于 RiderProfile 记录（未进聚合，与生产列同口径）。 */
         private final Map<PublicId, Instant> trainingPassedAt = new ConcurrentHashMap<>();
+        private final Map<PublicId, TrainingAttemptFact> trainingAttempts = new ConcurrentHashMap<>();
+
+        public record TrainingAttemptFact(String examVersion, int score, String answerFactsJson, Instant attemptedAt) {
+        }
 
         /** 测试夹具：平台侧已建好的档案行（含审批/停用事实）。生产代码没有这个入口。 */
         public synchronized void put(RiderProfile profile) {
@@ -977,16 +1066,27 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt) {
+        public synchronized Optional<Instant> recordTrainingAttempt(long tenantId, PublicId riderId,
+                                                                     String examVersion, int score,
+                                                                     String answerFactsJson, Instant attemptedAt,
+                                                                     boolean passed) {
             RiderProfile profile = store.get(riderId);
-            if (profile == null || profile.tenantId() != tenantId || trainingPassedAt.containsKey(riderId)) {
-                return false;
+            if (profile == null || profile.tenantId() != tenantId) {
+                return Optional.empty();
             }
-            trainingPassedAt.put(riderId, passedAt);
+            Instant existingPass = trainingPassedAt.get(riderId);
+            if (existingPass != null) return Optional.of(existingPass);
+            trainingAttempts.put(riderId,
+                    new TrainingAttemptFact(examVersion, score, answerFactsJson, attemptedAt));
+            if (passed) trainingPassedAt.put(riderId, attemptedAt);
             // 与生产一致：写事实也推进整行版本（自助半区 version +1）。
             store.put(riderId, new RiderProfile(
                     withVersion(profile.selfService(), profile.version() + 1), profile.qualification()));
-            return true;
+            return passed ? Optional.of(attemptedAt) : Optional.empty();
+        }
+
+        public synchronized Optional<TrainingAttemptFact> trainingAttempt(PublicId riderId) {
+            return Optional.ofNullable(trainingAttempts.get(riderId));
         }
 
         /** 测试夹具：直接把某骑手置为"已通过培训考试"。 */
@@ -1038,16 +1138,71 @@ public final class CommerceFakes {
     }
 
     public static final class ErrandOrders implements ErrandOrderRepository {
+        @Override
+        public Optional<ContactParties> contactParties(long tenantId, PublicId orderId) {
+            return findByIdInTenant(orderId, tenantId).map(order -> new ContactParties(order.publisherId(),
+                    order.riderId(), order.orderState(), order.completedAt(), order.policy().phoneVisibleMinutes()));
+        }
+
+        @Override
+        public Optional<AdminOrderSummary> adminSummary(long tenantId, PublicId id) {
+            return findByIdInTenant(id, tenantId).map(ErrandOrders::summary);
+        }
+
+        @Override
+        public Optional<AdminFulfillmentText> adminFulfillmentText(long tenantId, PublicId id) {
+            return findByIdInTenant(id, tenantId).map(row -> new AdminFulfillmentText(row.pickUpPoint(),
+                    row.deliverToPoint(), row.itemDescription()));
+        }
+
+        @Override
+        public CursorPage<AdminOrderSummary> adminSummaryPage(long tenantId, AdminFilter filter, String cursor, int limit) {
+            return summaries(findAdminPage(tenantId, filter, cursor, limit));
+        }
+
+        @Override
+        public CursorPage<AdminOrderSummary> rescueSummaryPage(long tenantId, String reason, String cursor,
+                int limit, Instant now, java.time.Duration retryDelay) {
+            return summaries(findRescueQueue(tenantId, reason, cursor, limit, now, retryDelay));
+        }
+
+        private static CursorPage<AdminOrderSummary> summaries(CursorPage<ErrandOrder> page) {
+            return new CursorPage<>(page.items().stream().map(ErrandOrders::summary).toList(), page.nextCursor(), page.hasMore());
+        }
+
+        private static AdminOrderSummary summary(ErrandOrder row) {
+            var source = row.source();
+            return new AdminOrderSummary(row.orderId(), row.orderNo(), row.orderState().name(),
+                    row.completion() == null ? null : row.completion().method().name(), row.blockReason().name(),
+                    row.riskLevel().name(), row.dispute().status().name(), row.autoCompleteDeadlineAt(), row.deliveredAt(),
+                    row.completedAt(), row.publisherId(), row.riderId(), row.fee().minor(), row.fee().currency(),
+                    row.closeKind() == null ? null : row.closeKind().name(), row.createdAt(), row.version(),
+                    row.itemType(), row.itemValueMinor(), row.serviceWindowEnd(), source == null ? "NONE" : source.kind(),
+                    source == null ? null : source.sourceOrderId(), source == null ? null : source.pricingRevision());
+        }
 
         private final Map<PublicId, ErrandOrder> store = new ConcurrentHashMap<>();
+        public int forUpdateLookups;
 
         public synchronized void put(ErrandOrder order) {
             store.put(order.orderId(), order);
         }
 
+        /** 测试观测点：当前落库订单条数（不参与生产契约）。 */
+        public synchronized int size() {
+            return store.size();
+        }
+
         @Override
         public synchronized Optional<ErrandOrder> findById(PublicId orderId) {
             return Optional.ofNullable(store.get(orderId));
+        }
+
+        /** S8 并发验收观察点：生产邀约/拒绝写必须先锁定同租户订单行。 */
+        @Override
+        public synchronized Optional<ErrandOrder> findByIdInTenantForUpdate(PublicId orderId, long tenantId) {
+            forUpdateLookups++;
+            return ErrandOrderRepository.super.findByIdInTenant(orderId, tenantId);
         }
 
         @Override
@@ -1081,6 +1236,16 @@ public final class CommerceFakes {
                     .filter(order -> order.acceptedAt() != null
                             && !order.acceptedAt().isBefore(from) && order.acceptedAt().isBefore(to))
                     .count();
+        }
+
+        @Override
+        public synchronized Map<ErrandOrderState, Integer> countByStates(long tenantId,
+                                                                          Set<ErrandOrderState> states) {
+            Map<ErrandOrderState, Integer> counts = new LinkedHashMap<>();
+            store.values().stream().filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> states.contains(order.orderState()))
+                    .forEach(order -> counts.merge(order.orderState(), 1, Integer::sum));
+            return Map.copyOf(counts);
         }
 
         /** 催单旁路状态（P1）：urge_count/last_urge_at 不在聚合 record 上，fake 用旁路 map 存。 */
@@ -1212,10 +1377,19 @@ public final class CommerceFakes {
         @Override
         public synchronized CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
                                                                     String cursor, int pageSize) {
+            return findPageByParty(role, tenantId, partyId, cursor, pageSize, null);
+        }
+
+        /** 与 jOOQ 侧同谓词：租户 + 当事人及可选状态筛选。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
+                                                                    String cursor, int pageSize,
+                                                                    ErrandOrderState state) {
             List<ErrandOrder> mine = store.values().stream()
                     .filter(order -> order.tenantId() == tenantId)
                     .filter(order -> role == PartyRole.PUBLISHER
                             ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
+                    .filter(order -> state == null || order.orderState() == state)
                     .toList();
             return page(mine, ErrandOrder::orderId, cursor, pageSize);
         }
@@ -1234,9 +1408,17 @@ public final class CommerceFakes {
         @Override
         public synchronized CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor,
                                                                       int pageSize) {
+            return findVisibleTasks(tenantId, keyword, cursor, pageSize, true);
+        }
+
+        @Override
+        public synchronized CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor,
+                                                                      int pageSize,
+                                                                      boolean includeAwaitingAcceptance) {
             List<ErrandOrder> matched = store.values().stream()
                     .filter(order -> order.tenantId() == tenantId)
-                    .filter(order -> (order.orderState() == ErrandOrderState.PAID && order.riderId() == null)
+                    .filter(order -> (includeAwaitingAcceptance && order.orderState() == ErrandOrderState.PAID
+                            && order.riderId() == null)
                             || order.orderState() == ErrandOrderState.ACCEPTED
                             || order.orderState() == ErrandOrderState.PICKED_UP
                             || order.orderState() == ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION)
@@ -1296,7 +1478,7 @@ public final class CommerceFakes {
          */
         @Override
         public synchronized CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason,
-                                                                    String cursor, int limit) {
+                                                                    String cursor, int limit, Instant now, java.time.Duration settlementRetryDelay) {
             List<ErrandOrder> blocked = store.values().stream()
                     .filter(order -> order.tenantId() == tenantId)
                     .filter(order -> order.blockReason() != null && !"NONE".equals(order.blockReason().name()))
@@ -1410,6 +1592,18 @@ public final class CommerceFakes {
                     .max(Comparator.comparing(ErrandOrder::orderId, BY_ID));
         }
 
+        @Override
+        public synchronized java.util.Optional<ErrandOrder> findPickedUpBySource(long tenantId, String sourceKind,
+                                                                                PublicId sourceOrderId) {
+            return store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> order.source() != null && sourceKind.equals(order.source().kind())
+                            && sourceOrderId.equals(order.source().sourceOrderId()))
+                    .filter(order -> order.pickedUpAt() != null || order.deliveredAt() != null
+                            || order.completedAt() != null || order.orderState().pickedUpOrLater())
+                    .max(Comparator.comparing(ErrandOrder::orderId, BY_ID));
+        }
+
         /** 与 jOOQ 侧同谓词：总数那一组再叠加三种完成态。 */
         @Override
         public synchronized int countCompletedByParty(long tenantId, PublicId partyId, PartyRole role) {
@@ -1419,6 +1613,19 @@ public final class CommerceFakes {
                             ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
                     .filter(order -> order.orderState().completed())
                     .count();
+        }
+
+        @Override
+        public synchronized java.util.Optional<ErrandOrder> findUnresolvedRefundBySource(long tenantId,
+                String sourceKind, PublicId sourceOrderId) {
+            return store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> order.source() != null && sourceKind.equals(order.source().kind())
+                            && sourceOrderId.equals(order.source().sourceOrderId()))
+                    .filter(order -> order.paymentState() == PaymentState.REFUND_REQUESTED
+                            || order.orderState() == ErrandOrderState.CANCELLED && !order.coveredBySource()
+                            && !order.sellerAdvance() && order.paidAmount().isGreaterThan(order.refundedAmount()))
+                    .max(Comparator.comparing(ErrandOrder::orderId, BY_ID));
         }
 
         public synchronized List<ErrandOrder> all() {
@@ -1441,6 +1648,32 @@ public final class CommerceFakes {
         @Override
         public synchronized void ensureStock(PublicId listingId, long tenantId, int quantity) {
             available.putIfAbsent(listingId, quantity);
+        }
+
+        @Override
+        public synchronized int availableStock(PublicId listingId, long tenantId) {
+            return available.getOrDefault(listingId, 0);
+        }
+
+        @Override
+        public synchronized boolean compareAndSetAvailable(PublicId listingId, long tenantId,
+                                                           int expectedAvailable, int quantity) {
+            return available.replace(listingId, expectedAvailable, quantity);
+        }
+
+        @Override
+        public synchronized Map<PublicId, Integer> availableStock(long tenantId, List<PublicId> listingIds) {
+            Map<PublicId, Integer> result = new LinkedHashMap<>();
+            for (PublicId id : listingIds) {
+                if (available.containsKey(id)) result.put(id, available.get(id));
+            }
+            return Map.copyOf(result);
+        }
+
+        @Override
+        public synchronized int activeReservations(PublicId listingId, long tenantId) {
+            return (int) held.getOrDefault(listingId, Map.of()).values().stream()
+                    .filter(reservation -> !reservation.consumed()).count();
         }
 
         @Override
@@ -1529,22 +1762,32 @@ public final class CommerceFakes {
         @Override
         public synchronized Outcome submit(SettlementCommand command) {
             submissions.add(command);
-            if (rejected.contains(command.businessEventId())) {
+            SettlementCommand existing = accepted.get(command.businessEventId());
+            if (existing != null && !command.hasSameSettlementPayloadAs(existing)) {
+                throw com.feige.v2.kernel.error.ErrorCode.IDEMPOTENT_KEY_REUSED.of(
+                        "结算幂等键被不同资金载荷复用: " + command.businessEventId());
+            }
+            if (existing == null && rejected.contains(command.businessEventId())) {
                 return Outcome.REJECTED;
             }
-            if (accepted.putIfAbsent(command.businessEventId(), command) == null) {
-                queueStates.put(command.businessEventId(), "PENDING");
-                return Outcome.ACCEPTED;
+            if (existing != null && !rejected.contains(command.businessEventId())) {
+                return Outcome.DUPLICATE;
             }
-            return Outcome.DUPLICATE;
+            rejected.remove(command.businessEventId());
+            accepted.put(command.businessEventId(), command);
+            queueStates.put(command.businessEventId(), "PENDING");
+            return Outcome.ACCEPTED;
         }
 
         @Override
         public synchronized List<SettlementCommand> claimPending(String workerId, int batch) {
+            java.util.Set<String> seenAggregates = new java.util.HashSet<>();
             return accepted.values().stream()
                     .filter(command -> "PENDING".equals(queueStates.get(command.businessEventId())))
                     .sorted(Comparator.comparing(SettlementCommand::requestedAt)
                             .thenComparing(SettlementCommand::businessEventId))
+                    .filter(command -> seenAggregates.add(
+                            command.tenantId() + ":" + command.aggregateId().value()))
                     .limit(batch)
                     .toList();
         }
@@ -1561,7 +1804,12 @@ public final class CommerceFakes {
 
         @Override
         public synchronized boolean markRejected(String businessEventId, String reason) {
-            return queueStates.replace(businessEventId, "PENDING", "REJECTED");
+            boolean rejectedNow = queueStates.replace(businessEventId, "PENDING", "REJECTED");
+            if (rejectedNow) {
+                // submit 对已入队且被 worker 拒绝的命令按生产端口语义复位重排，而不是同步返回 REJECTED。
+                rejected.add(businessEventId);
+            }
+            return rejectedNow;
         }
 
         public String queueState(String businessEventId) {
@@ -1590,6 +1838,15 @@ public final class CommerceFakes {
 
         private final Map<PublicId, PaymentFacts> facts = new ConcurrentHashMap<>();
         private final Map<String, PublicId> settlementAccounts = new ConcurrentHashMap<>();
+        private final java.util.Set<String> liveSecondhand = ConcurrentHashMap.newKeySet();
+
+        public void markLiveSecondhand(long tenantId, PublicId orderId) {
+            liveSecondhand.add(tenantId + ":" + orderId.value());
+        }
+
+        public boolean hasLiveSecondhandPayment(long tenantId, PublicId orderId) {
+            return liveSecondhand.contains(tenantId + ":" + orderId.value());
+        }
 
         public PaymentFacts recordPayment(PublicId paymentId, PublicId orderId, long tenantId, Money amount,
                                           PublicId payerAccountId, PublicId holdingAccountId, Instant at) {
@@ -1725,7 +1982,8 @@ public final class CommerceFakes {
 
         @Override
         public void complete(String scopedKey, PublicId resultId, Instant completedAt) {
-            claims.computeIfPresent(scopedKey, (key, claim) -> claim.completed(completedAt));
+            claims.computeIfPresent(scopedKey, (key, claim) -> new Claim(key, claim.actorId(), claim.tenantId(),
+                    claim.action(), resultId, claim.claimedAt(), completedAt, claim.requestFingerprint()));
         }
 
         @Override
@@ -1954,6 +2212,18 @@ public final class CommerceFakes {
         }
 
         @Override
+        public synchronized int countPendingOrAccepted(long tenantId, PublicId orderId,
+                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage, PublicId riderId) {
+            return (int) findByOrder(tenantId, orderId, stage).stream()
+                    .filter(evidence -> evidence.uploadedBy().equals(riderId))
+                    .filter(evidence -> evidence.status()
+                            == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.PENDING
+                            || evidence.status()
+                                    == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.ACCEPTED)
+                    .count();
+        }
+
+        @Override
         public synchronized CursorPage<com.feige.v2.commerce.domain.errand.ErrandEvidence> scanByReviewStatus(
                 long tenantId, com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage, String reviewStatus,
                 String cursor, int limit) {
@@ -2111,6 +2381,12 @@ public final class CommerceFakes {
         }
 
         @Override
+        public Optional<Status> status(long tenantId, PublicId orderId) {
+            return find(tenantId, orderId).map(row -> new Status(row.attempts(), row.maxAttempts(),
+                    row.lockedUntil(), row.resetCount()));
+        }
+
+        @Override
         public synchronized Optional<ReceiptCode> find(long tenantId, PublicId orderId) {
             return Optional.ofNullable(store.get(orderId)).filter(code -> code.tenantId() == tenantId);
         }
@@ -2153,14 +2429,14 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion,
+        public synchronized boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion, byte[] displayCiphertext,
                                           int maxAttempts, Instant at, long expectVersion) {
             ReceiptCode current = store.get(orderId);
             if (current == null || current.tenantId() != tenantId || current.version() != expectVersion) {
                 return false;
             }
             store.put(orderId, new ReceiptCode(orderId, tenantId, nextHash, saltVersion,
-                    current.displayCiphertext(), maxAttempts, 0, null, current.resetCount() + 1, null, at,
+                    displayCiphertext, maxAttempts, 0, null, current.resetCount() + 1, null, at,
                     expectVersion + 1));
             return true;
         }
@@ -2264,8 +2540,15 @@ public final class CommerceFakes {
         private final Map<String, SlaTaskRow> store = new ConcurrentHashMap<>();
 
         @Override
+        public java.util.List<SlaTaskRow> openForOrders(long tenantId, java.util.List<PublicId> orderIds) {
+            return store.values().stream().filter(row -> row.tenantId() == tenantId
+                    && row.status() == SlaTaskStatus.OPEN && orderIds.contains(row.orderId())).toList();
+        }
+
+        @Override
         public synchronized boolean insert(SlaTaskRow row) {
-            return store.putIfAbsent(dedupeKey(row.tenantId(), row.orderId(), row.kind()), row) == null;
+            if (findByDedupe(row.tenantId(), row.orderId(), row.kind()).filter(task -> task.status() == SlaTaskStatus.OPEN).isPresent()) return false;
+            return store.putIfAbsent(row.id().value(), row) == null;
         }
 
         @Override
@@ -2279,6 +2562,11 @@ public final class CommerceFakes {
         }
 
         @Override
+        public Optional<SlaTaskRow> findSummary(long tenantId, PublicId id) {
+            return find(tenantId, id).map(SlaTaskRow::withoutResult);
+        }
+
+        @Override
         public synchronized Optional<SlaTaskRow> find(long tenantId, PublicId id) {
             return Optional.ofNullable(store.get(id.value())).filter(row -> row.tenantId() == tenantId);
         }
@@ -2286,7 +2574,31 @@ public final class CommerceFakes {
         @Override
         public synchronized Optional<SlaTaskRow> findByDedupe(long tenantId, PublicId orderId,
                                                              com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind kind) {
-            return Optional.ofNullable(store.get(dedupeKey(tenantId, orderId, kind)));
+            return store.values().stream().filter(row -> row.tenantId() == tenantId && row.orderId().equals(orderId)
+                    && row.kind() == kind).sorted(Comparator.comparing(row -> row.status() != SlaTaskStatus.OPEN)).findFirst();
+        }
+
+        @Override
+        public CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit, boolean includeResult) {
+            var rows = store.values().stream()
+                    .filter(row -> row.tenantId() == anchor.tenantId() && row.orderId().equals(anchor.orderId())
+                            && row.kind() == anchor.kind())
+                    .filter(row -> before == null || row.id().value().compareTo(before.value()) < 0)
+                    .sorted(java.util.Comparator.comparing((SlaTaskRow row) -> row.id().value()).reversed())
+                    .limit((long) limit + 1).map(row -> includeResult ? row : row.withoutResult()).toList();
+            var items = rows.subList(0, Math.min(rows.size(), limit));
+            return CursorPage.of(items, rows.size() > limit ? items.getLast().id().value() : null);
+        }
+
+        @Override
+        public CursorPage<SlaTaskRow> page(long tenantId,
+                                                        com.feige.v2.commerce.port.ErrandSlaTaskRepository.SlaTaskStatus status,
+                                                        com.feige.v2.commerce.domain.errand.ErrandSlaLayer layer,
+                                                        com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind kind,
+                                                        String cursor, int limit, boolean includeResult) {
+            var result = page(tenantId, status, layer, kind, cursor, limit);
+            return includeResult ? result : new CursorPage<>(result.items().stream().map(SlaTaskRow::withoutResult).toList(),
+                    result.nextCursor(), result.hasMore());
         }
 
         @Override
@@ -2349,6 +2661,13 @@ public final class CommerceFakes {
         public synchronized Optional<AppealRow> findByOrder(long tenantId, PublicId orderId) {
             return store.values().stream().filter(row -> row.tenantId() == tenantId
                     && row.orderId().equals(orderId)).findFirst();
+        }
+
+        @Override
+        public List<AppealSummary> summaries(long tenantId, AppealStatus status) {
+            return list(tenantId, status).stream().map(row -> new AppealSummary(row.id(), row.orderId(),
+                    row.appealedBy(), row.status(), row.resolvedBy(), row.resolvedAt(),
+                    row.createdAt(), row.updatedAt(), row.rowVersion())).toList();
         }
 
         @Override
@@ -2440,9 +2759,33 @@ public final class CommerceFakes {
             implements com.feige.v2.commerce.port.SecondhandListingWantRepository {
 
         private final Map<String, Instant> store = new ConcurrentHashMap<>();
+        private final Map<String, int[]> daily = new ConcurrentHashMap<>();
+        private final Map<String, Instant> lastWant = new ConcurrentHashMap<>();
 
         private static String key(long tenantId, PublicId listingId, PublicId userId) {
             return tenantId + ":" + listingId.value() + ":" + userId.value();
+        }
+
+        @Override
+        public synchronized com.feige.v2.commerce.port.SecondhandListingWantRepository.Admission reserveWant(
+                long tenantId, PublicId listingId, PublicId userId, Instant at,
+                boolean unlimited, Integer dailyLimit, int cooldownSeconds) {
+            if (store.containsKey(key(tenantId, listingId, userId))) {
+                return com.feige.v2.commerce.port.SecondhandListingWantRepository.Admission.ALREADY_WANTED;
+            }
+            String userKey = tenantId + ":" + userId.value() + ":" + at.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+            int used = daily.getOrDefault(userKey, new int[] {0})[0];
+            if (!unlimited && used >= dailyLimit) {
+                return com.feige.v2.commerce.port.SecondhandListingWantRepository.Admission.DAILY_LIMIT;
+            }
+            Instant last = lastWant.get(tenantId + ":" + userId.value());
+            if (cooldownSeconds > 0 && last != null
+                    && java.time.Duration.between(last, at).getSeconds() < cooldownSeconds) {
+                return com.feige.v2.commerce.port.SecondhandListingWantRepository.Admission.COOLDOWN;
+            }
+            daily.put(userKey, new int[] {used + 1});
+            lastWant.put(tenantId + ":" + userId.value(), at);
+            return com.feige.v2.commerce.port.SecondhandListingWantRepository.Admission.ALLOWED;
         }
 
         @Override
@@ -2483,7 +2826,7 @@ public final class CommerceFakes {
      * 商品留言假件（V65 批次）：与 jOOQ 适配器同语义——读路径固定 PUBLISHED + 租户谓词，
      * 软删的 WHERE 限定 PUBLISHED（对已删留言再删影响 0 行返回 false）。
      */
-    public static final class SecondhandListingComments
+    public static class SecondhandListingComments
             implements com.feige.v2.commerce.port.SecondhandListingCommentRepository {
 
         private final Map<PublicId, com.feige.v2.commerce.domain.trade.SecondhandListingComment> store =
@@ -2506,6 +2849,39 @@ public final class CommerceFakes {
                     .filter(comment -> comment.state()
                             == com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.PUBLISHED)
                     .toList(), com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, cursor, pageSize);
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.domain.trade.SecondhandListingComment>
+                findPublicPageByListing(long tenantId, PublicId listingId, String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(comment -> comment.tenantId() == tenantId && comment.listingId().equals(listingId))
+                    .filter(comment -> comment.state()
+                            == com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.PUBLISHED)
+                    .filter(comment -> !comment.anonymous())
+                    .toList(), com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, cursor, pageSize);
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.domain.trade.SecondhandListingComment>
+                findLegacyAnonymousPageByAuthor(long tenantId, PublicId authorId, String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(comment -> comment.tenantId() == tenantId && comment.authorId().equals(authorId))
+                    .filter(comment -> comment.anonymous() && comment.state()
+                            == com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.PUBLISHED)
+                    .toList(), com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, cursor, pageSize);
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.port.SecondhandListingCommentRepository.LegacyCommentNotice>
+                findLegacyAnonymousNoticePage(String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(comment -> comment.anonymous() && comment.state()
+                            == com.feige.v2.commerce.domain.trade.SecondhandListingComment.State.PUBLISHED)
+                    .map(comment -> new com.feige.v2.commerce.port.SecondhandListingCommentRepository
+                            .LegacyCommentNotice(comment.tenantId(), comment.authorId(), comment.listingId(), comment.id()))
+                    .toList(), com.feige.v2.commerce.port.SecondhandListingCommentRepository.LegacyCommentNotice::commentId,
+                    cursor, pageSize);
         }
 
         /** 按主键取行，不限状态（与 jOOQ 适配器同语义：删除用例需要看到 DELETED 行）。 */
@@ -2545,6 +2921,12 @@ public final class CommerceFakes {
                     .count();
         }
 
+        @Override
+        public synchronized <T> T withAuthorCadenceLock(long tenantId, PublicId authorId,
+                                                         java.util.function.Supplier<T> action) {
+            return action.get();
+        }
+
         public synchronized List<com.feige.v2.commerce.domain.trade.SecondhandListingComment> all() {
             return store.values().stream().sorted(Comparator.comparing(
                     com.feige.v2.commerce.domain.trade.SecondhandListingComment::id, BY_ID)).toList();
@@ -2557,6 +2939,9 @@ public final class CommerceFakes {
 
         private final Map<String, Long> soldCounts = new ConcurrentHashMap<>();
         private final Map<String, List<Integer>> ratingScores = new ConcurrentHashMap<>();
+        private SecondhandGlobalSettings.SellerCountPolicy lastPolicy;
+
+        public SecondhandGlobalSettings.SellerCountPolicy lastPolicy() { return lastPolicy; }
 
         public void putSold(long tenantId, PublicId sellerId, long count) {
             soldCounts.put(tenantId + ":" + sellerId.value(), count);
@@ -2567,8 +2952,17 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized long countSold(long tenantId, PublicId sellerUserId) {
+        public synchronized long countSold(long tenantId, PublicId sellerUserId,
+                SecondhandGlobalSettings.SellerCountPolicy policy) {
+            lastPolicy = policy;
             return soldCounts.getOrDefault(tenantId + ":" + sellerUserId.value(), 0L);
+        }
+
+        @Override
+        public SoldCountPreview previewSoldCount(long tenantId,
+                SecondhandGlobalSettings.SellerCountPolicy current,
+                SecondhandGlobalSettings.SellerCountPolicy proposed) {
+            return new SoldCountPreview(0, 0, 0);
         }
 
         @Override
@@ -2786,6 +3180,13 @@ public final class CommerceFakes {
         }
 
         @Override
+        public synchronized List<ZoneRow> findAllByTenant(long tenantId, int limit) {
+            return store.values().stream().filter(row -> row.tenantId() == tenantId)
+                    .sorted(java.util.Comparator.comparing((ZoneRow row) -> row.campusId().value())
+                            .thenComparing(row -> row.id().value())).limit(limit).toList();
+        }
+
+        @Override
         public synchronized CursorPage<ZoneRow> page(long tenantId, PublicId campusId, String cursor, int limit) {
             List<ZoneRow> rows = store.values().stream()
                     .filter(row -> row.tenantId() == tenantId)
@@ -2810,6 +3211,31 @@ public final class CommerceFakes {
      * 唯一键语义（同商品同买家有效报价只能插一条）都与真库一致，服务层测试才能复现并发缺口。
      */
     public static final class SecondhandOffers implements SecondhandOfferRepository {
+        @Override
+        public Optional<SecondhandOffer> activeExclusive(long tenantId, PublicId listingId, Instant now) {
+            return store.values().stream().filter(offer -> exclusiveActive(offer, tenantId, now)
+                    && offer.listingId().equals(listingId)).findFirst();
+        }
+
+        @Override
+        public int activeExclusiveUnits(long tenantId, PublicId buyerId, Instant now) {
+            return (int) store.values().stream().filter(offer -> exclusiveActive(offer, tenantId, now)
+                    && offer.buyerId().equals(buyerId)).count();
+        }
+
+        @Override
+        public boolean cancelledExclusiveAfter(long tenantId, PublicId buyerId, PublicId listingId, Instant cutoff) {
+            return store.values().stream().anyMatch(offer -> offer.tenantId() == tenantId
+                    && offer.listingId().equals(listingId) && offer.buyerId().equals(buyerId)
+                    && offer.exclusiveReservation() && offer.state() == SecondhandOffer.State.CANCELLED
+                    && offer.updatedAt().isAfter(cutoff));
+        }
+
+        private static boolean exclusiveActive(SecondhandOffer offer, long tenantId, Instant now) {
+            return offer.tenantId() == tenantId && offer.exclusiveReservation()
+                    && offer.state() == SecondhandOffer.State.ACCEPTED && !offer.expired(now);
+        }
+
 
         private final Map<PublicId, SecondhandOffer> store = new ConcurrentHashMap<>();
 

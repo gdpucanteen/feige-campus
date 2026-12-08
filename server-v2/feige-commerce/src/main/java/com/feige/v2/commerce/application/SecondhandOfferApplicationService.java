@@ -8,9 +8,13 @@ import java.util.Optional;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOffer;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings.OperationalSettings;
 import com.feige.v2.commerce.domain.policy.SecondhandTradeTiming;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandOfferRepository;
 import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -51,6 +55,28 @@ public class SecondhandOfferApplicationService {
     private final TimeProvider time;
     /** 议价时限（V182）：可空 = 切片未装配时按领域默认 24h/2h，生产装配必接。 */
     private final SecondhandTradeTimingService timings;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+    private java.util.function.LongFunction<Integer> messageLimit = tenantId -> SecondhandOffer.MAX_MESSAGE_LENGTH;
+
+    private record ReservationPolicy(SecondhandGlobalSettingRepository settings, SecondhandOrderRepository orders,
+                                     ReservationRepository stock, java.util.function.BooleanSupplier orderEnabled) {
+    }
+
+    private ReservationPolicy reservationPolicy;
+
+    public void setReservationPolicy(SecondhandGlobalSettingRepository settings, SecondhandOrderRepository orders,
+                                     ReservationRepository stock, java.util.function.BooleanSupplier orderEnabled) {
+        reservationPolicy = new ReservationPolicy(Objects.requireNonNull(settings), Objects.requireNonNull(orders),
+                Objects.requireNonNull(stock), Objects.requireNonNull(orderEnabled));
+    }
+
+    public void setMessageLimit(java.util.function.LongFunction<Integer> messageLimit) {
+        this.messageLimit = java.util.Objects.requireNonNull(messageLimit, "messageLimit");
+    }
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public SecondhandOfferApplicationService(SecondhandOfferRepository offers, SecondhandListingRepository listings,
                                              SecondhandListingApplicationService listingService,
@@ -122,7 +148,9 @@ public class SecondhandOfferApplicationService {
                 throw ErrorCode.VALIDATION_FAILED.of("不能对自己的商品还价");
             }
             // 闸二（P0-2）：议价是购买链路的准入动作，与下单同一认证口径。
-            SecondhandCertificationGuard.requireCertifiedBuyer(verifications, buyer, "making an offer");
+            SecondhandBuyerAccess.requireAllowed(buyer, actionDecisions,
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_OFFER_CREATE,
+                    () -> SecondhandCertificationGuard.requireCertifiedBuyer(verifications, buyer, "making an offer"));
             if (amountMinor <= 0) {
                 throw ErrorCode.VALIDATION_FAILED.of("还价金额必须为正（最小货币单位分）");
             }
@@ -145,6 +173,11 @@ public class SecondhandOfferApplicationService {
                     buyer.tenantId(), ACTION_CREATE, offerId, now, null, fingerprint))) {
                 throw ErrorCode.CONFLICT.of("同一幂等键的还价仍在执行中，请以同一键重试");
             }
+            int maxMessage = messageLimit.apply(buyer.tenantId());
+            String normalizedMessage = message == null ? null : message.strip();
+            Invariant.check(normalizedMessage == null
+                            || normalizedMessage.codePointCount(0, normalizedMessage.length()) <= maxMessage,
+                    ErrorCode.VALIDATION_FAILED, "议价留言最多 " + maxMessage + " 个字符");
             SecondhandOffer offer = SecondhandOffer.request(offerId, buyer.tenantId(), listingId,
                     buyer.actorId(), listing.sellerId(), Money.ofMinor(amountMinor, normalizedCurrency), message,
                     timingOf(buyer.tenantId()).offerTtl(), now);
@@ -177,7 +210,6 @@ public class SecondhandOfferApplicationService {
         Objects.requireNonNull(key, "key");
         String scopedKey = key.scopedTo(buyer.actorId(), ACTION_CANCEL);
         String fingerprint = RequestFingerprint.of(offerId);
-        Instant now = time.now();
         return unitOfWork.inTransaction(() -> {
             Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
             if (existing.isPresent()) {
@@ -187,21 +219,45 @@ public class SecondhandOfferApplicationService {
                 return view(requireOffer(buyer.tenantId(), existing.get().resultId()));
             }
             SecondhandOffer current = requireOffer(buyer.tenantId(), offerId);
-            SecondhandOffer next = current.cancel(buyer.actorId(), now);
-            if (!offers.update(next, current.version(), SecondhandOffer.State.PENDING)) {
+            if (current.exclusiveReservation() && current.buyerId().equals(buyer.actorId())) {
+                reservationPolicy.orders().lockBuyerReservations(buyer.tenantId(), buyer.actorId());
+                listings.findByIdInTenantForUpdate(current.listingId(), buyer.tenantId());
+                var completed = idempotency.lookup(scopedKey);
+                if (completed.isPresent()) {
+                    RequestFingerprint.requireSame(completed.get(), fingerprint);
+                    Invariant.check(completed.get().completed(), ErrorCode.CONFLICT, "同一撤销仍在执行中");
+                    return view(requireOffer(buyer.tenantId(), completed.get().resultId()));
+                }
+                current = requireOffer(buyer.tenantId(), offerId);
+            }
+            Instant cancelledAt = time.now();
+            SecondhandOffer next = current.cancel(buyer.actorId(), cancelledAt);
+            if (!offers.update(next, current.version(), current.state())) {
                 throw ErrorCode.CONFLICT.of("还价已被处理，请刷新后重试");
             }
             if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, buyer.actorId(),
-                    buyer.tenantId(), ACTION_CANCEL, offerId, now, null, fingerprint))) {
+                    buyer.tenantId(), ACTION_CANCEL, offerId, cancelledAt, null, fingerprint))) {
                 throw ErrorCode.CONFLICT.of("同一幂等键的撤销仍在执行中，请以同一键重试");
             }
-            idempotency.complete(scopedKey, offerId, now);
+            idempotency.complete(scopedKey, offerId, cancelledAt);
             return view(next);
         });
     }
 
     public OfferPage mine(ActiveTenant buyer, SecondhandOffer.State state, PublicId cursor, int limit) {
         return page(buyer, state, cursor, limit, true);
+    }
+
+    /** 商品详情只需要当前账号在这件商品上的一张有效报价。 */
+    public OfferPage mineForListing(ActiveTenant buyer, PublicId listingId, SecondhandOffer.State state,
+                                   PublicId cursor, int limit) {
+        requirePageSize(limit);
+        Invariant.check(cursor == null, ErrorCode.VALIDATION_FAILED, "查询商品的有效议价时无需游标");
+        Instant now = time.now();
+        var active = offers.findActive(buyer.tenantId(), listingId, buyer.actorId())
+                .filter(offer -> !offer.expired(now))
+                .filter(offer -> state == null || offer.state() == state);
+        return new OfferPage(active.map(this::view).stream().toList(), null, false);
     }
 
     public OfferPage received(ActiveTenant seller, SecondhandOffer.State state, PublicId cursor, int limit) {
@@ -258,7 +314,6 @@ public class SecondhandOfferApplicationService {
         Objects.requireNonNull(key, "key");
         String scopedKey = key.scopedTo(seller.actorId(), action);
         String fingerprint = RequestFingerprint.of(offerId);
-        Instant now = time.now();
         return unitOfWork.inTransaction(() -> {
             Optional<IdempotentCommandRepository.Claim> replay = idempotency.lookup(scopedKey);
             if (replay.isPresent()) {
@@ -268,17 +323,49 @@ public class SecondhandOfferApplicationService {
                 return view(requireOffer(seller.tenantId(), replay.get().resultId()));
             }
             SecondhandOffer current = requireOffer(seller.tenantId(), offerId);
-            // 接受议价前校验商品仍在售（2026-11-07 联动缺口）：商品已被卖家下架/被其他买家锁单时，
-            // 接受一条悬空报价会让买家看到"还价被接受"却永远下不了单。拒绝路径不挡（拒绝一个已死报价是合法收尾）。
+            if (accept && actionDecisions != null) {
+                actionDecisions.require(seller, current.listingId(), current.buyerId(),
+                        com.feige.v2.contracts.access.BusinessAction.SECONDHAND_OFFER_ACCEPT);
+            }
+            Invariant.check(current.sellerId().equals(seller.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只有卖家可以处理还价");
+            long tenant = seller.tenantId();
+            var operating = accept && reservationPolicy != null ? reservationPolicy.settings().find(tenant)
+                    .map(row -> row.settings().operational()).orElse(OperationalSettings.defaults()) : null;
+            boolean exclusive = operating != null && operating.exclusiveOffersEnabled();
+            if (exclusive) {
+                Invariant.check(reservationPolicy.orderEnabled().getAsBoolean(), ErrorCode.CONFLICT, "当前暂停下单");
+                reservationPolicy.orders().lockBuyerReservations(tenant, current.buyerId());
+            }
+            Instant now = time.now();
             if (accept) {
+                // 已接受的保留和普通下单共用商品锁。非独占接受也要以最新商品状态为准。
                 SecondhandListing listing = listings
-                        .findByIdInTenant(current.listingId(), seller.tenantId())
+                        .findByIdInTenantForUpdate(current.listingId(), tenant)
                         .orElseThrow(() -> ErrorCode.CONFLICT.of("商品已下架，无法接受还价"));
-                Invariant.check(listing.state() == SecondhandListing.State.ON_SALE, ErrorCode.CONFLICT,
-                        "商品当前状态 " + listing.state() + "，无法接受还价");
+                var completed = idempotency.lookup(scopedKey);
+                if (completed.isPresent()) {
+                    RequestFingerprint.requireSame(completed.get(), fingerprint);
+                    Invariant.check(completed.get().completed(), ErrorCode.CONFLICT, "同一议价操作仍在执行中");
+                    return view(requireOffer(tenant, completed.get().resultId()));
+                }
+                now = time.now();
+                Invariant.check(listing.state() == SecondhandListing.State.ON_SALE && !listing.anonymous(),
+                        ErrorCode.CONFLICT,
+                        listing.anonymous() ? "历史匿名商品不可接受还价，请卖家重新实名发布"
+                                : "商品当前状态 " + listing.state() + "，无法接受还价");
+                if (exclusive) {
+                    Invariant.check(reservationPolicy.stock().availableStock(current.listingId(), tenant) > 0
+                                    && offers.activeExclusive(tenant, current.listingId(), now).isEmpty(),
+                            ErrorCode.CONFLICT, "当前商品没有可独占的库存，或已有独占议价");
+                    SecondhandBuyerReservations.requireCapacity(reservationPolicy.orders(), offers, tenant,
+                            current.buyerId(), 1, operating.buyerReservationLimit(), now);
+                    SecondhandBuyerReservations.requireCooldown(reservationPolicy.orders(), offers, tenant,
+                            current.buyerId(), current.listingId(), operating.buyerCancellationCooldownMinutes(), now);
+                }
             }
             SecondhandOffer next = accept
-                    ? current.accept(seller.actorId(), now, timingOf(seller.tenantId()).acceptedTtl())
+                    ? current.accept(seller.actorId(), now, timingOf(tenant).acceptedTtl(), exclusive)
                     : current.reject(seller.actorId(), now);
             if (!offers.update(next, current.version(), SecondhandOffer.State.PENDING)) {
                 throw ErrorCode.CONFLICT.of("还价已被处理，请刷新后重试");
@@ -295,9 +382,7 @@ public class SecondhandOfferApplicationService {
     private OfferPage page(ActiveTenant actor, SecondhandOffer.State state, PublicId cursor, int limit,
                            boolean asBuyer) {
         Objects.requireNonNull(actor, "actor");
-        if (limit < 1 || limit > MAX_PAGE_SIZE) {
-            throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~" + MAX_PAGE_SIZE);
-        }
+        requirePageSize(limit);
         return unitOfWork.inTransaction(() -> {
             offers.expireStale(actor.tenantId(), time.now());
             CursorPage<SecondhandOffer> page = asBuyer
@@ -306,6 +391,11 @@ public class SecondhandOfferApplicationService {
             List<OfferView> items = page.items().stream().map(this::view).toList();
             return new OfferPage(items, page.nextCursor(), page.hasMore());
         });
+    }
+
+    private static void requirePageSize(int limit) {
+        Invariant.check(limit >= 1 && limit <= MAX_PAGE_SIZE, ErrorCode.VALIDATION_FAILED,
+                "分页大小必须在 1~" + MAX_PAGE_SIZE);
     }
 
     private OfferView view(SecondhandOffer offer) {

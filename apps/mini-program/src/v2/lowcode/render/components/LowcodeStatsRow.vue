@@ -8,6 +8,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 数据统计行：横向/纵向排列的一组数字+标签。
  * 数字字号/颜色/字重、标签颜色/字号、布局方向均可由 props 覆盖。
@@ -40,16 +41,16 @@ const normalizedStats = computed<StatItem[]>(() =>
 
 const rootStyle = computed(() => ({
   backgroundColor: props.bgColor || 'transparent',
-  padding: props.padding !== undefined ? `${props.padding}rpx` : '0',
+  padding: props.padding !== undefined ? `${rpxLength(props.padding)}` : '0',
 }))
 const valueStyle = computed(() => ({
   color: props.valueColor || 'var(--feige-text)',
-  fontSize: `calc(${props.valueSize ?? 40}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.valueSize ?? 40)} * var(--feige-font-scale, 1))`,
   fontWeight: props.valueWeight ?? 700,
 }))
 const labelStyle = computed(() => ({
   color: props.labelColor || 'var(--feige-text-secondary)',
-  fontSize: `calc(${props.labelSize ?? 22}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength(props.labelSize ?? 22)} * var(--feige-font-scale, 1))`,
 }))
 </script>
 

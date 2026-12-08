@@ -202,6 +202,42 @@ class JooqAdminReadGatewayTest {
     }
 
     @Test
+    @DisplayName("order：refunded_amount_minor 三分支都投影（二手实值 / 跑腿 null / VIP 实值）——管理台「已退」列的事实来源")
+    void orderUnionProjectsRefundedAmountMinor() {
+        gateway.list(TenantScoped.self(7L, requesterId), "order", null, 10,
+                new AdminFilter(null, null, null, null));
+
+        String sql = db.last().normalised();
+        assertThat(sql).as("二手单的累计已退列进派生表")
+                .contains("refunded_minor as refunded_amount_minor");
+        assertThat(sql).as("跑腿单没有退款事实：null cast 占位，union 列对齐")
+                .contains("cast(null as signed) as refunded_amount_minor");
+        assertThat(sql).as("VIP 支付单的累计已退列进派生表")
+                .contains("refunded_amount_minor, currency");
+    }
+
+    @Test
+    @DisplayName("order：管理端能区分真实免费赠送单，其他订单分支不伪造赠送标记")
+    void orderUnionProjectsExplicitFreeGiftFact() {
+        gateway.list(TenantScoped.self(7L, requesterId), "order", null, 10,
+                new AdminFilter(null, null, null, null));
+
+        String sql = db.last().normalised();
+        assertThat(sql).contains("free_gift as free_gift")
+                .contains("cast(null as signed) as free_gift");
+    }
+
+    @Test
+    @DisplayName("order：免费赠送筛选下推数据库并保持学校范围谓词")
+    void freeGiftFilterIsAppliedInSql() {
+        gateway.list(TenantScoped.self(7L, requesterId), "order", null, 10,
+                new AdminFilter(null, null, "SECONDHAND", null, null, null, true));
+
+        assertThat(db.wherePart()).contains("`ord`.`free_gift` = ?");
+        assertThat(db.lastBindings()).contains(1);
+    }
+
+    @Test
     @DisplayName("course：keyword 下推成同一括号组里的两条 LIKE（多列 OR 不能被租户谓词拆开）")
     void keywordBecomesOneOrGroupOfLikes() {
         gateway.list(TenantScoped.self(7L, requesterId), "course", null, 10,

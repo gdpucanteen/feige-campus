@@ -18,7 +18,7 @@ public record ReviewRecord(PublicId reviewerId, Outcome outcome, Instant reviewe
     }
 
     public enum EvidenceType {
-        MANUAL, AUTO_MODEL, ADMIN_CONFIRMED
+        MANUAL, AUTO_MODEL, ADMIN_CONFIRMED, ACCESS_POLICY
     }
 
     public ReviewRecord {

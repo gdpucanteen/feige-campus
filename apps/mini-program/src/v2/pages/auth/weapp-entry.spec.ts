@@ -44,6 +44,7 @@ const { taro, identity, client, mediaApi, campusApi, V2ApiErrorStub } = vi.hoist
       submitVerification: vi.fn(),
       reissueVerificationEvidenceUploadUrl: vi.fn(),
       myVerification: vi.fn(),
+      myEffectiveActions: vi.fn().mockResolvedValue({studentVerificationEnabled:true}),
     },
     client: {
       V2ApiError,

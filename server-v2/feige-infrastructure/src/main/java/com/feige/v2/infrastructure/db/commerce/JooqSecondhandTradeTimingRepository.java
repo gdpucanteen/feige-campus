@@ -31,6 +31,8 @@ public final class JooqSecondhandTradeTimingRepository implements SecondhandTrad
             field(name("secondhand_trade_timing", "offer_ttl_hours"), Integer.class);
     private static final Field<Integer> T_ACCEPTED =
             field(name("secondhand_trade_timing", "accepted_ttl_hours"), Integer.class);
+    private static final Field<Integer> T_REVISION =
+            field(name("secondhand_trade_timing", "revision"), Integer.class);
     private static final Field<LocalDateTime> T_UPDATED =
             field(name("secondhand_trade_timing", "updated_at"), LocalDateTime.class);
     private static final Field<byte[]> T_UPDATED_BY =
@@ -51,6 +53,34 @@ public final class JooqSecondhandTradeTimingRepository implements SecondhandTrad
     public Optional<SecondhandTradeTiming> find(long tenantId) {
         return dsl.select(T_OFFER, T_ACCEPTED).from(TERMS).where(T_TENANT.eq(tenantId))
                 .fetchOptional(record -> SecondhandTradeTiming.of(record.get(T_OFFER), record.get(T_ACCEPTED)));
+    }
+
+    @Override
+    public Optional<Snapshot> findVersioned(long tenantId) {
+        return dsl.select(T_OFFER, T_ACCEPTED, T_REVISION).from(TERMS).where(T_TENANT.eq(tenantId))
+                .fetchOptional(record -> new Snapshot(SecondhandTradeTiming.of(record.get(T_OFFER), record.get(T_ACCEPTED)),
+                        record.get(T_REVISION)));
+    }
+
+    @Override
+    public boolean saveVersioned(long tenantId, SecondhandTradeTiming timing, PublicId updatedBy,
+                                 Instant at, long expectedVersion) {
+        Objects.requireNonNull(timing, "timing");
+        if (expectedVersion == 0) {
+            try {
+                dsl.insertInto(TERMS).set(T_TENANT, tenantId).set(T_OFFER, timing.offerTtlHours())
+                        .set(T_ACCEPTED, timing.acceptedTtlHours()).set(T_REVISION, 1)
+                        .set(T_UPDATED, utcOf(at)).set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid())).execute();
+                return true;
+            } catch (RuntimeException ex) {
+                if (!CommerceValues.isDuplicateKey(ex)) { throw ex; }
+                return false;
+            }
+        }
+        return dsl.update(TERMS).set(T_OFFER, timing.offerTtlHours()).set(T_ACCEPTED, timing.acceptedTtlHours())
+                .set(T_REVISION, ((Number) expectedVersion).intValue() + 1)
+                .set(T_UPDATED, utcOf(at)).set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid()))
+                .where(T_TENANT.eq(tenantId)).and(T_REVISION.eq(((Number) expectedVersion).intValue())).execute() > 0;
     }
 
     @Override

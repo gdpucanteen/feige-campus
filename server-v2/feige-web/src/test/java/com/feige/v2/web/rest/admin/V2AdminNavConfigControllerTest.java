@@ -93,6 +93,39 @@ class V2AdminNavConfigControllerTest {
     }
 
     @Test
+    @DisplayName("PUT：skinPolicy 参与绑定并原样交给领域层（强制 + 底栏跟随）")
+    void skinPolicyBoundAndPassedThrough() throws Exception {
+        var forced = new NavConfigService.NavConfig(
+                CONFIG.items(), CONFIG.backgroundColor(), CONFIG.color(), CONFIG.selectedColor(),
+                CONFIG.height(), CONFIG.borderStyle(), CONFIG.borderWidth(), CONFIG.borderColor(),
+                CONFIG.borderLineStyle(), CONFIG.glass(),
+                new NavConfigService.NavSkinPolicy("ocean", "FORCED", Boolean.TRUE));
+        when(navConfig.update(any(), eq(3L), eq("统一海盐蓝"), eq(V2AdminEndpointHarness.ADMIN.value())))
+                .thenReturn(4L);
+        when(navConfig.current()).thenReturn(new NavConfigService.Resolved(forced, 4L, T0));
+
+        mvc.perform(put("/api/v2/admin/nav-config")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"expectedVersion\":3,\"reason\":\"统一海盐蓝\","
+                                + "\"items\":[{\"key\":\"home\",\"label\":\"首页\",\"icon\":\"home\","
+                                + "\"path\":\"/v2/pages/feed/index\"}],"
+                                + "\"backgroundColor\":\"#ffffff\",\"color\":\"#999999\","
+                                + "\"selectedColor\":\"#141414\",\"height\":120,\"borderStyle\":\"black\","
+                                + "\"skinPolicy\":{\"skin\":\"ocean\",\"policy\":\"FORCED\",\"tabBarFollowSkin\":true}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.skinPolicy.skin").value("ocean"))
+                .andExpect(jsonPath("$.skinPolicy.policy").value("FORCED"))
+                .andExpect(jsonPath("$.skinPolicy.tabBarFollowSkin").value(true));
+        verify(navConfig).update(
+                org.mockito.ArgumentMatchers.argThat(config ->
+                        config.skinPolicy().skin().equals("ocean")
+                                && config.skinPolicy().policy().equals("FORCED")
+                                && config.skinPolicy().tabBarFollowSkin()),
+                eq(3L), eq("统一海盐蓝"), eq(V2AdminEndpointHarness.ADMIN.value()));
+    }
+
+    @Test
     @DisplayName("PUT：reason 过短（<2）在契约层 400，不进服务")
     void shortReasonIsValidationFailed() throws Exception {
         mvc.perform(put("/api/v2/admin/nav-config")
@@ -109,6 +142,8 @@ class V2AdminNavConfigControllerTest {
     @Test
     @DisplayName("PUT：版本冲突时领域 CONFLICT 出 409")
     void versionConflictIsConflict() throws Exception {
+        // 旧管理端不带 skinPolicy 时，控制器会读一次当前配置来沿用策略；这里给出当前值。
+        when(navConfig.current()).thenReturn(new NavConfigService.Resolved(CONFIG, 1L, T0));
         when(navConfig.update(any(), anyLong(), anyString(), anyString()))
                 .thenThrow(com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("导航配置已被他人修改，请刷新后重试"));
 

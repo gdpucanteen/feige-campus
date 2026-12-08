@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>青松 · 主题 v1 样张</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; width: 1680px; padding: 56px 60px 60px;
+    background:
+      radial-gradient(900px 420px at 12% 0%, rgba(15, 163, 107, .1), transparent 60%),
+      linear-gradient(180deg, #0d1512 0%, #0b110f 100%);
+    color: #eaf3ee; font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; }
+  .kicker { font-size: 12px; letter-spacing: 5px; color: #6fd8aa; font-weight: 600; }
+  h1 { margin: 14px 0 0; font-size: 44px; letter-spacing: 1px; font-weight: 800; }
+  .sub { margin: 12px 0 0; font-size: 14px; line-height: 1.8; color: rgba(234, 243, 238, .56); max-width: 560px; }
+  .palette { display: flex; gap: 10px; align-items: center; }
+  .chip { width: 54px; height: 54px; border-radius: 16px; }
+  .phones { display: flex; gap: 24px; margin-top: 44px; }
+  .phone {
+    width: 296px; height: 640px; border-radius: 32px; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 30px 70px rgba(0, 0, 0, .55);
+    background: #000;
+  }
+  .phone img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cap { margin-top: 12px; font-size: 12px; color: rgba(234, 243, 238, .5); letter-spacing: .5px; }
+  .col { width: 296px; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <div class="kicker">QINGSONG · THEME V1</div>
+      <h1>青松 · 一套新的界面语言</h1>
+      <p class="sub">浅灰纸面、白色浮卡、大圆角、低饱和青绿。信息按「主标题 / 次要说明 / 右侧动作」三段排；一屏只有一条主行动。给用户可以切换的第二套性格，而不是第二套配色。</p>
+    </div>
+    <div class="palette">
+      <div class="chip" style="background:#0fa36b"></div>
+      <div class="chip" style="background:#0a7d51"></div>
+      <div class="chip" style="background:#e6f6ee"></div>
+      <div class="chip" style="background:#f3f5f2"></div>
+      <div class="chip" style="background:#12171a"></div>
+    </div>
+  </div>
+
+  <div class="phones">
+    <div class="col"><div class="phone"><img src="shots/01-home.png" /></div><div class="cap">01 首页 · 一屏一条主行动</div></div>
+    <div class="col"><div class="phone"><img src="shots/02-list.png" /></div><div class="cap">02 列表 · 轻筛选 + 双列卡</div></div>
+    <div class="col"><div class="phone"><img src="shots/03-detail.png" /></div><div class="cap">03 详情 · 图 → 纸 → 卡</div></div>
+    <div class="col"><div class="phone"><img src="shots/04-profile.png" /></div><div class="cap">04 我的 · 数据与入口分层</div></div>
+    <div class="col"><div class="phone"><img src="shots/05-tabbar.png" /></div><div class="cap">05 底栏与令牌</div></div>
+  </div>
+</body>
+</html>

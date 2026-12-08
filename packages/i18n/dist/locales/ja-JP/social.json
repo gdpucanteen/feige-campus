@@ -1,5 +1,6 @@
 {
     "social": {
+        "@review": "needs-native-review",
         "party": "飲み会",
         "clockIn": "チェックイン",
         "lottery": "くじ引き",

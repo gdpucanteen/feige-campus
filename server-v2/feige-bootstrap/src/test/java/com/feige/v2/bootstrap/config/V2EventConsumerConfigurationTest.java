@@ -88,9 +88,26 @@ class V2EventConsumerConfigurationTest {
         org.springframework.context.SmartLifecycle shell =
                 new V2EventConsumerConfiguration().eventConsumerLifecycle(containers);
         assertThat(shell.isRunning()).as("刚装配好不应已在跑").isFalse();
-        assertThat(shell.isAutoStartup()).as("必须由上下文 refresh 自动带起，否则又是没人 start 的容器").isTrue();
+        assertThat(shell.isAutoStartup())
+                .as("台架显式关闭 broker listener 时，启停壳也不能绕过 autoStartup=false").isFalse();
         assertThat(containers.containers()).allSatisfy(container ->
                 assertThat(container.isRunning()).as("启停壳还没 start 时容器不该自己活着").isFalse());
+    }
+
+    @Test
+    @DisplayName("工厂启用 autoStartup 时，启停壳仍随 Spring 上下文自动启动")
+    void lifecycleShellAutoStartsWhenFactoryEnablesIt() {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(new CachingConnectionFactory("localhost"));
+        factory.setAutoStartup(true);
+        V2EventConsumerConfiguration.EventConsumerContainers containers =
+                new V2EventConsumerConfiguration().eventConsumerContainers(factory, dispatcher(),
+                        new RabbitEventConsumer(new JacksonEventCodec(new AesGcmCipher(CIPHER_KEY))));
+
+        org.springframework.context.SmartLifecycle shell =
+                new V2EventConsumerConfiguration().eventConsumerLifecycle(containers);
+
+        assertThat(shell.isAutoStartup()).isTrue();
     }
 
     /** 只登记搜索队列：本用例测的是容器口径，不是路由表。 */

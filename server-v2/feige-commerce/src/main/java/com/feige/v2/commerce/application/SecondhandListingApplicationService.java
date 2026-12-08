@@ -6,15 +6,17 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.policy.PublishDecision;
-import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule;
+import com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
-import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandOfferRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -49,12 +51,15 @@ import com.feige.v2.kernel.time.TimeProvider;
 public class SecondhandListingApplicationService {
 
     static final String ACTION_PUBLISH = "secondhand.listing-publish";
+    private static final String ACTION_RELIST = "secondhand.listing-relist";
+    private static final String ACTION_LEGACY_REPUBLISH = "secondhand.legacy-republish";
+    private static final String ACTION_CONFIRM_ON_SALE = "secondhand.listing-confirm-on-sale";
+    private static final String ACTION_SOLD_OFFLINE = "secondhand.listing-sold-offline";
+    public static final String LEGACY_ANONYMOUS_REPUBLISH_CONSENT_VERSION =
+            "SECONDHAND_LEGACY_ANONYMOUS_REPUBLISH_V1";
 
-    /**
-     * V2 单件模型：一张商品只有一个可售件（下单数量固定 1，见订单控制器），发布即落
-     * {@code available=1} 的库存行——缺行在预占侧与"库存不足"同义，发布不落初值等于全部订单必失败。
-     */
-    private static final int SINGLE_UNIT_STOCK = 1;
+    public static final int DEFAULT_STOCK_QUANTITY = 1;
+    public static final int MAX_STOCK_QUANTITY = 1_000;
 
     private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 
@@ -70,12 +75,107 @@ public class SecondhandListingApplicationService {
     private final com.feige.v2.kernel.observability.V2Metrics metrics;
     /** 显式事务边界：发布是多步写，必须同提交同回滚。 */
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
+    /** Fail closed for media references until the production media ownership gate is wired. */
+    private com.feige.v2.commerce.port.SecondhandListingMediaPort mediaPort = (tenantId, actorId, mediaIds) -> {
+        if (mediaIds != null && !mediaIds.isEmpty()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("二手商品媒体校验能力未配置");
+        }
+    };
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+    private java.util.function.Predicate<String> expiryRelistCategoryEnabled = category -> false;
+    private java.util.function.Function<String, List<String>> categoryCodesByName = name -> List.of();
+    private final SecondhandListingDisclosurePolicy disclosurePolicy = new SecondhandListingDisclosurePolicy();
+
+    private SecondhandOfferRepository offers;
+    private SecondhandHomeFeed homeFeed;
+    private com.feige.v2.commerce.port.SecondhandListingReviewRepository listingReviews;
+
+    public void setListingReviews(
+            com.feige.v2.commerce.port.SecondhandListingReviewRepository listingReviews) {
+        this.listingReviews = Objects.requireNonNull(listingReviews, "listingReviews");
+    }
+
+    public java.util.Optional<String> ownerModerationReason(ActiveTenant actor, SecondhandListing listing) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(listing, "listing");
+        actor.requireSameTenant(listing.tenantId());
+        if (listingReviews == null || !listing.sellerId().equals(actor.actorId())
+                || listing.takedownAt() == null && listing.state() != SecondhandListing.State.REJECTED) {
+            return java.util.Optional.empty();
+        }
+        return listingReviews.findLatestForListing(actor.tenantId(), listing.listingId())
+                .filter(record -> record.tenantId() == actor.tenantId())
+                .filter(record -> record.decision()
+                        == com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord.Decision.REJECT
+                        || record.decision()
+                        == com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord.Decision.TAKEDOWN)
+                .map(com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord::reason);
+    }
+
+    public java.util.Optional<PublicId> ownerModerationDecisionId(ActiveTenant actor, SecondhandListing listing) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(listing, "listing");
+        actor.requireSameTenant(listing.tenantId());
+        if (listingReviews == null || !listing.sellerId().equals(actor.actorId())
+                || listing.takedownAt() == null && listing.state() != SecondhandListing.State.REJECTED) {
+            return java.util.Optional.empty();
+        }
+        return listingReviews.findLatestForListing(actor.tenantId(), listing.listingId())
+                .filter(record -> record.tenantId() == actor.tenantId())
+                .filter(record -> record.decision()
+                        == com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord.Decision.REJECT
+                        || record.decision()
+                        == com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord.Decision.TAKEDOWN)
+                .map(com.feige.v2.commerce.port.SecondhandListingReviewRepository.ReviewRecord::recordId);
+    }
+
+    public void setSecondhandOffers(SecondhandOfferRepository offers) {
+        this.offers = Objects.requireNonNull(offers, "offers");
+    }
+
+    public void setHomeCursor(com.feige.v2.kernel.pagination.CursorCodec cursors) {
+        homeFeed = new SecondhandHomeFeed(listings, Objects.requireNonNull(cursors, "cursors"));
+    }
+
+    public void setExpiryRelistCategoryEnabled(java.util.function.Predicate<String> categoryEnabled) {
+        this.expiryRelistCategoryEnabled = Objects.requireNonNull(categoryEnabled, "categoryEnabled");
+    }
+
+    public void setCategoryCodesByName(java.util.function.Function<String, List<String>> categoryCodesByName) {
+        this.categoryCodesByName = Objects.requireNonNull(categoryCodesByName, "categoryCodesByName");
+    }
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+
+    private void requireAction(ActiveTenant actor, PublicId objectId,
+                               com.feige.v2.contracts.access.BusinessAction action) {
+        if (actionDecisions != null) actionDecisions.require(actor, objectId, null, action);
+    }
 
     /** 二手发布总开关（forum_setting commerce.secondhandPublishEnabled）：缺省=允许（既有单测行为不变）。 */
     private java.util.function.BooleanSupplier publishEnabled = () -> true;
 
     /** 卖家售后欠款台账（V177）：有未清偿欠款时不许再挂新商品。未接线 = 不拦（旧行为）。 */
     private SecondhandSellerDebtService sellerDebts;
+
+    /** 历史匿名商品实名重发凭证；只在该专用通道使用，缺失时拒绝执行。 */
+    private com.feige.v2.commerce.port.SecondhandLegacyRepublishPort legacyRepublishPort;
+    private com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms;
+
+    public void setSellerTerms(com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms) {
+        this.sellerTerms = Objects.requireNonNull(sellerTerms, "sellerTerms");
+    }
+
+    public com.feige.v2.commerce.port.SecondhandSellerTermsPort.Policy currentSellerTerms() {
+        return unitOfWork.inTransaction(() -> sellerTerms.current(true));
+    }
+
+    public void setLegacyRepublishPort(
+            com.feige.v2.commerce.port.SecondhandLegacyRepublishPort legacyRepublishPort) {
+        this.legacyRepublishPort = Objects.requireNonNull(legacyRepublishPort, "legacyRepublishPort");
+    }
 
     /** 交付层（组合器）装配后接线：与订单写路径共享同一个欠款服务实例。 */
     public void setSellerDebts(SecondhandSellerDebtService sellerDebts) {
@@ -87,21 +187,8 @@ public class SecondhandListingApplicationService {
         this.publishEnabled = Objects.requireNonNull(publishEnabled, "publishEnabled");
     }
 
-    /**
-     * 降价通知扇出（2026-11-07）：默认空实现，单测与未接线的装配不感知；
-     * 生产装配通过 {@link #setPriceDropNotifier} 注入"想要者仓储 + 通知端口"。
-     * 刻意后置注入而非进构造器：与 {@code trades.setMetrics} 同一口径，不动既有 9 参构造签名。
-     */
-    private PriceDropNotifier priceDropNotifier = (listing, oldPrice, newPrice) -> { };
-
-    /** 降价通知扇出口：实现负责排除卖家本人、按想要者逐条发通知（尽力而为旁路）。 */
-    public interface PriceDropNotifier {
-        void onPriceDropped(SecondhandListing listing, com.feige.v2.kernel.money.Money oldPrice,
-                            com.feige.v2.kernel.money.Money newPrice);
-    }
-
-    public void setPriceDropNotifier(PriceDropNotifier priceDropNotifier) {
-        this.priceDropNotifier = Objects.requireNonNull(priceDropNotifier, "priceDropNotifier");
+    public void setMediaPort(com.feige.v2.commerce.port.SecondhandListingMediaPort mediaPort) {
+        this.mediaPort = Objects.requireNonNull(mediaPort, "mediaPort");
     }
 
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
@@ -152,10 +239,33 @@ public class SecondhandListingApplicationService {
                                  SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
                                  List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
                                  boolean anonymous, String tradeLocation, Long originalPriceMinor,
-                                 SecondhandListing.TradeMode tradeMode, Integer weightGrams) {
+                                 SecondhandListing.TradeMode tradeMode, Integer weightGrams, Integer stockQuantity,
+                                 DisclosureSubmission disclosure,
+                                 com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation terms) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
+            if (stockQuantity == null) {
+                stockQuantity = DEFAULT_STOCK_QUANTITY;
+            }
+        }
+
+        public PublishListing(long tenantId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
+                List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy, boolean anonymous,
+                String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode,
+                Integer weightGrams, Integer stockQuantity, DisclosureSubmission disclosure) {
+            this(tenantId, title, description, conditionLevel, price, category, mediaIds, contactPolicy,
+                    anonymous, tradeLocation, originalPriceMinor, tradeMode, weightGrams, stockQuantity, disclosure, null);
+        }
+
+        public PublishListing(long tenantId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
+                List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy, boolean anonymous,
+                String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode,
+                Integer weightGrams, Integer stockQuantity) {
+            this(tenantId, title, description, conditionLevel, price, category, mediaIds, contactPolicy,
+                    anonymous, tradeLocation, originalPriceMinor, tradeMode, weightGrams, stockQuantity, null);
         }
 
         /** 老签名（12 参）：重量 null = 卖家没填，落库为 0。 */
@@ -164,12 +274,25 @@ public class SecondhandListingApplicationService {
                 List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy, boolean anonymous,
                 String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode) {
             this(tenantId, title, description, conditionLevel, price, category, mediaIds, contactPolicy,
-                    anonymous, tradeLocation, originalPriceMinor, tradeMode, null);
+                    anonymous, tradeLocation, originalPriceMinor, tradeMode, null, DEFAULT_STOCK_QUANTITY);
+        }
+
+        public PublishListing(long tenantId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
+                List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy, boolean anonymous,
+                String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode,
+                Integer weightGrams) {
+            this(tenantId, title, description, conditionLevel, price, category, mediaIds, contactPolicy,
+                    anonymous, tradeLocation, originalPriceMinor, tradeMode, weightGrams, DEFAULT_STOCK_QUANTITY);
         }
 
         /** 落库值：null（没填）= 0，负数与超上限交给聚合构造器拒（同一套不变式只在一处）。 */
         public int weightGramsOrZero() {
             return weightGrams == null ? 0 : weightGrams;
+        }
+
+        public int stockQuantityOrDefault() {
+            return stockQuantity == null ? DEFAULT_STOCK_QUANTITY : stockQuantity;
         }
     }
 
@@ -178,7 +301,26 @@ public class SecondhandListingApplicationService {
     }
 
     /** 卖家重新上架命令（P2-4）：下架商品回 ON_SALE（或 REVIEWING，审核开关裁决）。 */
-    public record RelistListing(long tenantId, PublicId listingId) {
+    public record RelistListing(long tenantId, PublicId listingId, Long expectedVersion,
+                                List<PublicId> mediaIds, DisclosureSubmission disclosure,
+                                com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation terms) {
+        public RelistListing(long tenantId, PublicId listingId, Long expectedVersion,
+                List<PublicId> mediaIds, DisclosureSubmission disclosure) {
+            this(tenantId, listingId, expectedVersion, mediaIds, disclosure, null);
+        }
+        public RelistListing(long tenantId, PublicId listingId) {
+            this(tenantId, listingId, null, null, null);
+        }
+
+        public RelistListing {
+            mediaIds = mediaIds == null ? null : List.copyOf(mediaIds);
+            Invariant.check(expectedVersion != null || (mediaIds == null && disclosure == null),
+                    ErrorCode.VALIDATION_FAILED, "补填披露或修改照片时必须提供原商品版本");
+        }
+
+        private String fingerprint() {
+            return termsFingerprint(RequestFingerprint.of(tenantId, listingId, expectedVersion, mediaIds, disclosure), terms);
+        }
     }
 
     /** 卖家删除命令（P2-4）：REMOVED 商品软删（deleted_at），仅卖家本人。 */
@@ -195,7 +337,39 @@ public class SecondhandListingApplicationService {
                                 String currency, String category, java.util.List<PublicId> mediaIds,
                                 SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
                                 String tradeLocation, Long originalPriceMinor,
-                                SecondhandListing.TradeMode tradeMode, Integer weightGrams) {
+                                SecondhandListing.TradeMode tradeMode, Integer weightGrams, Boolean clearOriginalPrice,
+                                StockAdjustment stockAdjustment, DisclosureSubmission disclosure) {
+
+        public UpdateListing(long tenantId, PublicId listingId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor, String currency,
+                String category, List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
+                Boolean anonymous, String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode,
+                Integer weightGrams, Boolean clearOriginalPrice, StockAdjustment stockAdjustment) {
+            this(tenantId, listingId, title, description, conditionLevel, priceAmountMinor, currency, category,
+                    mediaIds, contactPolicy, anonymous, tradeLocation, originalPriceMinor, tradeMode, weightGrams,
+                    clearOriginalPrice, stockAdjustment, null);
+        }
+
+        public UpdateListing(long tenantId, PublicId listingId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor, String currency,
+                String category, java.util.List<PublicId> mediaIds,
+                SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous, String tradeLocation,
+                Long originalPriceMinor, SecondhandListing.TradeMode tradeMode, Integer weightGrams,
+                Boolean clearOriginalPrice) {
+            this(tenantId, listingId, title, description, conditionLevel, priceAmountMinor, currency, category,
+                    mediaIds, contactPolicy, anonymous, tradeLocation, originalPriceMinor, tradeMode,
+                    weightGrams, clearOriginalPrice, null);
+        }
+
+        public UpdateListing(long tenantId, PublicId listingId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor, String currency,
+                String category, java.util.List<PublicId> mediaIds,
+                SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous, String tradeLocation,
+                Long originalPriceMinor, SecondhandListing.TradeMode tradeMode, Integer weightGrams) {
+            this(tenantId, listingId, title, description, conditionLevel, priceAmountMinor, currency, category,
+                    mediaIds, contactPolicy, anonymous, tradeLocation, originalPriceMinor, tradeMode,
+                    weightGrams, null);
+        }
 
         /** 老签名（14 参）：重量 null = 不改。 */
         public UpdateListing(long tenantId, PublicId listingId, String title, String description,
@@ -218,8 +392,28 @@ public class SecondhandListingApplicationService {
         }
     }
 
+    public record DisclosureSubmission(int templateVersion, List<SecondhandListing.DisclosureAnswer> answers) {
+        public DisclosureSubmission {
+            answers = List.copyOf(answers);
+            Invariant.check(templateVersion > 0 && answers.size() <= 20, ErrorCode.VALIDATION_FAILED,
+                    "披露版本必须为正数，且最多提交 20 个字段");
+        }
+    }
+
+    public record StockAdjustment(long listingVersion, int expectedAvailable, int available) {
+        public StockAdjustment {
+            Invariant.check(listingVersion >= 0 && expectedAvailable >= 0, ErrorCode.VALIDATION_FAILED,
+                    "库存调整的商品版本与原余量必须为非负整数");
+            requireStockQuantity(available);
+        }
+    }
+
     /** 游标翻页参数：契约的 {@code limit} 允许 1~100，越界即 400 而不是静默钳制。 */
-    public record ListingPage(String cursor, int limit) {
+    public record ListingPage(String cursor, int limit, SecondhandListingRepository.SellerState sellerState) {
+
+        public ListingPage(String cursor, int limit) {
+            this(cursor, limit, null);
+        }
 
         public ListingPage {
             if (limit < 1 || limit > MAX_PUBLIC_PAGE_SIZE) {
@@ -236,6 +430,13 @@ public class SecondhandListingApplicationService {
      * @param idempotencyKey 契约 {@code Idempotency-Key} 头，缺失即 400（发布不是可静默重试的读操作）
      */
     public SecondhandListing publish(ActiveTenant actor, PublishListing command, IdempotencyKey idempotencyKey) {
+        return publish(actor, command, idempotencyKey, com.feige.v2.commerce.port.SecondhandSellerTermsPort.Action.PUBLISH);
+    }
+
+    private SecondhandListing publish(ActiveTenant actor, PublishListing command, IdempotencyKey idempotencyKey,
+            com.feige.v2.commerce.port.SecondhandSellerTermsPort.Action action) {
+        Objects.requireNonNull(actor, "actor");
+        requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_PUBLISH);
         // 二手发布总开关（commerce.secondhandPublishEnabled）：0=关闭发布。在任何参数校验/占幂等键/落商品/
         // 额度复核之前短路如实抛 CONFLICT，绝不占着键没商品。默认 true=行为不变。
         if (!publishEnabled.getAsBoolean()) {
@@ -243,6 +444,9 @@ public class SecondhandListingApplicationService {
         }
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        requireStockQuantity(command.stockQuantityOrDefault());
+        Invariant.check(!command.anonymous(), ErrorCode.VALIDATION_FAILED,
+                "二手商品不能匿名发布");
         Invariant.requireNonNull(idempotencyKey, ErrorCode.VALIDATION_FAILED, "发布商品必须携带 Idempotency-Key");
         // 欠款闸门（V177，V179 起只对历史行生效）：未清偿的售后欠款没结清之前不许发布新商品。
         // 否则"卖了不还、换一件接着卖"就是最省事的逃债路径（设计文档 §12.2 的三道前置拦截之一）。
@@ -259,14 +463,15 @@ public class SecondhandListingApplicationService {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PUBLISH);
         // 发布链是"占幂等键 → insert 商品 → ensureStock → 额度复核 → 补偿/结算"的多步写，
         // 任一半独立提交都会留下残局：占着键却没商品、或有商品却没结算键。整个占键→结算段共用一个事务。
-        return unitOfWork.inTransaction(() -> publishInTx(actor, command, scopedKey));
+        return unitOfWork.inTransaction(() -> publishInTx(actor, command, scopedKey, action));
     }
 
-    private SecondhandListing publishInTx(ActiveTenant actor, PublishListing command, String scopedKey) {
-        String fingerprint = RequestFingerprint.of(command.tenantId(), command.title(), command.description(),
-                command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
-                command.contactPolicy(), command.anonymous(), command.tradeLocation(),
-                command.originalPriceMinor(), command.tradeMode(), command.weightGrams());
+    private SecondhandListing publishInTx(ActiveTenant actor, PublishListing command, String scopedKey,
+            com.feige.v2.commerce.port.SecondhandSellerTermsPort.Action action) {
+        if (!command.mediaIds().isEmpty()) {
+            mediaPort.requireAttachableImages(actor.tenantId(), actor.actorId(), command.mediaIds());
+        }
+        String fingerprint = listingFingerprint(command);
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
             Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
@@ -277,11 +482,15 @@ public class SecondhandListingApplicationService {
             }
             RequestFingerprint.requireSame(existing.get(), fingerprint);
             // 重放路径同样补种库存行：历史数据里"有商品无库存行"的断链由发布重放自愈。
-            reservations.ensureStock(existing.get().resultId(), actor.tenantId(), SINGLE_UNIT_STOCK);
+            ensureStock(existing.get().resultId(), actor.tenantId(), command.stockQuantityOrDefault());
             return load(existing.get().resultId(), actor.tenantId());
         }
+        SecondhandGlobalSettings global = policy.settings(command.tenantId());
+        var disclosure = validateDisclosure(global, command.category(), command.mediaIds().size(), command.disclosure());
         PublicId listingId = identifiers.nextPublicId();
         Instant now = time.now();
+        var terms = sellerTerms == null ? null : sellerTerms.current(true);
+        var accepted = validateSellerTerms(terms, command.terms());
         Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
                         command.tenantId(), ACTION_PUBLISH, listingId, now, null, fingerprint)),
                 ErrorCode.CONFLICT, "发布请求正在处理中，请以同一幂等键重试");
@@ -300,23 +509,31 @@ public class SecondhandListingApplicationService {
             throw e;
         }
 
+        if (command.price().isZero()) {
+            global.operational().freeGiftPolicy().requireAllowed(command.category());
+        }
+        requireFreeGiftHandoff(command.price(), command.originalPriceMinor(), command.tradeMode());
+        requireStockQuantity(command.stockQuantityOrDefault());
         // 审核开关读全局设置（配置驱动）：开启=REVIEWING 等管理员决策，关闭=发布即上架
-        boolean reviewRequired = policy.settings(command.tenantId()).moderation().reviewEnabled();
+        boolean reviewRequired = global.moderation().reviewEnabled();
+        requirePublishBounds(global.operational().publishBounds(), command.price(),
+                command.originalPriceMinor(), command.mediaIds().size(), command.weightGramsOrZero());
         SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(listingId,
                 command.tenantId(), actor.actorId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
                 command.contactPolicy(), command.anonymous(), reviewRequired, now, command.tradeLocation(),
                 command.originalPriceMinor() == null ? null
                         : Money.ofMinor(command.originalPriceMinor(), Money.CNY),
-                command.tradeMode(), command.weightGramsOrZero()));
+                command.tradeMode(), command.weightGramsOrZero()), disclosure);
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
-            reservations.ensureStock(concurrent.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
+            ensureStock(concurrent.listingId(), command.tenantId(), command.stockQuantityOrDefault());
             idempotency.complete(scopedKey, concurrent.listingId(), time.now());
             return concurrent;
         }
-        reservations.ensureStock(published.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
+        if (terms != null) sellerTerms.record(actor, published, action, terms, accepted, now);
+        ensureStock(published.listingId(), command.tenantId(), command.stockQuantityOrDefault());
 
         // V41 并发收口：前置检查(count-then-act)存在窄窗口竞态——同卖家并发双发都拿到
         // "额度内"的旧计数后双双落库。落库后以服务端口径复核在线额度，超限即放弃本次发布并以
@@ -324,8 +541,7 @@ public class SecondhandListingApplicationService {
         // 下面额外的 CAS 下架是给无事务台架的兜底，也让"已被并发方推进"的边界可判。
         // REVIEWING 不计入在线额度,无需补偿。
         if (published.state() == SecondhandListing.State.ON_SALE) {
-            PublishDecision.Result post = policy.publishPolicy(actor);
-            if (!post.unlimited() && post.onlineCount() > post.effectiveQuota()) {
+            if (policy.exceedsOnlineQuota(actor)) {
                 SecondhandListing withdrawn =
                         published.remove(published.state(), published.version(), time.now());
                 if (listings.compareAndSet(withdrawn, published.state(), published.version())) {
@@ -348,6 +564,139 @@ public class SecondhandListingApplicationService {
         return published;
     }
 
+    private void ensureStock(PublicId listingId, long tenantId, int available) {
+        requireStockQuantity(available);
+        reservations.ensureStock(listingId, tenantId, available);
+    }
+
+    private static String listingFingerprint(PublishListing command) {
+        Object[] originalFields = {command.tenantId(), command.title(), command.description(),
+                command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
+                command.contactPolicy(), command.anonymous(), command.tradeLocation(),
+                command.originalPriceMinor(), command.tradeMode(), command.weightGrams()};
+        // Preserve the pre-multistock fingerprint for existing clients and persisted idempotency records.
+        if (command.stockQuantityOrDefault() != DEFAULT_STOCK_QUANTITY) {
+            originalFields = java.util.Arrays.copyOf(originalFields, originalFields.length + 1);
+            originalFields[originalFields.length - 1] = command.stockQuantityOrDefault();
+        }
+        String base = RequestFingerprint.of(originalFields);
+        return termsFingerprint(command.disclosure() == null ? base : RequestFingerprint.of(base, command.disclosure()),
+                command.terms());
+    }
+
+    private static String termsFingerprint(String base,
+            com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation terms) {
+        if (terms == null) return base;
+        return RequestFingerprint.of(base, terms.policyRevision(), terms.reviewedRevisionIds().stream().sorted().toList(),
+                terms.consentedRevisionIds().stream().sorted().toList());
+    }
+
+    private static java.util.Set<String> validateSellerTerms(
+            com.feige.v2.commerce.port.SecondhandSellerTermsPort.Policy policy,
+            com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation confirmation) {
+        if (policy == null || policy.terms().isEmpty() && confirmation == null) return java.util.Set.of();
+        var current = policy.terms().stream().map(com.feige.v2.commerce.port.SecondhandOrderTermsPort.Term::revisionId)
+                .collect(java.util.stream.Collectors.toSet());
+        var reviewed = confirmation == null ? List.<String>of() : confirmation.reviewedRevisionIds();
+        Invariant.check(confirmation != null && confirmation.policyRevision() == policy.revision()
+                        && reviewed.size() == current.size() && current.equals(new java.util.HashSet<>(reviewed)),
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "发布规则已变更，请刷新并核对适用条款");
+        var required = policy.terms().stream().filter(com.feige.v2.commerce.port.SecondhandOrderTermsPort.Term::explicitConsentRequired)
+                .map(com.feige.v2.commerce.port.SecondhandOrderTermsPort.Term::revisionId)
+                .collect(java.util.stream.Collectors.toSet());
+        var accepted = confirmation == null ? List.<String>of() : confirmation.consentedRevisionIds();
+        Invariant.check(accepted.size() == required.size() && required.equals(new java.util.HashSet<>(accepted)),
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "请明确同意当前需要确认的发布条款");
+        return java.util.Set.copyOf(accepted);
+    }
+
+    private static void requireStockQuantity(int quantity) {
+        Invariant.check(quantity >= 1 && quantity <= MAX_STOCK_QUANTITY, ErrorCode.VALIDATION_FAILED,
+                "商品库存数量必须在 1~" + MAX_STOCK_QUANTITY + " 件之间");
+    }
+
+    public Integer stockRemaining(long tenantId, PublicId listingId) {
+        return reservations.availableStock(listingId, tenantId);
+    }
+
+    public java.util.Map<PublicId, Integer> stocksRemaining(long tenantId, List<PublicId> listingIds) {
+        return reservations.availableStock(tenantId, listingIds);
+    }
+
+    public Instant confirmStillOnSale(ActiveTenant actor, PublicId listingId, IdempotencyKey key) {
+        String scopedKey = key.scopedTo(actor.actorId(), ACTION_CONFIRM_ON_SALE);
+        String fingerprint = RequestFingerprint.of(actor.tenantId(), listingId);
+        return unitOfWork.inTransaction(() -> {
+            var current = listings.findByIdInTenantForUpdate(listingId, actor.tenantId())
+                    .orElseThrow(() -> notFound(listingId));
+            Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只能确认自己发布的商品仍在售");
+            var replay = idempotency.lookup(scopedKey);
+            if (replay.isPresent()) {
+                var claim = replay.get();
+                RequestFingerprint.requireSame(claim, fingerprint);
+                Invariant.check(claim.completed(), ErrorCode.CONFLICT, "同一在售确认正在处理中");
+                return claim.completedAt();
+            }
+            requireAction(actor, listingId, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_EDIT);
+            Invariant.check(current.purchasable() && !current.anonymous(), ErrorCode.CONFLICT,
+                    "只有实名在售且可购买的商品可以确认");
+            Invariant.check(reservations.availableStock(listingId, actor.tenantId()) > 0, ErrorCode.CONFLICT,
+                    "商品没有可售库存");
+            Instant now = time.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+            var prior = current.lastConfirmedOnSaleAt();
+            Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
+                            actor.tenantId(), ACTION_CONFIRM_ON_SALE, listingId, now, null, fingerprint)),
+                    ErrorCode.CONFLICT, "同一在售确认正在处理中");
+            Instant confirmedAt = prior != null && !now.isAfter(prior) ? prior : now;
+            if (!confirmedAt.equals(prior)) {
+                Invariant.check(listings.recordSaleConfirmation(actor.tenantId(), listingId, confirmedAt),
+                        ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "商品状态已变化，请刷新");
+            }
+            idempotency.complete(scopedKey, listingId, confirmedAt);
+            return confirmedAt;
+        });
+    }
+
+    public Instant markSoldOffline(ActiveTenant actor, PublicId listingId, long listingVersion, IdempotencyKey key) {
+        String scopedKey = key.scopedTo(actor.actorId(), ACTION_SOLD_OFFLINE);
+        String fingerprint = RequestFingerprint.of(actor.tenantId(), listingId, listingVersion);
+        return unitOfWork.inTransaction(() -> {
+            long tenantId = actor.tenantId();
+            var current = listings.findByIdInTenantForUpdate(listingId, tenantId)
+                    .orElseThrow(() -> notFound(listingId));
+            Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只能标记自己的商品线下售出");
+            var replay = idempotency.lookup(scopedKey);
+            if (replay.isPresent()) {
+                var claim = replay.get();
+                RequestFingerprint.requireSame(claim, fingerprint);
+                Invariant.check(claim.completed(), ErrorCode.CONFLICT, "线下售出正在处理中");
+                return claim.completedAt();
+            }
+            requireAction(actor, listingId, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_SOLD_OFFLINE);
+            Invariant.check(current.purchasable() && !current.anonymous(), ErrorCode.CONFLICT,
+                    "只有实名在售商品可以标记线下售出");
+            Invariant.check(current.version() == listingVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                    "商品已经修改，请刷新后重新确认");
+            Invariant.check(!orders.hasPendingOrderForListing(tenantId, listingId), ErrorCode.CONFLICT,
+                    "商品有未结束的平台订单，请处理完成后再标记线下售出");
+            requireNoExclusiveOffer(current, time.now());
+            int available = reservations.availableStock(listingId, tenantId);
+            Invariant.check(available > 0, ErrorCode.CONFLICT, "商品没有可售库存");
+            Instant soldAt = time.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+            Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
+                            tenantId, ACTION_SOLD_OFFLINE, listingId, soldAt, null, fingerprint)),
+                    ErrorCode.CONFLICT, "线下售出正在处理中");
+            Invariant.check(reservations.compareAndSetAvailable(listingId, tenantId, available, 0),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "可售库存已经改变，请刷新后重新确认");
+            Invariant.check(listings.recordOfflineSale(tenantId, listingId, listingVersion, soldAt),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "商品状态已经改变，请刷新后重新确认");
+            idempotency.complete(scopedKey, listingId, soldAt);
+            return soldAt;
+        });
+    }
+
     /**
      * 卖家下架（或平台管理员违规下架）：ON_SALE/LOCKED → REMOVED，终态不可复活。
      *
@@ -358,7 +707,7 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         return unitOfWork.inTransaction(() -> {
-            SecondhandListing current = load(command.listingId(), command.tenantId());
+            SecondhandListing current = loadCommandForUpdate(actor, command.listingId(), command.tenantId());
             boolean owner = current.sellerId().equals(actor.actorId());
             if (!owner) {
                 Invariant.check(actor.role().administrative(), ErrorCode.ACCESS_DENIED, "只能下架自己的商品");
@@ -372,9 +721,10 @@ public class SecondhandListingApplicationService {
             if (owner && current.state() == SecondhandListing.State.LOCKED) {
                 throw ErrorCode.CONFLICT.of("商品已有进行中的订单，请等待买家付款或取消后再下架");
             }
+            if (owner) requireNoExclusiveOffer(current, now);
             SecondhandListing removed = current.remove(current.state(), current.version(), now);
             if (!listings.compareAndSet(removed, current.state(), current.version())) {
-                SecondhandListing concurrent = load(removed.listingId(), command.tenantId());
+                SecondhandListing concurrent = load(removed.listingId(), actor.tenantId());
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下架条件更新失败，商品已被并发修改: "
                         + concurrent.state() + "/v" + concurrent.version());
             }
@@ -390,26 +740,83 @@ public class SecondhandListingApplicationService {
      * CAS 落库后以服务端口径复核，超限即回退为 REMOVED 并 QUOTA_EXCEEDED（与发布同一补偿形状）。
      */
     public SecondhandListing relist(ActiveTenant actor, RelistListing command) {
+        return relist(actor, command, null);
+    }
+
+    public SecondhandListing relist(ActiveTenant actor, RelistListing command, IdempotencyKey key) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        actor.requireSameTenant(command.tenantId());
+        String scopedKey = key == null ? null : key.scopedTo(actor.actorId(), ACTION_RELIST);
+        String fingerprint = command.fingerprint();
         return unitOfWork.inTransaction(() -> {
-            SecondhandListing current = load(command.listingId(), command.tenantId());
+            SecondhandListing current = listings.findByIdInTenantForUpdate(command.listingId(), actor.tenantId())
+                    .orElseThrow(() -> notFound(command.listingId()));
             Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
                     "只能重新上架自己的商品");
-            SecondhandListing.State target = policy.settings(command.tenantId()).moderation().reviewEnabled()
+            if (scopedKey != null) {
+                var replay = idempotency.lookup(scopedKey);
+                if (replay.isPresent()) {
+                    RequestFingerprint.requireSame(replay.get(), fingerprint);
+                    Invariant.check(replay.get().completed(), ErrorCode.CONFLICT, "同一重新上架请求正在处理中");
+                    return current;
+                }
+            }
+            Invariant.check(publishEnabled.getAsBoolean(), ErrorCode.ACCESS_DENIED, "学校已停止二手发布");
+            requireAction(actor, current.listingId(),
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_RELIST);
+            Invariant.check(current.takedownAt() == null, ErrorCode.CONFLICT, "违规下架商品不能直接重新上架");
+            Invariant.check(!current.anonymous(), ErrorCode.CONFLICT, "历史匿名商品必须由原作者确认实名重发");
+            Invariant.check(current.state() == SecondhandListing.State.REMOVED, ErrorCode.CONFLICT,
+                    "只有下架商品可以重新上架");
+            requireRelistVersion(current, command.expectedVersion());
+            if (current.saleExpiredAt() != null) {
+                Invariant.check(current.category() == null || expiryRelistCategoryEnabled.test(current.category()),
+                        ErrorCode.CONFLICT, "原类目已停用，请选择当前类目后发布新商品");
+                policy.assertCanPublish(actor);
+            }
+            SecondhandGlobalSettings global = policy.settings(actor.tenantId());
+            if (current.price().isZero()) {
+                global.operational().freeGiftPolicy().requireAllowed(current.category());
+            }
+            SecondhandListing.State target = global.moderation().reviewEnabled()
                     ? SecondhandListing.State.REVIEWING
                     : SecondhandListing.State.ON_SALE;
+            List<PublicId> media = command.mediaIds() == null ? current.mediaIds() : command.mediaIds();
+            if (command.mediaIds() != null) {
+                Invariant.check(media.size() <= global.operational().publishBounds().maxMedia(),
+                        ErrorCode.VALIDATION_FAILED, "商品图片数量超出当前学校发布上限");
+            }
+            String disclosureCategory = current.categoryDisclosure().templateVersion() > 0
+                    && current.categoryDisclosure().templateCode() != null
+                    ? current.categoryDisclosure().templateCode() : current.category();
+            var activeTemplate = activeDisclosureTemplate(global, disclosureCategory);
+            boolean submitDisclosure = command.disclosure() != null || activeTemplate != null && activeTemplate.enabled();
+            var disclosure = submitDisclosure
+                    ? validateDisclosure(global, disclosureCategory, media.size(), command.disclosure())
+                    : current.categoryDisclosure();
+            if (!media.isEmpty() && (command.mediaIds() != null || disclosure.templateVersion() > 0)) {
+                mediaPort.requireAttachableImages(actor.tenantId(), actor.actorId(), media);
+            }
             Instant now = time.now();
-            SecondhandListing relisted = current.relistTo(current.state(), current.version(), target, now);
+            var terms = sellerTerms == null ? null : sellerTerms.current(true);
+            var accepted = validateSellerTerms(terms, command.terms());
+            SecondhandListing relisted = current.relistTo(current.state(), current.version(), target, now, media, disclosure);
+            if (scopedKey != null) {
+                Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
+                                actor.tenantId(), ACTION_RELIST, current.listingId(), now, null, fingerprint)),
+                        ErrorCode.CONFLICT, "同一重新上架请求正在处理中");
+            }
             if (!listings.compareAndSet(relisted, current.state(), current.version())) {
-                SecondhandListing concurrent = load(relisted.listingId(), command.tenantId());
+                SecondhandListing concurrent = load(relisted.listingId(), actor.tenantId());
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("重新上架条件更新失败，商品已被并发修改: "
                         + concurrent.state() + "/v" + concurrent.version());
             }
+            if (terms != null) sellerTerms.record(actor, relisted,
+                    com.feige.v2.commerce.port.SecondhandSellerTermsPort.Action.RELIST, terms, accepted, now);
             // 回到 ON_SALE 才占额度；REVIEWING 不计入在线额度，无需复核。
             if (target == SecondhandListing.State.ON_SALE) {
-                PublishDecision.Result post = policy.publishPolicy(actor);
-                if (!post.unlimited() && post.onlineCount() > post.effectiveQuota()) {
+                if (policy.exceedsOnlineQuota(actor)) {
                     SecondhandListing withdrawn =
                             relisted.remove(relisted.state(), relisted.version(), now);
                     if (listings.compareAndSet(withdrawn, relisted.state(), relisted.version())) {
@@ -417,11 +824,91 @@ public class SecondhandListingApplicationService {
                         throw ErrorCode.QUOTA_EXCEEDED.of("在线商品数已达额度上限（并发保护，请稍后重试）");
                     }
                     // CAS 落败 = 刚上架的商品已被并发方推进（被下单锁定等），按实际状态放行。
-                    return load(relisted.listingId(), command.tenantId());
+                    relisted = load(relisted.listingId(), actor.tenantId());
                 }
             }
+            if (scopedKey != null) idempotency.complete(scopedKey, relisted.listingId(), time.now());
             return relisted;
         });
+    }
+
+    /**
+     * 作者明确选择实名重发历史匿名商品：旧商品及其订单/会话身份事实保持原样，创建新商品并
+     * 在同一事务中保存不可变来源映射与同意版本。一个来源商品最多生成一条实名副本。
+     */
+    public SecondhandListing republishAnonymous(ActiveTenant actor, PublicId sourceListingId,
+                                                 IdempotencyKey idempotencyKey) {
+        return republishAnonymous(actor, new RelistListing(actor.tenantId(), sourceListingId), idempotencyKey);
+    }
+
+    public SecondhandListing republishAnonymous(ActiveTenant actor, RelistListing command, IdempotencyKey idempotencyKey) {
+        Objects.requireNonNull(actor, "actor");
+        actor.requireSameTenant(command.tenantId());
+        PublicId sourceListingId = Objects.requireNonNull(command.listingId(), "sourceListingId");
+        Invariant.requireNonNull(idempotencyKey, ErrorCode.VALIDATION_FAILED,
+                "历史匿名商品实名重发必须携带 Idempotency-Key");
+        Invariant.check(legacyRepublishPort != null, ErrorCode.CAPABILITY_NOT_CONFIGURED,
+                "历史匿名商品实名重发记录能力未配置");
+        String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_LEGACY_REPUBLISH);
+        String fingerprint = command.fingerprint();
+        requireAction(actor, sourceListingId,
+                com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_RELIST);
+        return unitOfWork.inTransaction(() -> {
+            SecondhandListing source = listings.findByIdInTenantForUpdate(sourceListingId, actor.tenantId())
+                    .orElseThrow(() -> notFound(sourceListingId));
+            Invariant.check(source.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
+                    "只能由原发布者实名重发历史匿名商品");
+            Invariant.check(source.anonymous(), ErrorCode.CONFLICT, "该商品不是历史匿名商品");
+            Invariant.check(source.state() == SecondhandListing.State.REMOVED, ErrorCode.CONFLICT,
+                    "历史匿名商品须先下架才能实名重发");
+
+            var replay = idempotency.lookup(scopedKey);
+            if (replay.isPresent()) {
+                RequestFingerprint.requireSame(replay.get(), fingerprint);
+                Invariant.check(replay.get().completed(), ErrorCode.CONFLICT, "同一实名重发请求正在处理中");
+                return load(replay.get().resultId(), actor.tenantId());
+            }
+            var existing = legacyRepublishPort.findBySource(actor.tenantId(), sourceListingId);
+            if (existing.isPresent()) {
+                Invariant.check(existing.get().sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
+                        "只有原发布者可以读取实名重发结果");
+                return load(existing.get().republishedListingId(), actor.tenantId());
+            }
+
+            requireRelistVersion(source, command.expectedVersion());
+            Instant now = time.now();
+            Invariant.check(idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
+                            actor.tenantId(), ACTION_LEGACY_REPUBLISH, sourceListingId, now, null, fingerprint)),
+                    ErrorCode.CONFLICT, "同一实名重发请求正在处理中");
+            SecondhandGlobalSettings currentSettings = policy.settings(actor.tenantId());
+            SecondhandListing republished = source.republishAsIdentified(identifiers.nextPublicId(), now,
+                    currentSettings.moderation().reviewEnabled());
+            // 复用普通发布通道的认证、发布开关、禁欠款、字段边界、媒体/金额不变式、在线额度及库存初始化；
+            // 专用 key 作用域确保同一客户端请求重试返回同一个新商品。
+            PublishListing copy = new PublishListing(actor.tenantId(), republished.title(), republished.description(),
+                    republished.conditionLevel(), republished.price(), republished.category(),
+                    command.mediaIds() == null ? republished.mediaIds() : command.mediaIds(),
+                    republished.contactPolicy(), false, republished.tradeLocation(),
+                    republished.originalPrice() == null ? null : republished.originalPrice().minor(),
+                    republished.tradeMode(), republished.weightGrams(), DEFAULT_STOCK_QUANTITY, command.disclosure(), command.terms());
+            IdempotencyKey publishKey = IdempotencyKey.of(RequestFingerprint.of(
+                    ACTION_LEGACY_REPUBLISH, actor.tenantId(), sourceListingId, idempotencyKey.value()));
+            SecondhandListing created = publish(actor, copy, publishKey,
+                    com.feige.v2.commerce.port.SecondhandSellerTermsPort.Action.LEGACY_REPUBLISH);
+            boolean recorded = legacyRepublishPort.insert(new com.feige.v2.commerce.port
+                    .SecondhandLegacyRepublishPort.ConsentRecord(actor.tenantId(), sourceListingId,
+                    created.listingId(), actor.actorId(), source.version(), LEGACY_ANONYMOUS_REPUBLISH_CONSENT_VERSION,
+                    time.now()));
+            Invariant.check(recorded, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                    "该历史匿名商品已被另一请求实名重发，请刷新商品列表");
+            idempotency.complete(scopedKey, created.listingId(), time.now());
+            return created;
+        });
+    }
+
+    private static void requireRelistVersion(SecondhandListing current, Long expectedVersion) {
+        Invariant.check(expectedVersion == null || current.version() == expectedVersion,
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "原商品已修改，请刷新并重新核对披露内容");
     }
 
     /**
@@ -435,14 +922,17 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
         return unitOfWork.inTransaction(() -> {
-            SecondhandListing current = load(command.listingId(), command.tenantId());
+            SecondhandListing current = loadCommand(actor, command.listingId(), command.tenantId());
             Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
                     "只能删除自己的商品");
             Invariant.check(current.state() == SecondhandListing.State.REMOVED, ErrorCode.CONFLICT,
                     "只有已下架的商品可以删除，当前状态: " + current.state());
-            if (!listings.softDelete(current.listingId(), command.tenantId(),
+            Invariant.check(current.takedownAt() == null, ErrorCode.CONFLICT, "违规下架商品需保留处置记录");
+            Invariant.check(current.saleExpiredAt() == null, ErrorCode.CONFLICT,
+                    "到期隐藏的商品保留历史卡片，可重新上架后再管理");
+            if (!listings.softDelete(current.listingId(), actor.tenantId(),
                     SecondhandListing.State.REMOVED, current.version(), time.now())) {
-                SecondhandListing concurrent = load(command.listingId(), command.tenantId());
+                SecondhandListing concurrent = load(command.listingId(), actor.tenantId());
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("删除条件更新失败，商品已被并发修改: "
                         + concurrent.state() + "/v" + concurrent.version());
             }
@@ -470,35 +960,117 @@ public class SecondhandListingApplicationService {
     public SecondhandListing update(ActiveTenant actor, UpdateListing command, IdempotencyKey key) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        Invariant.check(!Boolean.TRUE.equals(command.anonymous()), ErrorCode.VALIDATION_FAILED,
+                "二手商品不能改为匿名");
         Invariant.requireNonNull(key, ErrorCode.VALIDATION_FAILED, "编辑商品必须携带 Idempotency-Key");
-        actor.requireSameTenant(command.tenantId());
         return unitOfWork.inTransaction(() -> {
-            SecondhandListing current = load(command.listingId(), command.tenantId());
+            SecondhandListing current = loadCommandForUpdate(actor, command.listingId(), command.tenantId());
             Invariant.check(current.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED, "只能编辑自己的商品");
+            requireNoExclusiveOffer(current, time.now());
+            Invariant.check(!current.anonymous(), ErrorCode.CONFLICT,
+                    "历史匿名商品不能直接编辑，请下架后以平台账号重新发布");
+            requireAction(actor, current.listingId(),
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_EDIT);
+            var stock = command.stockAdjustment();
+            if (stock != null) {
+                Invariant.check(stock.listingVersion() == current.version(), ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                        "商品已经修改，请刷新后重新调整余量");
+            }
+            SecondhandGlobalSettings global = policy.settings(actor.tenantId());
             // nextState 先于聚合校验计算：先读开关再进聚合，聚合只认"ON_SALE → nextState"这一条迁移。
-            SecondhandListing.State nextState = policy.settings(command.tenantId()).moderation().reviewEnabled()
+            SecondhandListing.State nextState = global.moderation().reviewEnabled()
                     ? SecondhandListing.State.REVIEWING
                     : SecondhandListing.State.ON_SALE;
+            String category = command.category() == null ? current.category() : command.category().strip();
+            List<PublicId> media = command.mediaIds() == null ? current.mediaIds() : command.mediaIds();
+            boolean disclosureChanged = command.disclosure() != null || !Objects.equals(category, current.category())
+                    || current.categoryDisclosure().templateVersion() != 0 && !media.equals(current.mediaIds());
+            String disclosureCategory = Objects.equals(category, current.category())
+                    && current.categoryDisclosure().templateCode() != null
+                    ? current.categoryDisclosure().templateCode() : category;
+            var disclosure = disclosureChanged
+                    ? validateDisclosure(global, disclosureCategory, media.size(), command.disclosure())
+                    : current.categoryDisclosure();
             SecondhandListing edited = current.edit(specOf(current, command, nextState),
-                    SecondhandListing.State.ON_SALE, current.version(), time.now());
+                    SecondhandListing.State.ON_SALE, current.version(), time.now(), disclosure);
+            if (edited.price().isZero()) {
+                global.operational().freeGiftPolicy().requireAllowed(edited.category());
+            }
+            if (command.mediaIds() != null && !command.mediaIds().isEmpty()) {
+                mediaPort.requireAttachableImages(actor.tenantId(), actor.actorId(), edited.mediaIds());
+            }
+            requireFreeGiftHandoff(edited.price(), edited.originalPrice() == null ? null : edited.originalPrice().minor(),
+                    edited.tradeMode());
+            requirePublishBounds(global.operational().publishBounds(), edited.price(),
+                    edited.originalPrice() == null ? null : edited.originalPrice().minor(),
+                    edited.mediaIds().size(), edited.weightGrams());
             if (!listings.updateFields(edited, current.state(), current.version())) {
-                SecondhandListing concurrent = load(edited.listingId(), command.tenantId());
+                SecondhandListing concurrent = load(edited.listingId(), actor.tenantId());
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("编辑条件更新失败，商品已被并发修改: "
                         + concurrent.state() + "/v" + concurrent.version());
             }
-            // 降价通知想要者（2026-11-07）：只在"确实降价"且"改完仍在售可见"时扇出。
-            // 走重审（REVIEWING）的不发——想要者此刻点进去也买不到；涨价/无价差不发。
-            // 通知是尽力而为旁路，扇出失败不能回滚已落库的编辑。
-            if (edited.state() == SecondhandListing.State.ON_SALE
-                    && edited.price().minor() < current.price().minor()) {
-                try {
-                    priceDropNotifier.onPriceDropped(edited, current.price(), edited.price());
-                } catch (RuntimeException fanOutFailed) {
-                    metrics.secondhandListingPublish("price_drop_notify_failed");
-                }
+            if (stock != null && !reservations.compareAndSetAvailable(edited.listingId(), edited.tenantId(),
+                    stock.expectedAvailable(), stock.available())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("可售余量已经改变，请刷新后重新调整");
             }
             return edited;
         });
+    }
+
+    private SecondhandListing.CategoryDisclosure validateDisclosure(SecondhandGlobalSettings settings,
+            String category, int mediaCount, DisclosureSubmission submission) {
+        var templates = settings.categoryDisclosureTemplates();
+        String code = disclosureTemplateCode(templates, category);
+        return disclosurePolicy.validate(templates, code,
+                submission == null ? 0 : submission.templateVersion(),
+                submission == null ? List.of() : submission.answers(), mediaCount);
+    }
+
+    private SecondhandGlobalSettings.CategoryDisclosureTemplate activeDisclosureTemplate(
+            SecondhandGlobalSettings settings, String category) {
+        String code = disclosureTemplateCode(settings.categoryDisclosureTemplates(), category);
+        var template = settings.categoryDisclosureTemplates().forCategory(code);
+        return template != null && template.enabled() ? template : null;
+    }
+
+    private String disclosureTemplateCode(SecondhandGlobalSettings.CategoryDisclosureTemplates templates,
+                                          String category) {
+        String code = category == null ? null : category.strip();
+        if (code == null || code.isEmpty() || templates.categories().isEmpty() || templates.forCategory(code) != null) {
+            return code;
+        }
+        var matchingCodes = categoryCodesByName.apply(code).stream()
+                .filter(candidate -> templates.forCategory(candidate) != null)
+                .toList();
+        Invariant.check(matchingCodes.size() < 2, ErrorCode.VALIDATION_FAILED,
+                "类目名称对应多个披露模板，请从类目列表重新选择");
+        return matchingCodes.size() == 1 ? matchingCodes.getFirst() : code;
+    }
+
+    /** 动态边界只作用于发布/编辑命令；仓储重建历史聚合仍使用原有物理硬上限。 */
+    private static void requirePublishBounds(SecondhandGlobalSettings.PublishBounds bounds, Money price,
+                                             Long originalPriceMinor, int mediaCount, int weightGrams) {
+        Invariant.check((price.isZero() || price.minor() >= bounds.priceMinAmountMinor())
+                        && (bounds.priceMaxAmountMinor() == null || price.minor() <= bounds.priceMaxAmountMinor()),
+                ErrorCode.VALIDATION_FAILED, "商品价格超出当前租户发布边界");
+        Invariant.check(originalPriceMinor == null || (originalPriceMinor >= bounds.priceMinAmountMinor()
+                        && (bounds.priceMaxAmountMinor() == null || originalPriceMinor <= bounds.priceMaxAmountMinor())),
+                ErrorCode.VALIDATION_FAILED, "商品原价超出当前租户发布边界");
+        Invariant.check(mediaCount <= bounds.maxMedia(), ErrorCode.VALIDATION_FAILED,
+                "商品图片最多 " + bounds.maxMedia() + " 张，收到 " + mediaCount);
+        Invariant.check(weightGrams <= bounds.maxWeightGrams(), ErrorCode.VALIDATION_FAILED,
+                "商品重量最多 " + bounds.maxWeightGrams() + " 克，收到 " + weightGrams);
+    }
+
+    /** 零元商品是免费赠送，当前仅支持校内面交；快递/包邮有运费资金路径，不能暗中转嫁给任一方。 */
+    private static void requireFreeGiftHandoff(Money price, Long originalPriceMinor,
+                                               SecondhandListing.TradeMode tradeMode) {
+        if (price.isZero()) {
+            Invariant.check(tradeMode == null || tradeMode == SecondhandListing.TradeMode.F2F,
+                    ErrorCode.VALIDATION_FAILED, "免费赠送商品当前仅支持校内面交");
+            Invariant.check(originalPriceMinor == null, ErrorCode.VALIDATION_FAILED,
+                    "免费赠送商品不能设置原价");
+        }
     }
 
     /** 命令 → 编辑规格：只覆盖非 null 字段；价格按当前币种（契约更新请求不带 currency，改价即改分值）。 */
@@ -513,8 +1085,9 @@ public class SecondhandListingApplicationService {
         SecondhandListing.EditSpec spec = new SecondhandListing.EditSpec(command.title(), command.description(),
                 command.conditionLevel(), price, command.category(), command.mediaIds(), command.contactPolicy(),
                 command.anonymous(), nextState, command.tradeLocation(), originalPrice, command.tradeMode(),
-                command.weightGrams());
-        Invariant.check(!spec.changesNothing(), ErrorCode.VALIDATION_FAILED,
+                command.weightGrams(), Boolean.TRUE.equals(command.clearOriginalPrice()));
+        Invariant.check(command.stockAdjustment() != null || command.disclosure() != null || !spec.changesNothing(),
+                ErrorCode.VALIDATION_FAILED,
                 "编辑商品至少携带一个待修改字段");
         return spec;
     }
@@ -525,7 +1098,10 @@ public class SecondhandListingApplicationService {
     public CursorPage<SecondhandListing> myListings(ActiveTenant actor, ListingPage page) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(page, "page");
-        return listings.findPageBySeller(actor.tenantId(), actor.actorId(), page.cursor(), page.limit());
+        return page.sellerState() == null
+                ? listings.findPageBySeller(actor.tenantId(), actor.actorId(), page.cursor(), page.limit())
+                : listings.findPageBySeller(actor.tenantId(), actor.actorId(), page.sellerState(),
+                        page.cursor(), page.limit());
     }
 
     /**
@@ -542,7 +1118,84 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(page, "page");
         Objects.requireNonNull(filter, "filter");
+        requireAction(actor, null, filter.keyword() == null || filter.keyword().isBlank()
+                ? com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE
+                : com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_SEARCH);
         return listings.findPageByTenantForBrowse(actor.tenantId(), filter, page.cursor(), page.limit());
+    }
+
+    public record HomePage(CursorPage<SecondhandListing> page, java.util.Map<PublicId, String> badges) {
+        public HomePage {
+            badges = java.util.Map.copyOf(badges);
+        }
+    }
+
+    public HomePage browseHome(ActiveTenant actor, ListingPage page) {
+        requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE);
+        var display = policy.settings(actor.tenantId()).operational().homeDisplay();
+        boolean plainCursor = page.cursor() != null && PublicId.isValid(page.cursor());
+        if (!display.active() || plainCursor) {
+            if (page.cursor() != null && !plainCursor) throw SecondhandHomeFeed.changed();
+            return new HomePage(listings.findPageByTenantForBrowse(actor.tenantId(), null, page.cursor(), page.limit()),
+                    java.util.Map.of());
+        }
+        Invariant.check(homeFeed != null, ErrorCode.CAPABILITY_NOT_CONFIGURED, "首页推荐未装配");
+        return homeFeed.page(actor.tenantId(), display, page.cursor(), page.limit(), time.now());
+    }
+
+    public List<Campaign> activeCampaigns(ActiveTenant actor) {
+        Objects.requireNonNull(actor, "actor");
+        requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE);
+        return policy.settings(actor.tenantId()).campaignSchedule().activeAt(time.now());
+    }
+
+    /** Enabled campaigns that have not ended, including windows students may subscribe to before launch. */
+    public List<Campaign> subscribableCampaigns(ActiveTenant actor) {
+        Objects.requireNonNull(actor, "actor");
+        requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE);
+        Instant now = time.now();
+        return policy.settings(actor.tenantId()).campaignSchedule().campaigns().stream()
+                .filter(campaign -> campaign.enabled() && now.isBefore(campaign.endsAt()))
+                .sorted(java.util.Comparator.comparing(Campaign::startsAt).thenComparing(Campaign::key)).toList();
+    }
+
+    public record CampaignPage(Campaign campaign, List<SecondhandListing> items) {
+        public CampaignPage {
+            items = List.copyOf(items);
+        }
+    }
+
+    public CampaignPage browseCampaign(ActiveTenant actor, String key) {
+        Campaign campaign = activeCampaigns(actor).stream().filter(item -> item.key().equals(key)).findFirst()
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("该校园专题当前不可查看"));
+        return campaignPage(actor.tenantId(), campaign);
+    }
+
+    public CampaignPage browseSubscribableCampaign(ActiveTenant actor, String key) {
+        Campaign campaign = subscribableCampaigns(actor).stream().filter(item -> item.key().equals(key)).findFirst()
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("该校园专题当前不可查看"));
+        return campaignPage(actor.tenantId(), campaign);
+    }
+
+    public List<CampaignPage> previewCampaigns(ActiveTenant operator, SecondhandCampaignSchedule draft, Instant at) {
+        return draft.activeAt(at).stream().map(campaign -> campaignPage(operator.tenantId(), campaign)).toList();
+    }
+
+    private CampaignPage campaignPage(long tenantId, Campaign campaign) {
+        var items = listings.homeListings(tenantId, campaign.listingIds()).stream()
+                .filter(listing -> campaign.acceptsKind(listing.price().minor() == 0))
+                .filter(listing -> matchesCampaignCategory(campaign, listing.category()))
+                .toList();
+        return new CampaignPage(campaign, items);
+    }
+
+    private boolean matchesCampaignCategory(Campaign campaign, String category) {
+        if (campaign.categoryCodes().isEmpty()) return true;
+        if (category == null) return false;
+        if (campaign.categoryCodes().contains(category)) return true;
+        // Legacy listings persisted a label. An ambiguous label must be resolved by editing the listing.
+        List<String> codes = categoryCodesByName.apply(category);
+        return codes.size() == 1 && campaign.categoryCodes().contains(codes.getFirst());
     }
 
     /**
@@ -557,6 +1210,7 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(viewer, "viewer");
         Objects.requireNonNull(sellerUserId, "sellerUserId");
         Objects.requireNonNull(page, "page");
+        requireAction(viewer, sellerUserId, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_SELLER_READ);
         return listings.findPageBySellerForShowcase(viewer.tenantId(), sellerUserId, page.cursor(), page.limit());
     }
 
@@ -581,11 +1235,26 @@ public class SecondhandListingApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(listingId, "listingId");
         SecondhandListing listing = load(listingId, actor.tenantId());
-        if (!listing.state().publiclyVisible()) {
+        if (listing.anonymous() || listing.takedownAt() != null
+                || !listing.state().publiclyVisible() && listing.saleExpiredAt() == null) {
             Invariant.check(actor.role().administrative() || listing.sellerId().equals(actor.actorId()),
                     ErrorCode.ACCESS_DENIED, "该商品当前不对校内公开: " + listing.state());
         }
+        requireAction(actor, listingId, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_DETAIL);
         return listing;
+    }
+
+    /** Summary for a conversation whose membership, exact listing binding and history access were verified. */
+    public Optional<ExpiredListingSummary> expiredListingSummary(ActiveTenant actor, PublicId listingId,
+                                                                  PublicId peerId) {
+        return listings.findByIdInTenant(listingId, actor.tenantId())
+                .filter(listing -> listing.saleExpiredAt() != null && listing.takedownAt() == null && !listing.anonymous())
+                .filter(listing -> listing.sellerId().equals(actor.actorId()) || listing.sellerId().equals(peerId))
+                .map(listing -> new ExpiredListingSummary(listing.title(), listing.price().minor(),
+                        listing.price().currency()));
+    }
+
+    public record ExpiredListingSummary(String title, long priceAmountMinor, String currency) {
     }
 
     /**
@@ -688,9 +1357,28 @@ public class SecondhandListingApplicationService {
     // ------------------------------------------------------------------ 私有
 
     private SecondhandListing load(PublicId listingId, long tenantId) {
-        return listings.findById(listingId)
-                .filter(listing -> listing.tenantId() == tenantId)
+        return listings.findByIdInTenant(listingId, tenantId)
                 .orElseThrow(() -> notFound(listingId));
+    }
+
+    /** 资源范围只认可信身份；命令租户仅在资源已在本校命中后校验，避免跨校/不存在差异泄露。 */
+    private SecondhandListing loadCommand(ActiveTenant actor, PublicId listingId, long commandTenantId) {
+        SecondhandListing listing = load(listingId, actor.tenantId());
+        Invariant.check(commandTenantId == actor.tenantId(), ErrorCode.ACCESS_DENIED, "商品操作租户与操作者不一致");
+        return listing;
+    }
+
+    private SecondhandListing loadCommandForUpdate(ActiveTenant actor, PublicId listingId, long commandTenantId) {
+        if (offers == null) return loadCommand(actor, listingId, commandTenantId);
+        var listing = listings.findByIdInTenantForUpdate(listingId, actor.tenantId())
+                .orElseThrow(() -> notFound(listingId));
+        Invariant.check(commandTenantId == actor.tenantId(), ErrorCode.ACCESS_DENIED, "商品操作租户与操作者不一致");
+        return listing;
+    }
+
+    private void requireNoExclusiveOffer(SecondhandListing listing, Instant now) {
+        Invariant.check(offers == null || offers.activeExclusive(listing.tenantId(), listing.listingId(), now).isEmpty(),
+                ErrorCode.CONFLICT, "商品已有独占议价，请等候买家下单、撤回或保留到期后再操作");
     }
 
     /** 返回而不是抛出：它是 {@code orElseThrow} 的供应商，抛出型写法在这里类型不成立。 */

@@ -9,34 +9,43 @@
     <view v-else-if="status === 'fallback-safe'" class="lowcode-page__state lowcode-page__state--fallback">
       <text class="lowcode-page__state-title">{{ t('mini.lowcodePage.errorTitle') }}</text>
       <text class="lowcode-page__state-copy">{{ t('mini.lowcodePage.errorCopy') }}</text>
+      <button class="feige-button feige-button--soft lowcode-page__retry" @tap="onRetry">{{ t('mini.common.retry') }}</button>
     </view>
 
     <template v-else>
-      <view v-if="status === 'fallback-stale'" class="lowcode-page__stale">
-        {{ t('mini.lowcodePage.staleNotice') }}
+      <view v-if="isEmpty" class="lowcode-page__state">
+        <text class="lowcode-page__state-title">{{ t('mini.lowcodePage.emptyTitle') }}</text>
+        <text class="lowcode-page__state-copy">{{ t('mini.lowcodePage.emptyCopy') }}</text>
       </view>
-      <view v-if="dataErrors.length > 0" class="lowcode-page__data-errors">
-        <text v-for="error in dataErrors" :key="error" class="lowcode-page__data-error">{{ error }}</text>
-      </view>
+      <template v-else>
+        <view v-if="status === 'fallback-stale'" class="lowcode-page__stale">
+          {{ t('mini.lowcodePage.staleNotice') }}
+        </view>
+        <view v-if="dataErrors.length > 0" class="lowcode-page__data-errors" role="status">
+          <!-- 原始错误含 sourceId/租户与用户 ID，只进遥测与 console；界面只给可读提示。 -->
+          <text class="lowcode-page__data-error">{{ t('mini.lowcodePage.dataErrorNotice') }}</text>
+        </view>
 
-      <view
-        v-for="region in regions"
-        :key="region.id"
-        class="lowcode-page__region"
-        :style="regionStyle(region.layout)"
-      >
-        <lowcode-node
-          v-for="bound in region.nodes"
-          :key="bound.node.id"
-          :node="bound.node"
-          :theme="theme"
-          :resolve-asset="resolveAsset"
-          @action="onAction"
-          @render-issue="onRenderIssue"
-          @form-field="onFormField"
-          @load-more="onLoadMore"
-        />
-      </view>
+        <view
+          v-for="region in regions"
+          :key="region.id"
+          class="lowcode-page__region"
+          :style="regionStyle(region.layout)"
+        >
+          <lowcode-node
+            v-for="bound in region.nodes"
+            :key="bound.node.id"
+            :node="bound.node"
+            :theme="theme"
+            :resolve-asset="resolveAsset"
+            @action="onAction"
+            @render-issue="onRenderIssue"
+            @form-field="onFormField"
+            @load-more="onLoadMore"
+            @navigate="onNavigate"
+          />
+        </view>
+      </template>
     </template>
   </view>
 </template>
@@ -46,6 +55,7 @@ import { computed, watch } from 'vue'
 import { useMiniI18n, locale } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
 import { useFontScale } from '../../shared/theme'
+import { pageSurfaceStyle } from '../../lowcode/render/theme'
 
 /**
  * 低代码页面运行时宿主（阶段六，双端同构）。
@@ -55,13 +65,16 @@ import { useFontScale } from '../../shared/theme'
  * 把组合式产出的区域/节点/错误交给渲染层。业务逻辑全部在
  * src/v2/lowcode/render/use-lowcode-page（可测）。
  */
+import { provide } from 'vue'
 import { useDidShow, useRouter, useShareAppMessage } from '@tarojs/taro'
 import Taro from '@tarojs/taro'
 import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
 import { regionStyle } from '../../lowcode/render/region-style'
 import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../../lowcode/render/transports'
 import { resolveLowcodeAsset } from '../../services/api/lowcode'
+import { LOWCODE_PENDING_ACTIONS_KEY } from '../../lowcode/render/pending-actions'
 import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
+import { reportRenderError } from '../../shared/error-reporter'
 import { LOWCODE_PAGE_ROUTES } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -91,9 +104,21 @@ const page = useLowcodePage(pageKey, {
   dataTransport: taroDataSourceTransport(),
   platform: taroActionPlatform(),
   routeContext: route.params as Record<string, string>,
+  onRenderIssue: (issue, context) => reportRenderError(context.pageKey, context.releaseId, issue),
 })
+// 运行时宿主直接渲染 LowcodeNode（不经过 LowcodeShell）；不在这里 provide，
+// settings-save 的 pending 集合就没有消费方，真实 H5/小程序按钮的 loading/aria-busy 全是死的。
+provide(LOWCODE_PENDING_ACTIONS_KEY, page.pendingActionIds)
 
-const { status, theme, regions, dataErrors, page: schema } = page
+const { status, theme, regions, dataErrors, page: schema, refresh } = page
+
+/** 加载成功但没有任何可渲染节点：契约层已拦零节点发布，这里是防御纵深兜底，避免裸空白。 */
+const isEmpty = computed(() => status.value === 'loaded' && regions.value.length === 0)
+
+/** 兜底态重试：重新拉取当前 pageKey（首拉失败进入 fallback-safe 后的唯一主动出口）。 */
+function onRetry(): void {
+  void refresh()
+}
 
 /**
  * 页面根主题：背景 + 正文色。
@@ -111,13 +136,8 @@ const { status, theme, regions, dataErrors, page: schema } = page
 const pageRootStyle = computed<Record<string, string> | undefined>(() => {
   const tokens = theme.value
   const meta = schema.value?.pageMeta
-  const background = meta?.pageBackground || tokens?.background
-  const text = tokens?.text
-  if (!background && !text) return undefined
-  const style: Record<string, string> = {}
-  if (background) style.background = background
-  if (text) style.color = text
-  return style
+  const style = pageSurfaceStyle(tokens, meta?.pageBackground)
+  return Object.keys(style).length > 0 ? style : undefined
 })
 
 /**
@@ -203,6 +223,9 @@ function onFormField(payload: { key: string; value: string }): void {
 function onLoadMore(payload: { sourceId: string }): void {
   void page.loadMore(payload.sourceId)
 }
+function onNavigate(payload: { url: string }): void {
+  void Taro.navigateTo({ url: payload.url })
+}
 
 useDidShow(() => {
   void page.refresh()
@@ -228,6 +251,7 @@ watch(
 <style>
 .lowcode-page {
   min-height: 100vh;
+  min-height: 100dvh;
   padding: 28rpx;
   padding-bottom: calc(28rpx + env(safe-area-inset-bottom));
   background: var(--feige-bg);
@@ -272,5 +296,9 @@ watch(
 }
 .lowcode-page__region {
   width: 100%;
+}
+.lowcode-page__retry {
+  margin-top: 12rpx;
+  min-width: 260rpx;
 }
 </style>

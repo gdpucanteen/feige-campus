@@ -27,8 +27,8 @@ describe('LowcodeBannerCarousel', () => {
     expect(dots[0]!.classes()).toContain('is-active')
     expect(dots[1]!.classes()).not.toContain('is-active')
     // 缺省 radius=16 圆角写进根节点与 swiper 内联样式（rpx 单位 height 会被 jsdom 丢弃，不断言）
-    expect(wrapper.attributes('style')).toContain('border-radius: 16rpx')
-    expect(wrapper.find('.lowcode-banner-carousel__swiper').attributes('style')).toContain('border-radius: 16rpx')
+    expect(wrapper.attributes('style')).toContain('border-radius: calc(16 * var(--feige-rpx))')
+    expect(wrapper.find('.lowcode-banner-carousel__swiper').attributes('style')).toContain('border-radius: calc(16 * var(--feige-rpx))')
     expect(wrapper.find('.lowcode-banner-carousel__swiper').attributes('interval')).toBe('3000')
   })
 
@@ -45,7 +45,7 @@ describe('LowcodeBannerCarousel', () => {
     const wrapper = mount(LowcodeBannerCarousel, {
       props: { images: IMAGES, autoPlay: false, showDots: false, interval: 5000, radius: 0 },
     })
-    expect(wrapper.attributes('style')).toContain('border-radius: 0rpx')
+    expect(wrapper.attributes('style')).toContain('border-radius: calc(0 * var(--feige-rpx))')
     expect(wrapper.find('.lowcode-banner-carousel__dots').exists()).toBe(false)
     expect(wrapper.find('.lowcode-banner-carousel__swiper').attributes('interval')).toBe('5000')
   })
@@ -54,8 +54,8 @@ describe('LowcodeBannerCarousel', () => {
     const wrapper = mount(LowcodeBannerCarousel, {
       props: { images: IMAGES, autoPlay: true, showDots: true, height: 200, radius: 24 },
     })
-    expect(wrapper.find('.lowcode-banner-carousel__swiper').attributes('style')).toContain('border-radius: 24rpx')
-    expect(wrapper.attributes('style')).toContain('border-radius: 24rpx')
+    expect(wrapper.find('.lowcode-banner-carousel__swiper').attributes('style')).toContain('border-radius: calc(24 * var(--feige-rpx))')
+    expect(wrapper.attributes('style')).toContain('border-radius: calc(24 * var(--feige-rpx))')
   })
 
   it('change 事件：detail.current 为数字时同步激活点；非数字忽略', async () => {
@@ -81,5 +81,24 @@ describe('LowcodeBannerCarousel', () => {
     const wrapper = mount(LowcodeBannerCarousel, { props: { images: IMAGES, autoPlay: true, showDots: true } })
     wrapper.find('.lowcode-banner-carousel__swiper').find('swiper-item').trigger('tap')
     expect(wrapper.emitted('tap')).toHaveLength(1)
+  })
+
+  it('非法 scheme 的 slide 整张剔除，不渲染空 src', () => {
+    const wrapper = mount(LowcodeBannerCarousel, {
+      props: {
+        images: [
+          { url: 'https://img.example/ok.png' },
+          { url: 'data:image/png;base64,AAAA' },
+          { url: '//evil.example/pixel.gif' },
+        ],
+        autoPlay: true,
+        showDots: true,
+      },
+    })
+    const imgs = wrapper.findAll('.lowcode-banner-carousel__img')
+    expect(imgs).toHaveLength(1)
+    expect(imgs[0]!.attributes('src')).toBe('https://img.example/ok.png')
+    // 只剩一张 → 不再显示指示点
+    expect(wrapper.find('.lowcode-banner-carousel__dots').exists()).toBe(false)
   })
 })

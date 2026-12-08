@@ -257,37 +257,53 @@ public class V2AdminReadController {
     public AdminOrderListView orders(@RequestParam(required = false) String cursor,
                                      @RequestParam(defaultValue = "20") int limit,
                                      @RequestParam(required = false) String bizType,
+                                     @RequestParam(required = false) Boolean freeGift,
                                      @RequestParam(required = false) String state,
                                      HttpServletRequest request) {
+        if (freeGift != null && !"SECONDHAND".equals(bizType)) {
+            throw ErrorCode.VALIDATION_FAILED.of("freeGift 筛选必须同时指定 bizType=SECONDHAND");
+        }
         CursorPage<AdminRow> page = page("order", cursor, limit,
-                new AdminFilter(state, null, bizType, null), request);
+                new AdminFilter(state, null, bizType, null, null, null, freeGift), request);
         return new AdminOrderListView(page.items().stream().map(this::orderView).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
     /**
-     * 契约 {@code AdminOrderRecord}：secondhand ⋃ errand 双表联合行（bizType 区分来源）；
-     * buyer/seller/rider 随来源单边为空（non_null 序列化省略）。
+     * 契约 {@code AdminOrderRecord}：secondhand ⋃ errand ⋃ VIP 支付三表联合行（bizType 区分来源）；
+     * buyer/seller/rider 随来源单边为空（non_null 序列化省略）。refundedAmountMinor 同为可选：
+     * 二手/VIP 带实值，跑腿单没有退款事实（省略 = 契约描述的"缺一格事实"，不是 0）。
      */
     public record AdminOrderListView(List<AdminOrderView> items, String nextCursor, boolean hasMore) {
     }
 
     public record AdminOrderView(String orderId, String bizType, String tenantId, String state, Long amountMinor,
-                                 String currency, Instant createdAt, String buyerUserId, String sellerUserId,
-                                 String riderUserId) {
+                                 Long refundedAmountMinor, String currency, Instant createdAt, String buyerUserId,
+                                 String sellerUserId, String riderUserId, Boolean freeGift) {
     }
 
     private AdminOrderView orderView(AdminRow row) {
+        String giftAttribute = field(row, "freeGift");
+        // 只有二手订单提供赠送事实，其他来源省略此字段。
+        Boolean freeGift = switch (giftAttribute) {
+            case null -> null;
+            case "1", "true" -> true;
+            case "0", "false" -> false;
+            default -> throw new IllegalStateException("AdminOrderRecord.freeGift 非法值: " + giftAttribute);
+        };
         return new AdminOrderView(row.recordId().value(),
                 AdminStateVocabulary.requireEmitted("AdminOrderRecord.bizType", field(row, "bizType"), row.recordId()),
                 V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", row.state(), row.recordId()),
                 AdminStateVocabulary.requirePresent("AdminOrderRecord.amountMinor",
                         longField(row, "amountMinor"), row.recordId()),
+                // 契约可选字段：二手/VIP 实值、跑腿单 null（NON_NULL 序列化省略 = 缺一格事实，不是 0）。
+                longField(row, "refundedAmountMinor"),
                 AdminStateVocabulary.requirePresent("AdminOrderRecord.currency",
                         field(row, "currency"), row.recordId()),
                 row.createdAt(),
-                field(row, "buyerUserId"), field(row, "sellerUserId"), field(row, "riderUserId"));
+                field(row, "buyerUserId"), field(row, "sellerUserId"), field(row, "riderUserId"),
+                freeGift);
     }
 
     @GetMapping("/boards")
@@ -364,7 +380,8 @@ public class V2AdminReadController {
     private static AdminFilter normalize(String subjectType, AdminFilter filter) {
         return new AdminFilter(AdminStateVocabulary.requireState(subjectType, filter.state()),
                 requireKeyword(filter.keyword()),
-                AdminStateVocabulary.requireBizType(filter.bizType()), filter.reviewOnly());
+                AdminStateVocabulary.requireBizType(filter.bizType()), filter.reviewOnly(),
+                filter.verification(), filter.authorId(), filter.freeGift());
     }
 
     /** 契约给 keyword 定了 maxLength: 64；Spring 不校验查询参数长度，所以在这里收口成 400。 */
@@ -607,12 +624,29 @@ public class V2AdminReadController {
     public AuditLogListView auditLogs(@RequestParam(required = false) String cursor,
                                       @RequestParam(defaultValue = "20") int limit,
                                       @RequestParam(required = false) String actorId,
+                                      @RequestParam(required = false) String targetType,
+                                      @RequestParam(required = false) String targetId,
                                       @RequestParam(required = false) String action,
                                       @RequestParam(required = false) Instant from,
                                       @RequestParam(required = false) Instant to,
                                       @RequestParam(required = false) StateFilter state,
                                       HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
+        // 按目标查（2026-11-28）：targetId 在场即切换到"这条内容/账号被谁动过"的核查口径，
+        // 操作者筛选不参与（两种收窄维度混用会产生"看似筛过实则没筛"的读法）——两者同时给出
+        // 直接 400，把话说明白而不是静默丢掉一个参数。
+        if (targetId != null && !targetId.isBlank()) {
+            if (actorId != null && !actorId.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("actorId 与 targetId 不能同时给出：按操作者查与按目标查是两种口径");
+            }
+            PublicId parsedTargetId = parseActorId(targetId);
+            CursorPage<OperationAuditEntry> targetPage = adminAudit.listForTarget(actor,
+                    targetType == null || targetType.isBlank() ? "content" : targetType,
+                    parsedTargetId, parseCursor(cursor), limit,
+                    new AuditFilter(action, from, to, state == null ? Set.of() : Set.of(state)));
+            return new AuditLogListView(targetPage.items().stream().map(V2AdminReadController::toView).toList(),
+                    targetPage.nextCursor(), targetPage.hasMore());
+        }
         PublicId actorFilter = actorId == null || actorId.isBlank() ? actor.actorId() : parseActorId(actorId);
         // 直接绑端口的 StateFilter：契约的三格与 SQL 侧的三种取值是一回事，再造一个 web 枚举
         // 只是多一处会各自漂移的地方。FAILED 不在取值域里（本系统不写它），Spring 的枚举转换
@@ -649,8 +683,23 @@ public class V2AdminReadController {
     public StatsOverviewView statsOverview(@RequestParam(required = false) Integer rangeDays,
                                            @RequestParam(required = false) Instant from,
                                            @RequestParam(required = false) Instant to,
+                                           @RequestParam(defaultValue = "false") boolean includeSecondhandEfficiency,
+                                           @RequestParam(defaultValue = "false") boolean includeSecondhandCompletions,
+                                           @RequestParam(required = false) String secondhandCategory,
+                                           @RequestParam(required = false)
+                                           com.feige.v2.commerce.domain.trade.SecondhandListing.TradeMode secondhandTradeMode,
                                            HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
+        String category = secondhandCategory == null ? null : secondhandCategory.strip();
+        if (category != null && category.isEmpty()) {
+            category = null;
+        }
+        if (category != null && category.codePointCount(0, category.length()) > 32) {
+            throw ErrorCode.VALIDATION_FAILED.of("secondhandCategory 最长 32 个字符");
+        }
+        if (!includeSecondhandEfficiency && (category != null || secondhandTradeMode != null)) {
+            throw ErrorCode.VALIDATION_FAILED.of("二手筛选要求 includeSecondhandEfficiency=true");
+        }
         Instant resolvedTo = to != null ? to : Instant.now();
         Instant resolvedFrom;
         int effectiveRangeDays;
@@ -682,12 +731,46 @@ public class V2AdminReadController {
                 metrics.getOrDefault("openClientErrorCount", 0L), "CNY");
         AdminReadGateway.QueuesOverview queues = adminQueries.queuesWithinTenant(actor, resolvedTo);
         AdminReadGateway.FunnelStats funnel = adminQueries.funnelWithinTenant(actor, resolvedFrom, resolvedTo);
+        // 当日 DAU 的日界固定按 UTC（与 series 同一条日界规则）：窗口选择器只影响 totals/series，
+        // 不影响"今天有多少人来过"这枚存量事实。
+        Instant utcDayStart = resolvedTo.atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                .atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        AdminReadGateway.OpsSnapshot ops = adminQueries.opsSnapshotWithinTenant(actor, utcDayStart);
         List<SeriesPoint> series = dailySeriesView(
                 adminQueries.dailySeriesWithinTenant(actor, resolvedFrom, resolvedTo), totals.currency());
+        Instant now = Instant.now();
+        Instant asOf = resolvedTo.isAfter(now) ? now : resolvedTo;
+        SecondhandEfficiencyView efficiency = null;
+        if (includeSecondhandEfficiency && resolvedFrom.isBefore(asOf)) {
+            String tradeMode = secondhandTradeMode == null ? null : secondhandTradeMode.name();
+            var filter = new AdminReadGateway.SecondhandEfficiencyFilter(category, tradeMode);
+            var measurement = adminQueries.secondhandEfficiencyWithinTenant(actor, resolvedFrom, asOf, filter);
+            efficiency = new SecondhandEfficiencyView(2, asOf, measurement.matureListingCount(),
+                    measurement.immatureListingCount(), measurement.soldWithinSevenDaysCount(),
+                    measurement.completedListingCount(), measurement.medianCompletionSeconds(),
+                    measurement.fullyRefundedOrderCount(), category,
+                    AdminStateVocabulary.emitOrOmit("AdminSecondhandEfficiency.tradeMode", tradeMode));
+        }
+        SecondhandCompletionView completions = null;
+        if (includeSecondhandCompletions && resolvedFrom.isBefore(asOf)) {
+            var groups = adminQueries.secondhandCompletionGroupsWithinTenant(actor, resolvedFrom, asOf);
+            completions = new SecondhandCompletionView(asOf, groups.stream()
+                    .map(group -> new SecondhandCompletionGroupView(
+                            AdminStateVocabulary.requireEmitted("AdminSecondhandCompletionGroup.deliveryMode",
+                                    group.deliveryMode()),
+                            AdminStateVocabulary.requireEmitted("AdminSecondhandCompletionGroup.paymentChannel",
+                                    group.paymentChannel()),
+                            group.paidOrderCount(), group.giftOrderCount(), group.fullyRefundedOrderCount(),
+                            group.testOrderCount()))
+                    .toList());
+        }
         return new StatsOverviewView(resolvedTo, V2Wire.tenant(actor.tenantId()),
                 AdminStateVocabulary.requireEmitted("AdminStatsOverview.scope", "CURRENT_TENANT"),
-                effectiveRangeDays, resolvedFrom, totals, toQueueView(queues), toFunnelView(funnel), series,
-                List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
+                effectiveRangeDays, resolvedFrom, totals, toQueueView(queues), toFunnelView(funnel),
+                new OpsView(ops.onSaleListingCount(), ops.avgOnSalePriceMinor(), totals.currency(),
+                        ops.pendingErrandAcceptCount(), ops.todayActiveUserCount()),
+                series,
+                List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false, efficiency, completions);
     }
 
     /**
@@ -823,7 +906,14 @@ public class V2AdminReadController {
                     values.getOrDefault("errandOrderCount", 0L),
                     values.getOrDefault("errandGmvAmountMinor", 0L),
                     values.getOrDefault("secondhandOrderCount", 0L),
-                    values.getOrDefault("secondhandGmvAmountMinor", 0L)));
+                    values.getOrDefault("secondhandGmvAmountMinor", 0L),
+                    values.getOrDefault("secondhandPlatformRevenueMinor", 0L),
+                    values.getOrDefault("errandPlatformFeeMinor", 0L),
+                    values.getOrDefault("secondhandOrderCompletedCount", 0L),
+                    values.getOrDefault("errandOrderCompletedCount", 0L),
+                    values.getOrDefault("secondhandGiftOrderCount", 0L),
+                    values.getOrDefault("secondhandGiftOrderCompletedCount", 0L),
+                    values.getOrDefault("secondhandOfflineSoldListingCount", 0L)));
         }
         return List.copyOf(points);
     }
@@ -832,7 +922,7 @@ public class V2AdminReadController {
         return new QueuesView(queues.pendingContentCount(), queues.overdueContentCount(),
                 queues.pendingReportCount(), queues.pendingVerificationCount(),
                 queues.pendingSecondhandReviewCount(), queues.openFeedbackCount(),
-                queues.openRescueTaskCount(), queues.pendingApprovalCount());
+                queues.openRescueTaskCount(), queues.pendingApprovalCount(), queues.staleFeedbackCount());
     }
 
     private static FunnelView toFunnelView(AdminReadGateway.FunnelStats funnel) {
@@ -848,7 +938,30 @@ public class V2AdminReadController {
      */
     public record StatsOverviewView(Instant generatedAt, String tenantId, String scope, int rangeDays,
                                     Instant from, StatMetrics totals, QueuesView queues, FunnelView funnel,
-                                    List<SeriesPoint> series, List<TenantStat> tenants, boolean truncated) {
+                                    OpsView ops, List<SeriesPoint> series, List<TenantStat> tenants,
+                                    boolean truncated, SecondhandEfficiencyView secondhandEfficiency,
+                                    SecondhandCompletionView secondhandCompletions) {
+    }
+
+    public record SecondhandCompletionView(Instant asOf, List<SecondhandCompletionGroupView> groups) {
+    }
+
+    public record SecondhandCompletionGroupView(String deliveryMode, String paymentChannel, long paidOrderCount,
+                                                long giftOrderCount, long fullyRefundedOrderCount, long testOrderCount) {
+    }
+
+    public record SecondhandEfficiencyView(int version, Instant asOf, long matureListingCount,
+                                           long immatureListingCount, long soldWithinSevenDaysCount,
+                                           long completedListingCount, Long medianCompletionSeconds,
+                                           long fullyRefundedOrderCount, String category, String tradeMode) {
+    }
+
+    /**
+     * 运营驾驶舱存量事实（契约 {@code AdminOpsSnapshot}）：
+     * 在售商品/均价、跑腿待接单、当日 DAU。三枚都不随时间窗变化。
+     */
+    public record OpsView(long onSaleListingCount, Long avgOnSalePriceMinor, String currency,
+                          long pendingErrandAcceptCount, long todayActiveUserCount) {
     }
 
     /** 转化漏斗（M3）：窗口内各步独立事实数；转化率由页面按相邻两步计算。 */
@@ -859,12 +972,14 @@ public class V2AdminReadController {
     }
 
     /**
-     * 八个待办队列的存量计数（存量口径不看时间窗）。
-     * pendingContentCount 与 overdueContentCount 是包含关系（超时 ⊆ 待审核）。
+     * 待办队列的存量计数（存量口径不看时间窗）。
+     * pendingContentCount 与 overdueContentCount 是包含关系（超时 ⊆ 待审核）；
+     * staleFeedbackCount ⊆ openFeedbackCount（未结工单中超过 24h 未回复的那一批）。
      */
     public record QueuesView(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                              long pendingVerificationCount, long pendingSecondhandReviewCount,
-                             long openFeedbackCount, long openRescueTaskCount, long pendingApprovalCount) {
+                             long openFeedbackCount, long openRescueTaskCount, long pendingApprovalCount,
+                             long staleFeedbackCount) {
     }
 
     /** 按天序列点（UTC 日界）；没发生事实的日期由前端补零。运营报表扩展格均为 0（无事实即 0，不下发 null）。 */
@@ -872,7 +987,11 @@ public class V2AdminReadController {
                               long newSessionCount, long newUserCount, long orderCount, long gmvAmountMinor,
                               String currency,
                               long newCommentCount, long errandOrderCount, long errandGmvAmountMinor,
-                              long secondhandOrderCount, long secondhandGmvAmountMinor) {
+                              long secondhandOrderCount, long secondhandGmvAmountMinor,
+                              long secondhandPlatformRevenueMinor, long errandPlatformFeeMinor,
+                              long secondhandOrderCompletedCount, long errandOrderCompletedCount,
+                              long secondhandGiftOrderCount, long secondhandGiftOrderCompletedCount,
+                              long secondhandOfflineSoldListingCount) {
     }
 
     public record StatMetrics(Long publishedContentCount, Long newContentCount, Long activeUserCount,
@@ -930,7 +1049,7 @@ public class V2AdminReadController {
         try {
             return PublicId.parse(raw);
         } catch (IllegalArgumentException malformed) {
-            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("操作者账号必须是合法的 UUIDv7");
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("标识必须是合法的 UUIDv7");
         }
     }
 }

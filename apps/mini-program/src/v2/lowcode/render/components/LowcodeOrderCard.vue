@@ -12,6 +12,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 订单卡片：订单号 + 状态标签 + 商品标题 + 价格。
  * 状态颜色/价格颜色可由 props 覆盖；缺省走 --feige-* 设计令牌（暗色自动适配）。
@@ -31,7 +32,12 @@ const props = defineProps<{
   priceColor?: string
   priceSize?: number
   bgColor?: string
+  /** 节点 style 的边框/圆角落到真实卡面，而不是只落在被卡片盖住的外层。 */
+  borderColor?: string
+  borderWidth?: number
+  radius?: number
   padding?: number
+  surfaceStyle?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -40,17 +46,21 @@ const emit = defineEmits<{
 
 const rootStyle = computed(() => ({
   backgroundColor: props.bgColor || 'var(--feige-surface)',
-  padding: props.padding !== undefined ? `${props.padding}rpx` : '24rpx',
-  borderRadius: 'var(--feige-radius-md)',
+  padding: props.padding !== undefined ? `${rpxLength(props.padding)}` : rpxLength(24),
+  borderRadius: props.radius !== undefined ? `${rpxLength(props.radius)}` : 'var(--feige-radius-md)',
+  ...(props.borderWidth !== undefined && props.borderWidth > 0 && props.borderColor !== undefined
+    ? { border: `${rpxLength(props.borderWidth)} solid ${props.borderColor}` }
+    : {}),
+  ...(props.surfaceStyle ?? {}),
 }))
 const statusStyle = computed(() => ({
-  color: props.statusColor || 'var(--feige-info)',
+  color: props.statusColor || 'var(--feige-info-text)',
   backgroundColor: props.statusBgColor || 'var(--feige-info-bg)',
-  borderRadius: `${props.statusRadius ?? 8}rpx`,
+  borderRadius: `${rpxLength(props.statusRadius ?? 8)}`,
 }))
 const priceStyle = computed(() => ({
-  color: props.priceColor || 'var(--feige-danger)',
-  fontSize: `calc(${props.priceSize ?? 36}rpx * var(--feige-font-scale, 1))`,
+  color: props.priceColor || 'var(--feige-danger-text)',
+  fontSize: `calc(${rpxLength(props.priceSize ?? 36)} * var(--feige-font-scale, 1))`,
 }))
 
 function onTap(): void { emit('tap') }

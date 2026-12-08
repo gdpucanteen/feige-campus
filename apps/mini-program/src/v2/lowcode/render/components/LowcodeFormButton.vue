@@ -1,16 +1,21 @@
 <template>
   <view
     class="lowcode-form-button"
+    :class="{ 'lowcode-form-button--loading': loading }"
     :style="buttonStyle"
     hover-class="lowcode-form-button--hover"
     :hover-stay-time="60"
     aria-role="button"
+    :aria-busy="loading ? 'true' : 'false'"
+    :aria-disabled="loading"
   >
+    <text v-if="loading" class="lowcode-form-button__spinner" aria-hidden="true">◌</text>
     <text>{{ label }}</text>
   </view>
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed } from 'vue'
 
 /**
@@ -28,20 +33,22 @@ const props = defineProps<{
   fontWeight?: string
   borderColor?: string
   borderWidth?: number
+  /** 真实异步动作进行中（settings-save）：aria-busy + spinner，防重复点击由节点 root 拦截。 */
+  loading?: boolean
 }>()
 
 const buttonStyle = computed(() => {
   const style: Record<string, string> = {}
   style.background = props.bgColor || 'var(--feige-cta)'
   style.color = props.textColor || 'var(--feige-on-cta)'
-  style['border-radius'] = props.radius !== undefined ? `${props.radius}rpx` : 'var(--feige-radius-full)'
-  if (props.height !== undefined) style.height = `${props.height}rpx`
-  style['font-size'] = `calc(${props.fontSize ?? 30}rpx * var(--feige-font-scale, 1))`
+  style['border-radius'] = props.radius !== undefined ? `${rpxLength(props.radius)}` : 'var(--feige-radius-full)'
+  if (props.height !== undefined) style.height = `${rpxLength(props.height)}`
+  style['font-size'] = `calc(${rpxLength(props.fontSize ?? 30)} * var(--feige-font-scale, 1))`
   if (props.fontWeight) style['font-weight'] = props.fontWeight
   // 描边按钮：显式给了边框粗细才写内联边框（配合透明背景做 outline 变体）。
   // 长写三件套而非 border 简写：小程序与 jsdom 序列化路径都更稳。
   if (props.borderWidth !== undefined && props.borderWidth > 0) {
-    style['border-width'] = `${props.borderWidth}rpx`
+    style['border-width'] = `${rpxLength(props.borderWidth)}`
     style['border-style'] = 'solid'
     style['border-color'] = props.borderColor || 'currentColor'
   }
@@ -61,5 +68,17 @@ const buttonStyle = computed(() => {
 }
 .lowcode-form-button--hover {
   opacity: 0.85;
+}
+.lowcode-form-button--loading {
+  opacity: 0.72;
+}
+.lowcode-form-button__spinner {
+  margin-right: 8rpx;
+  line-height: 1;
+  animation: lowcode-form-button-spin 900ms linear infinite;
+}
+@keyframes lowcode-form-button-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>

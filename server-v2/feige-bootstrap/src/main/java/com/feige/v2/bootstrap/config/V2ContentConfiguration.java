@@ -280,6 +280,9 @@ public class V2ContentConfiguration {
 
     @Bean
     ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services,
+            com.feige.v2.identity.application.StudentVerificationApplicationService verification,
+            com.feige.v2.identity.application.TenantApplicationService tenants,
+            com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
             DSLContext dsl,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
             com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
@@ -293,6 +296,12 @@ public class V2ContentConfiguration {
             @org.springframework.beans.factory.annotation.Value(
                     "${feige.v2.security.anon.persona-secret:}") String personaSecret) {
         ContentApplicationService contents = services.contents();
+        contents.setActionDecisions(actionDecisions);
+        contents.setScheduledAuthor((actor, school) -> {
+            var member = tenants.currentMemberForWrite(actor, school);
+            var snapshot = verification.snapshotFor(actor, school);
+            return new ContentApplicationService.ScheduledAuthor(member, snapshot.status(), snapshot.verificationSchoolId());
+        });
         contents.setTopicQueryPort(topicQueryPort);
         // P2-12 板块可达性端口：发布/转发侧 boardId 存在性+租户+active 校验（幽灵板块收口）。
         // 直接 new 而非 Optional Bean——board 表适配器零外部依赖，装配缺席反而是回归信号。
@@ -439,14 +448,17 @@ public class V2ContentConfiguration {
 
     @Bean
     ContentOutletService contentOutletService(ContentConfiguration.ContentServices services,
+            com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
             com.feige.v2.content.port.BlockVisibilityPort blockVisibility,
             com.feige.v2.content.port.TopicQueryPort topicQueryPort,
             com.feige.v2.content.port.PollVoteRepository pollVoteRepository,
             com.feige.v2.content.port.PartyRepository partyRepository,
             com.feige.v2.content.port.AnonymousPersonaPort anonymousPersonaPort,
             com.feige.v2.content.port.ContentStatsQuery contentStatsQuery,
+            com.feige.v2.content.port.ContentEngagementStatsQuery contentEngagementStatsQuery,
             com.feige.v2.content.port.ContentViewPort contentViewPort) {
         ContentOutletService outlets = services.outlets();
+        outlets.setActionDecisions(actionDecisions);
         // UV/新用户维度（2026-11-06）：独立浏览用户事实的写入与读出同一实现实例。
         outlets.setContentViewPort(contentViewPort);
         outlets.setBlockVisibilityPort(blockVisibility);
@@ -455,6 +467,7 @@ public class V2ContentConfiguration {
         outlets.setPartyRepository(partyRepository);
         outlets.setAnonymousPersonaPort(anonymousPersonaPort);
         outlets.setStatsQuery(contentStatsQuery);
+        outlets.setEngagementStatsQuery(contentEngagementStatsQuery);
         return outlets;
     }
 
@@ -462,6 +475,11 @@ public class V2ContentConfiguration {
     @Bean
     com.feige.v2.content.port.ContentStatsQuery contentStatsQuery(org.jooq.DSLContext dsl) {
         return new com.feige.v2.infrastructure.db.content.JooqContentStatsQuery(dsl);
+    }
+
+    @Bean
+    com.feige.v2.content.port.ContentEngagementStatsQuery contentEngagementStatsQuery(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.content.JooqContentEngagementStatsQuery(dsl);
     }
 
     /** 聚合搜索跨域读端口（V124 search_log 写入/热搜聚合 + account/secondhand_listing 只读投影）。 */

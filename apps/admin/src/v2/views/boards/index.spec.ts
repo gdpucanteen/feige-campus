@@ -14,18 +14,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
+import { V2ApiError } from '@/v2/api/client'
 
-const { adminApi, elMessage } = vi.hoisted(() => ({
+const { adminApi, elMessage, elMessageBox } = vi.hoisted(() => ({
   adminApi: {
     listBoards: vi.fn(),
     createBoard: vi.fn(),
     updateBoard: vi.fn(),
   },
-  elMessage: { success: vi.fn(), error: vi.fn() },
+  elMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+  elMessageBox: { confirm: vi.fn() },
 }))
 
 vi.mock('@/v2/api/admin', () => adminApi)
-vi.mock('element-plus', () => ({ ElMessage: elMessage }))
+vi.mock('element-plus', () => ({ ElMessage: elMessage, ElMessageBox: elMessageBox }))
 // 页面文案走 vue-i18n（admin.v2.*）；按全仓惯例 mock 成恒等 t()，断言用键名。
 // 本模块同时被 useCursorList 以 './errors' 引入（取 describeLoadFailure），两个导出都要给。
 vi.mock('../shared/errors', () => ({
@@ -57,6 +59,8 @@ interface PageVm {
   createVisible: boolean
   createError: string
   createForm: { name: string; slug: string; description: string; requiresVerification: boolean; sortIndex: number }
+  createDirty: boolean
+  closeCreate: () => void
   openEdit: (row: BoardRowVm) => void
   submitEdit: () => Promise<void>
   editVisible: boolean
@@ -64,6 +68,8 @@ interface PageVm {
   editTargetId: string
   editTargetSlug: string
   editForm: { name: string; description: string; requiresVerification: boolean; sortIndex: number; state: string }
+  editDirty: boolean
+  closeEdit: () => void
 }
 
 function boardRow(overrides: Partial<BoardRowVm> = {}): BoardRowVm {
@@ -271,6 +277,49 @@ describe('v2 管理端板块管理页', () => {
     })
     expect(vm.editVisible).toBe(false)
     expect(elMessage.success).toHaveBeenCalledWith('板块「闲置交易区」已更新')
+    wrapper.unmount()
+  })
+
+  it('编辑 409：关闭陈旧弹窗、刷新列表，不拿旧表单重试覆盖他人改动（AZ-1）', async () => {
+    adminApi.updateBoard.mockRejectedValue(new V2ApiError({
+      code: 'CONFLICT', number: 409, httpStatus: 409, message: '板块已被他人修改，请刷新后重试',
+      traceId: 't-409', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    const callsBefore = adminApi.listBoards.mock.calls.length
+    vm.openEdit(boardRow({ id: 'b-1', name: '跳蚤市场', description: '旧副标题' }))
+    vm.editForm.description = '我想覆盖的新副标题'
+
+    await vm.submitEdit()
+    await flushPromises()
+
+    expect(vm.editVisible).toBe(false)
+    expect(adminApi.listBoards.mock.calls.length).toBe(callsBefore + 1)
+    expect(elMessage.warning).toHaveBeenCalledWith(
+      '板块已被他人修改，列表已刷新；刚才的修改未提交，请核对最新内容后重新编辑')
+    wrapper.unmount()
+  })
+
+  it('未保存离开守卫：没改直接关，改过先确认，取消留在表单（AZ-4）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    vm.openCreate()
+    vm.closeCreate()
+    expect(vm.createVisible).toBe(false)
+    expect(elMessageBox.confirm).not.toHaveBeenCalled()
+
+    vm.openCreate()
+    vm.createForm.name = '草稿板块'
+    elMessageBox.confirm.mockRejectedValueOnce('cancel')
+    vm.closeCreate()
+    await flushPromises()
+    expect(vm.createVisible).toBe(true)
+
+    elMessageBox.confirm.mockResolvedValueOnce(undefined)
+    vm.closeCreate()
+    await flushPromises()
+    expect(vm.createVisible).toBe(false)
     wrapper.unmount()
   })
 

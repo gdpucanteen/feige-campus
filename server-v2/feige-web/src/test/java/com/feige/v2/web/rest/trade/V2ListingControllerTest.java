@@ -2,6 +2,8 @@ package com.feige.v2.web.rest.trade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -13,18 +15,24 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -62,8 +70,35 @@ class V2ListingControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors(), wants, mediaAccess,
-                browseHistory(), listingViews, errandBearerService));
+        mvc = V2TradeEndpointHarness.mvc(controllerWithTransactions(UnitOfWork.passthrough()));
+    }
+
+    @Test
+    void rejectsMixingHomeRankingAndExplicitPriceSort() throws Exception {
+        when(listings.browse(any(), any(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/secondhand/listings").param("home", "true").param("sort", "PRICE_ASC")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void returnsTheRecommendationPlacementOnlyFromHome() throws Exception {
+        var featured = listing(SecondhandListing.State.ON_SALE, List.of());
+        var page = new CursorPage<>(List.of(featured), null, false);
+        when(listings.browseHome(any(), any())).thenReturn(new SecondhandListingApplicationService.HomePage(
+                page, java.util.Map.of(featured.listingId(), "FEATURED")));
+        when(listings.browse(any(), any(), any())).thenReturn(page);
+
+        mvc.perform(get("/api/v2/secondhand/listings").param("home", "true")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(jsonPath("$.items[0].homePlacement").value("FEATURED"));
+        mvc.perform(get("/api/v2/secondhand/listings").param("sort", "LATEST")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].homePlacement").doesNotExist());
     }
 
     @Test
@@ -96,6 +131,139 @@ class V2ListingControllerTest {
                 .andExpect(jsonPath("$.wantCount").value(0))
                 .andExpect(jsonPath("$.createdAt").value(V2TradeEndpointHarness.ISO_T0))
                 .andExpect(jsonPath("$.updatedAt").value(V2TradeEndpointHarness.ISO_T0));
+    }
+
+    @Test
+    @DisplayName("商品发布的媒体校验与商品写入共享事务")
+    void publishMediaValidationAndWriteShareTransaction() throws Exception {
+        TrackingUnitOfWork transactions = new TrackingUnitOfWork();
+        AtomicBoolean mediaInside = new AtomicBoolean();
+        AtomicBoolean writeInside = new AtomicBoolean();
+        when(mediaAccess.requireAttachableImages(anyLong(), any(), any())).thenAnswer(invocation -> {
+            mediaInside.set(transactions.inTransaction());
+            return List.of();
+        });
+        when(listings.publish(any(), any(), any())).thenAnswer(invocation -> {
+            writeInside.set(transactions.inTransaction());
+            return listing(SecondhandListing.State.ON_SALE, List.of(V2TradeEndpointHarness.MEDIA));
+        });
+
+        V2TradeEndpointHarness.mvc(controllerWithTransactions(transactions))
+                .perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"在售教材","description":"无笔记","conditionLevel":"GOOD",
+                                 "priceAmountMinor":100,"currency":"CNY","mediaIds":["%s"]}
+                                """.formatted(V2TradeEndpointHarness.MEDIA.value())))
+                .andExpect(status().isCreated());
+
+        assertThat(mediaInside.get()).as("媒体行锁必须持续到商品事务提交").isTrue();
+        assertThat(writeInside.get()).as("商品写入须加入同一事务").isTrue();
+    }
+
+    @Test
+    @DisplayName("商品编辑的媒体校验与商品写入共享事务")
+    void updateMediaValidationAndWriteShareTransaction() throws Exception {
+        TrackingUnitOfWork transactions = new TrackingUnitOfWork();
+        AtomicBoolean mediaInside = new AtomicBoolean();
+        AtomicBoolean writeInside = new AtomicBoolean();
+        when(mediaAccess.requireAttachableImages(anyLong(), any(), any())).thenAnswer(invocation -> {
+            mediaInside.set(transactions.inTransaction());
+            return List.of();
+        });
+        when(listings.update(any(), any(), any())).thenAnswer(invocation -> {
+            writeInside.set(transactions.inTransaction());
+            return listing(SecondhandListing.State.ON_SALE, List.of(V2TradeEndpointHarness.MEDIA));
+        });
+
+        V2TradeEndpointHarness.mvc(controllerWithTransactions(transactions))
+                .perform(patch("/api/v2/secondhand/listings/{id}", V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-update-media-0001")
+                        .contentType("application/json")
+                        .content("""
+                                {"mediaIds":["%s"]}
+                                """.formatted(V2TradeEndpointHarness.MEDIA.value())))
+                .andExpect(status().isOk());
+
+        assertThat(mediaInside.get()).as("编辑媒体行锁必须持续到商品事务提交").isTrue();
+        assertThat(writeInside.get()).as("商品编辑须加入同一事务").isTrue();
+    }
+
+    private V2ListingController controllerWithTransactions(UnitOfWork transactions) {
+        return new V2ListingController(listings, authors(), wants, mediaAccess, browseHistory(), listingViews,
+                errandBearerService, transactions);
+    }
+
+    private static final class TrackingUnitOfWork implements UnitOfWork {
+        private final AtomicInteger depth = new AtomicInteger();
+
+        @Override
+        public <T> T inTransaction(Supplier<T> action) {
+            depth.incrementAndGet();
+            try {
+                return action.get();
+            } finally {
+                depth.decrementAndGet();
+            }
+        }
+
+        @Override
+        public boolean inTransaction() {
+            return depth.get() > 0;
+        }
+    }
+
+    @Test
+    @DisplayName("历史匿名商品必须显式提交实名同意，控制器路由到新商品重发用例")
+    void relistWithIdentityConsentUsesDedicatedRepublishFlow() throws Exception {
+        var command = new SecondhandListingApplicationService.RelistListing(V2TradeEndpointHarness.TENANT,
+                V2TradeEndpointHarness.LISTING);
+        when(listings.republishAnonymous(any(), org.mockito.ArgumentMatchers.eq(command), any()))
+                .thenReturn(listing(SecondhandListing.State.ON_SALE, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/listings/{id}/relist", V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("{\"consentToPublicIdentity\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("ON_SALE"));
+
+        verify(listings).republishAnonymous(any(), org.mockito.ArgumentMatchers.eq(command),
+                org.mockito.ArgumentMatchers.argThat(key -> IDEMPOTENT.equals(key.value())));
+        verify(listings, never()).relist(any(), any(), any());
+    }
+
+    @Test
+    void publishBindsOnlyTheSubmittedDisclosureFields() throws Exception {
+        var listing = listing(SecondhandListing.State.ON_SALE, List.of());
+        when(listings.publish(any(), any(), any())).thenAnswer(invocation -> {
+            var command = invocation.getArgument(1, SecondhandListingApplicationService.PublishListing.class);
+            assertThat(command.disclosure().templateVersion()).isEqualTo(8);
+            assertThat(command.disclosure().answers())
+                    .containsExactly(new SecondhandListing.DisclosureAnswer("EDITION", "第三版", List.of()));
+            return SecondhandListing.publish(new SecondhandListing.NewListing(listing.listingId(), listing.tenantId(),
+                    listing.sellerId(), listing.title(), listing.description(), listing.conditionLevel(), listing.price(),
+                    "BOOKS", List.of(), listing.contactPolicy(), false, false, listing.createdAt(), null, null, null),
+                    new SecondhandListing.CategoryDisclosure("BOOKS", 8, List.of(
+                            new SecondhandListing.DisclosureAnswer("EDITION", "第三版", List.of(), "版次", "第三版"))));
+        });
+
+        mvc.perform(post("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content("""
+                                {"title":"旧书","description":"无笔记","conditionLevel":"LIKE_NEW",
+                                 "priceAmountMinor":1500,"currency":"CNY","category":"BOOKS",
+                                 "disclosure":{"templateVersion":8,"answers":[{"code":"EDITION","value":"第三版","photoPositions":[]}]}}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.disclosure.categoryCode").value("BOOKS"))
+                .andExpect(jsonPath("$.disclosure.fields[0].label").value("版次"));
     }
 
     @Test
@@ -192,7 +360,7 @@ class V2ListingControllerTest {
         com.feige.v2.content.port.AuthorQueryPort unverifiedAuthor = unverifiedAuthorStub(pseudonym);
         MockMvc asStranger = V2TradeEndpointHarness.mvc(
                 new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory(),
-                        listingViews, errandBearerService));
+                        listingViews, errandBearerService, UnitOfWork.passthrough()));
         when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.ON_SALE, List.of(), true));
         when(wants.countFor(any(), any())).thenReturn(0L);
 
@@ -210,7 +378,7 @@ class V2ListingControllerTest {
         // 卖家本人读同一条匿名商品仍拿到真实昵称——匿名只对外人改展示口径，不改归属事实
         MockMvc asSeller = V2TradeEndpointHarness.mvc(
                 new V2ListingController(listings, unverifiedAuthor, wants, mediaAccess, browseHistory(),
-                        listingViews, errandBearerService));
+                        listingViews, errandBearerService, UnitOfWork.passthrough()));
         asSeller.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
                         .header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isOk())
@@ -334,9 +502,80 @@ class V2ListingControllerTest {
     }
 
     @Test
+    void sellerCanConfirmAnOnSaleListing() throws Exception {
+        var confirmedAt = java.time.Instant.parse("2026-12-04T06:00:00Z");
+        when(listings.confirmStillOnSale(any(), any(), any())).thenReturn(confirmedAt);
+        mvc.perform(post("/api/v2/secondhand/listings/{id}/confirm-on-sale", V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "confirm-on-sale-test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastConfirmedOnSaleAt").value(confirmedAt.toString()));
+    }
+
+    @Test
+    void markingListingSoldOfflineRequiresAnIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/listings/{id}/sold-offline", V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .contentType("application/json").content("{\"listingVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(listings, never()).markSoldOffline(any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void markingListingSoldOfflineReturnsTheServerReceipt() throws Exception {
+        var soldAt = Instant.parse("2026-12-04T06:00:00Z");
+        when(listings.markSoldOffline(any(), eq(V2TradeEndpointHarness.LISTING), eq(7L), any())).thenReturn(soldAt);
+        mvc.perform(post("/api/v2/secondhand/listings/{id}/sold-offline", V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "sold-offline-test")
+                        .contentType("application/json").content("{\"listingVersion\":7}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.soldOfflineAt").value(soldAt.toString()));
+        verify(listings).markSoldOffline(any(), eq(V2TradeEndpointHarness.LISTING), eq(7L), any());
+    }
+
+    @Test
+    void anOldOrderReturningStockCannotMakeAnOfflineSaleLookPurchasable() throws Exception {
+        var sold = spy(listing(SecondhandListing.State.SOLD, List.of()));
+        var soldAt = Instant.parse("2026-12-04T06:00:00Z");
+        when(sold.soldOfflineAt()).thenReturn(soldAt);
+        when(listings.detail(any(), any())).thenReturn(sold);
+        when(listings.stockRemaining(sold.tenantId(), sold.listingId())).thenReturn(1);
+        mvc.perform(get("/api/v2/secondhand/listings/{id}", sold.listingId().value())
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("SOLD"))
+                .andExpect(jsonPath("$.soldOfflineAt").value(soldAt.toString()))
+                .andExpect(jsonPath("$.stockRemaining").value(0));
+    }
+
+    @Test
+    void updateListingAcceptsStockAdjustmentWithAnObservedBaseline() throws Exception {
+        var updated = listing(SecondhandListing.State.ON_SALE, List.of());
+        when(listings.update(any(), any(), any())).thenReturn(updated);
+        when(listings.stockRemaining(updated.tenantId(), updated.listingId())).thenReturn(3);
+
+        mvc.perform(patch("/api/v2/secondhand/listings/{id}", V2TradeEndpointHarness.LISTING.value())
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-stock-adjustment")
+                        .contentType("application/json")
+                        .content("""
+                                {"stockAdjustment":{"listingVersion":1,"expectedAvailable":2,"available":3}}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stockRemaining").value(3));
+        var command = ArgumentCaptor.forClass(SecondhandListingApplicationService.UpdateListing.class);
+        verify(listings).update(any(), command.capture(), any());
+        assertThat(command.getValue().stockAdjustment())
+                .isEqualTo(new SecondhandListingApplicationService.StockAdjustment(1, 2, 3));
+    }
+
+    @Test
     @DisplayName("GET /secondhand/listings/{id}：详情视图与 POST 响应同一形状，wantCount 随详情携带")
     void detailUsesSameShape() throws Exception {
-        when(listings.detail(any(), any())).thenReturn(listing(SecondhandListing.State.SOLD, List.of()));
+        var sold = listing(SecondhandListing.State.SOLD, List.of());
+        when(listings.detail(any(), any())).thenReturn(sold);
         when(wants.countFor(any(), any())).thenReturn(7L);
 
         mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value())
@@ -344,6 +583,7 @@ class V2ListingControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("SOLD"))
                 .andExpect(jsonPath("$.tenantId").value("101"))
+                .andExpect(jsonPath("$.version").value(sold.version()))
                 .andExpect(jsonPath("$.wantCount").value(7));
     }
 
@@ -356,6 +596,25 @@ class V2ListingControllerTest {
                         .header("Authorization", "Bearer stranger-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    void rejectedListingReasonIsIncludedOnlyForItsSeller() throws Exception {
+        var rejected = listing(SecondhandListing.State.REJECTED, List.of());
+        when(listings.detail(any(), any())).thenReturn(rejected);
+        when(listings.ownerModerationReason(
+                org.mockito.ArgumentMatchers.argThat(actor -> actor.actorId().equals(V2TradeEndpointHarness.SELLER)),
+                eq(rejected))).thenReturn(java.util.Optional.of("请补充商品实拍并注明缺少的配件"));
+
+        mvc.perform(get("/api/v2/secondhand/listings/" + rejected.listingId().value())
+                        .header("Authorization", "Bearer seller-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.moderationReason").value("请补充商品实拍并注明缺少的配件"));
+
+        mvc.perform(get("/api/v2/secondhand/listings/" + rejected.listingId().value())
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.moderationReason").doesNotExist());
     }
 
     @Test
@@ -461,7 +720,8 @@ class V2ListingControllerTest {
                         false);
         when(spying.findAuthors(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(snap));
         MockMvc spied = V2TradeEndpointHarness.mvc(
-                new V2ListingController(listings, spying, wants, mediaAccess, browseHistory(), listingViews, errandBearerService));
+                new V2ListingController(listings, spying, wants, mediaAccess, browseHistory(), listingViews,
+                        errandBearerService, UnitOfWork.passthrough()));
         when(listings.browse(any(), any(), any())).thenReturn(new CursorPage<>(
                 List.of(listing(SecondhandListing.State.ON_SALE, List.of()),
                         listing(SecondhandListing.State.ON_SALE, List.of())),
@@ -497,6 +757,25 @@ class V2ListingControllerTest {
                 org.mockito.ArgumentMatchers.argThat((SecondhandListingApplicationService.ListingPage page) ->
                         page.limit() == 50 && page.cursor() == null));
         assertThat(actor.getValue().tenantId()).isEqualTo(V2TradeEndpointHarness.TENANT);
+    }
+
+    @Test
+    @DisplayName("GET mine：state 透传卖家视图，非法状态 400，带状态游标不在控制器误判")
+    void myListingsPassesSellerStateAndRejectsUnknownState() throws Exception {
+        when(listings.myListings(any(), any())).thenReturn(CursorPage.empty());
+        mvc.perform(get("/api/v2/secondhand/listings/mine")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("state", "REMOVED")
+                        .param("cursor", "REMOVED|01900000-0000-7000-8000-000000000001"))
+                .andExpect(status().isOk());
+        verify(listings).myListings(any(), org.mockito.ArgumentMatchers.argThat((SecondhandListingApplicationService.ListingPage page) ->
+                page.sellerState() == SecondhandListingRepository.SellerState.REMOVED
+                        && page.cursor() != null && page.cursor().startsWith("REMOVED|")));
+
+        mvc.perform(get("/api/v2/secondhand/listings/mine")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("state", "SOLD"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

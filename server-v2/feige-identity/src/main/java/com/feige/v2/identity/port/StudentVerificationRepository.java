@@ -17,6 +17,22 @@ import com.feige.v2.kernel.pagination.CursorPage;
  */
 public interface StudentVerificationRepository {
 
+    record Slot(PublicId id, long schoolId, PublicId verificationId, long version,
+                String stagingKey, String sealedKey, String status, Instant uploadExpiresAt, Instant purgeAfter) {
+        @Override public String toString() { return "Slot{version=" + version + ", status=" + status + "}"; }
+    }
+
+    List<StudentVerification> expiredOccupants(long schoolId, PublicId account, String numberHmac, Instant now);
+    void insertSlot(Slot slot);
+    Optional<Slot> slot(long schoolId, PublicId verificationId, long version);
+    void renewSlot(Slot slot, Instant expiresAt, Instant purgeAfter);
+    void confirmSlot(Slot slot, VerificationEvidencePort.FrozenEvidence frozen);
+    void schedulePurge(long schoolId, PublicId verificationId, Instant purgeAfter);
+    List<Slot> dueSlots(Instant now, int limit);
+    boolean claimPurge(Slot slot, Instant now);
+    void completePurge(Slot slot);
+    void retryPurge(Slot slot, Instant retryAt);
+
     Optional<StudentVerification> findById(PublicId verificationId);
 
     /** 占坑判定（重复申请）：PENDING 或尚未过期的 VERIFIED。 */
@@ -35,8 +51,13 @@ public interface StudentVerificationRepository {
     Optional<StudentVerification> findLatestForAccount(PublicId accountId, long schoolId, Instant now);
 
     /** 审核队列；游标是上一页最后一条 verificationId。 */
+    default CursorPage<StudentVerification> listForReview(long schoolId, VerificationStatus status,
+                                                          PublicId afterVerificationId, int limit) {
+        return listForReview(schoolId, status, afterVerificationId, limit, null);
+    }
+
     CursorPage<StudentVerification> listForReview(long schoolId, VerificationStatus status,
-                                                  PublicId afterVerificationId, int limit);
+             PublicId afterVerificationId, int limit, StudentVerification.Progress progress);
 
     /** 到期批处理：按 verificationId 游标扫描 deadline 已过的记录。 */
     List<StudentVerification> findDueForExpiry(Instant now, PublicId afterVerificationId, int limit);

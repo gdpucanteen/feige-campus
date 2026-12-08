@@ -24,7 +24,7 @@
         </view>
       </view>
 
-      <!-- 免打扰时段：契约 "00:00"=关闭（UserNotificationSettings.quietStart）；关闭态如实展示说明文案，
+      <!-- 免打扰时段：起止同时 "00:00" 表示关闭；单边午夜仍是有效时刻。关闭态如实展示说明文案，
            不再把 00:00~00:00 伪装成"全天时段" -->
       <view class="v2-notif-settings__card">
         <view class="v2-notif-settings__card-heading">
@@ -121,9 +121,9 @@ function onEndChange(e: { detail: { value: string } }): void {
   form.quietEnd = e.detail.value
 }
 
-// ---------- 免打扰关闭态（契约：00:00=关闭） ----------
+// ---------- 免打扰关闭态（起止同时 00:00 或未设置表示关闭） ----------
 
-/** 契约的"关闭"值；空串（服务端未设置）与之同义，都按关闭态展示。 */
+/** 两端同时为此值时表示关闭；单边为此值时表示午夜。 */
 const QUIET_OFF_VALUE = '00:00'
 /** 关闭/未设置时字段里的占位符（非文案，无 i18n 键），避免把 00:00 当真实时刻展示。 */
 const QUIET_UNSET_TEXT = '--:--'
@@ -179,7 +179,7 @@ async function save(): Promise<void> {
     form.messageEnabled = saved.messageEnabled
     form.followEnabled = saved.followEnabled
     form.announcementEnabled = saved.announcementEnabled
-    // 回填服务端原值（可能是 "00:00"=关闭 或空串），不在此处加工，展示态由 quietClosed/quietFieldText 统一判定
+    // 回填服务端原值，展示态由 quietClosed/quietFieldText 统一判定，保留单边午夜时刻。
     form.quietStart = saved.quietStart
     form.quietEnd = saved.quietEnd
     state.value = 'success'
@@ -197,6 +197,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-notif-settings {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));

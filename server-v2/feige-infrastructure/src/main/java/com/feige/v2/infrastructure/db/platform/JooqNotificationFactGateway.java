@@ -290,13 +290,29 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
 
     @Override
     public int markAllInboxRead(PublicId recipientId, long tenantId, Instant readAt) {
+        return markAllInboxRead(recipientId, tenantId, readAt, null);
+    }
+
+    @Override
+    public int markAllInboxRead(PublicId recipientId, long tenantId, Instant readAt, String category) {
         Objects.requireNonNull(recipientId, "recipientId");
         Objects.requireNonNull(readAt, "readAt");
+        var trade = KIND.eq("TRADE_ORDER").or(KIND.startsWith("ERRAND_")).or(KIND.startsWith("errand."));
+        var verification = trade.not().and(KIND.eq("RIDER_CERT").or(KIND.contains("VERIFICATION")));
+        var reminder = trade.not().and(verification.not())
+                .and(KIND.startsWith("REMINDER").or(KIND.startsWith("secondhand.sale.")));
+        org.jooq.Condition filter = category == null ? org.jooq.impl.DSL.noCondition() : switch (category) {
+            case "TRADE" -> trade;
+            case "VERIFICATION" -> verification;
+            case "REMINDER" -> reminder;
+            case "SYSTEM" -> trade.or(verification).or(reminder).not();
+            default -> org.jooq.impl.DSL.falseCondition();
+        };
         return dsl.update(NOTIFICATION)
                 .set(READ_AT, utc(readAt))
                 .where(RECIPIENT_ID.eq(bytes(recipientId)))
                 .and(TENANT_ID.eq(tenantId))
-                .and(INBOX_ROW)
+                .and(INBOX_ROW).and(filter)
                 .and(READ_AT.isNull())
                 .execute();
     }

@@ -57,6 +57,25 @@ public interface OperationAuditGateway {
                                                                PublicId cursor, int limit, AuditFilter filter);
 
     /**
+     * 按目标查审计行（2026-11-28）：同一块事实（帖子/账号/订单）被谁、何时、以什么理由处置过。
+     *
+     * <p>与按操作者查的分工："我做过什么"是自查，"这条内容被谁动过"是核查——按 actor 收窄会把
+     * 其他管理员的处置行全部藏掉，审核员看到的就是一条没有历史的帖子。可见性与 {@link #listByActor}
+     * 同一条规则：只读本租户的行（校级）；平台管理员的可见范围见
+     * {@link #listByTargetVisibleToPlatformAdmin}。
+     *
+     * <p>调用方责任：{@code targetType/targetId} 必须在控制器层过形状校验（targetType 长度上限
+     * 与列同宽 32，targetId 必须是合法 UUID），这里不做二次语义校验。
+     */
+    CursorPage<OperationAuditEntry> listByTarget(long tenantId, String targetType, PublicId targetId,
+                                                 PublicId cursor, int limit, AuditFilter filter);
+
+    /** 平台管理员的按目标查：本人租户行 ∪ 平台级行（与 {@link #listVisibleToPlatformAdmin} 同一可见性规则）。 */
+    CursorPage<OperationAuditEntry> listByTargetVisibleToPlatformAdmin(long actorTenantId, String targetType,
+                                                                      PublicId targetId, PublicId cursor,
+                                                                      int limit, AuditFilter filter);
+
+    /**
      * 全局单行配置的变更历史：按动作码（可选目标类型）列出**所有操作者**写下的行。
      *
      * <p>为什么这一条不能复用上面两条：那两个方法都以 {@code actorId} 收窄，用途是"看我自己做过什么"。

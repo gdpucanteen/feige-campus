@@ -78,16 +78,9 @@ public class V2EventBusinessHandlerConfiguration {
                                                              com.feige.v2.platform.operation.ActivitySignupApplicationService activities,
                                                              com.feige.v2.money.application.RefundApplicationService refunds,
                                                              com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
-        return new TradePaymentEventHandler(payments, trades::consumePaymentSucceeded,
+        return new TradePaymentEventHandler(payments, trades::consumePaymentSucceededInTx,
                 errands::consumePaymentSucceeded, membership::consumePaymentSucceeded,
                 membership::consumeRefundSucceeded, activities::consumePaymentSucceeded, refunds, unitOfWork);
-    }
-
-    /** secondhand.completed → 二手信用分计分（与通知处理器串联消费，见登记表）。 */
-    @Bean
-    public com.feige.v2.bootstrap.event.SecondhandCreditEventHandler secondhandCreditEventHandler(
-            com.feige.v2.commerce.application.SecondhandCreditApplicationService credit) {
-        return new com.feige.v2.bootstrap.event.SecondhandCreditEventHandler(credit);
     }
 
     @Bean
@@ -107,6 +100,13 @@ public class V2EventBusinessHandlerConfiguration {
     public com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicyChangeHandler(
             com.feige.v2.content.application.ContentApplicationService contents) {
         return new com.feige.v2.bootstrap.event.AccessPolicyChangeHandler(contents);
+    }
+
+    /** studentVerification.changed → 仅清理变更账户对应的旧认证类别内容缓存。 */
+    @Bean
+    public com.feige.v2.bootstrap.event.StudentVerificationChangeHandler studentVerificationChangeHandler(
+            com.feige.v2.content.application.ContentApplicationService contents) {
+        return new com.feige.v2.bootstrap.event.StudentVerificationChangeHandler(contents);
     }
 
     /** content.reviewed → 审核结论通知作者本人（事件不带作者 ID，按 contentId 回查）。 */
@@ -133,12 +133,12 @@ public class V2EventBusinessHandlerConfiguration {
     public InboxEventDispatcher.Registry businessEventConsumerRegistry(SocialNotificationEventHandler social,
                                                                 TradeOrderNotificationHandler trade,
                                                                 TradePaymentEventHandler payment,
-                                                                com.feige.v2.bootstrap.event.SecondhandCreditEventHandler secondhandCredit,
                                                                 SearchIndexMirrorHandler searchIndex,
                                                                 StatsCounterEventHandler stats,
                                                                 com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy,
                                                                 com.feige.v2.bootstrap.event.ContentReviewNotificationHandler contentReview,
-                                                                com.feige.v2.bootstrap.event.ContentModerationNotificationHandler contentModeration) {
+                                                                com.feige.v2.bootstrap.event.ContentModerationNotificationHandler contentModeration,
+                                                                com.feige.v2.bootstrap.event.StudentVerificationChangeHandler studentVerification) {
         InboxEventDispatcher.Registry registry = new InboxEventDispatcher.Registry();
         // ---- feige.v2.notify.queue：社交动作 → 站内通知 ----
         registry.register(EventKind.NOTIFICATION_ISSUED.queueName(), EventKind.NOTIFICATION_ISSUED.eventType(),
@@ -159,13 +159,7 @@ public class V2EventBusinessHandlerConfiguration {
         registry.register(EventKind.SECONDHAND_SHIPPED.queueName(), EventKind.SECONDHAND_SHIPPED.eventType(),
                 trade::onSecondhandShipped);
         registry.register(EventKind.SECONDHAND_COMPLETED.queueName(), EventKind.SECONDHAND_COMPLETED.eventType(),
-                // 登记表一个 (queue, eventType) 只允许一个处理器：通知与信用分在同一个 lambda 里串联，
-                // 两侧各自幂等（通知事实唯一键 / credit_event.dedupe_key），消费重试安全。
-                envelope -> {
-                    String notified = trade.onSecondhandCompleted(envelope);
-                    secondhandCredit.onSecondhandCompleted(envelope);
-                    return notified + "+credit";
-                });
+                trade::onSecondhandCompleted);
         registry.register(EventKind.SECONDHAND_REFUND_FINAL.queueName(), EventKind.SECONDHAND_REFUND_FINAL.eventType(),
                 trade::onSecondhandRefundFinal);
         registry.register(EventKind.ERRAND_ACCEPTED.queueName(), EventKind.ERRAND_ACCEPTED.eventType(),
@@ -193,6 +187,8 @@ public class V2EventBusinessHandlerConfiguration {
         // ---- feige.v2.search.queue：学校策略版本变更 → 内容侧失效与重索引 ----
         registry.register(EventKind.ACCESS_POLICY_CHANGED.queueName(), EventKind.ACCESS_POLICY_CHANGED.eventType(),
                 accessPolicy::onAccessPolicyChanged);
+        registry.register(EventKind.STUDENT_VERIFICATION_CHANGED.queueName(),
+                EventKind.STUDENT_VERIFICATION_CHANGED.eventType(), studentVerification::onStudentVerificationChanged);
         return registry;
     }
 }

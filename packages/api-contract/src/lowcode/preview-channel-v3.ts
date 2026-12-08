@@ -56,13 +56,24 @@ export function createLowcodePreviewMessage(input: LowcodePreviewMessageInput): 
 }
 
 export function isLowcodePreviewMessage(value: unknown): value is LowcodePreviewMessage {
-  if (!isRecord(value) || value.type !== 'lowcode-v3-document') return false
-  if (!isRecord(value.global) || typeof value.pageKey !== 'string' || value.pageKey.length === 0) return false
-  if (value.theme !== 'light' && value.theme !== 'dark') return false
-  if (typeof value.sourceId !== 'string' || value.sourceId.length === 0) return false
-  if (typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) return false
+  return readDocument(value) !== null
+}
+
+/**
+ * 结构校验 + 全量 schema 校验只做一次（P2-7）。
+ *
+ * <p>此前 `isLowcodePreviewMessage` 校一遍、`getLowcodePreviewState` 再校一遍，接收端每条消息
+ * 要对整篇文档跑两次校验。这里收敛成单次入口：两个导出函数共用，校验结果直接复用。
+ */
+function readDocument(value: unknown): LowcodePreviewMessage | null {
+  if (!isRecord(value) || value.type !== 'lowcode-v3-document') return null
+  if (!isRecord(value.global) || typeof value.pageKey !== 'string' || value.pageKey.length === 0) return null
+  if (value.theme !== 'light' && value.theme !== 'dark') return null
+  if (typeof value.sourceId !== 'string' || value.sourceId.length === 0) return null
+  if (typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) return null
   const validated = validateLowcodePageSchema(value.schema)
-  return validated.ok && value.pageKey === validated.value.pageKey
+  if (!validated.ok || value.pageKey !== validated.value.pageKey) return null
+  return { ...value, schema: validated.value } as LowcodePreviewMessage
 }
 
 export function getLowcodePreviewState(
@@ -70,17 +81,18 @@ export function getLowcodePreviewState(
   currentRevision: number,
   expectedSourceId?: string,
 ): LowcodePreviewState | null {
-  if (!isLowcodePreviewMessage(value)) return null
-  if (expectedSourceId !== undefined && value.sourceId !== expectedSourceId) return null
-  if (value.revision <= currentRevision) return null
-  const validated = validateLowcodePageSchema(value.schema)
-  if (!validated.ok) return null
+  const message = readDocument(value)
+  if (!message) return null
+  if (expectedSourceId !== undefined && message.sourceId !== expectedSourceId) return null
+  if (message.revision <= currentRevision) return null
+  // 消息由 BroadcastChannel / window.postMessage 结构化克隆送达，schema 已是独立对象，
+  // 接收端不再整篇深拷贝（原先 JSON 克隆一次最多 512KB）；global 很小，仍独立一份。
   return {
-    schema: clone(validated.value),
-    pageKey: value.pageKey,
-    theme: value.theme,
-    global: clone(value.global),
-    revision: value.revision,
+    schema: message.schema,
+    pageKey: message.pageKey,
+    theme: message.theme,
+    global: clone(message.global),
+    revision: message.revision,
   }
 }
 
@@ -104,6 +116,8 @@ export interface LowcodePreviewTapMessage {
   sourceId: string
   nodeId: string
   regionId: string
+  /** 画布内按住 Ctrl/Cmd/Shift 点选：要求编辑器加选而不是替换选区（AD-10）。 */
+  additive?: boolean
 }
 
 /**
@@ -122,8 +136,11 @@ export function createLowcodePreviewSelectMessage(input: { sourceId: string; nod
   return { type: 'lowcode-v3-select', sourceId: input.sourceId, nodeId: input.nodeId }
 }
 
-export function createLowcodePreviewTapMessage(input: { sourceId: string; nodeId: string; regionId: string }): LowcodePreviewTapMessage {
-  return { type: 'lowcode-v3-tap', sourceId: input.sourceId, nodeId: input.nodeId, regionId: input.regionId }
+export function createLowcodePreviewTapMessage(input: { sourceId: string; nodeId: string; regionId: string; additive?: boolean }): LowcodePreviewTapMessage {
+  // additive 只在为真时携带：普通点选消息保持既有形状，老编辑器与既有断言无需跟着改。
+  return input.additive
+    ? { type: 'lowcode-v3-tap', sourceId: input.sourceId, nodeId: input.nodeId, regionId: input.regionId, additive: true }
+    : { type: 'lowcode-v3-tap', sourceId: input.sourceId, nodeId: input.nodeId, regionId: input.regionId }
 }
 
 /**
@@ -208,8 +225,8 @@ export function isLowcodePreviewTapMessage(value: unknown): value is LowcodePrev
     && typeof value.sourceId === 'string' && value.sourceId.length > 0
     && typeof value.nodeId === 'string' && value.nodeId.length > 0
     && typeof value.regionId === 'string' && value.regionId.length > 0
+    && (value.additive === undefined || typeof value.additive === 'boolean')
 }
-
 export function isLowcodePreviewMoveMessage(value: unknown): value is LowcodePreviewMoveMessage {
   return isRecord(value) && value.type === 'lowcode-v3-move'
     && typeof value.sourceId === 'string' && value.sourceId.length > 0

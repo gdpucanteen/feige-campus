@@ -6,7 +6,7 @@
           <span class="v2-sh-fees__title">{{ t('admin.v2.secondhandFees.title') }}</span>
           <div>
             <el-tag class="v2-sh-fees__total" type="success">
-              {{ t('admin.v2.secondhandFees.totalLabel', { total: formatMoneyMinor(totalMinor) }) }}
+              {{ t('admin.v2.secondhandFees.totalLabel', { total: formatMoneyMinor(totalMinor, totalCurrency) }) }}
             </el-tag>
             <el-button :disabled="busy" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
           </div>
@@ -26,7 +26,38 @@
         <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
-        <el-table v-loading="busy" :data="rows" size="small">
+        <el-table v-loading="busy" :data="rows" size="small" :row-expandable="hasSnapshotDetails">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <section v-if="hasSubsidy(row)" class="v2-sh-fees__subsidy">
+                <h3>{{ t('admin.v2.secondhandFees.subsidyTitle') }}</h3>
+                <el-descriptions :column="2" border>
+                  <el-descriptions-item :label="t('admin.v2.secondhandFees.subsidyAmount')">
+                    {{ formatMoneyMinor(row.subsidyDiscountMinor, row.currency) }}
+                  </el-descriptions-item>
+                  <el-descriptions-item :label="t('admin.v2.secondhandFees.subsidyCampaign')">
+                    {{ row.subsidyCampaignKey }}
+                  </el-descriptions-item>
+                  <el-descriptions-item :label="t('admin.v2.secondhandFees.subsidyRevision')">
+                    {{ row.subsidySettingsRevision }}
+                  </el-descriptions-item>
+                </el-descriptions>
+              </section>
+              <el-descriptions v-if="row.channelFeeEstimate" :column="2" border
+                               :title="t('admin.v2.secondhandFees.channelEstimate')">
+                <el-descriptions-item :label="t('admin.v2.secondhandSettings.channelFeeChannel')">
+                  {{ t(`admin.v2.secondhandSettings.channel${row.channelFeeEstimate.channel}`) }}
+                </el-descriptions-item>
+                <el-descriptions-item :label="t('admin.v2.secondhandFees.channelEstimateVersion')">
+                  {{ row.channelFeeEstimate.settingsVersion }}
+                </el-descriptions-item>
+                <el-descriptions-item v-for="entry in estimateRows(row.channelFeeEstimate)" :key="entry.label"
+                                      :label="entry.label">
+                  {{ entry.value }}
+                </el-descriptions-item>
+              </el-descriptions>
+            </template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colCreatedAt')" min-width="160">
             <template #default="{ row }">{{ formatRfc3339(row.createdAt) }}</template>
           </el-table-column>
@@ -34,23 +65,26 @@
             <template #default="{ row }"><code class="v2-sh-fees__order">{{ row.orderId }}</code></template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colItem')" width="120" align="right">
-            <template #default="{ row }">{{ formatMoneyMinor(row.itemAmountMinor) }}</template>
+            <template #default="{ row }">{{ formatMoneyMinor(row.itemAmountMinor, row.currency) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colBuyerFee')" width="120" align="right">
-            <template #default="{ row }">{{ formatMoneyMinor(row.buyerServiceFeeMinor) }}</template>
+            <template #default="{ row }">{{ formatMoneyMinor(row.buyerServiceFeeMinor, row.currency) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colSellerCommission')" width="120" align="right">
-            <template #default="{ row }">{{ formatMoneyMinor(row.sellerCommissionMinor) }}</template>
+            <template #default="{ row }">{{ formatMoneyMinor(row.sellerCommissionMinor, row.currency) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.secondhandFees.subsidyAmount')" width="120" align="right">
+            <template #default="{ row }">{{ hasSubsidy(row) ? formatMoneyMinor(row.subsidyDiscountMinor, row.currency) : '—' }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colBuyerTotal')" width="120" align="right">
-            <template #default="{ row }">{{ formatMoneyMinor(row.buyerTotalMinor) }}</template>
+            <template #default="{ row }">{{ formatMoneyMinor(row.buyerTotalMinor, row.currency) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colSellerNet')" width="120" align="right">
-            <template #default="{ row }">{{ formatMoneyMinor(row.sellerNetMinor) }}</template>
+            <template #default="{ row }">{{ formatMoneyMinor(row.sellerNetMinor, row.currency) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.secondhandFees.colPlatform')" width="120" align="right">
             <template #default="{ row }">
-              <span class="v2-sh-fees__platform">{{ formatMoneyMinor(row.platformRevenueMinor) }}</span>
+              <span class="v2-sh-fees__platform">{{ formatMoneyMinor(row.platformRevenueMinor, row.currency) }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -69,7 +103,7 @@
  * 只读：费用事实由下单/降价写路径产生，管理端不提供改写。
  * 顶部 totalMinor 是该租户全部快照的平台收入合计（不分页），翻页看明细。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import { listSecondhandFeeSnapshots } from '@/v2/api/admin'
@@ -82,6 +116,26 @@ const { t } = useI18n()
 type Schemas = components['schemas']
 type FeeRow = Schemas['AdminSecondhandFeeSnapshot']
 
+function hasSubsidy(row: FeeRow): boolean {
+  return (row.subsidyDiscountMinor ?? 0) > 0
+}
+
+function hasSnapshotDetails(row: FeeRow): boolean {
+  return hasSubsidy(row) || Boolean(row.channelFeeEstimate)
+}
+
+function estimateRows(estimate: Schemas['AdminSecondhandChannelFeeEstimate']) {
+  return [
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewCost'), amount: estimate.costMinor },
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewBuyerShare'), amount: estimate.buyerShareMinor },
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewSellerShare'), amount: estimate.sellerShareMinor },
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewPlatformShare'), amount: estimate.platformShareMinor },
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewBuyer'), amount: estimate.buyerChargeMinor },
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewSeller'), amount: estimate.sellerReceivesMinor },
+    { label: t('admin.v2.secondhandSettings.channelFeePreviewMargin'), amount: estimate.platformMarginMinor },
+  ].map(({ label, amount }) => ({ label, value: formatMoneyMinor(amount, estimate.currency) }))
+}
+
 function errorTextOf(cause: unknown, fallback: string): string {
   return presentError(cause).text || fallback
 }
@@ -92,6 +146,12 @@ const busy = ref(false)
 const rows = ref<FeeRow[]>([])
 const nextCursor = ref<string | null>(null)
 const totalMinor = ref(0)
+
+/**
+ * 合计响应（platformRevenueTotalMinor）在契约里不带伴随币种——金额与币种成对出场的语义
+ * 在这一格上只能取近似：有行时按首行币种（同校快照混币种现实中不会发生），无行退 CNY。
+ */
+const totalCurrency = computed<string>(() => rows.value[0]?.currency ?? 'CNY')
 
 async function reload(): Promise<void> {
   phase.value = 'loading'
@@ -145,6 +205,13 @@ defineExpose({ phase, errorText, rows, nextCursor, totalMinor, reload, loadMore 
 }
 .v2-sh-fees__note {
   margin-bottom: 16px;
+}
+.v2-sh-fees__subsidy {
+  margin-bottom: 16px;
+}
+.v2-sh-fees__subsidy h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
 }
 .v2-sh-fees__phase {
   padding: 48px 0;

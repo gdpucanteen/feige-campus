@@ -122,16 +122,26 @@ public final class JooqErrandRiskAppealRepository implements ErrandRiskAppealRep
 
     @Override
     public List<AppealRow> list(long tenantId, AppealStatus status) {
-        org.jooq.Condition predicate = TENANT_ID.eq(tenantId);
-        if (status != null) {
-            predicate = predicate.and(STATUS.eq(status.name()));
-        }
         return dsl.select(COLUMNS)
                 .from(APPEALS)
-                .where(predicate)
+                .where(listScope(tenantId, status))
                 .orderBy(CREATED_AT.asc(), ID.asc())
                 .limit(200)
                 .fetch(this::map);
+    }
+
+    private static org.jooq.Condition listScope(long tenantId, AppealStatus status) {
+        return status == null ? TENANT_ID.eq(tenantId) : TENANT_ID.eq(tenantId).and(STATUS.eq(status.name()));
+    }
+
+    @Override
+    public List<AppealSummary> summaries(long tenantId, AppealStatus status) {
+        return dsl.select(ID, ORDER_ID, APPEALED_BY, STATUS, RESOLVED_BY, RESOLVED_AT, CREATED_AT,
+                        UPDATED_AT, ROW_VERSION).from(APPEALS)
+                .where(listScope(tenantId, status)).orderBy(CREATED_AT.asc(), ID.asc()).limit(200)
+                .fetch(row -> new AppealSummary(id(row.get(ID)), id(row.get(ORDER_ID)), id(row.get(APPEALED_BY)),
+                        AppealStatus.valueOf(row.get(STATUS)), id(row.get(RESOLVED_BY)), instant(row.get(RESOLVED_AT)),
+                        instant(row.get(CREATED_AT)), instant(row.get(UPDATED_AT)), row.get(ROW_VERSION)));
     }
 
     // ---------------------------------------------------------------- 内部

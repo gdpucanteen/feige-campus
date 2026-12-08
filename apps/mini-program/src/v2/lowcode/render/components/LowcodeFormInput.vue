@@ -1,7 +1,7 @@
 <template>
   <view class="lowcode-form-input" :style="wrapperStyle">
-    <textarea
-      v-if="type === 'textarea'"
+    <textarea v-if="type === 'textarea'"
+      cursor-spacing="20"
       class="lowcode-form-input__control lowcode-form-input__control--textarea"
       :style="controlStyle"
       :value="innerValue"
@@ -9,8 +9,8 @@
       placeholder-class="lowcode-form-input__placeholder"
       @input="onInput"
     />
-    <input
-      v-else
+    <input v-else
+      cursor-spacing="20"
       class="lowcode-form-input__control"
       :style="controlStyle"
       :type="inputType"
@@ -23,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, ref, watch } from 'vue'
 
 /**
@@ -69,7 +70,7 @@ const inputType = computed(() => (props.type === 'number' ? 'number' : 'text'))
 
 const wrapperStyle = computed(() => {
   const style: Record<string, string> = {}
-  if (props.height !== undefined) style.height = `${props.height}rpx`
+  if (props.height !== undefined) style.height = `${rpxLength(props.height)}`
   return style
 })
 
@@ -77,16 +78,16 @@ const controlStyle = computed(() => {
   const style: Record<string, string> = {}
   // 默认面走 --feige-field-bg（深色近页面底色），不再回退 surface（深色 #1c1c1c 灰块）。
   style.background = props.bgColor || 'var(--feige-field-bg)'
-  if (props.radius !== undefined) style['border-radius'] = `${props.radius}rpx`
+  if (props.radius !== undefined) style['border-radius'] = `${rpxLength(props.radius)}`
   style.color = props.textColor || 'var(--feige-text)'
-  style['font-size'] = `calc(${props.fontSize ?? 28}rpx * var(--feige-font-scale, 1))`
+  style['font-size'] = `calc(${rpxLength(props.fontSize ?? 28)} * var(--feige-font-scale, 1))`
   // 边框：未配置时回退 CSS 类里的 1rpx 设计令牌边框；borderWidth=0 显式去边。
   // 用长写三件套而非 border 简写：小程序与 jsdom 序列化路径都更稳。
   if (props.borderWidth === 0) {
     style['border-width'] = '0'
     style['border-style'] = 'none'
   } else if (props.borderWidth !== undefined || props.borderColor) {
-    style['border-width'] = `${props.borderWidth ?? 1}rpx`
+    style['border-width'] = `${rpxLength(props.borderWidth ?? 1)}`
     style['border-style'] = props.borderStyle || 'solid'
     style['border-color'] = props.borderColor || 'var(--feige-field-border)'
   }

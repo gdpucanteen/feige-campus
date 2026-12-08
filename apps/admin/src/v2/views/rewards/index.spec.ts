@@ -241,6 +241,22 @@ describe('积分商城管理页（V135）', () => {
     wrapper.unmount()
   })
 
+  it('新建窗口时间：带本地偏移的选择器值先还原绝对时刻，再转 UTC ISO，不把本地墙钟标成 Z', async () => {
+    const wrapper = await mountPage(reward())
+    wrapper.vm.openCreate()
+    Object.assign(wrapper.vm.form, {
+      code: 'MUG', name: '马克杯', costPoints: '400', stockTotal: '10', perAccountLimit: '3',
+      startsAt: '2026-11-01T09:00:00+08:00', expiresAt: '2026-12-31T23:59:59+08:00',
+      state: '' as const, reason: '新生礼包上架',
+    })
+    await wrapper.vm.submitForm()
+    await flushPromises()
+    const body = mockAdminApi.createReward.mock.calls[0][0] as Record<string, unknown>
+    expect(body.startsAt).toBe('2026-11-01T01:00:00Z')
+    expect(body.expiresAt).toBe('2026-12-31T15:59:59Z')
+    wrapper.unmount()
+  })
+
   it('新建勾选不限量：库存字段缺席（而不是 0）', async () => {
     const wrapper = await mountPage(reward())
     wrapper.vm.openCreate()

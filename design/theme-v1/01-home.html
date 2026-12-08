@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>首页</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .hero {
+    position: relative; height: 194px; border-radius: var(--r-xl); overflow: hidden;
+    background: linear-gradient(135deg, #0e2e24 0%, #124b38 46%, #1d7a56 100%);
+    box-shadow: 0 18px 40px rgba(14, 46, 36, .22);
+    padding: 22px; color: #fff;
+  }
+  .hero::after {
+    content: ""; position: absolute; width: 220px; height: 220px; right: -60px; top: -70px;
+    border-radius: 50%; background: radial-gradient(circle at 35% 35%, rgba(120, 255, 200, .45), rgba(15, 163, 107, 0) 70%);
+  }
+  .hero__kicker { font-size: 11px; letter-spacing: 2px; color: #8ff0c6; }
+  .hero__title { position: relative; margin-top: 10px; font-size: 22px; font-weight: 700; line-height: 1.35; max-width: 230px; }
+  .hero__sub { position: relative; margin-top: 8px; font-size: 12px; color: rgba(255, 255, 255, .74); }
+  .hero__cta {
+    position: absolute; left: 22px; bottom: 18px; height: 34px; padding: 0 16px;
+    display: inline-flex; align-items: center; gap: 6px;
+    border-radius: var(--r-pill); background: rgba(255, 255, 255, .14);
+    border: 1px solid rgba(255, 255, 255, .24); color: #fff; font-size: 12px;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .goods { overflow: hidden; }
+  .goods .ph { height: 116px; border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .goods__body { padding: 10px 12px 12px; }
+  .goods__title { font-size: 13.5px; line-height: 1.45; height: 39px; color: var(--ink); }
+  .goods__price { margin-top: 8px; font-size: 17px; font-weight: 700; }
+  .goods__meta { margin-top: 4px; font-size: 11px; color: var(--ink-3); display: flex; gap: 8px; }
+  .errand { padding: 14px 16px; margin-bottom: 12px; }
+  .errand__tag { font-size: 10px; color: var(--brand-deep); background: var(--brand-soft); padding: 3px 8px; border-radius: var(--r-pill); }
+  .errand__title { font-size: 15px; font-weight: 600; margin-top: 8px; }
+  .errand__sub { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+  .errand__fee { font-size: 20px; font-weight: 700; }
+  .errand__btn { height: 34px; padding: 0 14px; border-radius: var(--r-pill); background: var(--ink); color: #fff; font-size: 12px; display: inline-flex; align-items: center; }
+  .scroll { padding-bottom: 100px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page scroll">
+    <div class="topbar">
+      <div class="topbar__school">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+        示范大学
+      </div>
+      <div class="searchpill">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        搜二手、跑腿、活动
+      </div>
+      <div class="iconbtn">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <i class="dot"></i>
+      </div>
+    </div>
+
+    <div class="chips">
+      <span class="pill pill--on">全部</span>
+      <span class="pill">跳蚤市场</span>
+      <span class="pill">跑腿</span>
+      <span class="pill">活动</span>
+      <span class="pill">失物招领</span>
+    </div>
+
+    <div class="hero">
+      <div class="hero__kicker">TODAY · 28°C 晴</div>
+      <div class="hero__title">图书馆的座位<br/>早上八点就满了</div>
+      <div class="hero__sub">去二手区淘个安静的自习角</div>
+      <div class="hero__cta">
+        逛逛跳蚤市场
+        <svg class="ic" style="width:14px;height:14px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </div>
+    </div>
+
+    <div class="sec"><h2>今日上新</h2><a>全部 128 件</a></div>
+    <div class="grid2">
+      <div class="card goods">
+        <div class="ph"></div>
+        <div class="goods__body">
+          <div class="goods__title clamp2">宜家小推车，宿舍搬家出，九成新</div>
+          <div class="goods__price price">¥45</div>
+          <div class="goods__meta"><span>1.2km</span><span>9 成新</span></div>
+        </div>
+      </div>
+      <div class="card goods">
+        <div class="ph ph--warm"></div>
+        <div class="goods__body">
+          <div class="goods__title clamp2">考研英语真题全套，笔记很全</div>
+          <div class="goods__price price">¥32</div>
+          <div class="goods__meta"><span>0.6km</span><span>8 成新</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec"><h2>跑腿进行中</h2><a>我的订单</a></div>
+    <div class="card errand">
+      <div class="row" style="justify-content:space-between">
+        <span class="errand__tag">骑手已接单 · 8 分钟到</span>
+        <span class="muted" style="font-size:11px">12:40 前送达</span>
+      </div>
+      <div class="row" style="margin-top:10px;align-items:flex-start">
+        <div class="grow">
+          <div class="errand__title">帮取快递 · 菜鸟驿站 3 号柜</div>
+          <div class="errand__sub">送到 3 号宿舍楼 402</div>
+        </div>
+        <div style="text-align:right">
+          <div class="errand__fee price">¥4.5</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px;gap:8px">
+        <div style="flex:1;height:6px;border-radius:3px;background:var(--line-soft);overflow:hidden">
+          <div style="width:62%;height:100%;background:var(--brand);border-radius:3px"></div>
+        </div>
+        <span class="muted" style="font-size:11px">62%</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab tab--on">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+      <i class="tab__badge">3</i>
+    </div>
+    <div class="tab tab--create">
+      <div class="create">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

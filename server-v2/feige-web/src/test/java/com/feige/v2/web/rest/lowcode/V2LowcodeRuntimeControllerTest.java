@@ -82,7 +82,33 @@ class V2LowcodeRuntimeControllerTest {
                 .andExpect(jsonPath("$.releaseId").value("rel_20260930_0001"))
                 .andExpect(jsonPath("$.revision").value(3))
                 .andExpect(jsonPath("$.schema").value("{\"schemaVersion\":\"3.0\"}"))
-                .andExpect(jsonPath("$.publishedAt").value("2026-09-30T00:00:00Z"));
+                .andExpect(jsonPath("$.publishedAt").value("2026-09-30T00:00:00Z"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("ETag", "\"rel_20260930_0001\""))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("Cache-Control", "private, max-age=60"));
+    }
+
+    @Test
+    @DisplayName("If-None-Match 命中 releaseId → 304 且不返 body；换版后旧 ETag 仍 200")
+    void etagConditionalGet() throws Exception {
+        when(pages.publishedRuntimePage(any(), eq("home"))).thenReturn(new PagePublisher.RuntimePage(
+                "home", "rel_20260930_0001", 3, "{\"schemaVersion\":\"3.0\"}", T0));
+
+        mvc.perform(get("/api/v2/lowcode/pages/home/runtime")
+                        .header("Authorization", "Bearer student-token")
+                        .header("If-None-Match", "\"rel_20260930_0001\""))
+                .andExpect(status().isNotModified())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("ETag", "\"rel_20260930_0001\""));
+
+        when(pages.publishedRuntimePage(any(), eq("home"))).thenReturn(new PagePublisher.RuntimePage(
+                "home", "rel_20260930_0002", 4, "{\"schemaVersion\":\"3.0\"}", T0));
+        mvc.perform(get("/api/v2/lowcode/pages/home/runtime")
+                        .header("Authorization", "Bearer student-token")
+                        .header("If-None-Match", "\"rel_20260930_0001\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.releaseId").value("rel_20260930_0002"));
     }
 
     @Test

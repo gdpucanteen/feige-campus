@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -78,9 +79,10 @@ public class V2NotificationController {
 
     @GetMapping("/unread-counts")
     public NotificationUnreadCounts unreadCounts(HttpServletRequest request) {
-        ActiveTenant actor = V2Requests.tenant(request);
+        SocialCommandContext ctx = readContext(request);
+        ActiveTenant actor = ctx.tenant();
         java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>(
-                notifications.unreadCountsByCategory(actor.actorId(), actor.tenantId()));
+                notifications.unreadCountsByCategory(ctx.viewerAccess(), actor.tenantId()));
         inbox.unreadCounts(actor.actorId(), actor.tenantId())
                 .forEach((category, count) -> counts.merge(category, count, Long::sum));
         long total = counts.values().stream().mapToLong(Long::longValue).sum();
@@ -117,7 +119,8 @@ public class V2NotificationController {
                 merged.add(item);
                 continue;
             }
-            String key = item.targetId() + "|" + item.category();
+            String key = item.targetType() + "|" + item.targetId() + "|" + item.contentId() + "|" + item.category()
+                    + "|" + (item.actorIds() == null);
             Notification open = openReactionByTarget.get(key);
             if (open == null) {
                 openReactionByTarget.put(key, item);
@@ -131,8 +134,10 @@ public class V2NotificationController {
             }
             openReactionByTarget.put(key, new Notification(open.id(), open.category(),
                     open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
-                    open.contentId(), open.snippet(), open.mediaId(), open.read(), open.createdAt(), null,
-                    open.route(), open.outcome(), open.decisionReason()));
+                    open.contentId(), open.snippet(), open.mediaId(), open.read() && item.read(), open.createdAt(), null,
+                    open.route(), open.outcome(), open.decisionReason(),
+                    java.util.stream.Stream.concat(open.memberIds().stream(), item.memberIds().stream()).toList(),
+                    open.unreadMemberCount() + item.unreadMemberCount()));
         }
         flushOpenReaction(openReactionByTarget, merged);
         return List.copyOf(merged);
@@ -142,6 +147,19 @@ public class V2NotificationController {
                                           java.util.List<Notification> merged) {
         merged.addAll(open.values());
         open.clear();
+    }
+
+    public record NotificationReadBatchRequest(List<String> notificationIds) { }
+
+    @PutMapping("/read-batch")
+    public NotificationReadAllReceipt markNotificationBatchRead(
+            @RequestBody NotificationReadBatchRequest body, HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        if (body.notificationIds() == null || body.notificationIds().isEmpty() || body.notificationIds().size() > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("请选择 1 至 100 条通知");
+        }
+        return new NotificationReadAllReceipt(notifications.markBatchRead(ctx,
+                body.notificationIds().stream().map(V2NotificationController::parseId).toList()));
     }
 
     @PutMapping("/{id}/read")
@@ -155,9 +173,10 @@ public class V2NotificationController {
      * 领域按消息行幂等（已读保持已读），无未读时 markedCount=0，重放安全。
      */
     @PutMapping("/read-all")
-    public NotificationReadAllReceipt markAllRead(HttpServletRequest request) {
+    public NotificationReadAllReceipt markAllRead(@RequestParam(required = false) String category, HttpServletRequest request) {
         SocialCommandContext ctx = commandContext(request);
-        int marked = notifications.markAllRead(ctx, ctx.tenantId());
+        int marked = category == null ? notifications.markAllRead(ctx, ctx.tenantId())
+                : notifications.markAllRead(ctx, ctx.tenantId(), requireCategory(category));
         return new NotificationReadAllReceipt(marked);
     }
 
@@ -186,7 +205,7 @@ public class V2NotificationController {
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
                                String targetType, String targetId, String contentId, String snippet,
                                String mediaId, boolean read, Instant createdAt, List<NotificationActor> actors,
-                               String route, String outcome, String decisionReason) {
+                               String route, String outcome, String decisionReason, List<String> memberIds, int unreadMemberCount) {
     }
 
     /** 契约 {@code NotificationActor}：公开展示别名（匿名内容为稳定别名），不含真实身份。 */
@@ -194,6 +213,14 @@ public class V2NotificationController {
     }
 
     /** 契约 {@code NotificationCategory} 的取值域。 */
+    private static String requireCategory(String category) {
+        try {
+            return NotificationCategory.valueOf(category).name();
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("未知通知类目");
+        }
+    }
+
     public enum NotificationCategory {
         COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER, PARTY
     }
@@ -236,10 +263,11 @@ public class V2NotificationController {
 
     /** 平台通知全部置读；返回实际生效行数（幂等重放为 0）。 */
     @PutMapping("/platform/read-all")
-    public NotificationReadAllReceipt markAllPlatformRead(HttpServletRequest request) {
+    public NotificationReadAllReceipt markAllPlatformRead(@RequestParam(required = false) String category, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request, "标记平台通知全部已读");
-        return new NotificationReadAllReceipt(inbox.markAllRead(actor.actorId(), actor.tenantId()));
+        return new NotificationReadAllReceipt(category == null ? inbox.markAllRead(actor.actorId(), actor.tenantId())
+                : inbox.markAllRead(actor.actorId(), actor.tenantId(), requireCategory(category)));
     }
 
     private static void requireIdempotencyKey(HttpServletRequest request, String action) {
@@ -252,10 +280,43 @@ public class V2NotificationController {
         return new Notification(fact.id().value(),
                 NotificationCategory.valueOf(PlatformNotificationInboxService.categoryOf(fact.kind())),
                 fact.title() == null ? fact.kind() : fact.title(), null,
-                fact.targetType(), fact.targetId() == null ? null : fact.targetId().value(), null,
-                fact.body(), null, fact.readAt() != null, fact.createdAt(), null, fact.route(),
+                platformTargetType(fact.kind(), fact.targetType()),
+                fact.targetId() == null ? null : fact.targetId().value(), null,
+                fact.body(), null, fact.readAt() != null, fact.createdAt(), null,
+                platformRoute(fact.kind(), fact.targetType(), fact.route()),
                 // 举报结论两格只属于社交侧的举报结果通知：平台事实没有这个真源，恒缺席而不是给一个空串。
-                null, null);
+                null, null, List.of(fact.id().value()), fact.readAt() == null ? 1 : 0);
+    }
+
+    /** CommerceNotifier 的存储目标仅区分 order/listing；API 按受控模板命名空间恢复订单领域。 */
+    private static String platformTargetType(String kind, String targetType) {
+        if (!"order".equals(targetType) || kind == null) {
+            return targetType;
+        }
+        if (kind.startsWith("errand.")) {
+            return "ERRAND_ORDER";
+        }
+        if (kind.startsWith("secondhand.")) {
+            return "SECONDHAND_ORDER";
+        }
+        return targetType;
+    }
+
+    /** CommerceNotifier 不存角色；已知卖家事件补充路由，避免二手通知统一落到买家订单列表。 */
+    private static String platformRoute(String kind, String targetType, String route) {
+        if (route != null && !route.isBlank()) {
+            return route;
+        }
+        if (!"order".equals(targetType) || kind == null) {
+            return route;
+        }
+        return switch (kind) {
+            case "secondhand.order.created", "secondhand.order.paid", "secondhand.refund.requested",
+                    "secondhand.refund.withdrawn", "secondhand.refund.failed", "secondhand.escrow.failed",
+                    "secondhand.escrow.released", "secondhand.order.closed" ->
+                    "/v2/pages-trade/secondhand-order/index?tab=SELLER";
+            default -> route;
+        };
     }
 
     // ------------------------------------------------------------------ 私有
@@ -268,7 +329,8 @@ public class V2NotificationController {
                 view.contentId() == null ? null : view.contentId().value(),
                 view.snippet(), view.mediaId() == null ? null : view.mediaId().value(),
                 view.read(), view.createdAt(), null, view.route(),
-                view.outcome() == null ? null : view.outcome().name(), view.decisionReason());
+                view.outcome() == null ? null : view.outcome().name(), view.decisionReason(),
+                List.of(view.notificationId().value()), view.read() ? 0 : 1);
     }
 
     /**
@@ -335,7 +397,8 @@ public class V2NotificationController {
         }
         return new Notification(item.id(), item.category(), item.title(), item.actorIds(),
                 item.targetType(), item.targetId(), item.contentId(), item.snippet(), item.mediaId(),
-                item.read(), item.createdAt(), actors, item.route(), item.outcome(), item.decisionReason());
+                item.read(), item.createdAt(), actors, item.route(), item.outcome(), item.decisionReason(),
+                item.memberIds(), item.unreadMemberCount());
     }
 
     /**

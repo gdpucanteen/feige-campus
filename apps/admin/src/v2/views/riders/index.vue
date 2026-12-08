@@ -14,7 +14,7 @@
             <el-option
               v-for="s in RIDER_STATE_DOMAIN"
               :key="s"
-              :label="stateText(s)"
+              :label="riderStateText(s)"
               :value="s"
             />
           </el-select>
@@ -70,9 +70,9 @@
             <template #default="{ row }">
               <el-tag
                 size="small"
-                :type="stateTag((row as RiderRow).state)"
+                :type="riderStateTag((row as RiderRow).state)"
               >
-                {{ stateText((row as RiderRow).state) }}
+                {{ riderStateText((row as RiderRow).state) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -81,7 +81,7 @@
             min-width="110"
           >
             <template #default="{ row }">
-              {{ (row as RiderRow).qualificationLevel || '—' }}
+              {{ qualificationLevelText((row as RiderRow).qualificationLevel) }}
             </template>
           </el-table-column>
           <!-- P3-29 平台半区两列：写入口开了（service-window / service-zone），
@@ -254,10 +254,10 @@
             {{ profile?.maskedPhone || '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.riders.colState')">
-            {{ profile?.rider ? stateText(profile.rider.state) : '—' }}
+            {{ profile?.rider ? riderStateText(profile.rider.state) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.riders.colQualification')">
-            {{ profile?.rider?.qualificationLevel || '—' }}
+            {{ qualificationLevelText(profile?.rider?.qualificationLevel) }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.riders.profileStats')">
             {{ t('admin.v2.riders.profileStatsValue', {
@@ -284,7 +284,7 @@
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ t('admin.v2.riders.factState', { handle: approveTarget.handle || approveTarget.userId, state: stateText(approveTarget.state) }) }}
+        {{ t('admin.v2.riders.factState', { handle: approveTarget.handle || approveTarget.userId, state: riderStateText(approveTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
         {{ t('admin.v2.riders.approveHint') }}
@@ -318,7 +318,7 @@
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ t('admin.v2.riders.factState', { handle: suspendTarget.handle || suspendTarget.userId, state: stateText(suspendTarget.state) }) }}
+        {{ t('admin.v2.riders.factState', { handle: suspendTarget.handle || suspendTarget.userId, state: riderStateText(suspendTarget.state) }) }}
       </p>
       <el-form>
         <el-form-item v-if="!suspendLifting" :label="t('admin.v2.riders.labelSuspendUntil')">
@@ -358,7 +358,7 @@
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ t('admin.v2.riders.factState', { handle: denyTarget.handle || denyTarget.userId, state: stateText(denyTarget.state) }) }}
+        {{ t('admin.v2.riders.factState', { handle: denyTarget.handle || denyTarget.userId, state: riderStateText(denyTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
         {{ t('admin.v2.riders.denyHint') }}
@@ -392,7 +392,7 @@
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ t('admin.v2.riders.factState', { handle: qualifyTarget.handle || qualifyTarget.userId, state: stateText(qualifyTarget.state) }) }}
+        {{ t('admin.v2.riders.factState', { handle: qualifyTarget.handle || qualifyTarget.userId, state: riderStateText(qualifyTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
         {{ t('admin.v2.riders.qualifyHint') }}
@@ -436,7 +436,7 @@
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ t('admin.v2.riders.factState', { handle: serviceWindowTarget.handle || serviceWindowTarget.userId, state: stateText(serviceWindowTarget.state) }) }}
+        {{ t('admin.v2.riders.factState', { handle: serviceWindowTarget.handle || serviceWindowTarget.userId, state: riderStateText(serviceWindowTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
         {{ t('admin.v2.riders.serviceWindowHint') }}
@@ -490,7 +490,7 @@
       :close-on-click-modal="false"
     >
       <p class="v2-riders__fact">
-        {{ t('admin.v2.riders.factState', { handle: serviceZoneTarget.handle || serviceZoneTarget.userId, state: stateText(serviceZoneTarget.state) }) }}
+        {{ t('admin.v2.riders.factState', { handle: serviceZoneTarget.handle || serviceZoneTarget.userId, state: riderStateText(serviceZoneTarget.state) }) }}
       </p>
       <p class="v2-riders__hint">
         {{ t('admin.v2.riders.serviceZoneHint') }}
@@ -572,7 +572,7 @@ import { approveErrandRider, denyErrandRider, listAdminRiders, getAdminUserErran
 import type { AdminRiderDocuments } from '../../api/admin'
 import type { components } from '@api-schema'
 import { useCursorList } from '../shared/useCursorList'
-import { formatMoneyMinor, formatRfc3339, RIDER_QUALIFICATION_LEVEL_DOMAIN, RIDER_STATE_DOMAIN } from '../shared/format'
+import { formatMoneyMinor, formatRfc3339, isRfc3339, isUuidV7, qualificationLevelText, RIDER_QUALIFICATION_LEVEL_DOMAIN, RIDER_STATE_DOMAIN, riderStateTag, riderStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 
 type Schemas = components['schemas']
@@ -584,17 +584,7 @@ const QUALIFICATION_LEVEL_DOMAIN = RIDER_QUALIFICATION_LEVEL_DOMAIN as readonly 
 
 const { t } = useI18n()
 
-// 状态/资质展示文案走 i18n（admin.v2.riders.state* / level*）：在 setup 时按当前 locale
-// 构建一次展示表（保持与原静态常量同形，单测仍按其中文值断言）；管理端运行期不切语言。
-const QUALIFICATION_LEVEL_TEXT: Record<QualificationLevel, string> = {
-  BASIC: t('admin.v2.riders.levelBasic'),
-  VERIFIED: t('admin.v2.riders.levelVerified'),
-  PRO: t('admin.v2.riders.levelPro'),
-}
-
-function qualificationLevelText(level: string | undefined): string {
-  return level ? (QUALIFICATION_LEVEL_TEXT[level as QualificationLevel] ?? level) : '—'
-}
+// 资质等级文案走共享 `qualificationLevelText`（admin.v2.riders.level*）；状态走共享 `riderStateText`。
 
 const stateFilter = ref<AdminRiderState | undefined>(undefined)
 
@@ -602,27 +592,6 @@ const list = useCursorList<RiderRow, { state?: AdminRiderState }>({
   fetchPage: (query) => listAdminRiders(query),
   filter: () => ({ state: stateFilter.value || undefined }),
 })
-
-const RIDER_STATE_TEXT: Record<string, string> = {
-  PENDING: t('admin.v2.riders.statePending'),
-  ACTIVE: t('admin.v2.riders.stateActive'),
-  SUSPENDED: t('admin.v2.riders.stateSuspended'),
-  DENIED: t('admin.v2.riders.stateDenied'),
-}
-
-function stateText(state: string | undefined): string {
-  return state ? (RIDER_STATE_TEXT[state] ?? state) : '—'
-}
-
-function stateTag(state: string | undefined): 'success' | 'warning' | 'danger' | 'info' {
-  switch (state) {
-    case 'ACTIVE': return 'success'
-    case 'SUSPENDED': return 'danger'
-    case 'PENDING': return 'warning'
-    case 'DENIED': return 'danger'
-    default: return 'info'
-  }
-}
 
 // 筛选变更即刷新（与刷新按钮同一条读路径）
 watch(stateFilter, () => void list.reload())
@@ -685,10 +654,11 @@ function prepareApprove(): { ok: true; body: Schemas['ErrandRiderApproveRequest'
     return { ok: false as const, warning: t('admin.v2.riders.approveOnlyPending') }
   }
   const approval = approveApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.approveNeedApprovalId') }
+  // D2：非资金骑手动作 approvalId 可选（服务端 `approvalId() == null ? null` 透传），只在填了时查形状
+  if (approval !== '' && !isUuidV7(approval)) return { ok: false as const, warning: t('admin.v2.riders.approvalIdMalformed') }
   const reason = approveReason.value.trim()
   if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.approveReasonLength') }
-  return { ok: true as const, body: { approvalId: approval, reason } }
+  return { ok: true as const, body: { approvalId: approval === '' ? undefined : approval, reason } }
 }
 
 async function confirmApprove(): Promise<void> {
@@ -732,7 +702,8 @@ function prepareSuspend(): { ok: true; body: Schemas['ErrandRiderSuspendRequest'
     return { ok: false as const, warning: t('admin.v2.riders.suspendPending') }
   }
   const approval = suspendApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.suspendNeedApprovalId') }
+  // D2：非资金骑手动作 approvalId 可选（服务端 `approvalId() == null ? null` 透传），只在填了时查形状
+  if (approval !== '' && !isUuidV7(approval)) return { ok: false as const, warning: t('admin.v2.riders.approvalIdMalformed') }
   const reason = suspendReason.value.trim()
   if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.reasonLength') }
   const raw = suspendUntil.value.trim()
@@ -740,11 +711,13 @@ function prepareSuspend(): { ok: true; body: Schemas['ErrandRiderSuspendRequest'
     return { ok: false as const, warning: t('admin.v2.riders.suspendNeedUntil') }
   }
   if (!suspendLifting.value) {
-    const at = Date.parse(raw)
-    if (Number.isNaN(at)) return { ok: false as const, warning: t('admin.v2.riders.suspendUntilInvalid') }
-    if (at <= Date.now()) return { ok: false as const, warning: t('admin.v2.riders.suspendUntilPast') }
+    // 契约是 DateTimeRfc3339：`Date.parse` 收得下 "2099-01-01" 这类裸日期，服务端却必 400——先按 RFC3339 拦
+    if (!isRfc3339(raw) || Number.isNaN(Date.parse(raw))) {
+      return { ok: false as const, warning: t('admin.v2.riders.suspendUntilInvalid') }
+    }
+    if (Date.parse(raw) <= Date.now()) return { ok: false as const, warning: t('admin.v2.riders.suspendUntilPast') }
   }
-  const body: Schemas['ErrandRiderSuspendRequest'] = { approvalId: approval, reason }
+  const body: Schemas['ErrandRiderSuspendRequest'] = { approvalId: approval === '' ? undefined : approval, reason }
   if (!suspendLifting.value) body.suspendedUntil = raw
   return { ok: true as const, body }
 }
@@ -786,10 +759,11 @@ function prepareDeny(): { ok: true; body: Schemas['ErrandRiderDenyRequest'] } | 
     return { ok: false as const, warning: t('admin.v2.riders.denyOnlyPending') }
   }
   const approval = denyApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.denyNeedApprovalId') }
+  // D2：非资金骑手动作 approvalId 可选（服务端 `approvalId() == null ? null` 透传），只在填了时查形状
+  if (approval !== '' && !isUuidV7(approval)) return { ok: false as const, warning: t('admin.v2.riders.approvalIdMalformed') }
   const reason = denyReason.value.trim()
   if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.denyReasonLength') }
-  return { ok: true as const, body: { approvalId: approval, reason } }
+  return { ok: true as const, body: { approvalId: approval === '' ? undefined : approval, reason } }
 }
 
 async function confirmDeny(): Promise<void> {
@@ -836,10 +810,11 @@ function prepareQualify(): { ok: true; body: Schemas['ErrandRiderQualificationRe
     return { ok: false as const, warning: t('admin.v2.riders.qualifyOnlyApproved') }
   }
   const approval = qualifyApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.qualifyNeedApprovalId') }
+  // D2：非资金骑手动作 approvalId 可选（服务端 `approvalId() == null ? null` 透传），只在填了时查形状
+  if (approval !== '' && !isUuidV7(approval)) return { ok: false as const, warning: t('admin.v2.riders.approvalIdMalformed') }
   const reason = qualifyReason.value.trim()
   if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.qualifyReasonLength') }
-  return { ok: true as const, body: { level: qualifyLevel.value, approvalId: approval, reason } }
+  return { ok: true as const, body: { level: qualifyLevel.value, approvalId: approval === '' ? undefined : approval, reason } }
 }
 
 async function confirmQualify(): Promise<void> {
@@ -918,7 +893,8 @@ function prepareServiceWindow(): { ok: true; body: Schemas['ErrandRiderServiceWi
     return { ok: false as const, warning: t('admin.v2.riders.windowZeroWidth') }
   }
   const approval = serviceWindowApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.windowNeedApprovalId') }
+  // D2：非资金骑手动作 approvalId 可选（服务端 `approvalId() == null ? null` 透传），只在填了时查形状
+  if (approval !== '' && !isUuidV7(approval)) return { ok: false as const, warning: t('admin.v2.riders.approvalIdMalformed') }
   const reason = serviceWindowReason.value.trim()
   if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.windowReasonLength') }
   return {
@@ -926,7 +902,7 @@ function prepareServiceWindow(): { ok: true; body: Schemas['ErrandRiderServiceWi
     body: {
       activeFromMinute: from,
       activeToMinute: to,
-      approvalId: approval,
+      approvalId: approval === '' ? undefined : approval,
       reason,
     },
   }
@@ -994,14 +970,15 @@ function prepareServiceZone(): { ok: true; body: Schemas['ErrandRiderServiceZone
   const zone = serviceZoneName.value.trim()
   if (zone.length > 64) return { ok: false as const, warning: t('admin.v2.riders.zoneLength') }
   const approval = serviceZoneApprovalId.value.trim()
-  if (approval === '') return { ok: false as const, warning: t('admin.v2.riders.windowNeedApprovalId') }
+  // D2：非资金骑手动作 approvalId 可选（服务端 `approvalId() == null ? null` 透传），只在填了时查形状
+  if (approval !== '' && !isUuidV7(approval)) return { ok: false as const, warning: t('admin.v2.riders.approvalIdMalformed') }
   const reason = serviceZoneReason.value.trim()
   if (reason.length < 2 || reason.length > 500) return { ok: false as const, warning: t('admin.v2.riders.windowReasonLength') }
   return {
     ok: true as const,
     body: {
       allowedZone: zone === '' ? undefined : zone,
-      approvalId: approval,
+      approvalId: approval === '' ? undefined : approval,
       reason,
     },
   }
@@ -1081,12 +1058,12 @@ function docModerationText(state: string): string {
 
 defineExpose({
   rowCommand,
-  list, stateFilter, profileOpen, profilePhase, profileReason, loadProfile, openProfile, profileLoading, RIDER_STATE_TEXT,
+  list, stateFilter, profileOpen, profilePhase, profileReason, loadProfile, openProfile, profileLoading,
   busy,
   approveOpen, approveTarget, approveApprovalId, approveReason, openApprove, prepareApprove, confirmApprove,
   suspendOpen, suspendTarget, suspendLifting, suspendUntil, suspendApprovalId, suspendReason, openSuspend, prepareSuspend, confirmSuspend,
   denyOpen, denyTarget, denyApprovalId, denyReason, openDeny, prepareDeny, confirmDeny,
-  qualifyOpen, qualifyTarget, qualifyLevel, qualifyApprovalId, qualifyReason, qualifiable, openQualify, prepareQualify, confirmQualify, qualificationLevelText, QUALIFICATION_LEVEL_TEXT,
+  qualifyOpen, qualifyTarget, qualifyLevel, qualifyApprovalId, qualifyReason, qualifiable, openQualify, prepareQualify, confirmQualify, qualificationLevelText,
   serviceWindowOpen, serviceWindowTarget, serviceWindowFrom, serviceWindowTo, serviceWindowApprovalId, serviceWindowReason,
   openServiceWindow, prepareServiceWindow, confirmServiceWindow, serviceWindowText, minuteText, MINUTE_OPTIONS,
   serviceZoneOpen, serviceZoneTarget, serviceZoneName, serviceZoneApprovalId, serviceZoneReason,

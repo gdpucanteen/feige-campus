@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="750" height="300" viewBox="0 0 750 300" role="img" aria-label="社团招新">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f766e"/>
+      <stop offset="0.55" stop-color="#0891b2"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="750" height="300" fill="url(#bg)"/>
+  <g fill="#ffffff" opacity="0.14">
+    <circle cx="92" cy="246" r="96"/>
+    <circle cx="660" cy="34" r="110"/>
+  </g>
+  <g opacity="0.9">
+    <circle cx="228" cy="150" r="34" fill="#fef3c7"/>
+    <path d="M174 246 c0 -42 24 -70 54 -70 s54 28 54 70 Z" fill="#fef3c7"/>
+    <circle cx="338" cy="136" r="38" fill="#ffffff"/>
+    <path d="M276 246 c0 -48 28 -80 62 -80 s62 32 62 80 Z" fill="#ffffff"/>
+    <circle cx="462" cy="158" r="30" fill="#a7f3d0"/>
+    <path d="M414 246 c0 -38 22 -62 48 -62 s48 24 48 62 Z" fill="#a7f3d0"/>
+  </g>
+  <g fill="#ffffff" opacity="0.82">
+    <circle cx="590" cy="92" r="26" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <path d="M585 118 V178" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <path d="M585 118 c22 -14 40 -16 58 -10 v16 c-20 -6 -36 -2 -58 12 Z" fill="#ffffff" stroke="none"/>
+    <circle cx="674" cy="140" r="14" fill="none" stroke="#ffffff" stroke-width="5"/>
+  </g>
+  <g fill="#fde68a">
+    <circle cx="88" cy="66" r="5"/>
+    <circle cx="150" cy="44" r="3"/>
+    <circle cx="528" cy="246" r="4"/>
+    <circle cx="712" cy="210" r="5"/>
+  </g>
+  <rect x="46" y="228" width="88" height="8" rx="4" fill="#ffffff" opacity="0.35"/>
+  <rect x="46" y="246" width="56" height="8" rx="4" fill="#ffffff" opacity="0.22"/>
+</svg>

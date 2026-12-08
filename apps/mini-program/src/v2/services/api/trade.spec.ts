@@ -39,10 +39,13 @@ import {
   getMyRiderProfile,
   getPublishPolicy,
   getSecondhandOrder,
+  getSecondhandPriceDropSubscription,
   getSellerSummary,
   getWantState,
   listErrandOrders,
   listListingComments,
+  listMySecondhandOffers,
+  listMyLegacyAnonymousComments,
   listListings,
   listMyListings,
   listOpenErrandOrders,
@@ -57,6 +60,7 @@ import {
   recordErrandContactEvent,
   regenerateErrandReceiptCode,
   removeSecondhandListing,
+  relistSecondhandListing,
   reportErrandLocation,
   requestSecondhandRefund,
   secondhandOrdersPager,
@@ -67,6 +71,7 @@ import {
   urgeErrandOrder,
   getErrandQuote,
   getSecondhandErrandFee,
+  setSecondhandPriceDropSubscription,
   submitErrandRating,
   getErrandOrderRating,
   getErrandRatingSummary,
@@ -88,6 +93,30 @@ import {
 } from './trade'
 
 const ACCESS_FIXTURE = ['fixture', 'access', 'value'].join('-')
+
+it('带关键词的商品搜索不重用已过期的词表结果', async () => {
+  taro.request
+    .mockImplementationOnce(() => ok({ items: [{ id: 'translated-item' }], hasMore: false }))
+    .mockImplementationOnce(() => ok({ items: [], hasMore: false }))
+
+  const query = { keyword: '线代别名有效期', limit: 1 }
+  expect((await listListings(query)).items).toHaveLength(1)
+  expect((await listListings(query)).items).toHaveLength(0)
+  expect(taro.request).toHaveBeenCalledTimes(2)
+})
+
+it('读取单件商品的有效议价时每次复核服务端状态', async () => {
+  taro.request
+    .mockImplementationOnce(() => ok({ items: [{ id: 'offer-1' }], hasMore: false }))
+    .mockImplementationOnce(() => ok({ items: [], hasMore: false }))
+
+  const query = { listingId: 'listing-offer-fresh', limit: 1 }
+  expect((await listMySecondhandOffers(query)).items).toHaveLength(1)
+  expect((await listMySecondhandOffers(query)).items).toHaveLength(0)
+  expect(taro.request).toHaveBeenCalledTimes(2)
+  const request = taro.request.mock.calls[1][0] as RequestOptions
+  expect(new URL(request.url).searchParams.get('listingId')).toBe(query.listingId)
+})
 
 function bodyFixture(value: object): never {
   return value as never
@@ -116,6 +145,25 @@ beforeEach(() => {
 })
 
 describe('trade 模块补面：二手', () => {
+  it('商品降价提醒 GET 重新验证本人状态，PUT 带幂等键', async () => {
+    taro.request.mockImplementation(() => ok({ subscribed: false, canSubscribe: true, currentPriceMinor: 2000,
+      currency: 'CNY' }))
+
+    await getSecondhandPriceDropSubscription('listing-price-drop')
+    await getSecondhandPriceDropSubscription('listing-price-drop')
+    const read = taro.request.mock.calls[0][0] as RequestOptions
+    expect(read.url).toContain(TRADE_PATHS.listingPriceDropSubscription('listing-price-drop'))
+    expect(read.header.Authorization).toContain('Bearer ')
+    expect(taro.request).toHaveBeenCalledTimes(2)
+
+    await setSecondhandPriceDropSubscription('listing-price-drop', true)
+    const write = taro.request.mock.calls[2][0] as RequestOptions
+    expect(write.method).toBe('PUT')
+    expect(write.url).toContain(TRADE_PATHS.listingPriceDropSubscription('listing-price-drop'))
+    expect(JSON.parse(String(write.data))).toEqual({ subscribed: true })
+    expect(write.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+  })
+
   it.each([
     ['getPublishPolicy', () => getPublishPolicy(), TRADE_PATHS.publishPolicy],
     ['getMembership', () => getMembership(), TRADE_PATHS.membership],
@@ -135,6 +183,7 @@ describe('trade 模块补面：二手', () => {
   it.each([
     ['listListings', () => listListings({ keyword: 'bike' }), TRADE_PATHS.listings, 'keyword=bike'],
     ['listMyListings', () => listMyListings(), TRADE_PATHS.myListings, ''],
+    ['listMyListings filtered', () => listMyListings({ state: 'REMOVED', cursor: 'REMOVED|cur', limit: 10 }), TRADE_PATHS.myListings, 'state=REMOVED&cursor=REMOVED%7Ccur&limit=10'],
   ])('%s：游标分页查询串透传', async (_name, call, path, query) => {
     taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
     await call()
@@ -161,6 +210,25 @@ describe('trade 模块补面：二手', () => {
     await expect(removeSecondhandListing('l-1')).rejects.toMatchObject({ code: 'WRITE_FROZEN' })
     expect(calls).toBe(1)
     expect((taro.request.mock.calls[0][0] as RequestOptions).url).toBe(`http://localhost:8092${TRADE_PATHS.listingRemove('l-1')}`)
+  })
+
+  it('relistSecondhandListing：只有明确同意实名时提交 consent 字段', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'l-new' }))
+    await relistSecondhandListing('l-old')
+    expect((taro.request.mock.calls[0][0] as RequestOptions).data).toBeUndefined()
+
+    await relistSecondhandListing('l-old', true)
+    expect(JSON.parse(String((taro.request.mock.calls[1][0] as RequestOptions).data))).toEqual({
+      consentToPublicIdentity: true,
+    })
+    expect((taro.request.mock.calls[1][0] as RequestOptions).header['Idempotency-Key'])
+      .toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+
+    const revision = { expectedVersion: 4, mediaIds: ['m-2'], disclosure: { templateVersion: 7, answers: [] } }
+    await relistSecondhandListing('l-old', false, { idempotencyKey: 'relist-request-04' }, revision)
+    const request = taro.request.mock.calls[2][0] as RequestOptions
+    expect(JSON.parse(String(request.data))).toEqual(revision)
+    expect(request.header['Idempotency-Key']).toBe('relist-request-04')
   })
 
   it.each([
@@ -348,6 +416,16 @@ describe('trade 模块补面：二手互动层（#1 想要 / #2 编辑降价 / #
     expect(request.url).toContain('limit=20')
   })
 
+  it('listMyLegacyAnonymousComments：只请求本人历史匿名留言分页接口', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await listMyLegacyAnonymousComments({ cursor: 'c-1', limit: 20 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('GET')
+    expect(request.url).toContain(`${TRADE_PATHS.myLegacyAnonymousComments}?`)
+    expect(request.url).toContain('cursor=c-1')
+    expect(request.url).toContain('limit=20')
+  })
+
   it('createListingComment：POST 请求体透传（body + anonymous）且携带幂等键', async () => {
     taro.request.mockImplementation(() => ok({}))
     await createListingComment('l-1', { body: '成色如何', anonymous: false })
@@ -427,12 +505,13 @@ describe('trade 模块补面：跑腿评价/收益/地址簿/定位与收货码�
     expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.riderEarnings}`)
   })
 
-  it('urgeErrandOrder：催单 POST 不幂等重试', async () => {
+  it('urgeErrandOrder：催单发送调用方保存的 Idempotency-Key 且不静默重试', async () => {
     taro.request.mockImplementation(() => ok({ urgedAt: '2026-10-24T00:00:00Z' }))
-    await urgeErrandOrder('eo-1')
+    await urgeErrandOrder('eo-1', { idempotencyKey: 'saved-urge-key-0001', skipRetry: true })
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.method).toBe('POST')
     expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.errandOrderUrge('eo-1')}`)
+    expect(request.header?.['Idempotency-Key']).toBe('saved-urge-key-0001')
   })
 
   it('getErrandQuote：悬赏报价查询串带距离', async () => {
@@ -486,12 +565,26 @@ describe('trade 模块补面：跑腿评价/收益/地址簿/定位与收货码�
     expect(urls[1]).toBe(`http://localhost:8092${TRADE_PATHS.errandReceiptCode('eo-4')}`)
   })
 
-  it('submitMyRiderTrainingExam：培训成绩回传 POST', async () => {
-    taro.request.mockImplementation(() => ok({ passed: true, passedAt: '2026-10-24T00:00:00Z' }))
-    await submitMyRiderTrainingExam(bodyFixture({ score: 100 }) as never)
+  it('submitMyRiderTrainingExam：只提交题版与完整逐题答案，不回传客户端分数', async () => {
+    const body = {
+      examVersion: 'rider-training-2026-11-v1',
+      answers: Array.from({ length: 20 }, (_, index) => ({
+        questionId: `rider-training-2026-11-v1-q${String(index + 1).padStart(2, '0')}`,
+        selectedOption: 1,
+      })),
+    }
+    taro.request.mockImplementation(() => ok({
+      passed: true,
+      score: 100,
+      correctCount: 20,
+      examVersion: 'rider-training-2026-11-v1',
+    }))
+    await submitMyRiderTrainingExam(body)
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.method).toBe('POST')
     expect(request.url).toBe(`http://localhost:8092${TRADE_PATHS.riderTrainingPass}`)
+    expect(request.data).toBe(JSON.stringify(body))
+    expect(request.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
   })
 
   it('地址簿六件套：列表/新建/编辑/删除/置顶/标记使用', async () => {

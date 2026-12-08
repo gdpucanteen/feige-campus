@@ -37,6 +37,7 @@ function row(overrides: Partial<StudentVerification> = {}): StudentVerification 
     tenantId: '101',
     submittedAt: '2026-09-18T02:30:00Z',
     reviewDeadlineAt: '2026-09-20T02:30:00Z',
+    evidenceProgress: 'READY', evidenceVersion: 1, currentEvidenceVersion: 1, hasEvidence: true,
     version: 7,
     ...overrides,
   }
@@ -66,7 +67,21 @@ async function mountPage() {
   return wrapper
 }
 
+async function seeImage(wrapper: Awaited<ReturnType<typeof mountPage>>, target: StudentVerification) {
+  await wrapper.vm.openEvidence(target)
+  await flushPromises()
+  const image = wrapper.find('img')
+  // 测试用 ElImage stub 是裸 <img />，不会像真实组件那样把 src 绑到 DOM；
+  // 先补上签名地址再触发 load，才能走到 evidenceLoaded 的"当前会话 + 同一 URL"守卫。
+  image.element.setAttribute('src', wrapper.vm.evidenceUrl)
+  await image.trigger('load')
+  wrapper.vm.evidenceVisible = false
+}
+
+const previewExpires = new Date(Date.now() + 180_000).toISOString()
 beforeEach(() => {
+  mockAdminApi.getVerificationEvidenceUrl.mockResolvedValue({ url: 'https://signed.example/test', expiresAt: previewExpires,
+    applicationVersion: 7, evidenceVersion: 1, reviewEvidenceToken: 'fixture-preview' })
   vi.clearAllMocks()
   mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([row()]))
   mockAdminApi.approveVerification.mockResolvedValue(row({ status: 'VERIFIED' }))
@@ -107,15 +122,36 @@ describe('学生认证审核页（V2）', () => {
     expect(wrapper.vm.rows).toHaveLength(1)
     expect(wrapper.vm.hasMore).toBe(true)
     await wrapper.vm.loadMore()
-    expect(mockAdminApi.listAdminVerifications).toHaveBeenLastCalledWith({ status: 'PENDING', limit: 20, cursor: 'cursor-1' })
+    expect(mockAdminApi.listAdminVerifications).toHaveBeenLastCalledWith({ status: 'PENDING', limit: 20, cursor: 'cursor-1' }, expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(wrapper.vm.rows).toHaveLength(2)
     expect(wrapper.vm.hasMore).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('按所见材料驳回显式携带材料版和回执，冲突后保留驳回原因', async () => {
+    const wrapper = await mountPage()
+    const target = wrapper.vm.rows[0]
+    await seeImage(wrapper, target)
+    wrapper.vm.openAction(target, 'REJECT')
+    wrapper.vm.form.byEvidence = true
+    wrapper.vm.form.reason = 'MATERIAL_UNCLEAR'
+    wrapper.vm.form.note = '请补清晰照片'
+    mockAdminApi.rejectVerification.mockRejectedValueOnce(conflictError())
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.rejectVerification.mock.calls[0][1]).toMatchObject({
+      expectedVersion: 7, expectedEvidenceVersion: 1, reviewEvidenceToken: 'fixture-preview',
+    })
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
+    expect(wrapper.vm.form).toMatchObject({ reason: 'MATERIAL_UNCLEAR', byEvidence: true, note: '请补清晰照片' })
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.rejectVerification).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
   it('通过成功：携带行内 expectedVersion 提交并刷新列表', async () => {
     const wrapper = await mountPage()
     const target = wrapper.vm.rows[0]
+    await seeImage(wrapper, target)
     wrapper.vm.openAction(target, 'APPROVE')
     expect(wrapper.vm.dialogVisible).toBe(true)
     wrapper.vm.form.note = '材料清晰，学号与院校一致'
@@ -124,7 +160,7 @@ describe('学生认证审核页（V2）', () => {
     expect(mockAdminApi.approveVerification).toHaveBeenCalledTimes(1)
     const [calledId, calledBody] = mockAdminApi.approveVerification.mock.calls[0]
     expect(calledId).toBe(target.id)
-    expect(calledBody).toEqual({ note: '材料清晰，学号与院校一致', expectedVersion: 7 })
+    expect(calledBody).toEqual({ note: '材料清晰，学号与院校一致', expectedVersion: 7, expectedEvidenceVersion: 1, reviewEvidenceToken: 'fixture-preview' })
     expect(mockElMessage.success).toHaveBeenCalled()
     expect(wrapper.vm.dialogVisible).toBe(false)
     // 成功后重拉列表（首页 + 审核后刷新共 2 次）
@@ -134,6 +170,7 @@ describe('学生认证审核页（V2）', () => {
 
   it('通过成功可携带可选的 expiresAt 与 MFA 口令（口令去除空白）', async () => {
     const wrapper = await mountPage()
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     wrapper.vm.form.note = '材料清晰'
     wrapper.vm.form.expiresAt = '2027-06-30'
@@ -142,19 +179,22 @@ describe('学生认证审核页（V2）', () => {
     await flushPromises()
     expect(mockAdminApi.approveVerification).toHaveBeenCalledWith(wrapper.vm.rows[0].id, {
       note: '材料清晰',
+      expectedEvidenceVersion: 1, reviewEvidenceToken: 'fixture-preview',
       expectedVersion: 7,
       expiresAt: '2027-06-30',
       otpCode: '123456',
-    })
+    }, expect.anything())
     wrapper.unmount()
   })
 
   it('expiresAt 已接入：通过时显示日期输入框，驳回/撤销不显示，提交值原样进载荷', async () => {
     const wrapper = await mountPage()
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     expect(wrapper.vm.showExpiresInput).toBe(true)
     wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
     expect(wrapper.vm.showExpiresInput).toBe(false)
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     expect(wrapper.vm.showExpiresInput).toBe(true)
     wrapper.vm.form.note = '材料清晰'
@@ -162,12 +202,13 @@ describe('学生认证审核页（V2）', () => {
     await wrapper.vm.confirmAction()
     await flushPromises()
     expect(mockAdminApi.approveVerification).toHaveBeenCalledWith(expect.any(String),
-      expect.objectContaining({ expiresAt: '2027-06-30' }))
+      expect.objectContaining({ expiresAt: '2027-06-30' }), expect.anything())
     wrapper.unmount()
   })
 
   it('通过说明不足 2 字符（契约 minLength 2）被拦截且不进入提交态', async () => {
     const wrapper = await mountPage()
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     wrapper.vm.form.note = '短'
     await wrapper.vm.confirmAction()
@@ -197,7 +238,7 @@ describe('学生认证审核页（V2）', () => {
     expect(mockAdminApi.rejectVerification).toHaveBeenCalledWith(wrapper.vm.rows[0].id, {
       reason: 'MATERIAL_UNCLEAR',
       expectedVersion: 7,
-    })
+    }, expect.anything())
     expect(mockElMessage.success).toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -215,7 +256,7 @@ describe('学生认证审核页（V2）', () => {
       reason: 'GRADUATED',
       expectedVersion: 12,
       note: '学生已毕业',
-    })
+    }, expect.anything())
     expect(mockElMessage.success).toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -234,6 +275,7 @@ describe('学生认证审核页（V2）', () => {
   it('乐观锁冲突：明确反馈、关闭弹窗并刷新列表，绝不带旧版本重试', async () => {
     mockAdminApi.approveVerification.mockRejectedValueOnce(conflictError())
     const wrapper = await mountPage()
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     wrapper.vm.form.note = '材料清晰'
     await wrapper.vm.confirmAction()
@@ -277,6 +319,7 @@ describe('学生认证审核页（V2）', () => {
 
   it('取消弹窗后确认是无操作', async () => {
     const wrapper = await mountPage()
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     wrapper.vm.cancelAction()
     expect(wrapper.vm.dialogVisible).toBe(false)
@@ -327,6 +370,7 @@ describe('学生认证审核页（V2）', () => {
       traceId: 'trace-2', retryable: false, details: {}, envelope: true,
     }))
     const wrapper = await mountPage()
+    await seeImage(wrapper, wrapper.vm.rows[0])
     wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
     wrapper.vm.form.note = '材料清晰，学号可核'
     await wrapper.vm.confirmAction()
@@ -385,15 +429,15 @@ describe('学生认证审核页（V2）', () => {
     mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([withEvidence]))
     mockAdminApi.getVerificationEvidenceUrl.mockResolvedValue({
       url: 'https://signed.example/verification/evidence/1',
-      expiresAt: '2026-09-18T03:00:00Z',
+      expiresAt: previewExpires, applicationVersion: 7, evidenceVersion: 1, reviewEvidenceToken: 'fixture-preview',
     })
     const wrapper = await mountPage()
     await wrapper.vm.openEvidence(wrapper.vm.rows[0])
     await flushPromises()
-    expect(mockAdminApi.getVerificationEvidenceUrl).toHaveBeenCalledWith(withEvidence.id, { skipCache: true })
+    expect(mockAdminApi.getVerificationEvidenceUrl).toHaveBeenCalledWith(withEvidence.id, 1, expect.objectContaining({ skipCache: true }))
     expect(wrapper.vm.evidenceVisible).toBe(true)
     expect(wrapper.vm.evidenceUrl).toBe('https://signed.example/verification/evidence/1')
-    expect(wrapper.vm.evidenceExpiresAt).toBe('2026-09-18T03:00:00Z')
+    expect(wrapper.vm.evidenceExpiresAt).toBe(previewExpires)
     wrapper.unmount()
   })
 
@@ -421,7 +465,7 @@ describe('学生认证审核页（V2）', () => {
     mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([row({ hasEvidence: true })]))
     mockAdminApi.getVerificationEvidenceUrl.mockResolvedValue({
       url: 'https://signed.example/verification/evidence/42',
-      expiresAt: '2026-09-18T03:00:00Z',
+      expiresAt: previewExpires, applicationVersion: 7, evidenceVersion: 1, reviewEvidenceToken: 'fixture-preview',
     })
     const wrapper = await mountPage()
     await wrapper.vm.openEvidence(wrapper.vm.rows[0])

@@ -55,7 +55,7 @@ describe('LowcodePageHeader', () => {
     const defaults = mount(LowcodePageHeader, { props: { title: '缺省', showBack: true, showBorder: true } })
     expect(defaults.attributes('style')).toContain('background-color: var(--feige-bg)')
     expect(defaults.find('.lowcode-page-header__title').attributes('style')).toContain('color: var(--feige-text)')
-    expect(defaults.find('.lowcode-page-header__title').attributes('style')).toContain('font-size: calc(32rpx * var(--feige-font-scale, 1))')
+    expect(defaults.find('.lowcode-page-header__title').attributes('style')).toContain('font-size: calc(calc(32 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
 
     const custom = mount(LowcodePageHeader, {
       props: {
@@ -70,6 +70,6 @@ describe('LowcodePageHeader', () => {
     })
     expect(custom.attributes('style')).toContain('background-color: rgb(255, 255, 255)')
     expect(custom.find('.lowcode-page-header__title').attributes('style')).toContain('color: rgb(17, 17, 17)')
-    expect(custom.find('.lowcode-page-header__title').attributes('style')).toContain('font-size: calc(36rpx * var(--feige-font-scale, 1))')
+    expect(custom.find('.lowcode-page-header__title').attributes('style')).toContain('font-size: calc(calc(36 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
   })
 })

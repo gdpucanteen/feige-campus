@@ -19,6 +19,9 @@ import com.feige.v2.social.port.DirectMessageAdminReadPort;
 
 /** Read-only composition adapter. Every repository call carries the trusted tenant id. */
 public final class JooqSecondhandAdminProfileReadPort implements SecondhandAdminProfileReadPort {
+    private static final int DETAIL_LIMIT = 100;
+    private static final int MESSAGE_LIMIT = 200;
+    private static final int MAX_CONVERSATIONS = 200;
     private final SecondhandListingRepository listings;
     private final SecondhandOrderRepository orders;
     private final ErrandOrderRepository errands;
@@ -45,73 +48,70 @@ public final class JooqSecondhandAdminProfileReadPort implements SecondhandAdmin
 
     @Override
     public Snapshot read(long tenantId, PublicId userId) {
+        // 运营档案是“最近有界明细 + SQL 总计”，不沿游标遍历用户全量历史。
         List<SecondhandAdminProfileReadPort.Listing> listingRows = new ArrayList<>();
         Set<PublicId> linkedListingIds = new LinkedHashSet<>();
-        String cursor = null;
-        do {
-            var page = listings.findPageBySeller(tenantId, userId, cursor, 100);
-            page.items().forEach(x -> {
-                listingRows.add(new Listing(x.listingId(), x.title(), x.state().name(), x.createdAt()));
-                linkedListingIds.add(x.listingId());
-            });
-            cursor = page.nextCursor();
-        } while (cursor != null);
+        listings.findPageBySeller(tenantId, userId, null, DETAIL_LIMIT).items().forEach(x -> {
+            listingRows.add(new Listing(x.listingId(), x.title(), x.state().name(), x.createdAt()));
+            linkedListingIds.add(x.listingId());
+        });
 
         List<SecondhandAdminProfileReadPort.Order> orderRows = new ArrayList<>();
         for (SecondhandOrderRepository.PartyRole role : SecondhandOrderRepository.PartyRole.values()) {
-            cursor = null;
-            do {
-                var page = orders.findPageByParty(role, tenantId, userId, cursor, 100);
-                page.items().forEach(x -> {
-                    // 案号来自解密后的仲裁案卷（SQL 投影里没有这一格——它是密文列），
-                    // 由领域聚合统一给出，与客户侧订单视图同一口径。
-                    PublicId arbitrationCaseId = x.latestArbitrationCaseId();
-                    orderRows.add(new Order(x.orderId(), x.orderNo(), role.name(),
-                            x.orderState().name(), x.paidAmount().minor(), x.createdAt(),
-                            x.pickupAddress(), x.carrierCode(), x.trackingNo(),
-                            arbitrationCaseId == null ? null : arbitrationCaseId.value()));
-                    linkedListingIds.add(x.listingId());
-                });
-                cursor = page.nextCursor();
-            } while (cursor != null);
+            orders.findPageByParty(role, tenantId, userId, null, DETAIL_LIMIT).items().forEach(x -> {
+                // 案号来自解密后的仲裁案卷（SQL 投影里没有这一格——它是密文列），
+                // 由领域聚合统一给出，与客户侧订单视图同一口径。
+                PublicId arbitrationCaseId = x.latestArbitrationCaseId();
+                orderRows.add(new Order(x.orderId(), x.orderNo(), role.name(),
+                        x.orderState().name(), x.paidAmount().minor(), x.createdAt(),
+                        x.pickupAddress(), x.carrierCode(), x.trackingNo(),
+                        arbitrationCaseId == null ? null : arbitrationCaseId.value()));
+                linkedListingIds.add(x.listingId());
+            });
         }
 
         List<SecondhandAdminProfileReadPort.Errand> errandRows = new ArrayList<>();
         for (ErrandOrderRepository.PartyRole role : ErrandOrderRepository.PartyRole.values()) {
-            cursor = null;
-            do {
-                var page = errands.findPageByParty(role, tenantId, userId, cursor, 100);
-                page.items().forEach(x -> errandRows.add(new Errand(x.orderId(), role.name(),
-                        x.status().orderState().name(), x.createdAt(),
-                        x.pickUpPoint(), x.deliverToPoint(), x.itemType(),
-                        x.itemDescription(), x.itemValueMinor())));
-                cursor = page.nextCursor();
-            } while (cursor != null);
+            errands.findPageByParty(role, tenantId, userId, null, DETAIL_LIMIT).items().forEach(x ->
+                    errandRows.add(new Errand(x.orderId(), role.name(),
+                            x.status().orderState().name(), x.createdAt(),
+                            x.pickUpPoint(), x.deliverToPoint(), x.itemType(),
+                            x.itemDescription(), x.itemValueMinor())));
         }
 
         List<Conversation> conversations = new ArrayList<>();
         Set<PublicId> seenConversationIds = new LinkedHashSet<>();
+        listingLoop:
         for (PublicId listingId : linkedListingIds) {
-            for (PublicId conversationId : links.conversationIdsForListing(tenantId, listingId)) {
+            for (PublicId conversationId : links.conversationIdsForListing(tenantId, listingId, DETAIL_LIMIT)) {
                 if (!seenConversationIds.add(conversationId)) {
                     continue;
                 }
                 List<Message> rows = new ArrayList<>();
-                for (DirectMessageAdminReadPort.Message message : messages.pageOf(tenantId, conversationId, 200)) {
+                // 档案只需要消息状态/时间/附件存在性，绝不读取或解密 IM 正文。
+                for (DirectMessageAdminReadPort.Metadata message :
+                        messages.metadataPageOf(tenantId, conversationId, MESSAGE_LIMIT)) {
                     rows.add(new Message(message.id(), message.sentAt(),
                             message.readAt() == null ? "UNREAD" : "READ", message.readAt(),
                             message.contentState(), message.attachmentPresent(), message.destroyedAt()));
                 }
                 conversations.add(new Conversation(conversationId, listingId, rows));
+                if (conversations.size() == MAX_CONVERSATIONS) {
+                    break listingLoop;
+                }
             }
         }
-        List<SecondhandAdminProfileReadPort.CreditEvent> creditEvents = credits.findEvents(tenantId, userId).stream()
-                .map(event -> new CreditEvent(event.delta(), event.reasonCode(), event.sourceRef(), event.occurredAt()))
-                .toList();
-        List<SecondhandAdminProfileReadPort.Rating> ratingRows = ratings.findForUser(tenantId, userId).stream()
-                .map(rating -> new Rating(rating.ratingId(), rating.score(), rating.side().name(),
-                        rating.comment(), rating.createdAt()))
-                .toList();
+        // 历史计分只作为审计事实读取；当前二手交易不再运行信用计分规则。
+        List<SecondhandAdminProfileReadPort.CreditEvent> creditEvents =
+                credits.findRecentEvents(tenantId, userId, DETAIL_LIMIT).stream()
+                        .map(event -> new CreditEvent(event.delta(), event.reasonCode(), event.sourceRef(),
+                                event.occurredAt()))
+                        .toList();
+        List<SecondhandAdminProfileReadPort.Rating> ratingRows =
+                ratings.findRecentForUser(tenantId, userId, DETAIL_LIMIT).stream()
+                        .map(rating -> new Rating(rating.ratingId(), rating.score(), rating.side().name(),
+                                rating.comment(), rating.createdAt()))
+                        .toList();
         return new Snapshot(listingRows, orderRows, errandRows, conversations, creditEvents, ratingRows);
     }
 }

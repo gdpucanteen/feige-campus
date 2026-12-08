@@ -55,6 +55,7 @@ class SecondhandListingUpdateTest {
             orders, reservations, idempotency, identifiers, time, policy,
             com.feige.v2.kernel.observability.V2Metrics.noop(),
             com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+    private final java.util.List<PublicId> checkedMedia = new java.util.ArrayList<>();
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();
@@ -64,7 +65,54 @@ class SecondhandListingUpdateTest {
 
     @BeforeEach
     void setUp() {
+        service.setMediaPort((tenantId, actorId, mediaIds) -> checkedMedia.addAll(mediaIds));
         published = service.publish(sellerTenant(), publishCommand(), IdempotencyKey.of("update-key-seed"));
+    }
+
+    @Test
+    @DisplayName("应用服务编辑图片前校验媒体归属与可用性")
+    void updateValidatesMediaThroughApplicationPort() {
+        PublicId mediaId = PublicId.random();
+        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(), null, null, null,
+                null, null, null, List.of(mediaId), null, null, null, null, null),
+                IdempotencyKey.of("update-media-validation"));
+
+        assertThat(checkedMedia).containsExactly(mediaId);
+    }
+
+    @Test
+    @DisplayName("媒体校验拒绝时编辑不写入商品")
+    void rejectedMediaDoesNotUpdateListing() {
+        PublicId mediaId = PublicId.random();
+        service.setMediaPort((tenantId, actorId, mediaIds) -> {
+            throw ErrorCode.VALIDATION_FAILED.of("媒体不可用");
+        });
+        var before = listings.findById(published.listingId()).orElseThrow();
+
+        assertDenied(() -> service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
+                null, null, null, null, null, null, List.of(mediaId), null, null, null, null, null),
+                IdempotencyKey.of("update-media-rejected")), ErrorCode.VALIDATION_FAILED);
+
+        assertThat(listings.findById(published.listingId()).orElseThrow()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("媒体端口未配置时非空图片发布 fail closed")
+    void publishWithMediaFailsClosedWhenMediaPortIsMissing() {
+        SecondhandListingApplicationService unconfigured = new SecondhandListingApplicationService(listings,
+                orders, reservations, idempotency, identifiers, time, policy,
+                com.feige.v2.kernel.observability.V2Metrics.noop(),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+        var command = new PublishListing(TENANT, "媒体校验缺配置", "描述", ConditionLevel.GOOD, PRICE,
+                null, List.of(PublicId.random()), ContactPolicy.DM_ONLY, false, null, null, null);
+        int previousCount = listings.all().size();
+
+        assertDenied(() -> unconfigured.publish(sellerTenant(), command,
+                IdempotencyKey.of("missing-media-port")), ErrorCode.CAPABILITY_NOT_CONFIGURED);
+
+        assertThat(listings.all()).hasSize(previousCount);
+        assertThat(idempotency.lookup(IdempotencyKey.of("missing-media-port")
+                .scopedTo(seller, "secondhand.listing-publish"))).isEmpty();
     }
 
     @Test
@@ -86,6 +134,97 @@ class SecondhandListingUpdateTest {
         assertThat(updated.state()).isEqualTo(State.ON_SALE);
         assertThat(updated.updatedAt()).isAfter(before);
         assertThat(listings.findById(published.listingId()).orElseThrow().price().minor()).isEqualTo(9_900L);
+    }
+
+    @Test
+    @DisplayName("历史匿名商品不能因普通编辑被静默改为公开卖家身份")
+    void legacyAnonymousListingCannotBeDeAnonymizedByEdit() {
+        SecondhandListing legacy = new SecondhandListing(PublicId.random(), TENANT, seller,
+                "历史匿名商品", "旧描述", ConditionLevel.GOOD, PRICE, "books", List.of(),
+                ContactPolicy.DM_ONLY, true, State.ON_SALE, 0L, T0, T0, 1L, null, null, null);
+        listings.insert(legacy);
+        UpdateListing edit = new UpdateListing(TENANT, legacy.listingId(), "新标题", null, null,
+                null, null, null, null, null, false, null, null, null);
+
+        assertDenied(() -> service.update(sellerTenant(), edit, IdempotencyKey.of("legacy-anonymous-edit")),
+                ErrorCode.CONFLICT);
+        assertThat(listings.findById(legacy.listingId()).orElseThrow().anonymous()).isTrue();
+    }
+
+    @Test
+    @DisplayName("原价可设可清：originalPriceMinor 缺省仍只是'不改'，清除靠 clearOriginalPrice 显式表达")
+    void clearOriginalPriceIsAnExplicitFlag() {
+        SecondhandListing priced = service.update(sellerTenant(), setOriginalPrice(29_900L),
+                IdempotencyKey.of("update-key-original-set"));
+        assertThat(priced.originalPrice()).isEqualTo(Money.ofCnyMinor(29_900L));
+
+        SecondhandListing kept = service.update(sellerTenant(), titleOnly("只改标题不动原价"),
+                IdempotencyKey.of("update-key-original-kept"));
+        assertThat(kept.originalPrice()).isEqualTo(Money.ofCnyMinor(29_900L));
+
+        SecondhandListing cleared = service.update(sellerTenant(), clearOriginalPriceOnly(),
+                IdempotencyKey.of("update-key-original-clear"));
+        assertThat(cleared.originalPrice()).isNull();
+        assertThat(cleared.version()).isEqualTo(kept.version() + 1);
+        // 落库端点也要真的空：只改返回值等于没做
+        assertThat(listings.findById(published.listingId()).orElseThrow().originalPrice()).isNull();
+    }
+
+    @Test
+    @DisplayName("清除与设置互斥：同时提交 400，不落到仓储")
+    void clearAndSetOriginalPriceTogetherAreRejected() {
+        assertDenied(() -> service.update(sellerTenant(), setAndClearOriginalPrice(29_900L),
+                IdempotencyKey.of("update-key-original-both")), ErrorCode.VALIDATION_FAILED);
+        assertThat(listings.findById(published.listingId()).orElseThrow().version()).isEqualTo(published.version());
+    }
+
+    @Test
+    @DisplayName("只带清除标志也算一次修改：不被'至少一个待改字段'拦下")
+    void clearFlagAloneCountsAsAChange() {
+        SecondhandListing cleared = service.update(sellerTenant(), clearOriginalPriceOnly(),
+                IdempotencyKey.of("update-key-original-clear-only"));
+        assertThat(cleared.originalPrice()).isNull();
+        assertThat(cleared.version()).isEqualTo(published.version() + 1);
+    }
+
+    @Test
+    @DisplayName("运营发布边界：编辑使用合并后的最终价格/媒体/重量，超出动态上限即拒绝")
+    void updateEnforcesTenantPublishBounds() {
+        var defaults = SecondhandGlobalSettings.defaults();
+        settings.put(1, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(),
+                defaults.expiryHandling(), defaults.notificationTemplates(), defaults.feePolicy(),
+                new SecondhandGlobalSettings.OperationalSettings(defaults.operational().creditRewards(),
+                        defaults.operational().wantControls(), defaults.operational().reviewSla(),
+                        new SecondhandGlobalSettings.PublishBounds(1_000L, 10_000L, 1, 2_000,
+                                500, 500, 200))));
+
+        assertDenied(() -> service.update(sellerTenant(), boundedUpdate(10_001L, null, null),
+                IdempotencyKey.of("update-key-bound-price")), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.update(sellerTenant(), boundedUpdate(null,
+                        List.of(PublicId.random(), PublicId.random()), null),
+                IdempotencyKey.of("update-key-bound-media")), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.update(sellerTenant(), boundedUpdate(null, null, 2_001),
+                IdempotencyKey.of("update-key-bound-weight")), ErrorCode.VALIDATION_FAILED);
+        assertThat(listings.findById(published.listingId()).orElseThrow().price()).isEqualTo(PRICE);
+    }
+
+    @Test
+    @DisplayName("跨校与不存在编辑统一 404，且只调用租户投影，不先全局读取再解密")
+    void crossTenantAndMissingUpdatesUseScopedRead() {
+        listings.resetReadCalls();
+        ActiveTenant foreign = new ActiveTenant(PublicId.random(), TENANT + 1, TENANT + 1,
+                ActorRole.STUDENT, 1, java.util.Set.of());
+        assertDenied(() -> service.update(foreign,
+                new UpdateListing(TENANT + 1, published.listingId(), "越校编辑", null, null, null, null,
+                        null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-foreign")), ErrorCode.RESOURCE_NOT_FOUND);
+        assertDenied(() -> service.update(sellerTenant(),
+                new UpdateListing(TENANT, PublicId.random(), "不存在", null, null, null, null,
+                        null, null, null, null, null, null, null),
+                IdempotencyKey.of("update-key-missing")), ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(listings.unscopedReads()).isZero();
+        assertThat(listings.tenantScopedReads()).isEqualTo(2);
     }
 
     @Test
@@ -175,34 +314,6 @@ class SecondhandListingUpdateTest {
     }
 
     @Test
-    @DisplayName("降价才通知想要者：涨价/同价不触发；通知失败不回滚编辑")
-    void priceDropNotifierFiresOnlyOnDecrease() {
-        java.util.List<String> calls = new java.util.ArrayList<>();
-        service.setPriceDropNotifier((listing, oldPrice, newPrice) -> {
-            calls.add(oldPrice.minor() + "->" + newPrice.minor());
-        });
-
-        // 降价 19900 -> 9900：触发
-        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, 9_900L, null, null, null, null, null, null, null, null),
-                IdempotencyKey.of("update-key-drop"));
-        assertThat(calls).containsExactly("19900->9900");
-
-        // 涨价 9900 -> 12000：不触发
-        service.update(sellerTenant(), new UpdateListing(TENANT, published.listingId(),
-                null, null, null, 12_000L, null, null, null, null, null, null, null, null),
-                IdempotencyKey.of("update-key-up"));
-        assertThat(calls).containsExactly("19900->9900");
-
-        // 通知器抛错：编辑仍落库（尽力而为旁路不回滚）
-        service.setPriceDropNotifier((listing, oldPrice, newPrice) -> { throw new RuntimeException("fanout boom"); });
-        SecondhandListing stillSaved = service.update(sellerTenant(), new UpdateListing(TENANT,
-                published.listingId(), null, null, null, 8_000L, null, null, null, null, null, null, null, null),
-                IdempotencyKey.of("update-key-drop2"));
-        assertThat(stillSaved.price().minor()).isEqualTo(8_000L);
-    }
-
-    @Test
     @DisplayName("卖家下架 LOCKED 商品必须 409（2026-11-07 联动缺口）：买家付款窗口内下架会让订单 markSnap CAS 断链")
     void sellerCannotRemoveLockedListing() {
         SecondhandListing locked = withState(published, State.LOCKED);
@@ -262,6 +373,46 @@ class SecondhandListingUpdateTest {
 
     private static SecondhandListingRepository.ListingFilter noFilter() {
         return new SecondhandListingRepository.ListingFilter(null, null, null, null, null, null);
+    }
+
+    private UpdateListing boundedUpdate(Long price, List<PublicId> mediaIds, Integer weightGrams) {
+        return new UpdateListing(TENANT, published.listingId(), null, null, null, price, null, null,
+                mediaIds, null, null, null, null, null, weightGrams);
+    }
+
+    /** 十六参 canonical 拆行写，避免长串 null 数错位：3..15 全 null，只有 clear 为 true。 */
+    private UpdateListing clearOriginalPriceOnly() {
+        return new UpdateListing(
+                TENANT, published.listingId(),
+                null, null, null, null, null,
+                null, null, null, null, null,
+                null, null, null,
+                Boolean.TRUE);
+    }
+
+    /** 只设原价（29_900 = 售价 19_900 的划线价），清除标志缺省。 */
+    private UpdateListing setOriginalPrice(long minor) {
+        return new UpdateListing(
+                TENANT, published.listingId(),
+                null, null, null, null, null,
+                null, null, null, null, null,
+                minor, null, null,
+                null);
+    }
+
+    /** 同时给原价与清除标志：互斥校验必须拦下。 */
+    private UpdateListing setAndClearOriginalPrice(long minor) {
+        return new UpdateListing(
+                TENANT, published.listingId(),
+                null, null, null, null, null,
+                null, null, null, null, null,
+                minor, null, null,
+                Boolean.TRUE);
+    }
+
+    private UpdateListing titleOnly(String title) {
+        return new UpdateListing(TENANT, published.listingId(), title, null, null, null, null, null,
+                null, null, null, null, null, null, null);
     }
 
     private ActiveTenant sellerTenant() {

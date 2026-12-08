@@ -68,7 +68,14 @@ public final class JooqSchoolAccessPolicyRepository implements SchoolAccessPolic
 
     private final DSLContext dsl;
 
+    private final com.feige.v2.kernel.tx.UnitOfWork transactions;
+
     public JooqSchoolAccessPolicyRepository(DSLContext dsl) {
+        this(dsl,new com.feige.v2.infrastructure.db.JooqUnitOfWork(dsl));
+    }
+
+    public JooqSchoolAccessPolicyRepository(DSLContext dsl, com.feige.v2.kernel.tx.UnitOfWork transactions) {
+        this.transactions = transactions;
         this.dsl = Objects.requireNonNull(dsl, "dsl");
     }
 
@@ -84,6 +91,13 @@ public final class JooqSchoolAccessPolicyRepository implements SchoolAccessPolic
     }
 
     @Override
+    public SchoolAccessPolicy lockForIntake(long schoolId) {
+        return dsl.select(COLUMNS).from(POLICY).where(SCHOOL_ID.eq(schoolId)).forUpdate()
+                .fetchOptional().map(JooqSchoolAccessPolicyRepository::map)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("学校访问策略不存在"));
+    }
+
+    @Override
     public List<SchoolAccessPolicy> findBySchoolIds(Collection<Long> schoolIds) {
         if (schoolIds == null || schoolIds.isEmpty()) {
             return List.of();
@@ -94,6 +108,14 @@ public final class JooqSchoolAccessPolicyRepository implements SchoolAccessPolic
 
     @Override
     public SchoolAccessPolicy insert(SchoolAccessPolicy policy) {
+        return transactions.inTransaction(() -> {
+            SchoolAccessPolicy inserted = insertRow(policy);
+            JooqSchoolPolicyWorkflowRepository.archive(dsl,policy.schoolId(),"INITIAL_SCHOOL");
+            return inserted;
+        });
+    }
+
+    private SchoolAccessPolicy insertRow(SchoolAccessPolicy policy) {
         Objects.requireNonNull(policy, "policy");
         requireFreshVersion(policy.policyVersion(), "学校访问策略", policy.schoolId());
         try {
@@ -119,6 +141,14 @@ public final class JooqSchoolAccessPolicyRepository implements SchoolAccessPolic
 
     @Override
     public SchoolAccessPolicy update(SchoolAccessPolicy next, long expectedPolicyVersion) {
+        return transactions.inTransaction(() -> {
+            SchoolAccessPolicy updated = updateRow(next, expectedPolicyVersion);
+            JooqSchoolPolicyWorkflowRepository.archive(dsl,next.schoolId(),"PUBLISHED");
+            return updated;
+        });
+    }
+
+    private SchoolAccessPolicy updateRow(SchoolAccessPolicy next, long expectedPolicyVersion) {
         Objects.requireNonNull(next, "next");
         requireNextVersion(next.policyVersion(), expectedPolicyVersion + 1, "学校访问策略", next.schoolId());
         int affected = dsl.update(POLICY)

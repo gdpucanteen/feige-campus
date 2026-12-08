@@ -5,7 +5,7 @@
       :key="index"
       class="lowcode-quick-grid__item"
       hover-class="lowcode-quick-grid__item--hover"
-      @tap.stop="onTap"
+      @tap.stop="onTap(entry)"
     >
       <text class="lowcode-quick-grid__icon" :style="iconStyle">{{ entry.icon }}</text>
       <text class="lowcode-quick-grid__label">{{ entry.label }}</text>
@@ -14,12 +14,14 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 快捷入口网格：图标在上、文案在下，列数 3/4/5 均匀分布。
  * 点击上抛 tap，由分发器按 node.events(tap) 供给 actionId；
  * 图标为字形/emoji 直出，颜色随 --feige-text。
  */
 import { computed } from 'vue'
+import { safeMiniProgramLink } from '../../safe-link'
 
 export interface QuickEntry {
   icon: string
@@ -36,6 +38,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'tap'): void
+  (e: 'entry-tap', entry: QuickEntry & { link: string }): void
 }>()
 
 const entries = props.entries ?? []
@@ -45,10 +48,18 @@ const gridStyle = computed(() => ({
   backgroundColor: props.bgColor || 'var(--feige-surface)',
 }))
 const iconStyle = computed(() => ({
-  fontSize: `${props.iconSize ?? 48}rpx`,
+  fontSize: `${rpxLength(props.iconSize ?? 48)}`,
 }))
 
-function onTap(): void { emit('tap') }
+function onTap(entry: QuickEntry): void {
+  // 每格配置了合法站内链接时独立跳转；非法/外链回落整块 tap 动作，入口不失效。
+  const link = safeMiniProgramLink(entry.link)
+  if (link) {
+    emit('entry-tap', { ...entry, link })
+    return
+  }
+  emit('tap')
+}
 </script>
 
 <style>

@@ -49,8 +49,34 @@ public final class JdkHttpTransport implements HttpTransport {
             builder.method(request.method(), HttpRequest.BodyPublishers.ofByteArray(body));
         }
         try {
-            HttpResponse<byte[]> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse.BodyHandler<byte[]> handler = request.maxResponseBytes() < 0
+                    ? HttpResponse.BodyHandlers.ofByteArray()
+                    : info -> new LimitedResponseBody(request.maxResponseBytes(),
+                            info.headers().firstValueAsLong("content-length").orElse(-1L));
+            HttpResponse<byte[]> response;
+            if (request.maxResponseBytes() < 0) {
+                response = client.send(builder.build(), handler);
+            } else {
+                var pending = client.sendAsync(builder.build(), handler);
+                try {
+                    response = pending.get(request.readTimeout().toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.TimeoutException timedOut) {
+                    pending.cancel(true);
+                    throw new java.net.http.HttpTimeoutException("bounded response timed out");
+                } catch (java.util.concurrent.ExecutionException failed) {
+                    if (failed.getCause() instanceof ResponseLimitExceeded exceeded) throw exceeded;
+                    throw new IOException("bounded HTTP response failed", failed.getCause());
+                } catch (InterruptedException interrupted) {
+                    pending.cancel(true);
+                    throw interrupted;
+                }
+            }
             return new Response(response.statusCode(), lowerCaseHeaders(response.headers()), response.body());
+        } catch (IOException ex) {
+            for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ResponseLimitExceeded exceeded) throw exceeded;
+            }
+            throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IOException("HTTP 调用被中断: " + request.url(), ex);

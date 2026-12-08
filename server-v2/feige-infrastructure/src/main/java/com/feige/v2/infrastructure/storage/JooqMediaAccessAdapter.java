@@ -52,6 +52,7 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
     private static final Table<?> MEDIA_OBJECT = table(name("media_object"));
 
     private static final Field<byte[]> ID = field(name("media_object", "id"), byte[].class);
+    private static final Field<String> PURPOSE = field(name("media_object", "upload_purpose"), String.class);
     private static final Field<Long> TENANT_ID = field(name("media_object", "tenant_id"), Long.class);
     private static final Field<byte[]> OWNER_ID = field(name("media_object", "owner_id"), byte[].class);
     private static final Field<String> MIME_TYPE = field(name("media_object", "mime_type"), String.class);
@@ -102,6 +103,15 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
 
     @Override
     public List<MediaRef> requireAttachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds) {
+        return attachableImages(tenantId, actorId, mediaIds, false);
+    }
+
+    @Override
+    public List<MediaRef> requireForumImages(long tenantId, PublicId actorId, List<PublicId> mediaIds) {
+        return attachableImages(tenantId, actorId, mediaIds, true);
+    }
+
+    private List<MediaRef> attachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds, boolean forum) {
         Objects.requireNonNull(actorId, "actorId");
         if (mediaIds == null || mediaIds.isEmpty()) {
             return List.of();
@@ -122,6 +132,7 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
                 throw ErrorCode.VALIDATION_FAILED.of("媒体不存在: " + mediaId.value());
             }
             requireAttachableRow(mediaId, actorId, row);
+            requireImagePurpose(row, forum);
             refs.add(new MediaRef(new MediaRef.PublicMediaId(mediaId.value()), MediaRef.Kind.IMAGE,
                     row.byteSize(), null));
         }
@@ -144,6 +155,7 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
                 throw ErrorCode.MEDIA_REJECTED.of("媒体不存在: " + ref.mediaId().value());
             }
             requireAttachableRow(mediaId, actorId, row);
+            requireImagePurpose(row, true);
             // 引用声明的事实必须与库里一致：字节数对不上说明引用被改过（或媒体被替换），宁可拒绝。
             if (row.byteSize() != ref.sizeBytes()) {
                 throw ErrorCode.MEDIA_REJECTED.of("媒体 " + ref.mediaId().value() + " 的字节数与引用声明不一致");
@@ -206,9 +218,11 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
     /** 一批媒体 ID 的一次性取回：键不存在即调用方的引用缺陷，不逐条打库。 */
     private Map<PublicId, Row> loadAll(long tenantId, List<PublicId> mediaIds) {
         List<byte[]> keys = mediaIds.stream().map(id -> UuidBytes.toBytes(id.uuid())).toList();
-        return dsl.select(ID, OWNER_ID, MIME_TYPE, BYTE_SIZE, MODERATION_STATE, QUARANTINE, DELETED_AT)
+        return dsl.select(ID, OWNER_ID, MIME_TYPE, BYTE_SIZE, MODERATION_STATE, QUARANTINE, DELETED_AT, PURPOSE)
                 .from(MEDIA_OBJECT)
                 .where(TENANT_ID.eq(tenantId).and(ID.in(keys)))
+                .orderBy(ID.asc())
+                .forUpdate()
                 .fetch(this::mapRow).stream()
                 .collect(LinkedHashMap::new,
                         (map, row) -> map.put(row.mediaId(), row),
@@ -218,10 +232,16 @@ public final class JooqMediaAccessAdapter implements MediaAccessPort {
     private Row mapRow(Record record) {
         return new Row(PublicId.of(UuidBytes.fromBytes(record.get(ID))), PublicId.of(
                 UuidBytes.fromBytes(record.get(OWNER_ID))), record.get(MIME_TYPE), record.get(BYTE_SIZE),
-                record.get(MODERATION_STATE), Boolean.TRUE.equals(record.get(QUARANTINE)), record.get(DELETED_AT));
+                record.get(MODERATION_STATE), Boolean.TRUE.equals(record.get(QUARANTINE)), record.get(DELETED_AT), record.get(PURPOSE));
     }
 
     private record Row(PublicId mediaId, PublicId ownerId, String mimeType, long byteSize, String moderationState,
-                       boolean quarantine, java.time.LocalDateTime deletedAt) {
+                       boolean quarantine, java.time.LocalDateTime deletedAt, String purpose) {
+    }
+
+    private static void requireImagePurpose(Row row, boolean forum) {
+        if (row.purpose() != null && !row.purpose().equals(forum ? "FORUM_IMAGE" : "CONTENT_IMAGE")) {
+            throw ErrorCode.MEDIA_REJECTED.of("媒体登记用途与使用位置不符");
+        }
     }
 }

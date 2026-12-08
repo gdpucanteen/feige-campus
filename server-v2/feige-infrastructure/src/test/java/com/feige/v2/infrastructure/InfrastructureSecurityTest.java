@@ -87,7 +87,7 @@ class InfrastructureSecurityTest {
     @DisplayName("支付回调：验签通过/被篡改/字段缺失/超窗都必须可区分")
     void callbackSignatureVerification() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
+        generator.initialize(3072);
         KeyPair platform = generator.generateKeyPair();
         KeyPair merchant = generator.generateKeyPair();
         WechatPayV3Crypto crypto = new WechatPayV3Crypto(platform.getPublic(), merchant.getPrivate(),
@@ -115,7 +115,7 @@ class InfrastructureSecurityTest {
     @DisplayName("回调解密：密钥不符不得产出任何明文")
     void callbackDecryption() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
+        generator.initialize(3072);
         KeyPair platform = generator.generateKeyPair();
         String nonce = "123456789012";
         String associated = "transaction";
@@ -139,7 +139,7 @@ class InfrastructureSecurityTest {
     @DisplayName("商户号缺失无法构造适配器")
     void requiresMerchantId() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
+        generator.initialize(3072);
         KeyPair pair = generator.generateKeyPair();
         assertThatThrownBy(() -> new WechatPayV3Crypto(pair.getPublic(), pair.getPrivate(), KEY_32, " ", "S"))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -149,7 +149,7 @@ class InfrastructureSecurityTest {
     @DisplayName("请求签名串包含方法/路径/时间戳/随机串/报文")
     void requestSignatureIsStable() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
+        generator.initialize(3072);
         KeyPair pair = generator.generateKeyPair();
         WechatPayV3Crypto crypto = new WechatPayV3Crypto(pair.getPublic(), pair.getPrivate(), KEY_32, "m", "s");
         String first = crypto.signRequest("POST", "/v3/pay/transactions/native", 100L, "n", "{\"a\":1}");

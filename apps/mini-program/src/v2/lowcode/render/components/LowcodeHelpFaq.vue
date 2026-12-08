@@ -13,16 +13,15 @@
     <text v-if="titleText" class="lowcode-help-faq__title" :style="titleStyle">{{ titleText }}</text>
 
     <view v-if="showSearch" class="lowcode-help-faq__search-wrap">
-      <input
-        v-model="keyword"
+      <input v-model="keyword"
+        cursor-spacing="20"
         class="lowcode-help-faq__search"
         :style="searchStyle"
         :placeholder="searchPlaceholderText"
+        placeholder-class="lowcode-help-faq__ph"
+        :placeholder-style="searchPlaceholderStyle"
         confirm-type="search"
       />
-      <text v-if="keyword.length === 0" class="lowcode-help-faq__search-hint" :style="searchHintStyle">
-        {{ searchPlaceholderText }}
-      </text>
     </view>
 
     <view v-if="showCategories" class="lowcode-help-faq__chips">
@@ -67,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, reactive, ref, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 import {
@@ -203,7 +203,7 @@ function askAbout(item: ViewItem): void {
 
 function fontCss(value: number | string | undefined): string | undefined {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+    return Number.isFinite(value) && value > 0 ? `calc(${rpxLength(value)} * var(--feige-font-scale, 1))` : undefined
   }
   return value || undefined
 }
@@ -214,30 +214,29 @@ const titleStyle = computed<CSSProperties>(() => ({
   ...(props.titleColor ? { color: props.titleColor } : {}),
 }))
 const searchStyle = computed<CSSProperties>(() => ({
-  ...(props.searchHeight !== undefined ? { height: `${props.searchHeight}rpx` } : {}),
+  ...(props.searchHeight !== undefined ? { height: `${rpxLength(props.searchHeight)}` } : {}),
   ...(props.searchBackground ? { background: props.searchBackground } : {}),
   ...(props.searchBorderWidth !== undefined
-    ? { border: `${props.searchBorderWidth}rpx solid ${props.searchBorderColor || 'var(--feige-border)'}` }
+    ? { border: `${rpxLength(props.searchBorderWidth)} solid ${props.searchBorderColor || 'var(--feige-border)'}` }
     : {}),
-  ...(props.searchRadius !== undefined ? { borderRadius: `${props.searchRadius}rpx` } : {}),
+  ...(props.searchRadius !== undefined ? { borderRadius: `${rpxLength(props.searchRadius)}` } : {}),
   ...(fontCss(props.searchSize) ? { fontSize: fontCss(props.searchSize) } : {}),
 }))
-const searchHintStyle = computed<CSSProperties>(() => ({
-  ...(props.searchHeight !== undefined
-    ? { lineHeight: `${Math.max(props.searchHeight - 20, 24)}rpx`, top: '10rpx' }
-    : {}),
-  ...(props.searchSize ? { fontSize: fontCss(props.searchSize) } : {}),
-}))
+/* 占位只留原生一层（weapp placeholder-class / H5 全局 .weui-input::placeholder）：
+   自绘那层用 top:20rpx + 固定行高推位置，字号被低代码配大后必偏移，聚焦后再叠一层原生占位。 */
+const searchPlaceholderStyle = computed(() => (
+  fontCss(props.searchSize) ? `font-size: ${fontCss(props.searchSize)}` : ''
+))
 const chipStyle = computed<CSSProperties>(() => ({
   ...(props.chipBackground ? { background: props.chipBackground } : {}),
   ...(props.chipColor ? { color: props.chipColor } : {}),
-  ...(props.chipRadius !== undefined ? { borderRadius: `${props.chipRadius}rpx` } : {}),
+  ...(props.chipRadius !== undefined ? { borderRadius: `${rpxLength(props.chipRadius)}` } : {}),
   ...(fontCss(props.chipSize) ? { fontSize: fontCss(props.chipSize) } : {}),
 }))
 const activeChipStyle = computed<CSSProperties>(() => ({
   ...(props.chipActiveBackground ? { background: props.chipActiveBackground } : {}),
   ...(props.chipActiveColor ? { color: props.chipActiveColor } : {}),
-  ...(props.chipRadius !== undefined ? { borderRadius: `${props.chipRadius}rpx` } : {}),
+  ...(props.chipRadius !== undefined ? { borderRadius: `${rpxLength(props.chipRadius)}` } : {}),
   ...(fontCss(props.chipSize) ? { fontSize: fontCss(props.chipSize) } : {}),
 }))
 const questionStyle = computed<CSSProperties>(() => ({
@@ -257,10 +256,10 @@ const metaStyle = computed<CSSProperties>(() => ({
 const cardStyle = computed<CSSProperties>(() => ({
   ...(props.cardBackground ? { background: props.cardBackground } : {}),
   ...(props.cardBorderWidth !== undefined
-    ? { border: `${props.cardBorderWidth}rpx solid ${props.cardBorderColor || 'var(--feige-divider-color)'}` }
+    ? { border: `${rpxLength(props.cardBorderWidth)} solid ${props.cardBorderColor || 'var(--feige-divider-color)'}` }
     : {}),
-  ...(props.cardRadius !== undefined ? { borderRadius: `${props.cardRadius}rpx` } : {}),
-  ...(props.cardPadding !== undefined ? { padding: `${props.cardPadding}rpx` } : {}),
+  ...(props.cardRadius !== undefined ? { borderRadius: `${rpxLength(props.cardRadius)}` } : {}),
+  ...(props.cardPadding !== undefined ? { padding: `${rpxLength(props.cardPadding)}` } : {}),
 }))
 </script>
 
@@ -272,13 +271,8 @@ const cardStyle = computed<CSSProperties>(() => ({
   width: 100%; height: 84rpx; padding: 0 28rpx; box-sizing: border-box;
   border-radius: var(--feige-radius-full); background: var(--feige-field-bg);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
-  /* 可见占位只由 __search-hint 画，原生 placeholder 透明，免得聚焦后叠字 */
-  &::placeholder { color: transparent; }
 }
-.lowcode-help-faq__search-hint {
-  position: absolute; left: 28rpx; top: 20rpx; font-size: calc(28rpx * var(--feige-font-scale, 1));
-  color: var(--feige-text-tertiary); line-height: 44rpx; pointer-events: none;
-}
+.lowcode-help-faq__ph { color: var(--feige-text-placeholder); }
 .lowcode-help-faq__chips { display: flex; flex-wrap: wrap; gap: 12rpx; }
 .lowcode-help-faq__chip {
   padding: 10rpx 24rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface);
@@ -290,7 +284,7 @@ const cardStyle = computed<CSSProperties>(() => ({
 .lowcode-help-faq__q { flex: 1; font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .lowcode-help-faq__chevron { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .lowcode-help-faq__answer { display: flex; flex-direction: column; gap: 12rpx; padding: 0 0 20rpx; }
-.lowcode-help-faq__a { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.65; white-space: pre-wrap; }
+.lowcode-help-faq__a { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 .lowcode-help-faq__ask { align-self: flex-start; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 .lowcode-help-faq__empty { padding: 40rpx; text-align: center; color: var(--feige-text-tertiary); }
 </style>

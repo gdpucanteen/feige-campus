@@ -43,7 +43,7 @@ function handleClick(e: MouseEvent) {
   font-weight: 500;
   transition: all 0.2s;
 }
-.btn-primary { background: var(--feige-primary, #2563eb); color: #fff; }
+.btn-primary { background: #4f46e5; color: #fff; }
 .btn-primary:hover { background: #4338ca; }
 .btn-success { background: #10b981; color: #fff; }
 .btn-success:hover { background: #059669; }

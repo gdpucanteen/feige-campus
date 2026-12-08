@@ -38,9 +38,20 @@ class CampusAdminServiceTest {
             new com.feige.v2.identity.fakes.RecordingPorts.Audits();
     private final TimeProvider time = () -> T0;
     private final java.util.List<Long> provisioned = new java.util.ArrayList<>();
+    private final java.util.List<Long> subsidyAccountsProvisioned = new java.util.ArrayList<>();
     private final CampusAdminService service = new CampusAdminService(schoolStore, membershipStore,
             auditStore, new com.feige.v2.identity.application.DomainEventFactory(time), time,
-            (tenantId, at) -> provisioned.add(tenantId), com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+            new com.feige.v2.identity.port.TenantAccountProvisioningPort() {
+                @Override
+                public void provisionPlatformRevenue(long tenantId, Instant at) {
+                    provisioned.add(tenantId);
+                }
+
+                @Override
+                public void provisionPlatformSubsidy(long tenantId, Instant at) {
+                    subsidyAccountsProvisioned.add(tenantId);
+                }
+            }, com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private ActiveTenant platformAdmin;
 
@@ -126,6 +137,8 @@ class CampusAdminServiceTest {
         CampusView created = service.create(platformAdmin, RequestContext.of("t-prov"),
                 new CreateCommand("开户校区", School.MemberSwitchPolicy.ALLOWED, null, null));
         assertThat(provisioned).as("开户必须用新学校的 tenant_id").containsExactly(created.schoolId());
+        assertThat(subsidyAccountsProvisioned).as("建校时同时开补贴负债池")
+                .containsExactly(created.schoolId());
 
         CampusAdminService failing = new CampusAdminService(schoolStore, membershipStore, auditStore,
                 new DomainEventFactory(time), time,

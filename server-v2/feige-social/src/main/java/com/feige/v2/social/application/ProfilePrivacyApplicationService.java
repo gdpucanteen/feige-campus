@@ -84,21 +84,24 @@ public final class ProfilePrivacyApplicationService {
      * <p>拒绝统一用 {@code ACCESS_DENIED}：不给"这人不收私信"和"这人不在线"两种不同的可探测差异。
      */
     public void requireDirectMessageAllowed(ViewerAccess reader, long tenantId, PublicId recipientId) {
+        if (!directMessageAllowed(reader, tenantId, recipientId)) {
+            throw ErrorCode.ACCESS_DENIED.of("对方设置了私信准入范围，当前账号不在范围内");
+        }
+    }
+
+    boolean directMessageAllowed(ViewerAccess reader, long tenantId, PublicId recipientId) {
         Objects.requireNonNull(reader, "reader");
         Objects.requireNonNull(recipientId, "recipientId");
         DirectMessagePolicy policy = settings.find(tenantId, recipientId)
                 .map(ProfilePrivacySettings::directMessagePolicy)
                 .orElseGet(() -> ProfilePrivacySettings.defaults().directMessagePolicy());
-        boolean allowed = switch (policy) {
+        return switch (policy) {
             case EVERYONE -> true;
             // 认证态取读者令牌里的快照（同一租户下的在校认证），不看客户端有没有传学校。
             case VERIFIED_ONLY -> reader.verified();
             case FOLLOWERS_ONLY -> follows.findActive(reader.actorId(), recipientId).isPresent();
             case NONE -> false;
         };
-        if (!allowed) {
-            throw ErrorCode.ACCESS_DENIED.of("对方设置了私信准入范围，当前账号不在范围内");
-        }
     }
 
     /**

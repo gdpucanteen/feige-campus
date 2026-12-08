@@ -1,15 +1,29 @@
 package com.feige.v2.commerce;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.time.ZoneId;
+import java.util.Optional;
 
+import com.feige.v2.commerce.application.ErrandCampusZoneService;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
+import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
 import com.feige.v2.commerce.config.CommercePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyAudit;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyRow;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -25,6 +39,12 @@ import org.junit.jupiter.api.Test;
  */
 @DisplayName("errand 发布/接单开关真实控制跑腿入口")
 class FeatureSwitchErrandTest {
+
+    private static final long TENANT = 101L;
+    private static final PublicId CAMPUS = PublicId.parse("018f0000-0000-7000-8000-0000000000a1");
+    private static final ErrandFulfillmentPolicy ORDER_POLICY = new ErrandFulfillmentPolicy(1,
+            ErrandEvidencePolicy.disabled(), ErrandEvidencePolicy.disabled(), 30, 48, 5, 180, 7, false,
+            120, 120, 240, 300, 100);
 
     private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(java.time.Instant.parse("2026-10-28T10:00:00Z"));
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
@@ -79,5 +99,77 @@ class FeatureSwitchErrandTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("关闭发布后仍能用原幂等键取回已创建的订单")
+    void completedPlacementCanBeRecoveredAfterPublishingIsPaused() {
+        ActiveTenant actor = ActiveTenant.of(TENANT, PublicId.random());
+        PlaceErrandOrder command = new PlaceErrandOrder(TENANT, CAMPUS, 1, 800,
+                time.now().minus(Duration.ofHours(1)), time.now().plus(Duration.ofHours(6)),
+                "一号宿舍楼", "图书馆", "CATERING", null, null, Money.ofCnyMinor(500),
+                ORDER_POLICY, "retry-after-pause");
+        IdempotencyKey key = IdempotencyKey.of("retry-after-pause");
+
+        service.setFeatureFlags(() -> true, () -> true);
+        var created = service.placeOrder(command, actor, key);
+        service.setFeatureFlags(() -> false, () -> true);
+
+        var replayed = service.placeOrder(command, actor, key);
+
+        assertThat(replayed.orderId()).isEqualTo(created.orderId());
+    }
+
+    @Test
+    @DisplayName("本校暂停新发单/新接单只影响当前租户的命令入口")
+    void schoolPauseRejectsNewCommands() {
+        ErrandCampusPolicyRepository pausedPolicy = new ErrandCampusPolicyRepository() {
+            @Override
+            public Optional<PolicyRow> find(long tenantId) {
+                if (tenantId != TENANT) return Optional.empty();
+                return Optional.of(new PolicyRow(TENANT, false, false, ZoneId.of("UTC"), 1,
+                        systemOperator, time.now(), "学校暂停"));
+            }
+
+            @Override
+            public boolean save(PolicyRow next, long expectedVersion, PolicyAudit audit) {
+                throw new UnsupportedOperationException("本用例只验证策略读取与命令拦截");
+            }
+        };
+        var campusZones = new ErrandCampusZoneService(new CommerceFakes.ErrandCampusZones(), pausedPolicy,
+                time, UnitOfWork.passthrough());
+        service.setCampusZoneService(campusZones);
+        service.setFeatureFlags(() -> true, () -> true);
+        ActiveTenant actor = ActiveTenant.of(TENANT, PublicId.random());
+
+        assertThatThrownBy(() -> service.placeOrder(null, actor, null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+        assertThatThrownBy(() -> service.accept(null, actor))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("配置了但当前关闭的服务区域拒绝新发单")
+    void closedCampusZoneRejectsNewPublishing() {
+        var zoneRows = new CommerceFakes.ErrandCampusZones();
+        zoneRows.put(new com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow(
+                PublicId.random(), TENANT, CAMPUS, "夜间区", 1320, 360, true,
+                systemOperator, time.now(), time.now(), 1));
+        var zones = new ErrandCampusZoneService(zoneRows, time, UnitOfWork.passthrough());
+        service.setCampusZoneService(zones);
+        service.setFeatureFlags(() -> true, () -> true);
+        ActiveTenant actor = ActiveTenant.of(TENANT, PublicId.random());
+        PlaceErrandOrder command = new PlaceErrandOrder(TENANT, CAMPUS, 1, 800,
+                time.now(), time.now().plus(Duration.ofHours(2)), "宿舍", "图书馆", "OTHER", null,
+                null, Money.ofCnyMinor(500), ORDER_POLICY, "zone-gate");
+
+        assertThatThrownBy(() -> service.placeOrder(command, actor, IdempotencyKey.of("closed-zone-publish")))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 }

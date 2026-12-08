@@ -55,6 +55,11 @@ public final class TradePaymentEventHandler {
     public interface SecondhandPaymentConsumer {
 
         SecondhandOrder consumePaymentSucceeded(TradeApplicationService.PaymentSucceededNotice notice);
+
+        /** 生产事件处理器使用；测试 lambda 默认复用旧入口。 */
+        default SecondhandOrder consumePaymentSucceededInTx(TradeApplicationService.PaymentSucceededNotice notice) {
+            return consumePaymentSucceeded(notice);
+        }
     }
 
     /** 跑腿侧消费入口的结构子集（签名与 {@code ErrandApplicationService#consumePaymentSucceeded} 一致）。 */
@@ -118,9 +123,22 @@ public final class TradePaymentEventHandler {
                         "支付成功事件没有对应的已到账支付事实: " + paymentOrderId + "@" + envelope.eventId()));
         PaymentBizType bizType = facts.bizType();
         if (bizType == PaymentBizType.SECONDHAND) {
-            secondhand.consumePaymentSucceeded(new TradeApplicationService.PaymentSucceededNotice(
-                    facts.tenantId(), facts.orderId(), facts.paymentId(), facts.paidAmount(),
-                    envelope.eventId(), envelope.traceId()));
+            unitOfWork.inTransaction(() -> {
+                SecondhandOrder order = secondhand.consumePaymentSucceededInTx(
+                        new TradeApplicationService.PaymentSucceededNotice(
+                                facts.tenantId(), facts.orderId(), facts.paymentId(), facts.paidAmount(),
+                                envelope.eventId(), envelope.traceId()));
+                if (order != null && order.terminal() && !order.paymentState().fundsArrived()) {
+                    // 业务已取消/关闭但渠道已 capture：审计、退款单、reserve、durable job 与 Outbox
+                    // 同事务落地。固定支付单幂等键，事件重投只生成一条可追踪退款。
+                    refunds.initiateRefundInTx(new RefundApplicationService.InitiateRefundCommand(
+                            facts.tenantId(), facts.paymentId(), facts.paymentId(), facts.holdingAccountId(),
+                            facts.paidAmount(), "二手业务订单已终态，孤儿到账自动原路退款",
+                            new IdempotencyKey("secondhand-orphan-refund-" + facts.paymentId().value()),
+                            envelope.traceId()));
+                }
+                return order;
+            });
             return "payment.succeeded:consumed:SECONDHAND:" + facts.orderId();
         }
         if (bizType == PaymentBizType.ERRAND) {
@@ -145,7 +163,7 @@ public final class TradePaymentEventHandler {
                                 facts.orderId(), facts.paymentId(), facts.paidAmount(), facts.succeededAt(),
                                 envelope.traceId()));
                 if (consumption.refundRequired()) {
-                    refunds.initiateRefund(new RefundApplicationService.InitiateRefundCommand(
+                    refunds.initiateRefundInTx(new RefundApplicationService.InitiateRefundCommand(
                             facts.tenantId(), facts.paymentId(), consumption.payerAccountId(), null,
                             consumption.paidAmount(),
                             "活动报名锁座已失效，自动原路退款：" + consumption.reason(),

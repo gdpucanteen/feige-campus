@@ -35,6 +35,36 @@
           <el-input-number v-else v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
           <span class="v2-forum-settings__hint">{{ meta.hint }}</span>
         </el-form-item>
+        <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupNotification') }}</h4>
+        <el-form-item v-for="meta in NOTIFICATION_KEYS" :key="meta.key" :label="t(meta.label)">
+          <el-select v-if="meta.options" v-model="draft[meta.key]" class="v2-forum-settings__select">
+            <el-option v-for="option in meta.options" :key="option.value" :value="option.value"
+                       :label="t(option.label)" />
+          </el-select>
+          <el-switch v-else-if="meta.binary" v-model="binaryDraft[meta.key]"
+                     :active-text="t('admin.v2.forumSettings.switchOn')"
+                     :inactive-text="t('admin.v2.forumSettings.switchOff')" />
+          <el-input-number v-else v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
+          <span class="v2-forum-settings__hint">{{ meta.hint }}</span>
+        </el-form-item>
+        <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupProfile') }}</h4>
+        <el-form-item v-for="meta in PROFILE_KEYS" :key="meta.key" :label="t(meta.label)">
+          <el-select v-if="meta.options" v-model="draft[meta.key]" class="v2-forum-settings__select">
+            <el-option v-for="option in meta.options" :key="option.value" :value="option.value"
+                       :label="t(option.label)" />
+          </el-select>
+          <el-switch v-else-if="meta.binary" v-model="binaryDraft[meta.key]"
+                     :active-text="t('admin.v2.forumSettings.switchOn')"
+                     :inactive-text="t('admin.v2.forumSettings.switchOff')" />
+          <el-input-number v-else v-model="draft[meta.key]" :min="meta.min" :max="meta.max" />
+          <span class="v2-forum-settings__hint">{{ meta.hint }}</span>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.forumSettings.profileMenuDesignerEntry')">
+          <el-button data-test="open-profile-menu-designer" @click="profileMenuDesignerOpen = true">
+            {{ t('admin.v2.forumSettings.profileMenuDesignerOpen') }}
+          </el-button>
+          <span class="v2-forum-settings__hint">{{ t('admin.v2.forumSettings.profileMenuDesignerEntryHint') }}</span>
+        </el-form-item>
         <h4 class="v2-forum-settings__group">{{ t('admin.v2.forumSettings.groupReaction') }}</h4>
         <el-form-item :label="t('admin.v2.forumSettings.reactionPublicKinds')">
           <el-checkbox-group v-model="publicKindsDraft">
@@ -71,7 +101,7 @@
                   :description="t('admin.v2.forumSettings.historyEmpty')" />
         <el-table v-else :data="historyItems" size="small">
           <el-table-column :label="t('admin.v2.forumSettings.historyAt')" width="170">
-            <template #default="{ row }">{{ formatAt(row.occurredAt) }}</template>
+            <template #default="{ row }">{{ formatRfc3339(row.occurredAt) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.forumSettings.historyActor')" width="150">
             <template #default="{ row }">
@@ -95,6 +125,8 @@
                    @click="loadHistory(true)">{{ t('admin.v2.forumSettings.historyLoadMore') }}</el-button>
       </div>
     </el-drawer>
+
+    <ProfileMenuDesigner v-model="profileMenuDesignerOpen" @saved="load" />
   </div>
 </template>
 
@@ -119,10 +151,22 @@ import { getForumSettingChanges, getForumSettings, updateForumSettings } from '.
 import type { AdminForumSettingChange, AdminForumSettings } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
 import { describeActionFailure } from '../shared/errors'
+import { formatRfc3339 } from '../shared/format'
+import ProfileMenuDesigner from './ProfileMenuDesigner.vue'
 
 const { t } = useI18n()
 
-type KeyMeta = { key: string; label: string; min: number; max: number; hint: string; binary?: boolean; defaultValue?: number }
+type KeyMeta = {
+  key: string
+  label: string
+  min: number
+  max: number
+  hint: string
+  binary?: boolean
+  defaultValue?: number
+  /** 有候选档位的键用下拉，不再让运营记 0/1/2/3 的含义 */
+  options?: { value: number; label: string }[]
+}
 
 /**
  * 防注水/机审（2026-10-24 新增四键）：摆在最前（运营最常调的治理旋钮）。
@@ -162,7 +206,35 @@ const CONTENT_KEYS: KeyMeta[] = [
     hint: t('admin.v2.forumSettings.anonymousPostingHint'), binary: true, defaultValue: 1 },
 ]
 
-const ALL_KEYS = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].map((meta) => meta.key)
+/** 通知中心版式（2026-11-22）：0=旧横滚胶囊，1=4×2 宫格，2=2×4 卡片，3=5×2 Dock。 */
+const NOTIFICATION_KEYS: KeyMeta[] = [
+  { key: 'notifications.layoutMode', label: 'admin.v2.forumSettings.notificationLayout', min: 0, max: 3,
+    hint: t('admin.v2.forumSettings.notificationLayoutHint'), defaultValue: 1,
+    options: [
+      { value: 0, label: 'admin.v2.forumSettings.notificationLayoutClassic' },
+      { value: 1, label: 'admin.v2.forumSettings.notificationLayoutGrid' },
+      { value: 2, label: 'admin.v2.forumSettings.notificationLayoutBento' },
+      { value: 3, label: 'admin.v2.forumSettings.notificationLayoutDock' },
+    ] },
+]
+
+/** 个人中心功能入口版式（2026-11-22）：0=旧单列，1=分组 4 列宫格，2=分组 2 列横卡，3=分组 5 列 Dock。 */
+const PROFILE_KEYS: KeyMeta[] = [
+  { key: 'profile.menuLayout', label: 'admin.v2.forumSettings.profileLayout', min: 0, max: 6,
+    hint: t('admin.v2.forumSettings.profileLayoutHint'), defaultValue: 1,
+    options: [
+      { value: 0, label: 'admin.v2.forumSettings.profileLayoutClassic' },
+      { value: 1, label: 'admin.v2.forumSettings.profileLayoutGrid' },
+      { value: 2, label: 'admin.v2.forumSettings.profileLayoutBento' },
+      { value: 3, label: 'admin.v2.forumSettings.profileLayoutDock' },
+      { value: 4, label: 'admin.v2.forumSettings.profileLayoutTiles' },
+      { value: 5, label: 'admin.v2.forumSettings.profileLayoutMosaic' },
+      { value: 6, label: 'admin.v2.forumSettings.profileLayoutGlass' },
+    ] },
+]
+
+const ALL_META = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS, ...NOTIFICATION_KEYS, ...PROFILE_KEYS]
+const ALL_KEYS = ALL_META.map((meta) => meta.key)
 
 /**
  * 表态档位（B7-2）是注册表里唯二的字符串键：整数框摆不下，改用复选框 + 下拉。
@@ -183,10 +255,12 @@ const draft = ref<Record<string, number>>({})
 /** 0/1 语义键的开关镜像（switch 只吃 boolean，提交前折算回整数）。 */
 const binaryDraft = ref<Record<string, boolean>>({})
 const reason = ref('')
+/** “我的”页功能入口可视化编排（低代码编辑器与设置中心共用同一组件）。 */
+const profileMenuDesignerOpen = ref(false)
 
 /** 服务端 values 缺键时的读数口径：按 meta.defaultValue（如匿名发布注册表默认开=1），没声明才折 0。 */
 function currentOf(key: string, source: AdminForumSettings['values'] | null): number {
-  const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
+  const meta = ALL_META.find((item) => item.key === key)
   return Number(source?.[key] ?? meta?.defaultValue ?? 0)
 }
 
@@ -194,9 +268,15 @@ const dirty = computed(() => {
   if (!values.value) return false
   for (const key of ALL_KEYS) {
     const current = currentOf(key, values.value)
-    const meta = [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS].find((item) => item.key === key)
-    const proposed = meta?.binary ? (binaryDraft.value[key] ? 1 : 0) : Number(draft.value[key])
-    if (proposed !== current) return true
+    const meta = ALL_META.find((item) => item.key === key)
+    if (meta?.binary) {
+      if ((binaryDraft.value[key] ? 1 : 0) !== current) return true
+      continue
+    }
+    // 数字框清空后是 null：清空 = 没动，不算 dirty（Number(null)=0 会把 min>=1 的键判成假改动）
+    const raw = draft.value[key]
+    if (!Number.isFinite(raw)) continue
+    if (Number(raw) !== current) return true
   }
   const currentKinds = readPublicKinds(values.value)
   const currentPrimary = readPrimaryKind(values.value, currentKinds)
@@ -235,7 +315,7 @@ function applyResolved(source: AdminForumSettings['values'], nextVersion: number
   values.value = source
   const next: Record<string, number> = {}
   const binaries: Record<string, boolean> = {}
-  for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
+  for (const meta of ALL_META) {
     const value = currentOf(meta.key, source)
     next[meta.key] = value
     if (meta.binary) binaries[meta.key] = value === 1
@@ -266,9 +346,18 @@ async function save(): Promise<void> {
     return
   }
   const overrides: Record<string, number | string> = {}
-  for (const meta of [...FLOOD_KEYS, ...SOCIAL_KEYS, ...CONTENT_KEYS]) {
+  for (const meta of ALL_META) {
     const current = currentOf(meta.key, values.value)
-    const proposed = meta.binary ? (binaryDraft.value[meta.key] ? 1 : 0) : Number(draft.value[meta.key])
+    if (meta.binary) {
+      const proposedBinary = binaryDraft.value[meta.key] ? 1 : 0
+      if (proposedBinary !== current) overrides[meta.key] = proposedBinary
+      continue
+    }
+    // 数字框清空（el-input-number 置 null）不发送：Number(null)=0 对注册表 min>=1 的键是
+    // 一发就 400 的假改动。清空的语义 = 保留现值，等价于没动它。
+    const raw = draft.value[meta.key]
+    if (!Number.isFinite(raw)) continue
+    const proposed = Number(raw)
     if (proposed !== current) overrides[meta.key] = proposed
   }
   if (publicKindsDraft.value.join(',') !== readPublicKinds(values.value).join(',')) {
@@ -315,11 +404,6 @@ const historyItems = ref<AdminForumSettingChange[]>([])
 const historyCursor = ref<string | null>(null)
 const historyHasMore = ref(false)
 
-function formatAt(iso: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
-}
-
 async function openHistory(): Promise<void> {
   historyVisible.value = true
   historyItems.value = []
@@ -345,7 +429,7 @@ async function loadHistory(append: boolean): Promise<void> {
 
 defineExpose({ load, save, values, draft, binaryDraft, version, reason, dirty, FLOOD_KEYS, SOCIAL_KEYS, CONTENT_KEYS,
   publicKindsDraft, primaryKindDraft, REACTION_KINDS, openHistory, loadHistory, historyVisible, historyItems,
-  historyHasMore, historyCursor })
+  historyHasMore, historyCursor, profileMenuDesignerOpen })
 
 onMounted(() => {
   void load()

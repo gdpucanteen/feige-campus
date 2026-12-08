@@ -2,8 +2,14 @@ package com.feige.v2.platform.operation;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 论坛设置注册表（论坛执行计划 B5 / B7-2）：每个可变点一条声明——键、类型、默认值、
@@ -67,6 +73,32 @@ public final class ForumSettingRegistry {
     public static final int FEED_RECOMMEND_MODE_OFF = 0;
     public static final int FEED_RECOMMEND_MODE_ON = 1;
     public static final int FEED_RECOMMEND_MODE_COLD_START = 2;
+
+    /**
+     * 通知中心顶部类目入口版式（2026-11-22）：0=横滚胶囊（旧版），1=4×2 图标宫格（默认），
+     * 2=2×4 横向卡片，3=5×2 图标 Dock。仅影响展示，不改变类目值域与筛选语义；
+     * 小程序拉取失败回退 1（宫格），不会把用户打回旧版横滚。
+     */
+    public static final String NOTIFICATIONS_LAYOUT_MODE = "notifications.layoutMode";
+
+    /**
+     * 个人中心（"我的"页）功能入口版式（2026-11-22）：0=旧单列列表，1=分组 4 列图标宫格（默认），
+     * 2=分组 2 列横向卡片，3=分组 5 列图标 Dock，4=分组 3 列彩色图标卡，5=分组 2 列拼图 Bento，
+     * 6=分组玻璃面板。只影响展示，不改变入口集合与目标页；小程序拉取失败回退 1（分组宫格）。
+     */
+    public static final String PROFILE_MENU_LAYOUT_MODE = "profile.menuLayout";
+    /**
+     * “我的”页功能入口编排（2026-11-22）：JSON 数组，每项 {key, group, label, path}。
+     * 空串 = 使用小程序内置 23 项默认菜单；非空必须是结构合法的完整配置（唯一 key、4 个分组、
+     * 站内路径），否则 400——不能把半截 JSON 存进去让小程序静默少渲染入口。
+     */
+    public static final String PROFILE_MENU_ITEMS = "profile.menuItems";
+    private static final JsonMapper MAPPER = new JsonMapper();
+    private static final Pattern PROFILE_MENU_KEY = Pattern.compile("^[a-z0-9][a-z0-9-]{0,39}$");
+    private static final Set<String> PROFILE_MENU_GROUPS = Set.of("trade", "errand", "content", "account");
+    private static final int PROFILE_MENU_MAX_ITEMS = 60;
+    private static final int PROFILE_MENU_MAX_LABEL = 24;
+    private static final int PROFILE_MENU_MAX_PATH = 256;
 
     // ------------------------------------------------------------------ 功能总开关（2026-10-28 backlog 补齐）
     // 全部 int 0/1、默认 1=开（不破坏既有行为）。0=管理员显式关闭该能力，对应命令路径在事务/落库
@@ -219,6 +251,14 @@ public final class ForumSettingRegistry {
             new Entry(FEED_RECOMMEND_MODE, "int", 1, 0, 2, true,
                     "Feed 推荐模式（0=OFF 纯时间线；1=ON 个性化/时间线叠加，默认；"
                             + "2=COLD_START 新账号无信号回退热门流）"),
+            new Entry(NOTIFICATIONS_LAYOUT_MODE, "int", 1, 0, 3, true,
+                    "通知中心类目入口版式（0=横滚胶囊；1=4×2 图标宫格，默认；2=2×4 横向卡片；3=5×2 图标 Dock）"),
+            new Entry(PROFILE_MENU_LAYOUT_MODE, "int", 1, 0, 6, true,
+                    "个人中心功能入口版式（0=单列列表；1=分组 4 列图标宫格，默认；2=分组 2 列横向卡片；"
+                            + "3=分组 5 列图标 Dock；4=分组 3 列彩色图标卡；5=分组 2 列拼图 Bento；6=分组玻璃面板）"),
+            new Entry(PROFILE_MENU_ITEMS, "string", "", null, null, true,
+                    "个人中心功能入口编排（JSON 数组：key/group/label/path；空串=内置 23 项默认；"
+                            + "后台低代码编辑器可拖拽排序、改文案、改目标页）"),
             new Entry(IDENTITY_REGISTRATION_ENABLED, "int", 1, 0, 1, false,
                     "新用户自注册开关（1=允许，默认；0=关闭注册，注册请求如实拒绝）"),
             new Entry(IDENTITY_LOGIN_ENABLED, "int", 1, 0, 1, false,
@@ -327,7 +367,7 @@ public final class ForumSettingRegistry {
                 // ClassCastException 变成 500。这里只接受 Number 或纯数字字符串，
                 // 其余一律 400，且提示里不回显原始值。
                 int intValue;
-                if (value instanceof Number number) {
+                if (value instanceof Number number && isExactInt(number)) {
                     intValue = number.intValue();
                 } else if (value instanceof String text && text.trim().matches("-?\\d{1,10}")) {
                     intValue = Integer.parseInt(text.trim());
@@ -354,6 +394,10 @@ public final class ForumSettingRegistry {
                 merged.put(meta.key(), normalizedPublicKinds(String.valueOf(value)));
                 continue;
             }
+            if (PROFILE_MENU_ITEMS.equals(meta.key())) {
+                merged.put(meta.key(), normalizedProfileMenuItems(String.valueOf(value)));
+                continue;
+            }
             if (REACTION_PRIMARY_KIND.equals(meta.key())) {
                 String kind = String.valueOf(value).trim();
                 if (!REACTION_KIND_DOMAIN.contains(kind)) {
@@ -374,6 +418,100 @@ public final class ForumSettingRegistry {
                     .of("论坛设置 " + REACTION_PRIMARY_KIND + "（" + primary + "）不在可见档位集合内");
         }
         return Map.copyOf(merged);
+    }
+
+    /** 禁止 Number.intValue() 静默截断小数、把溢出值回绕成合法整数。 */
+    private static boolean isExactInt(Number value) {
+        if (value instanceof java.math.BigInteger integer) {
+            try { integer.intValueExact(); return true; }
+            catch (ArithmeticException ex) { return false; }
+        }
+        if (value instanceof java.math.BigDecimal decimal) {
+            try { decimal.intValueExact(); return true; }
+            catch (ArithmeticException ex) { return false; }
+        }
+        if (value instanceof Double || value instanceof Float) {
+            double number = value.doubleValue();
+            return Double.isFinite(number) && number >= Integer.MIN_VALUE && number <= Integer.MAX_VALUE
+                    && Math.rint(number) == number;
+        }
+        long number = value.longValue();
+        return number >= Integer.MIN_VALUE && number <= Integer.MAX_VALUE;
+    }
+
+    /**
+     * “我的”页菜单 JSON 的结构闸门：空串合法（回落内置默认）；非空必须是 1~60 项、
+     * key 唯一且合法、group 在四组内、label ≤24、path 只走站内 /v2/ 或 /pages/。
+     * 保存时重排成紧凑 JSON，避免换行/空白被原样入库后在审计里难以比对。
+     */
+    private static String normalizedProfileMenuItems(String raw) {
+        String text = raw.trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        final JsonNode root;
+        try {
+            root = MAPPER.readTree(text);
+        } catch (Exception failure) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                    .of("论坛设置 " + PROFILE_MENU_ITEMS + " 不是合法 JSON");
+        }
+        if (root == null || !root.isArray() || root.isEmpty() || root.size() > PROFILE_MENU_MAX_ITEMS) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                    .of("论坛设置 " + PROFILE_MENU_ITEMS + " 须为 1~" + PROFILE_MENU_MAX_ITEMS + " 项的数组");
+        }
+        Set<String> keys = new HashSet<>();
+        for (JsonNode item : root) {
+            if (!item.isObject()) {
+                throw invalidProfileMenu("每一项必须是对象");
+            }
+            String key = textField(item, "key");
+            if (key == null || !PROFILE_MENU_KEY.matcher(key).matches()) {
+                throw invalidProfileMenu("含非法入口 key");
+            }
+            if (!keys.add(key)) {
+                throw invalidProfileMenu("入口 key 重复: " + key);
+            }
+            String group = textField(item, "group");
+            if (group == null || !PROFILE_MENU_GROUPS.contains(group)) {
+                throw invalidProfileMenu("入口 " + key + " 的分组非法");
+            }
+            JsonNode labelNode = item.get("label");
+            if (labelNode != null
+                    && (!labelNode.isTextual() || labelNode.asText().trim().length() > PROFILE_MENU_MAX_LABEL)) {
+                throw invalidProfileMenu("入口 " + key + " 的文案须为 ≤" + PROFILE_MENU_MAX_LABEL + " 字的文本");
+            }
+            String path = textField(item, "path");
+            if (!isAllowedProfileMenuPath(path)) {
+                throw invalidProfileMenu("入口 " + key + " 的目标页必须是站内 /v2/ 或 /pages/ 路径");
+            }
+        }
+        try {
+            return MAPPER.writeValueAsString(root);
+        } catch (Exception failure) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                    .of("论坛设置 " + PROFILE_MENU_ITEMS + " 无法序列化");
+        }
+    }
+
+    private static boolean isAllowedProfileMenuPath(String path) {
+        if (path == null || path.isEmpty() || path.length() > PROFILE_MENU_MAX_PATH) {
+            return false;
+        }
+        if (!path.startsWith("/v2/") && !path.startsWith("/pages/")) {
+            return false;
+        }
+        return !path.contains("..") && !path.contains("\\") && !path.contains("://");
+    }
+
+    private static String textField(JsonNode node, String name) {
+        JsonNode value = node.get(name);
+        return value != null && value.isTextual() ? value.asText().trim() : null;
+    }
+
+    private static com.feige.v2.kernel.error.V2Exception invalidProfileMenu(String detail) {
+        return com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
+                .of("论坛设置 " + PROFILE_MENU_ITEMS + " " + detail);
     }
 
     /** CSV 归一化：去空白、按值域逐档校验、去重保序；空集合拒绝（表态面板至少一档）。 */

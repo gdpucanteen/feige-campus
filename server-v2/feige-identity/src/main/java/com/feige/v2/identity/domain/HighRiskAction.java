@@ -20,6 +20,8 @@ public enum HighRiskAction {
     ACCOUNT_BAN,
     /** 禁言或解禁账号（只影响发内容，不影响登录；与封禁同口径要求二次因子）。 */
     ACCOUNT_MUTE,
+    /** 创建或解除校级个人处分。 */
+    SCHOOL_USER_SANCTION,
     /** 强制退款（由资金上下文在执行前调用本门禁）。 */
     FORCED_REFUND,
     /** 吊销他人设备会话。 */

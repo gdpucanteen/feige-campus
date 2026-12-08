@@ -19,6 +19,8 @@
     文件经 copy 进 dist/assets/pwa/（copy 的 `to` 相对项目根，不显式写 dist 就到不了站点）。
   -->
   <link rel="manifest" href="/manifest.webmanifest" />
+  <!-- 浏览器标签页图标：复用 PWA 192 图标，避免再复制一份 favicon 资产（AI1-3） -->
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/pwa/icon-192.png" />
   <!-- iOS 不读 manifest 的 icons：apple-touch-icon 单独声明（Android/桌面端走 manifest） -->
   <link rel="apple-touch-icon" href="/assets/pwa/icon-192.png" />
   <!--
@@ -28,7 +30,7 @@
     （nonce/hash 替代 unsafe-inline），按真实产物里的内联块逐个加白。
   -->
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'">
+    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self' blob:; font-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'">
   <script><%= htmlWebpackPlugin.options.script %></script>
 </head>
 <body>

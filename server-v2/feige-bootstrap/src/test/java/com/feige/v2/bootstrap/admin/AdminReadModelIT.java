@@ -3,6 +3,9 @@ package com.feige.v2.bootstrap.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -32,10 +35,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
+import com.feige.v2.infrastructure.db.JooqUnitOfWork;
+import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.platform.JooqAdminReadGateway;
 import com.feige.v2.infrastructure.db.platform.JooqOperationAuditGateway;
+import com.feige.v2.infrastructure.db.platform.JooqSecondhandOrderReportingGateway;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.web.rest.admin.V2AdminOperationController;
@@ -44,10 +51,13 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.operation.SecondhandOrderReportingService;
 import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
+import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import com.feige.v2.platform.port.SecondhandOrderReportingGateway;
 import com.feige.v2.testutil.V2TestSchemas;
 
 /**
@@ -92,6 +102,7 @@ class AdminReadModelIT {
 
     private static JdbcTemplate jdbc;
     private static AdminReadGateway read;
+    private static SecondhandOrderReportingGateway orderReporting;
     private static AdminAuditService audit;
     private static JooqAuditTrail identityAudit;
 
@@ -101,6 +112,7 @@ class AdminReadModelIT {
         assertThat(V2TestSchemas.migrate(dataSource)).as("Flyway 必须真的跑过（含 V22 submitted_at）").isPositive();
         jdbc = new JdbcTemplate(dataSource);
         DSLContext dsl = DSL.using(dataSource, SQLDialect.MYSQL);
+        orderReporting = new JooqSecondhandOrderReportingGateway(dsl, new JooqIdempotentCommandRepository(dsl));
         read = new JooqAdminReadGateway(dsl);
         audit = new AdminAuditService(new JooqOperationAuditGateway(dsl, new AesGcmCipher(CIPHER_KEY)),
                 TimeProvider.fixed(T0));
@@ -595,6 +607,322 @@ class AdminReadModelIT {
     }
 
     @Test
+    @DisplayName("二手日序列把赠送单与付费单分开：赠送完成数不混入付费 GMV")
+    void dailySeriesSeparatesFreeGiftOrdersFromPaidTrade() {
+        long home = 7305L;
+        PublicId paid = insertSecondhandOrder(home, PublicId.random(), PublicId.random());
+        PublicId gift = insertSecondhandOrder(home, PublicId.random(), PublicId.random(), true);
+        PublicId unpaid = insertSecondhandOrder(home, PublicId.random(), PublicId.random());
+        jdbc.update("UPDATE secondhand_order SET payment_state = 'UNPAID', order_state = 'CREATED' WHERE id = ?",
+                bytes(unpaid));
+        jdbc.update("UPDATE secondhand_order SET completed_at = ? WHERE id IN (?, ?)",
+                utc(T0.plusSeconds(120)), bytes(paid), bytes(gift));
+
+        Map<String, Long> metrics = new LinkedHashMap<>();
+        read.dailySeries(AdminReadGateway.TenantScoped.self(home, OPERATOR), T0.minusSeconds(3600),
+                        T0.plusSeconds(3600))
+                .forEach(row -> metrics.merge(row.metric(), row.value(), Long::sum));
+
+        assertThat(metrics.get("secondhandOrderCount")).as("成交订单只包含支付成功的普通二手单")
+                .isEqualTo(1L);
+        assertThat(metrics.get("secondhandGiftOrderCount")).as("单独统计赠送订单").isEqualTo(1L);
+        assertThat(metrics.get("secondhandGmvAmountMinor")).as("赠送和未支付单不进入二手成交额").isEqualTo(1000L);
+        assertThat(metrics.get("secondhandOrderCompletedCount")).isEqualTo(2L);
+        assertThat(metrics.get("secondhandGiftOrderCompletedCount")).as("赠送完成量单独统计").isEqualTo(1L);
+    }
+
+    @Test
+    void dailySeriesCountsOfflineListingsAtRegistrationWithinTheSchoolAndWindow() {
+        long school = 7319L;
+        Instant from = Instant.parse("2026-10-04T00:00:00Z");
+        Instant to = from.plusSeconds(172_800);
+        insertSoldListing(school, from.minusSeconds(1));
+        insertSoldListing(school, from);
+        insertSoldListing(school, from.plusSeconds(86_400));
+        insertSoldListing(school, to);
+        insertSoldListing(school, null);
+        insertSoldListing(OTHER_TENANT, from);
+
+        var scope = AdminReadGateway.TenantScoped.self(school, OPERATOR);
+        assertThat(read.dailySeries(scope, from, to))
+                .containsExactlyInAnyOrder(
+                        new AdminReadGateway.DailySeriesRow("2026-10-04", "secondhandOfflineSoldListingCount", 1L),
+                        new AdminReadGateway.DailySeriesRow("2026-10-05", "secondhandOfflineSoldListingCount", 1L));
+        assertThat(read.funnel(scope, from, to).orderCompletedCount()).isZero();
+    }
+
+    private void insertSoldListing(long school, Instant soldOfflineAt) {
+        jdbc.update("INSERT INTO secondhand_listing(id, tenant_id, seller_id, title, price_minor,"
+                        + " state, created_at, updated_at, sold_offline_at)"
+                        + " VALUES (?, ?, ?, 'offline report fixture', 1000, 'SOLD', ?, ?, ?)",
+                bytes(PublicId.random()), school, bytes(PublicId.random()), utc(T0.minusSeconds(2_592_000)),
+                utc(T0), soldOfflineAt == null ? null : utc(soldOfflineAt));
+    }
+
+    @Test
+    void secondhandEfficiencyUsesFirstPublicListingCohortAndRefundsAtTheCutoff() {
+        long school = 7320L;
+        Instant from = Instant.parse("2026-10-01T00:00:00Z");
+        Instant first = from.plus(1, java.time.temporal.ChronoUnit.DAYS);
+        Instant asOf = from.plus(20, java.time.temporal.ChronoUnit.DAYS);
+        var listings = new java.util.ArrayList<PublicId>();
+        for (int i = 0; i < 10; i++) {
+            listings.add(efficiencyListing(school, first, 1000));
+        }
+        var fields = List.of(new String[]{"BOOKS", "F2F"}, new String[]{"BOOKS", "EXPRESS"},
+                new String[]{"DIGITAL", "F2F"}, new String[]{"BOOKS", "F2F"});
+        for (int i = 0; i < fields.size(); i++) {
+            jdbc.update("UPDATE secondhand_listing SET category='OTHER', trade_mode='EXPRESS_PAID',"
+                            + " first_on_sale_category=?, first_on_sale_trade_mode=? WHERE id=?",
+                    fields.get(i)[0], fields.get(i)[1], bytes(listings.get(i)));
+        }
+        efficiencyListing(school, asOf.minusSeconds(86_400), 1000);
+        efficiencyListing(school, asOf.minusSeconds(172_800), 1000);
+        efficiencyListing(school, first, 0);
+        efficiencyListing(school, from.minusSeconds(1), 1000);
+        efficiencyListing(school, asOf, 1000);
+        efficiencyListing(OTHER_TENANT, first, 1000);
+
+        PublicId laterRefunded = efficiencyOrder(school, listings.get(0), first, 1, false);
+        PublicId partiallyRefunded = efficiencyOrder(school, listings.get(1), first, 2, false);
+        jdbc.update("UPDATE secondhand_order SET payment_state='REFUNDED_PARTIAL', refunded_minor=100 WHERE id=?",
+                bytes(partiallyRefunded));
+        efficiencyOrder(school, listings.get(1), first, 3, false);
+        efficiencyOrder(school, listings.get(2), first, 4, false);
+        efficiencyOrder(school, listings.get(3), first, 8, false);
+        PublicId alreadyRefunded = efficiencyOrder(school, listings.get(4), first, 1, false);
+        efficiencyOrder(school, listings.get(5), first, 7, false);
+        efficiencyOrder(school, listings.get(6), first, 1, true);
+        efficiencyOrder(OTHER_TENANT, listings.get(7), first, 1, false);
+        efficiencyOrder(school, listings.get(8), first, 19, false);
+        auditFullRefund(school, alreadyRefunded, asOf.minusSeconds(1));
+        auditFullRefund(school, laterRefunded, asOf.plusSeconds(1));
+
+        var scope = AdminReadGateway.TenantScoped.self(school, OPERATOR);
+        assertThat(read.secondhandEfficiency(scope, from, asOf))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(10, 2, 3, 5, 345_600L, 1));
+        assertThat(read.secondhandEfficiency(scope, from, asOf,
+                new AdminReadGateway.SecondhandEfficiencyFilter("BOOKS", "F2F")))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(2, 0, 1, 2, 388_800L, 0));
+        assertThat(read.secondhandEfficiency(scope, from, asOf,
+                new AdminReadGateway.SecondhandEfficiencyFilter(null, "F2F")))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(3, 0, 2, 3, 345_600L, 0));
+        assertThat(read.secondhandEfficiency(scope, from, asOf,
+                new AdminReadGateway.SecondhandEfficiencyFilter("OTHER", null)))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(0, 0, 0, 0, null, 0));
+        assertThat(read.secondhandEfficiency(scope, from, asOf.plusSeconds(2)))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(10, 3, 2, 5, 604_800L, 2));
+        assertThat(read.secondhandEfficiency(AdminReadGateway.TenantScoped.self(9997L, OPERATOR), from, asOf))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(0, 0, 0, 0, null, 0));
+    }
+
+    @Test
+    void completionGroupsUseAcceptedPaymentReceiptsAndRecordedDelivery() {
+        long school = 7321L;
+        Instant first = Instant.parse("2026-10-10T00:00:00Z");
+        Instant from = first.plusSeconds(86_400);
+        Instant asOf = from.plusSeconds(86_400);
+        PublicId listing = PublicId.random();
+        PublicId errand = reportOrder(school, listing, first, "ERRAND", false);
+        acceptedReportPayment(school, errand, "WECHAT_FALLBACK", "secondhand.payment-consumed");
+        acceptedReportPayment(school, errand, "TIANQUE", "secondhand.payment-orphan");
+        jdbc.update("""
+                INSERT INTO commerce_command_claim (scoped_key, actor_id, tenant_id, action, result_id,
+                    claimed_at, completed_at)
+                SELECT ?, actor_id, tenant_id, action, result_id, claimed_at, completed_at
+                FROM commerce_command_claim
+                WHERE tenant_id=? AND result_id=? AND action='secondhand.payment-consumed'
+                """, "repeated-receipt-" + errand.value(), school, bytes(errand));
+        auditFullRefund(school, errand, asOf.minusSeconds(1));
+
+        PublicId unknown = reportOrder(school, listing, first, "legacy", false);
+        acceptedReportPayment(OTHER_TENANT, unknown, "WECHAT", "secondhand.payment-consumed");
+        reportOrder(school, listing, first, "IN_PERSON", true);
+        PublicId ambiguous = reportOrder(school, listing, first, "EXPRESS", false);
+        acceptedReportPayment(school, ambiguous, "WECHAT", "secondhand.payment-consumed");
+        acceptedReportPayment(school, ambiguous, "TIANQUE", "secondhand.payment-consumed");
+        reportOrder(school, listing, first.plusSeconds(86_400), "IN_PERSON", false);
+        reportOrder(OTHER_TENANT, listing, first, "ERRAND", false);
+
+        assertThat(read.secondhandCompletionGroups(AdminReadGateway.TenantScoped.self(school, OPERATOR), from, asOf))
+                .containsExactlyInAnyOrder(
+                        new AdminReadGateway.SecondhandCompletionGroup("ERRAND", "WECHAT_FALLBACK", 1, 0, 1),
+                        new AdminReadGateway.SecondhandCompletionGroup("UNKNOWN", "UNKNOWN", 1, 0, 0),
+                        new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "NO_PAYMENT", 0, 1, 0),
+                        new AdminReadGateway.SecondhandCompletionGroup("EXPRESS", "UNKNOWN", 1, 0, 0));
+    }
+
+    private static PublicId reportOrder(long school, PublicId listing, Instant first, String delivery, boolean gift) {
+        PublicId id = efficiencyOrder(school, listing, first, 1, gift);
+        jdbc.update("UPDATE secondhand_order SET carrier_code=? WHERE id=?", delivery, bytes(id));
+        return id;
+    }
+
+    @Test
+    void reportsSettledZeroPaySubsidizedOrdersWithNoPaymentChannel() {
+        long school = 7324L;
+        Instant first = Instant.parse("2026-10-10T00:00:00Z");
+        Instant cutoff = first.plusSeconds(864_000);
+        PublicId completed = zeroPayReportOrder(school, first, false);
+        auditSubsidySettlement(school, completed, first.plusSeconds(86_401));
+        PublicId laterRefunded = reportOrder(school, efficiencyListing(school, first, 1000), first, "IN_PERSON", false);
+        acceptedReportPayment(school, laterRefunded, "WECHAT", "secondhand.payment-consumed");
+        auditFullRefund(school, laterRefunded, cutoff.plusSeconds(1));
+        PublicId laterSettled = zeroPayReportOrder(school, first, false);
+        auditSubsidySettlement(school, laterSettled, cutoff.plusSeconds(1));
+        PublicId testOrder = zeroPayReportOrder(school, first, true);
+        auditSubsidySettlement(school, testOrder, first.plusSeconds(86_403));
+        PublicId cancelled = zeroPayReportOrder(school, first, false);
+        jdbc.update("UPDATE secondhand_order SET order_state='CANCELLED', completed_at=NULL WHERE id=?",
+                bytes(cancelled));
+        PublicId foreignEvidence = zeroPayReportOrder(school, first, false);
+        auditSubsidySettlement(OTHER_TENANT, foreignEvidence, first.plusSeconds(86_404));
+        reportOrder(school, efficiencyListing(school, first, 0), first, "IN_PERSON", true);
+
+        var scope = AdminReadGateway.TenantScoped.self(school, OPERATOR);
+        assertThat(read.secondhandEfficiency(scope, first, cutoff))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(6, 0, 2, 2, 86_400L, 0));
+        assertThat(read.secondhandCompletionGroups(scope, first, cutoff))
+                .containsExactlyInAnyOrder(
+                        new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "NO_PAYMENT", 1, 1, 0, 1),
+                        new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "WECHAT", 1, 0, 0, 0));
+        assertThat(read.secondhandEfficiency(scope, first, cutoff.plusSeconds(2)))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(6, 0, 2, 2, 86_400L, 1));
+        assertThat(read.secondhandCompletionGroups(scope, first, cutoff.plusSeconds(2)))
+                .containsExactlyInAnyOrder(
+                        new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "NO_PAYMENT", 2, 1, 0, 1),
+                        new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "WECHAT", 1, 0, 1, 0));
+    }
+
+    private static PublicId zeroPayReportOrder(long school, Instant first, boolean testOrder) {
+        PublicId order = reportOrder(school, efficiencyListing(school, first, 1000), first, "IN_PERSON", false);
+        jdbc.update("UPDATE secondhand_order SET paid_at=NULL, paid_minor=0, payment_state='UNPAID',"
+                + " escrow_state='NONE', settlement_state='SETTLED' WHERE id=?", bytes(order));
+        if (testOrder) {
+            assertThat(orderReporting.compareAndSet(school, order,
+                    new SecondhandOrderReportingGateway.Classification(false, 0), true)).isTrue();
+        }
+        return order;
+    }
+
+    private static void auditSubsidySettlement(long school, PublicId order, Instant at) {
+        jdbc.update("""
+                INSERT INTO trade_order_move (id, tenant_id, aggregate_type, aggregate_id, action,
+                    order_state_from, order_state_to, payment_state_from, payment_state_to,
+                    settlement_state_from, settlement_state_to, operator_id, operator_role, reason, moved_at, to_version)
+                VALUES (?, ?, 'secondhand_order', ?, 'secondhand.subsidy.settled', 'COMPLETED', 'COMPLETED',
+                    'UNPAID', 'UNPAID', 'NOT_SETTLED', 'SETTLED', ?, 'SYSTEM', 'fixture', ?, 2)
+                """, bytes(PublicId.random()), school, bytes(order), bytes(OPERATOR), utc(at));
+    }
+
+    @Test
+    void testClassificationIsVersionedAndSeparatesCompletedOrdersFromProductionMetrics() {
+        long school = 7322L;
+        Instant first = Instant.parse("2026-10-10T00:00:00Z");
+        Instant cutoff = first.plusSeconds(864_000);
+        var listing = efficiencyListing(school, first, 1_000);
+        var order = reportOrder(school, listing, first, "IN_PERSON", false);
+        var gateway = orderReporting;
+        var scope = AdminReadGateway.TenantScoped.self(school, OPERATOR);
+        var before = gateway.find(school, order).orElseThrow();
+        assertThat(before.version()).isZero();
+        assertThat(gateway.compareAndSet(OTHER_TENANT, order, before, true)).isFalse();
+        assertThat(gateway.compareAndSet(school, order, before, true)).isTrue();
+        assertThat(gateway.compareAndSet(school, order, before, false)).isFalse();
+        assertThat(read.secondhandCompletionGroups(scope, first, cutoff))
+                .containsExactly(new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "UNKNOWN", 0, 0, 0, 1));
+        assertThat(read.secondhandEfficiency(scope, first, cutoff).soldWithinSevenDaysCount()).isZero();
+        var marked = gateway.find(school, order).orElseThrow();
+        assertThat(marked.testOrder()).isTrue();
+        assertThat(gateway.compareAndSet(school, order, marked, false)).isTrue();
+        assertThat(read.secondhandCompletionGroups(scope, first, cutoff))
+                .containsExactly(new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "UNKNOWN", 1, 0, 0, 0));
+        assertThat(read.secondhandEfficiency(scope, first, cutoff).soldWithinSevenDaysCount()).isEqualTo(1);
+    }
+
+    @Test
+    void classificationAuditFailureRollsBackOrderAndAllowsSameKeyRetry() {
+        long school = 7323L;
+        PublicId order = reportOrder(school, PublicId.random(), T0, "IN_PERSON", false);
+        var operator = new ActiveTenant(OPERATOR, school, school, ActorRole.SCHOOL_ADMIN, 1L, Set.of());
+        var dsl = V2TestSchemas.transactionalDsl(V2TestSchemas.dataSource(MYSQL));
+        var transactions = new JooqUnitOfWork(dsl);
+        var commands = new JooqIdempotentCommandRepository(dsl);
+        var gateway = new JooqSecondhandOrderReportingGateway(dsl, commands);
+        var time = TimeProvider.fixed(T0);
+        var failingAudit = mock(OperationAuditGateway.class);
+        doThrow(new IllegalStateException("audit unavailable")).when(failingAudit).append(any());
+        var failingService = new SecondhandOrderReportingService(gateway,
+                new AdminAuditService(failingAudit, time), transactions, time);
+        var key = IdempotencyKey.of("secondhand-reporting-audit-retry");
+        String scopedKey = key.scopedTo(OPERATOR, SecondhandOrderReportingGateway.ACTION);
+        String reason = "验证报表分类操作审计";
+
+        assertThatThrownBy(() -> failingService.classify(operator, order, true, 0, reason, key, null, "reporting-audit"))
+                .isInstanceOf(IllegalStateException.class).hasMessage("audit unavailable");
+        assertThat(gateway.find(school, order)).contains(new SecondhandOrderReportingGateway.Classification(false, 0));
+        assertThat(commands.lookup(scopedKey)).isEmpty();
+
+        var service = new SecondhandOrderReportingService(gateway,
+                new AdminAuditService(new JooqOperationAuditGateway(dsl, new AesGcmCipher(CIPHER_KEY)), time),
+                transactions, time);
+        var applied = service.classify(operator, order, true, 0, reason, key, null, "reporting-audit");
+        assertThat(applied).isEqualTo(new SecondhandOrderReportingGateway.Classification(true, 1));
+        assertThat(service.classify(operator, order, true, 0, reason, key, null, "reporting-audit")).isEqualTo(applied);
+        assertThat(gateway.find(school, order)).contains(applied);
+        assertThat(commands.lookup(scopedKey)).hasValueSatisfying(claim -> assertThat(claim.completed()).isTrue());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_audit WHERE tenant_id=? AND target_id=?",
+                Integer.class, school, order.value())).isEqualTo(1);
+    }
+
+    private static void acceptedReportPayment(long tenant, PublicId order, String channel, String action) {
+        PublicId payment = PublicId.random();
+        jdbc.update("""
+                INSERT INTO payment_order (id, tenant_id, payer_id, biz_type, biz_id, amount_minor, currency, state,
+                    channel, paid_at, out_trade_no, idempotency_key, version, created_at, updated_at)
+                SELECT ?, ?, buyer_id, 'SECONDHAND', id, paid_minor, currency, 'REFUNDED_PARTIAL',
+                    ?, paid_at, ?, ?, 1, created_at, updated_at
+                FROM secondhand_order WHERE id=?
+                """, bytes(payment), tenant, channel, "PC-" + payment.value(), "idem-" + payment.value(), bytes(order));
+        jdbc.update("""
+                INSERT INTO commerce_command_claim (scoped_key, actor_id, tenant_id, action, result_id,
+                    claimed_at, completed_at)
+                SELECT ?, ?, ?, ?, id, paid_at, paid_at FROM secondhand_order WHERE id=?
+                """, "receipt-" + payment.value(), bytes(payment), tenant, action, bytes(order));
+    }
+
+    private static PublicId efficiencyListing(long school, Instant firstAt, int firstPrice) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO secondhand_listing(id, tenant_id, seller_id, title, price_minor,"
+                        + " state, created_at, updated_at, first_sale_observed, first_on_sale_at, first_on_sale_price_minor)"
+                        + " VALUES (?, ?, ?, 'efficiency fixture', ?, 'ON_SALE', ?, ?, 1, ?, ?)",
+                bytes(id), school, bytes(PublicId.random()), firstPrice, utc(firstAt.minusSeconds(90)),
+                utc(firstAt), utc(firstAt), firstPrice);
+        return id;
+    }
+
+    private static PublicId efficiencyOrder(long school, PublicId listing, Instant firstAt, long days, boolean gift) {
+        PublicId order = insertSecondhandOrder(school, PublicId.random(), PublicId.random(), gift);
+        jdbc.update("UPDATE secondhand_order SET listing_id=?, order_state='COMPLETED',"
+                        + " completed_at=?, paid_at=?, paid_minor=? WHERE id=?",
+                bytes(listing), utc(firstAt.plus(days, java.time.temporal.ChronoUnit.DAYS)),
+                gift ? null : utc(firstAt.plusSeconds(30)), gift ? 0 : 1000, bytes(order));
+        return order;
+    }
+
+    private static void auditFullRefund(long school, PublicId order, Instant at) {
+        jdbc.update("""
+                INSERT INTO trade_order_move (id, tenant_id, aggregate_type, aggregate_id, action,
+                    order_state_from, order_state_to, payment_state_from, payment_state_to,
+                    settlement_state_from, settlement_state_to, operator_id, operator_role, reason, moved_at, to_version)
+                VALUES (?, ?, 'secondhand_order', ?, 'secondhand.refund-receipt', 'COMPLETED', 'COMPLETED',
+                    'REFUND_REQUESTED', 'REFUNDED_FULL', 'SETTLED', 'SETTLED', ?, 'SYSTEM', 'fixture', ?, 2)
+                """, bytes(PublicId.random()), school, bytes(order), bytes(OPERATOR), utc(at));
+        jdbc.update("UPDATE secondhand_order SET payment_state='REFUNDED_FULL', refunded_minor=paid_minor WHERE id=?",
+                bytes(order));
+    }
+
+    @Test
     @DisplayName("转化漏斗：窗口内下单/支付/完成按各自时刻计数；空窗口与别校为 0")
     void funnelCountsIndependentFactsInWindow() {
         PublicId paidOrder = insertSecondhandOrder(PublicId.random(), PublicId.random());
@@ -631,6 +959,35 @@ class AdminReadModelIT {
         assertThat(otherTenant.orderCreatedCount()).isZero();
         assertThat(otherTenant.orderPaidCount()).isZero();
         assertThat(otherTenant.errandOrderCreatedCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("付费二手漏斗排除赠送领取与交付，赠送仍进入独立日序列")
+    void paidTradeFunnelExcludesFreeGifts() {
+        long school = 7306L;
+        for (int priceMinor : new int[]{1000, 0}) {
+            jdbc.update("INSERT INTO secondhand_listing(id, tenant_id, seller_id, title, price_minor,"
+                            + " state, created_at, updated_at) VALUES (?, ?, ?, 'funnel fixture', ?, 'ON_SALE', ?, ?)",
+                    bytes(PublicId.random()), school, bytes(PublicId.random()), priceMinor,
+                    utc(T0), utc(T0));
+        }
+        PublicId paid = insertSecondhandOrder(school, PublicId.random(), PublicId.random());
+        PublicId gift = insertSecondhandOrder(school, PublicId.random(), PublicId.random(), true);
+        jdbc.update("UPDATE secondhand_order SET completed_at = ? WHERE id IN (?, ?)",
+                utc(T0.plusSeconds(120)), bytes(paid), bytes(gift));
+
+        var funnel = read.funnel(AdminReadGateway.TenantScoped.self(school, OPERATOR),
+                T0.minusSeconds(3600), T0.plusSeconds(3600));
+        assertThat(funnel.listingCreatedCount()).isEqualTo(1L);
+        assertThat(funnel.orderCreatedCount()).isEqualTo(1L);
+        assertThat(funnel.orderCompletedCount()).isEqualTo(1L);
+
+        Map<String, Long> series = new LinkedHashMap<>();
+        read.dailySeries(AdminReadGateway.TenantScoped.self(school, OPERATOR),
+                        T0.minusSeconds(3600), T0.plusSeconds(3600))
+                .forEach(row -> series.merge(row.metric(), row.value(), Long::sum));
+        assertThat(series.get("secondhandGiftOrderCount")).isEqualTo(1L);
+        assertThat(series.get("secondhandGiftOrderCompletedCount")).isEqualTo(1L);
     }
 
     // ------------------------------------------------------------------ 审计：真表往返
@@ -1059,16 +1416,24 @@ class AdminReadModelIT {
     }
 
     private static PublicId insertSecondhandOrder(long tenantId, PublicId buyer, PublicId seller) {
+        return insertSecondhandOrder(tenantId, buyer, seller, false);
+    }
+
+    private static PublicId insertSecondhandOrder(long tenantId, PublicId buyer, PublicId seller,
+                                                  boolean freeGift) {
         PublicId id = PublicId.random();
         // order_no 上的是 (tenant_id, order_no) 唯一键，而 UUIDv7 的前 8 位是毫秒时间戳：
         // 截前缀做订单号会在同一毫秒内的两行间撞键（本 IT 第一跑就是这么炸的）。
         jdbc.update("INSERT INTO secondhand_order (id, tenant_id, order_no, listing_id, buyer_id, seller_id,"
                 + " item_title, amount_minor, currency, order_state, payment_state, shipping_state,"
-                + " escrow_state, settlement_state, refunded_minor, version, created_at, updated_at)"
-                + " VALUES (?, ?, ?, ?, ?, ?, '冒烟商品', 1000, 'CNY', 'PAID', 'PAID', 'NOT_SHIPPED',"
-                + " 'HELD', 'NOT_SETTLED', 0, 1, ?, ?)",
+                + " escrow_state, settlement_state, refunded_minor, free_gift, gift_claim_deadline_at,"
+                + " version, created_at, updated_at)"
+                + " VALUES (?, ?, ?, ?, ?, ?, '冒烟商品', ?, 'CNY', ?, ?, 'NOT_SHIPPED',"
+                + " ?, 'NOT_SETTLED', 0, ?, ?, 1, ?, ?)",
                 bytes(id), tenantId, "SH-" + id.value(), bytes(PublicId.random()), bytes(buyer),
-                bytes(seller), utc(T0), utc(T0));
+                bytes(seller), freeGift ? 0 : 1000, freeGift ? "RESERVED" : "PAID",
+                freeGift ? "UNPAID" : "PAID", freeGift ? "NONE" : "HELD", freeGift ? 1 : 0,
+                freeGift ? utc(T0.plusSeconds(3600)) : null, utc(T0), utc(T0));
         return id;
     }
 
@@ -1213,17 +1578,29 @@ class AdminReadModelIT {
     void orderFiltersApplyToBothSidesOfTheUnion() {
         long tenant = 7422L;
         PublicId secondhand = insertSecondhandOrder(tenant, PublicId.random(), PublicId.random());
+        PublicId gift = insertSecondhandOrder(tenant, PublicId.random(), PublicId.random(), true);
         PublicId errand = insertErrandOrder(tenant, PublicId.random(), PublicId.random());
         AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant, OPERATOR);
 
         assertThat(recordIds(read.list(scope, "order", null, 20, AdminReadGateway.AdminFilter.none()).items()))
-                .as("两表并成一集：不带筛选时二手与跑腿都在").containsExactlyInAnyOrder(secondhand.value(), errand.value());
+                .as("订单并成一集：赠送二手、普通二手与跑腿都在")
+                .containsExactlyInAnyOrder(secondhand.value(), gift.value(), errand.value());
+        assertThat(field(onlyRow(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter(null, null, "SECONDHAND", null, null, null, true)).items(),
+                gift), "freeGift")).isEqualTo("1");
+        assertThat(recordIds(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter(null, null, "SECONDHAND", null, null, null, true)).items()))
+                .containsExactly(gift.value());
+        assertThat(recordIds(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter(null, null, "SECONDHAND", null, null, null, false)).items()))
+                .containsExactly(secondhand.value());
         assertThat(recordIds(read.list(scope, "order", null, 20,
                 new AdminReadGateway.AdminFilter(null, null, "ERRAND", null)).items()))
                 .containsExactly(errand.value());
         assertThat(recordIds(read.list(scope, "order", null, 20,
                 new AdminReadGateway.AdminFilter(null, null, "SECONDHAND", null)).items()))
-                .containsExactly(secondhand.value());
+                .as("bizType=SECONDHAND 应包括普通二手单与赠送二手单；只有 freeGift=false 才排除赠送单")
+                .containsExactlyInAnyOrder(secondhand.value(), gift.value());
         // 夹具种的二手是 PAID、跑腿是 ACCEPTED：按 PAID 筛只剩二手那行，按 ACCEPTED 筛只剩跑腿那行
         assertThat(recordIds(read.list(scope, "order", null, 20,
                 new AdminReadGateway.AdminFilter("PAID", null, null, null)).items()))

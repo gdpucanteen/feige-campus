@@ -190,17 +190,24 @@ class ErrandRiderQuotaServerSideTest {
     @DisplayName("列表：PUBLISHER 与 RIDER 各看到自己那一份，他校的同名当事人一条都翻不到")
     void listMineIsPartyAndTenantScoped() {
         ErrandOrder mine = paid(placed(TENANT_A, publisherA));
-        paid(placed(TENANT_A, publisherB));
+        ErrandOrder paidOther = paid(placed(TENANT_A, publisherB));
+        ErrandOrder paidMine = paid(placed(TENANT_A, publisherA));
         ErrandOrder foreign = paid(placed(TENANT_B, publisherB));
         service.acceptOwnOrder(mine.orderId(), consent(), actor(rider, TENANT_A), "accept-mine");
 
         assertThat(pageOf(actor(publisherA, TENANT_A), PartyRole.PUBLISHER).items())
-                .extracting(ErrandOrder::orderId).containsExactly(mine.orderId());
+                .extracting(ErrandOrder::orderId).containsExactlyInAnyOrder(mine.orderId(), paidMine.orderId());
         assertThat(pageOf(actor(publisherA, TENANT_A), PartyRole.RIDER).items()).isEmpty();
         assertThat(pageOf(actor(rider, TENANT_A), PartyRole.RIDER).items())
                 .extracting(ErrandOrder::orderId).containsExactly(mine.orderId());
         assertThat(pageOf(actor(publisherB, TENANT_B), PartyRole.PUBLISHER).items())
                 .extracting(ErrandOrder::orderId).containsExactly(foreign.orderId());
+        assertThat(service.listMine(actor(publisherA, TENANT_A), new ListErrands(PartyRole.PUBLISHER, null, 20,
+                ErrandOrderState.ACCEPTED)).items())
+                .extracting(ErrandOrder::orderId).containsExactly(mine.orderId());
+        assertThat(service.listMine(actor(publisherA, TENANT_A), new ListErrands(PartyRole.PUBLISHER, null, 20,
+                ErrandOrderState.PAID)).items())
+                .extracting(ErrandOrder::orderId).containsExactly(paidMine.orderId());
     }
 
     @Test

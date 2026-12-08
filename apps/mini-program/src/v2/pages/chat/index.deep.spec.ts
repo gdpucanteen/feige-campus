@@ -38,6 +38,8 @@ const { taro, identity, contentApi, sockets } = vi.hoisted(() => ({
   },
   identity: { me: vi.fn() },
   contentApi: {
+    getDmConversation: vi.fn(),
+    getDmMessageContext: vi.fn(),
     dmMessagesPager: vi.fn(),
     markDmMessageRead: vi.fn(),
     recallDmMessage: vi.fn(),
@@ -64,6 +66,10 @@ const { taro, identity, contentApi, sockets } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({
   default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
   usePullDownRefresh: vi.fn(),
+  // 同 index.spec：chat-bottom-slot 的 LowcodeShell 需要这两个生命周期钩子。
+  useDidShow: vi.fn(),
+  useDidHide: vi.fn(),
+  usePageScroll: vi.fn(),
 }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
@@ -83,7 +89,14 @@ function message(id: string, overrides: Record<string, unknown> = {}): Record<st
 
 async function mountChat(): Promise<VueWrapper<unknown>> {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+  const wrapper = mount(mod.default, {
+    global: {
+      config: { warnHandler: () => undefined },
+      // 同 index.spec：两个低代码壳（chat-shell + chat-bottom-slot）在本文件只做占位，
+      // 避免它们的异步取数占用聊天 API 的 mock 序列。
+      stubs: { LowcodeShell: true },
+    },
+  })
   await flushPromises()
   return wrapper
 }
@@ -107,7 +120,11 @@ type ChatVm = {
   loadPeerCard: () => Promise<void>
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  const { stopRealtimeNotifications } = await import('../../services/realtime-notify')
+  stopRealtimeNotifications()
+  contentApi.getDmConversation.mockResolvedValue({ id: 'c-1', peerUserId: 'peer-u-1', peerHandle: '同学小李',
+    pendingRequest: false, requestRole: 'NONE', muted: false })
   vi.clearAllMocks()
   // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
   resetToastDedupeForTest()
@@ -182,7 +199,7 @@ describe('v2 私聊深层 · 菜单 onMenuSelect 全分支', () => {
 
     taro.showModal.mockResolvedValue({ confirm: true })
     await vm.onMenuSelect('block')
-    expect(contentApi.setUserBlocked).toHaveBeenCalledWith(expect.objectContaining({ targetUserId: 'peer-u-1', blocked: true }))
+    expect(contentApi.setUserBlocked).toHaveBeenCalledWith(expect.objectContaining({ targetUserId: 'peer-u-1', blocked: true }), expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已拉黑，双方将无法互发私信' }))
 
     contentApi.setUserBlocked.mockRejectedValue(new Error('boom'))
@@ -195,7 +212,7 @@ describe('v2 私聊深层 · 菜单 onMenuSelect 全分支', () => {
     const wrapper = await mountChat()
     const vm = wrapper.vm as unknown as ChatVm
     await vm.onMenuSelect('restrict')
-    expect(contentApi.setUserRestricted).toHaveBeenCalledWith(expect.objectContaining({ targetUserId: 'peer-u-1', restricted: true }))
+    expect(contentApi.setUserRestricted).toHaveBeenCalledWith(expect.objectContaining({ targetUserId: 'peer-u-1', restricted: true }), expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '已限制' }))
 
     contentApi.setUserRestricted.mockRejectedValue(new Error('boom'))
@@ -212,7 +229,7 @@ describe('v2 私聊深层 · 菜单 onMenuSelect 全分支', () => {
     const wrapper = await mountChat()
     const vm = wrapper.vm as unknown as ChatVm
     await vm.submitReport('HARASSMENT')
-    expect(contentApi.reportUser).toHaveBeenCalledWith('peer-u-1', expect.objectContaining({ reason: 'HARASSMENT' }))
+    expect(contentApi.reportUser).toHaveBeenCalledWith('peer-u-1', expect.objectContaining({ reason: 'HARASSMENT' }), expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '举报已提交，我们会尽快处理' }))
 
     contentApi.reportUser.mockRejectedValue(new Error('boom'))

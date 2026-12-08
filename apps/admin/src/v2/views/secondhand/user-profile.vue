@@ -30,6 +30,8 @@
         </el-form-item>
       </el-form>
 
+      <p v-if="notice" class="v2-sh-profile__notice">{{ notice }}</p>
+
       <div v-if="phase === 'loading'" class="v2-sh-profile__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-sh-profile__phase v2-sh-profile__phase--error">
         <p>{{ errorText }}</p>
@@ -45,7 +47,7 @@
               {{ verificationStatusText(profile.verification) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.secondhandProfile.auditedAtLabel')">{{ profile.auditedAt }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandProfile.auditedAtLabel')">{{ formatRfc3339(profile.auditedAt) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.secondhandProfile.ratingLabel')">
             {{ ratingText }}
           </el-descriptions-item>
@@ -263,14 +265,30 @@ const userId = ref('')
 const reason = ref('')
 const profile = ref<SecondhandUserProfile | null>(null)
 
+/** 前置校验提示（独立于 phase：校验失败不打断已加载的档案视图，只在表单下给可行动文案）。 */
+const notice = ref('')
+
 async function lookupByPhone(): Promise<void> {
   if (busy.value) return
-  if (!/^\d{11}$/.test(phone.value.trim()) || reason.value.trim().length < 4) return
+  notice.value = ''
+  // 前置校验失败不再静默返回（此前按钮可点、点了没反应）：给可行动的提示。
+  if (!/^\d{11}$/.test(phone.value.trim())) {
+    notice.value = t('admin.v2.secondhandProfile.phoneFormatInvalid')
+    return
+  }
+  if (reason.value.trim().length < 4) {
+    notice.value = t('admin.v2.secondhandProfile.reasonTooShort')
+    return
+  }
   busy.value = true
   phase.value = 'loading'
   errorText.value = ''
   try {
     const lookup = await lookupSecondhandUserByPhone(phone.value.trim(), reason.value.trim())
+    // 换人查询先清掉上一份档案与好评率：表单马上要指向新用户，
+    // 屏上却还挂着上一个人的完整画像（身份/订单/评价全串号），比空屏危险得多。
+    profile.value = null
+    rating.value = null
     userId.value = lookup.userId
     phase.value = 'ready'
   } catch (cause) {
@@ -283,7 +301,15 @@ async function lookupByPhone(): Promise<void> {
 
 async function load(): Promise<void> {
   if (busy.value) return
-  if (!userId.value.trim() || reason.value.trim().length < 4) return
+  notice.value = ''
+  if (!userId.value.trim()) {
+    notice.value = t('admin.v2.secondhandProfile.userIdRequired')
+    return
+  }
+  if (reason.value.trim().length < 4) {
+    notice.value = t('admin.v2.secondhandProfile.reasonTooShort')
+    return
+  }
   busy.value = true
   phase.value = 'loading'
   errorText.value = ''
@@ -304,7 +330,7 @@ async function load(): Promise<void> {
   }
 }
 
-defineExpose({ phase, errorText, phone, userId, reason, profile, load, lookupByPhone })
+defineExpose({ phase, errorText, notice, phone, userId, reason, profile, load, lookupByPhone })
 </script>
 
 <style scoped>
@@ -313,6 +339,11 @@ defineExpose({ phase, errorText, phone, userId, reason, profile, load, lookupByP
 }
 .v2-sh-profile__note {
   margin-bottom: 16px;
+}
+.v2-sh-profile__notice {
+  margin: 0 0 8px;
+  color: var(--feige-warning, #b8860b);
+  font-size: 13px;
 }
 .v2-sh-profile__phase {
   padding: 48px 0;

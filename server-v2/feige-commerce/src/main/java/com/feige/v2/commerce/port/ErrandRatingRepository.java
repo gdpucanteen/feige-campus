@@ -20,6 +20,8 @@ public interface ErrandRatingRepository {
 
     List<ErrandRating> findForOrder(long tenantId, PublicId orderId);
 
+    List<ErrandRating> adminView(long tenantId, PublicId orderId, boolean includeComment);
+
     /**
      * 订单评价事实：发单人、接单骑手（未接单为空）、状态、最后变更时刻。
      * completed 语义 = state 以 COMPLETED 开头（COMPLETED_MANUAL/AUTO/ADMIN 三种完结态）；

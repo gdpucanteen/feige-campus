@@ -89,6 +89,14 @@ describe('v2 今日任务', () => {
     wrapper.unmount()
   })
 
+  it('未登记任务码直出原码，不误标成"成交"', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { taskName: (code: string) => string }
+    expect(vm.taskName('FUTURE_TASK')).toBe('FUTURE_TASK')
+    expect(vm.taskName('FUTURE_TASK')).not.toBe(vm.taskName('TRADE'))
+    wrapper.unmount()
+  })
+
   it('加载失败：展示错误态与重试入口', async () => {
     growthApi.getTodayGrowthTasks.mockRejectedValue(new Error('network'))
     const wrapper = await mountPage()

@@ -169,8 +169,8 @@
 
       <view class="v2-invite__card">
         <text class="v2-invite__card-title">{{ t('mini.invite.redeemTitle') }}</text>
-        <input
-          v-model="redeemInput"
+        <input v-model="redeemInput" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-invite__input"
           :placeholder="t('mini.invite.redeemPlaceholder')"
           maxlength="16"
@@ -188,9 +188,9 @@
     <!-- 邀请海报（V137）：H5 = canvas 合成后出 dataURL 预览；weapp = canvas 2d 节点现画即预览。
          产物都是"品牌名 + 邀请码 + 二维码 + 引导文案"，见 paintInvitePoster。 -->
     <view v-if="posterOpen" class="v2-invite__poster-mask" @tap="closePoster">
-      <view class="v2-invite__poster-panel" @tap.stop>
+      <scroll-view class="v2-invite__poster-panel" scroll-y :show-scrollbar="false" @tap.stop>
         <text class="v2-invite__poster-title">{{ t('mini.invite.posterTitle') }}</text>
-        <canvas v-if="isWeapp" id="invitePosterCanvas" type="2d" class="v2-invite__poster-canvas" />
+        <canvas v-if="isWeapp" id="invitePosterCanvas" type="2d" class="v2-invite__poster-canvas v2-invite__poster-canvas--draw" />
         <image
           v-else-if="posterDataUrl"
           class="v2-invite__poster-canvas"
@@ -209,7 +209,7 @@
           </button>
         </view>
         <text class="v2-invite__hint">{{ t('mini.invite.posterSaveHint') }}</text>
-      </view>
+      </scroll-view>
     </view>
   </view>
   </LowcodeShell>
@@ -588,7 +588,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style scoped>
-.v2-invite { min-height: 100vh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
+.v2-invite { min-height: 100vh; min-height: 100dvh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
 .v2-invite__hero { padding: 8rpx 4rpx 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
 .v2-invite__intro { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
 .v2-invite__stats { display: flex; gap: 16rpx; margin-bottom: 20rpx; }
@@ -660,9 +660,13 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 .v2-invite__invitees-retry { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 /* 海报浮层：mask 点击收起，panel 阻断冒泡；canvas/预览图同宽等比。
    不用 inset 简写（weapp WXSS 老基础库不识别，浮层会失效），四边显式写。 */
-.v2-invite__poster-mask { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 40rpx; box-sizing: border-box; }
-.v2-invite__poster-panel { width: 100%; max-width: 640rpx; max-height: 86vh; overflow-y: auto; padding: var(--feige-card-pad-lg); border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 16rpx; box-sizing: border-box; }
+.v2-invite__poster-mask { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: var(--feige-z-sheet-mask); padding: 40rpx; box-sizing: border-box; }
+.v2-invite__poster-panel { width: 100%; max-width: 640rpx; max-height: 86vh; padding: var(--feige-card-pad-lg) var(--feige-card-pad-lg) calc(var(--feige-card-pad-lg) + env(safe-area-inset-bottom)); border-radius: var(--feige-radius-md); background: var(--feige-surface); display: flex; flex-direction: column; gap: 16rpx; box-sizing: border-box; }
 .v2-invite__poster-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); text-align: center; }
 .v2-invite__poster-canvas { width: 100%; border-radius: var(--feige-radius-sm); }
+/* weapp 的 canvas type="2d" 默认 CSS 盒 300×150，只给宽度会留下 150px 高度，
+   600×840 的邀请海报被压扁；面板内容宽恒为 640rpx - 28rpx×2 = 584rpx，等比即 818rpx。
+   image（H5）走 widthFix 自适应高度，不需要这条。 */
+.v2-invite__poster-canvas--draw { height: 818rpx; }
 .v2-invite__poster-loading { height: 400rpx; display: flex; align-items: center; justify-content: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); background: var(--feige-surface-muted); }
 </style>

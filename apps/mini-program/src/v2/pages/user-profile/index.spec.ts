@@ -51,6 +51,7 @@ const { taro, identity, contentApi, tradeApi } = vi.hoisted(() => ({
     // 好评率外显（GET /users/{id}/rating）：默认空态，页面 totalCount=0 显示"暂无评价"
     getUserRating: vi.fn((): Promise<{ positiveCount: number; totalCount: number; rate: number; rating: string }> =>
       Promise.resolve({ positiveCount: 0, totalCount: 0, rate: 0, rating: '暂无评价' })),
+    getSellerSummary: vi.fn(() => Promise.resolve({ sellerUserId: 'u-9', soldCount: 3 })),
   },
 }))
 
@@ -479,6 +480,17 @@ describe('v2 用户主页 · 在售橱窗（#3）', () => {
     wrapper.unmount()
   })
 
+  it('从二手商品进入时仅展示完成卖单数，不拉取全站好评率', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { userId: 'u-9', source: 'SECONDHAND' } } })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(tradeApi.getSellerSummary).toHaveBeenCalledWith('u-9')
+    expect(tradeApi.getUserRating).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('已售出 3 件')
+    expect(wrapper.text()).not.toContain('暂无评价')
+    wrapper.unmount()
+  })
+
   it('橱窗失败静默降级：listUserListings 拒绝时列表清空、不拖垮主页内容流', async () => {
     tradeApi.listUserListings.mockRejectedValue(new V2ApiError({
       code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500, message: '网关异常',
@@ -596,7 +608,7 @@ describe('v2 用户主页 · 计数与下拉刷新（论坛 P3-8）', () => {
     const wrapper = await mountPage()
     await flushPromises()
 
-    const tags = wrapper.findAll('.v2-user__item-state')
+    const tags = wrapper.findAll('.feige-post-card__state-tag')
     expect(tags).toHaveLength(1)
     expect(tags[0]!.text()).toBe('审核中')
     wrapper.unmount()
@@ -610,7 +622,7 @@ describe('v2 用户主页 · 计数与下拉刷新（论坛 P3-8）', () => {
     const wrapper = await mountPage()
     await flushPromises()
 
-    expect(wrapper.find('.v2-user__item-state').text()).toBe('已下架')
+    expect(wrapper.find('.feige-post-card__state-tag').text()).toBe('已下架')
     wrapper.unmount()
   })
 })

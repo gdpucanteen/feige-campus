@@ -26,6 +26,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     },
     getMyRiderEligibility: vi.fn(),
     getMyRiderProfile: vi.fn(),
+    getMyRiderTrainingExam: vi.fn(),
     submitMyRiderEligibility: vi.fn(),
     submitMyRiderTrainingExam: vi.fn(),
     updateMyRiderProfile: vi.fn(),
@@ -82,6 +83,18 @@ function riderProfile(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
+const RIDER_EXAM_VERSION = 'rider-training-2026-11-v1'
+function riderTrainingExam(overrides: Record<string, unknown> = {}) {
+  const examVersion = String(overrides.examVersion ?? RIDER_EXAM_VERSION)
+  return {
+    examVersion,
+    passScore: 80,
+    passed: false,
+    questionIds: Array.from({ length: 20 }, (_, index) => `${examVersion}-q${String(index + 1).padStart(2, '0')}`),
+    ...overrides,
+  }
+}
+
 async function mountPage(): Promise<VueWrapper<unknown>> {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, {
@@ -117,16 +130,23 @@ type RiderVm = {
   saveProfile: () => Promise<void>
   trainingPassed: boolean
   examAnswers: Record<number, number>
+  examScore: number
+  examCorrectCount: number
   examPassed: boolean
   examSubmitting: boolean
   examError: string
   submitExam: () => Promise<void>
+  startExam: () => void
+  closeTraining: () => void
+  openTraining: () => void
+  trainingView: string
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  trade.getMyRiderTrainingExam.mockResolvedValue(riderTrainingExam())
   // 默认未入驻：档案 404 + 无资格记录
   trade.getMyRiderProfile.mockRejectedValue(notFound())
   trade.getMyRiderEligibility.mockRejectedValue(notFound())
@@ -146,7 +166,8 @@ describe('v2 骑手入驻页 · 未入驻', () => {
 
   it('材料必须真实直传（VERIFICATION_PROOF）；至少一份材料 + 协议勾选才可提交', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility({ requiredDocuments: [] }))
-    // 已通过培训考试（本地缓存标记）：本用例只覆盖材料/协议前置，考试流程本身另有专测
+    // 服务端已记录通过：本用例只覆盖材料/协议前置，考试流程本身另有专测
+    trade.getMyRiderTrainingExam.mockResolvedValue(riderTrainingExam({ passed: true }))
     taro.getStorageSync.mockReturnValue('1')
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
@@ -221,6 +242,7 @@ describe('v2 骑手入驻页 · 未入驻', () => {
 
   it('提交材料失败（服务端 400）→ 不伪装成功，信封错误展示', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility({ requiredDocuments: [] }))
+    trade.getMyRiderTrainingExam.mockResolvedValue(riderTrainingExam({ passed: true }))
     trade.submitMyRiderEligibility.mockRejectedValue(apiError('VALIDATION_FAILED', '材料图片不清晰'))
     taro.getStorageSync.mockReturnValue('1')
     mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-sc-1' })
@@ -307,6 +329,7 @@ describe('v2 骑手入驻页 · 已驳回（P0-1 驳回→补件重提闭环）'
       eligible: false, deniedReason: '证件缺失，不予通过', requiredDocuments: [], riderTermsVersion: 'rider-terms-v2',
     }))
     mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-sc-1' })
+    trade.getMyRiderTrainingExam.mockResolvedValue(riderTrainingExam({ passed: true }))
     taro.getStorageSync.mockReturnValue('1')
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
@@ -333,44 +356,112 @@ describe('v2 骑手入驻页 · 已驳回（P0-1 驳回→补件重提闭环）'
 })
 
 describe('v2 骑手入驻页 · 规则培训考试（V91 服务端记账）', () => {
-  /** 与页面 EXAM_QUESTIONS 的 answer 逐题同序（20 题）。题库变更需同步本表——这是有意的：
-   *  两边不同步时本组用例会红，而不是让"本地判分与服务端判分各说各话"悄悄上线。 */
+  /** 服务端题库的正确选项只用于构造 API 行为用例，不进入小程序生产包。 */
   const EXAM_ANSWER_KEY = [1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1]
+  const EXAM_VERSION = RIDER_EXAM_VERSION
+
+  function examCatalog(overrides: Record<string, unknown> = {}) {
+    return riderTrainingExam(overrides)
+  }
 
   function answerAllCorrect(): Record<number, number> {
     return Object.fromEntries(EXAM_ANSWER_KEY.map((answer, i) => [i, answer]))
   }
 
-  it('本地未达线 → 不调服务端记账，结果展示未通过', async () => {
+  function answerAllWrong(): Record<number, number> {
+    return Object.fromEntries(EXAM_ANSWER_KEY.map((answer, i) => [i, (answer + 1) % 4]))
+  }
+
+  function answerAtPassThreshold(): Record<number, number> {
+    const answers = answerAllCorrect()
+    for (let index = 16; index < 20; index++) answers[index] = (EXAM_ANSWER_KEY[index] + 1) % 4
+    return answers
+  }
+
+  function requestAnswers(answers: Record<number, number>) {
+    return Array.from({ length: 20 }, (_, index) => ({
+      questionId: `${EXAM_VERSION}-q${String(index + 1).padStart(2, '0')}`,
+      selectedOption: answers[index],
+    }))
+  }
+
+  it('服务端按考试版本与逐题答案核分，端上没有 score 或 passed 写入权', async () => {
+    trade.submitMyRiderTrainingExam.mockResolvedValue({
+      passed: true,
+      score: 80,
+      correctCount: 16,
+      examVersion: EXAM_VERSION,
+    })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
-    vm.examAnswers = { 0: 3, 1: 3 } // 全错：本地判分即不及格
+    vm.examAnswers = answerAtPassThreshold()
+
     await vm.submitExam()
     await flushPromises()
-    expect(trade.submitMyRiderTrainingExam).not.toHaveBeenCalled()
+
+    expect(trade.submitMyRiderTrainingExam).toHaveBeenCalledWith({
+      examVersion: EXAM_VERSION,
+      answers: requestAnswers(answerAtPassThreshold()),
+    })
+    expect(vm.examScore).toBe(80)
+    expect(vm.examCorrectCount).toBe(16)
+    expect(vm.trainingPassed).toBe(true)
+    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_rider_training_passed', '1')
+    wrapper.unmount()
+  })
+
+  it('低分答案交由服务端核验并展示服务端分数，不写通过缓存', async () => {
+    trade.submitMyRiderTrainingExam.mockResolvedValue({
+      passed: false,
+      score: 0,
+      correctCount: 0,
+      examVersion: EXAM_VERSION,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    vm.startExam()
+    vm.examAnswers = answerAllWrong()
+    await vm.submitExam()
+    await flushPromises()
+    expect(trade.submitMyRiderTrainingExam).toHaveBeenCalledWith({
+      examVersion: EXAM_VERSION,
+      answers: requestAnswers(answerAllWrong()),
+    })
     expect(vm.examPassed).toBe(false)
+    expect(vm.examScore).toBe(0)
     expect(vm.trainingPassed).toBe(false)
+    expect(taro.setStorageSync).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('未通过')
     wrapper.unmount()
   })
 
-  it('本地及格 → 成绩回传服务端记账；记上后才置通过标记并写本地 storage', async () => {
-    trade.submitMyRiderTrainingExam.mockResolvedValue({ passed: true, passedAt: '2026-10-17T08:00:00Z' })
+  it('服务端确认全对后才置通过标记并缓存提示', async () => {
+    trade.submitMyRiderTrainingExam.mockResolvedValue({
+      passed: true,
+      score: 100,
+      correctCount: 20,
+      examVersion: EXAM_VERSION,
+    })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
     vm.examAnswers = answerAllCorrect()
     await vm.submitExam()
     await flushPromises()
-    expect(trade.submitMyRiderTrainingExam).toHaveBeenCalledWith({ score: 100 })
+    expect(trade.submitMyRiderTrainingExam).toHaveBeenCalledWith({
+      examVersion: EXAM_VERSION,
+      answers: requestAnswers(answerAllCorrect()),
+    })
+    expect(vm.examScore).toBe(100)
+    expect(vm.examCorrectCount).toBe(20)
     expect(vm.trainingPassed).toBe(true)
     expect(taro.setStorageSync).toHaveBeenCalledWith('v2_rider_training_passed', '1')
     expect(vm.examError).toBe('')
     wrapper.unmount()
   })
 
-  it('本地及格但服务端记账失败 → 不置通过标记、不写 storage、如实报错可重试', async () => {
+  it('服务端提交失败 → 不置通过标记、不写 storage，错误后仍可关闭页面', async () => {
     trade.submitMyRiderTrainingExam.mockRejectedValue(
-      apiError('VALIDATION_FAILED', '培训考试未通过（需 80 分及以上），当前 79 分'),
+      apiError('INTERNAL_ERROR', '提交失败，请重试', 500),
     )
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as RiderVm
@@ -380,8 +471,39 @@ describe('v2 骑手入驻页 · 规则培训考试（V91 服务端记账）', ()
     expect(trade.submitMyRiderTrainingExam).toHaveBeenCalled()
     expect(vm.trainingPassed).toBe(false)
     expect(taro.setStorageSync).not.toHaveBeenCalled()
-    expect(vm.examError).toContain('未通过')
-    expect(wrapper.text()).toContain('成绩已通过，但服务端未记上')
+    expect(vm.examError).toContain('提交失败')
+    vm.closeTraining()
+    expect(vm.trainingView).toBe('none')
+    wrapper.unmount()
+  })
+
+  it('服务端版本与本地题面不一致时关闭考试入口，避免提交错题号', async () => {
+    trade.getMyRiderTrainingExam.mockResolvedValue(examCatalog({ examVersion: 'rider-training-2026-12-v2' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    vm.openTraining()
+    vm.startExam()
+    expect(vm.trainingView).toBe('none')
+    expect(trade.submitMyRiderTrainingExam).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('服务端历史通过事实恢复旧设备上的入驻资格缓存', async () => {
+    trade.getMyRiderTrainingExam.mockResolvedValue(examCatalog({ passed: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    expect(vm.trainingPassed).toBe(true)
+    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_rider_training_passed', '1')
+    wrapper.unmount()
+  })
+
+  it('服务端未记录通过时，本地旧缓存不能冒充考试通过', async () => {
+    taro.getStorageSync.mockReturnValue('1')
+    trade.getMyRiderTrainingExam.mockResolvedValue(examCatalog({ passed: false }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as RiderVm
+    expect(vm.trainingPassed).toBe(false)
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_rider_training_passed')
     wrapper.unmount()
   })
 

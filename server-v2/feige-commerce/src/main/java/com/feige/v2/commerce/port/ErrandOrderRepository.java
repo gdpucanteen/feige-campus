@@ -2,7 +2,9 @@ package com.feige.v2.commerce.port;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
@@ -14,6 +16,28 @@ import com.feige.v2.kernel.pagination.CursorPage;
  * 跑腿订单仓储端口。写路径与二手一致：条件 + version CAS，影响行数为 0 即并发抢单失败。
  */
 public interface ErrandOrderRepository {
+
+    record AdminOrderSummary(PublicId id, String orderNo, String state, String completionMethod,
+            String blockReason, String riskLevel, String disputeStatus, Instant autoCompleteDeadlineAt,
+            Instant deliveredAt, Instant completedAt, PublicId publisherId, PublicId riderId, long feeMinor,
+            String currency, String closeKind, Instant createdAt, long version, String itemType, Long itemValueMinor,
+            Instant serviceWindowEnd, String sourceKind, PublicId sourceOrderId, Integer sourcePricingRevision) {}
+
+    record AdminFulfillmentText(String pickupPoint, String deliverToPoint, String itemDescription) {}
+
+    record ContactParties(PublicId publisher, PublicId rider, ErrandOrderState state, Instant completedAt,
+            int visibleMinutes) {}
+
+    Optional<ContactParties> contactParties(long tenantId, PublicId orderId);
+
+    Optional<AdminOrderSummary> adminSummary(long tenantId, PublicId id);
+
+    Optional<AdminFulfillmentText> adminFulfillmentText(long tenantId, PublicId id);
+
+    CursorPage<AdminOrderSummary> adminSummaryPage(long tenantId, AdminFilter filter, String cursor, int limit);
+
+    CursorPage<AdminOrderSummary> rescueSummaryPage(long tenantId, String blockReason, String cursor,
+            int limit, Instant now, java.time.Duration retryDelay);
 
     Optional<ErrandOrder> findById(PublicId orderId);
 
@@ -43,6 +67,15 @@ public interface ErrandOrderRepository {
         return findById(orderId);
     }
 
+    /**
+     * 邀约、照片上限和骑手接单共用订单行串行化：在工作单元内锁住可信租户下的当前订单，
+     * 避免先读到 PAID 后仍发失效邀约，也避免并发证据提交读到相同旧计数而突破订单快照上限。
+     * 内存适配器沿用普通读取；生产 jOOQ 适配器必须实现 SELECT ... FOR UPDATE。
+     */
+    default Optional<ErrandOrder> findByIdInTenantForUpdate(PublicId orderId, long tenantId) {
+        return findByIdInTenant(orderId, tenantId);
+    }
+
     boolean insert(ErrandOrder order);
 
     boolean compareAndSet(ErrandOrder next, ErrandOrderState expectedState, long expectVersion);
@@ -59,17 +92,32 @@ public interface ErrandOrderRepository {
      */
     int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to);
 
+    /** 后台暂停影响量：按本校 tenant_id 一次性汇总请求状态；未出现的状态按 0 解释。 */
+    Map<ErrandOrderState, Integer> countByStates(long tenantId, Set<ErrandOrderState> states);
+
     /**
      * 我发布的（{@code PUBLISHER}）/ 我接的（{@code RIDER}）跑腿订单，按 ID 升序游标翻页
      * （UUIDv7 即创建序，与二手 {@code SecondhandOrderRepository.findPageByParty} 同一条游标语义）。
      *
      * <p>租户与当事人两个条件同时进 {@code WHERE}，缺一不可：只按 {@code rider_id} 查会让任一订单号
-     * 跨校可读，只按租户查又翻不出"我的"。契约的 {@code state} 过滤这里不提供——
-     * {@code ErrandOrderState} 是订单/付款/结算三轴的展示派生值，且域内多一个 {@code EXPIRED}
-     * （契约枚举里没有），拿契约值去谓词 {@code order_state} 会静默返回错集。
+     * 跨校可读，只按租户查又翻不出"我的"。可选 {@code state} 使用 V4 {@link ErrandOrderState}
+     * 单值词表直接筛选 {@code order_state}。超时单已归一为 {@code CANCELLED} 并通过 closeKind
+     * 表示关闭原因，筛选词表中没有旧版 {@code EXPIRED}。
      */
     CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
                                             int pageSize);
+
+    /**
+     * 服务端状态筛选扩展。旧适配器仍可编译并继续服务不带状态筛选的调用；接到状态筛选时，
+     * 未实现过滤的适配器必须明确 fail-closed，不能先分页后本地过滤造成漏页。
+     */
+    default CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
+                                                    int pageSize, ErrandOrderState state) {
+        if (state == null) {
+            return findPageByParty(role, tenantId, partyId, cursor, pageSize);
+        }
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("跑腿订单状态筛选未在当前存储适配器接入");
+    }
 
     /**
      * 骑手接单广场：本校 {@code order_state = PAID 且 rider_id IS NULL} 的订单池，按 ID 升序游标翻页
@@ -92,6 +140,13 @@ public interface ErrandOrderRepository {
      * 租户谓词永远第一个进 {@code WHERE}——跨校任务绝不下发。
      */
     CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize);
+
+    /** 接单暂停时仍返回在途单，仅排除尚未被骑手接下的 PAID 订单。 */
+    default CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize,
+                                                      boolean includeAwaitingAcceptance) {
+        if (includeAwaitingAcceptance) return findVisibleTasks(tenantId, keyword, cursor, pageSize);
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("跑腿搜索池未接入暂停接单过滤");
+    }
 
     /**
      * 同一来源"进行中"的那张跑腿单（V154 来源联动去重）。
@@ -118,6 +173,20 @@ public interface ErrandOrderRepository {
      * <p>租户谓词必进 {@code WHERE}：跨校同 ID 的来源单不得把别校的跑腿单读出来。
      */
     Optional<ErrandOrder> findLatestBySource(long tenantId, String sourceKind, PublicId sourceOrderId);
+
+    /**
+     * 查询本租户同一来源任一历史取货/送达/完成事实，包含已取消、完成与售后争议的单。
+     * 不得仅检查最新一张：旧版本产生的较新未取货取消单不能抹掉更早的取货事实。
+     * 创建来源配送必须将此历史防线与在途占用查询一起校验；历史已履约不授权第二趟。
+     */
+    Optional<ErrandOrder> findPickedUpBySource(long tenantId, String sourceKind, PublicId sourceOrderId);
+
+    /**
+     * 同租户来源任一历史在途退款，或自付取消单尚未退完的实收余额。
+     * 拒绝/未知回执保持在途；部分成功即使释放工单也不代表取消资金处置完成。
+     * 合票/垫付不拥有本单退款，不以其未退款的PAID标记阻止取货前合法替换。
+     */
+    Optional<ErrandOrder> findUnresolvedRefundBySource(long tenantId, String sourceKind, PublicId sourceOrderId);
 
     /** 列表的角色视角：同一条订单在下单人与骑手两侧的时间线不同。 */
     enum PartyRole {
@@ -178,11 +247,12 @@ public interface ErrandOrderRepository {
 
     /**
      * 后台救援队列（{@code GET /api/v2/admin/errand/rescue-queue}）：本校
-     * {@code auto_completion_block_reason != 'NONE'} 的订单，按自动完结截止时间升序（NULL 最后）
+     * 当前持久风险或 OPEN 人工任务关联的订单，按自动完结截止时间升序（NULL 最后）
      * ——越早到期的越先被人工处理。游标是"（截止时刻, ID）"复合键的 keyset（本页最后一条的位置），
      * 不用纯 ID 游标：那会与截止时间排序错位，翻页静默漏单——救援队列漏单等于漏掉一单卡死的资金。
      */
-    CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit);
+    CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit,
+                                          Instant now, java.time.Duration settlementRetryDelay);
 
     /**
      * 用户档案投影（E09）：该当事人在本校的跑腿订单总数（不限状态）。
@@ -222,10 +292,24 @@ public interface ErrandOrderRepository {
      *                            null 不筛选
      * @param closeKind           V155 关单方式（{@link com.feige.v2.commerce.domain.errand.ErrandCloseKind}）；
      *                            null 不筛选。只对 CANCELLED 态有值，带上它会把非取消单排除（符合预期）
+     * @param orderNo             跑腿业务单号精确匹配
+     * @param sourceOrderNo       当前租户内的二手来源业务单号精确匹配
+     * @param riderId             骑手 ID
+     * @param campusId            当前租户订单所属校区 ID
+     * @param createdFrom         创建时间含头筛选
+     * @param createdTo           创建时间不含尾筛选
      */
     record AdminFilter(String state, String blockReason, String riskLevel,
                        Boolean disputeOpen, Boolean pendingConfirmation, Instant now,
-                       String sourceKind, PublicId sourceOrderId, String closeKind) {
+                       String sourceKind, PublicId sourceOrderId, String closeKind,
+                       String orderNo, String sourceOrderNo, PublicId riderId, PublicId campusId,
+                       Instant createdFrom, Instant createdTo) {
+        public AdminFilter(String state, String blockReason, String riskLevel,
+                           Boolean disputeOpen, Boolean pendingConfirmation, Instant now,
+                           String sourceKind, PublicId sourceOrderId, String closeKind) {
+            this(state, blockReason, riskLevel, disputeOpen, pendingConfirmation, now,
+                    sourceKind, sourceOrderId, closeKind, null, null, null, null, null, null);
+        }
     }
 
     /**
@@ -261,9 +345,9 @@ public interface ErrandOrderRepository {
     }
 
     /**
-     * 完结口径 = order_state 以 COMPLETED 开头（MANUAL/AUTO/ADMIN 三种完结态），时间基准 =
-     * completed_at（结算事实与展示口径同源）；income 合计取 rider_income_minor（尚未结算的单为 0，
-     * 不虚计未到账收益——看板展示口径与钱包结算事实严格分离）。
+     * 完成口径 = 三种 COMPLETED 状态及保留原完成事实的 POST_COMPLETION_DISPUTE，时间基准 =
+     * completed_at；income 只合计 settlement_state=SETTLED 的 rider_income_minor，待结算单收入计 0；
+     * 单量仍反映完成事实。售后争议不抹去完成单量，也不抹去已经结算的收益。
      */
     EarningsBucket riderEarningsSince(long tenantId, PublicId riderId, Instant from);
 }

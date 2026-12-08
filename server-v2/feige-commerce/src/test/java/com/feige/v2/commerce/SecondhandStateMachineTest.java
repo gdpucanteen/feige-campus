@@ -117,6 +117,12 @@ class SecondhandStateMachineTest {
             payments, notifications, idempotency, events, audit, identifiers, time, policy,
             UnitOfWork.passthrough());
 
+    {
+        service.setArbitrationEvidenceMedia((tenantId, uploaderId, mediaId) -> {
+            // State-machine tests do not persist media; ownership and locks have separate integration coverage.
+        });
+    }
+
     @Test
     @DisplayName("担保交易闭环：付款→发货→收货→放款一次→结算回执，重复放款被拒绝")
     void escrowReleaseHappensExactlyOnce() {
@@ -154,6 +160,36 @@ class SecondhandStateMachineTest {
     }
 
     @Test
+    @DisplayName("放款结算在途时禁止新立案与退款命令，同一担保余额不得被两腿同时支出")
+    void refundCannotRaceInFlightPayout() {
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        service.releaseEscrow(release(received), seller);
+        assertDenied(() -> service.fileArbitration(new FileArbitration(TENANT, received.orderId(), sellerId,
+                        "放款在途时提出售后", "t"), buyer),
+                ErrorCode.SETTLEMENT_NOT_ELIGIBLE);
+
+        // 遗留/异常聚合也不能绕过领域闸：已有退款裁决时，执行仍必须拒绝占用仍在途的放款余额。
+        PublicId caseId = PublicId.random();
+        SecondhandOrder inFlightWithRuling = new SecondhandOrder(PublicId.random(), TENANT, "NO-INFLIGHT-REFUND",
+                PublicId.random(), sellerId, buyerId, "放款与退款赛跑的订单", PRICE, PRICE,
+                Money.ZERO_CNY, payerAccount, holdingAccount, TradeOrderState.COMPLETED,
+                PaymentState.PAID, TradeShippingState.RECEIVED, TradeEscrowState.RELEASE_READY,
+                SettlementState.SETTLEMENT_REQUESTED, T0, T0, T0, T0, T0, null, null, 1L,
+                List.of(new ArbitrationCase(caseId, buyerId, sellerId, "质量问题",
+                        ArbitrationCase.State.RULED, ArbitrationCase.Ruling.REFUND_PARTIAL,
+                        Money.ofCnyMinor(3_000L), T0, T0.plus(Duration.ofDays(7)), T0, adminId,
+                        "ARBITRATION-INFLIGHT", List.of(), 1L)), null, null, null, null, null,
+                null, null, null, null);
+        Supervision executor = Supervision.bySystem(policy.systemOperatorId(), "执行裁决退款", caseId.value(), T0);
+        assertDenied(() -> inFlightWithRuling.executeArbitration(caseId,
+                        new SecondhandOrder.RefundTicket(caseId, Money.ofCnyMinor(3_000L), "执行裁决退款"),
+                        executor, inFlightWithRuling.orderState(), inFlightWithRuling.version(), false),
+                ErrorCode.SETTLEMENT_NOT_ELIGIBLE);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
+    }
+
+    @Test
     @DisplayName("确认收货后仍可仲裁退款（V176）：窗口内立案 → 卖家钱包回冲 → 完成/担保事实不变")
     void postCompletionArbitrationRefundsFromSellerWallet() {
         PayoutHoldFakes.Holds holdRows = new PayoutHoldFakes.Holds();
@@ -166,7 +202,7 @@ class SecondhandStateMachineTest {
                 receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
         SettlementSubmission release = service.releaseEscrow(release(received), seller);
         SecondhandOrder settled = service.recordSettlementResult(
-                settlementReceipt(received, release.command().businessEventId(), true));
+                settlementReceipt(received, release.command(), true));
         assertThat(settled.orderState()).isEqualTo(TradeOrderState.COMPLETED);
         assertThat(settled.escrowState()).isEqualTo(TradeEscrowState.RELEASED);
         PublicId sellerWallet = holds.releasedWalletOf(TENANT, settled.orderId()).orElseThrow();
@@ -196,7 +232,7 @@ class SecondhandStateMachineTest {
                 receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
         SettlementSubmission lateRelease = service.releaseEscrow(release(lateReceived), seller);
         SecondhandOrder late = service.recordSettlementResult(
-                settlementReceipt(lateReceived, lateRelease.command().businessEventId(), true));
+                settlementReceipt(lateReceived, lateRelease.command(), true));
         time.advance(Duration.ofDays(2));
         SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, late.orderId(), sellerId,
                 "过期申请", "t"), buyer);
@@ -253,7 +289,7 @@ class SecondhandStateMachineTest {
                 receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
         SettlementSubmission release = service.releaseEscrow(release(received), seller);
         SecondhandOrder settled = service.recordSettlementResult(
-                settlementReceipt(received, release.command().businessEventId(), true));
+                settlementReceipt(received, release.command(), true));
         PublicId sellerWallet = holds.releasedWalletOf(TENANT, settled.orderId()).orElseThrow();
         PublicId caseId = fileAndRuleFullRefund(settled);
         SettlementSubmission refund = service.executeArbitration(new ExecuteArbitration(TENANT,
@@ -288,6 +324,33 @@ class SecondhandStateMachineTest {
     }
 
     @Test
+    @DisplayName("0 天冻结：已放款仍能识别卖家钱包，但没有售后窗口，退款裁决在立案阶段明确拒绝")
+    void zeroDayHoldRejectsPostCompletionRefundBeforeExecution() {
+        PayoutHoldFakes.Settings holdSettings = new PayoutHoldFakes.Settings();
+        holdSettings.save(TENANT, com.feige.v2.commerce.domain.policy.SecondhandPayoutHoldSettings.of(0),
+                adminId, T0);
+        PayoutHoldFakes.Holds holdRows = new PayoutHoldFakes.Holds();
+        service.setPayoutHolds(new SecondhandPayoutHoldService(
+                holdSettings, holdRows, (tenantId, orderId) -> false));
+        SecondhandOrder received = service.confirmReceipt(
+                receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
+        SettlementSubmission release = service.releaseEscrow(release(received), seller);
+        SecondhandOrder settled = service.recordSettlementResult(
+                settlementReceipt(received, release.command(), true));
+        assertThat(holdRows.find(TENANT, settled.orderId())).isEmpty();
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, settled.orderId(), sellerId,
+                "0 天窗口外要求退款", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        service.submitArbitrationEvidence(new SubmitArbitrationEvidence(TENANT, filed.orderId(), caseId,
+                PublicId.random().value(), "实物照片", "t"), buyer);
+
+        assertDenied(() -> service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), caseId,
+                        ArbitrationCase.Ruling.REFUND_FULL, PRICE, "ARBITRATION-ZERO-DAY", "支持全额退款", "t"), admin),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
+    }
+
+    @Test
     @DisplayName("到账期结束后裁决退款被拒：平台只调解，不强制从卖家账户扣钱（V179）")
     void refundAfterArrivalWindowIsDenied() {
         PayoutHoldFakes.Holds holdRows = new PayoutHoldFakes.Holds();
@@ -299,7 +362,7 @@ class SecondhandStateMachineTest {
                 receipt(service.ship(shipCmd(pay(placed(PRICE))), seller)), buyer);
         SettlementSubmission release = service.releaseEscrow(release(received), seller);
         SecondhandOrder settled = service.recordSettlementResult(
-                settlementReceipt(received, release.command().businessEventId(), true));
+                settlementReceipt(received, release.command(), true));
         // 到账期内立案并裁决（此时钱还冻在卖家钱包里，退款天经地义）。
         PublicId caseId = fileAndRuleFullRefund(settled);
         // 到账期走完（默认 1 天）：卖家已可提现，平台不再强制退款。
@@ -334,12 +397,41 @@ class SecondhandStateMachineTest {
                 "货物与描述不符，要求全额退款", "t"), buyer);
         PublicId caseId = filed.arbitrations().get(0).caseId();
         service.submitArbitrationEvidence(new SubmitArbitrationEvidence(TENANT, filed.orderId(), caseId,
-                "oss://evidence/1.jpg", "实物照片", "t"), buyer);
+                PublicId.random().value(), "实物照片", "t"), buyer);
         service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), caseId,
                 ArbitrationCase.Ruling.REFUND_FULL, PRICE, "ARBITRATION-V176", "支持全额退款", "t"), admin);
         // 裁决退款的前置事实是"货已全部退回"（executeArbitration 的领域闸），由卖家登记。
         service.returnGoods(new ReturnGoods(TENANT, filed.orderId(), null, "t"), seller);
         return caseId;
+    }
+
+    @Test
+    @DisplayName("仲裁举证只接受已锁定的本人媒体；拒绝后案卷与版本不变")
+    void arbitrationEvidenceRequiresOwnedMediaBeforeCommit() {
+        SecondhandOrder paid = pay(placed(PRICE));
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, paid.orderId(), sellerId,
+                "举证媒体校验", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        PublicId mediaId = PublicId.random();
+        AtomicInteger checks = new AtomicInteger();
+        service.setArbitrationEvidenceMedia((tenantId, uploaderId, checkedId) -> {
+            assertThat(tenantId).isEqualTo(TENANT);
+            assertThat(uploaderId).isEqualTo(buyerId);
+            assertThat(checkedId).isEqualTo(mediaId);
+            checks.incrementAndGet();
+            throw ErrorCode.MEDIA_REJECTED.of("媒体不可用");
+        });
+
+        assertDenied(() -> service.submitArbitrationEvidence(new SubmitArbitrationEvidence(TENANT,
+                filed.orderId(), caseId, mediaId.value(), "实物照片", "t"), buyer), ErrorCode.MEDIA_REJECTED);
+        assertThat(checks).hasValue(1);
+        assertThat(orders.findById(filed.orderId()).orElseThrow().version()).isEqualTo(filed.version());
+        assertThat(orders.findById(filed.orderId()).orElseThrow().arbitration(caseId).orElseThrow().evidences())
+                .isEmpty();
+        assertDenied(() -> service.submitArbitrationEvidence(new SubmitArbitrationEvidence(TENANT,
+                filed.orderId(), caseId, "oss://legacy/path.jpg", "绕过媒体校验", "t"), buyer),
+                ErrorCode.VALIDATION_FAILED);
+        assertThat(checks).hasValue(1);
     }
 
     @Test
@@ -373,7 +465,7 @@ class SecondhandStateMachineTest {
         assertThat(filed.arbitrations()).hasSize(1);
 
         SecondhandOrder evidenced = service.submitArbitrationEvidence(new SubmitArbitrationEvidence(TENANT,
-                filed.orderId(), caseId, "oss://evidence/1.jpg", "实物照片", "t"), buyer);
+                filed.orderId(), caseId, PublicId.random().value(), "实物照片", "t"), buyer);
         assertThat(evidenced.arbitration(caseId).orElseThrow().evidences()).hasSize(1);
 
         SecondhandOrder ruled = service.ruleArbitration(new RuleArbitration(TENANT, filed.orderId(), caseId,
@@ -706,10 +798,11 @@ class SecondhandStateMachineTest {
     }
 
     @Test
-    @DisplayName("担保资金已放款后执行裁决退款被拒（D-FA-011 深防御）：卖家净额+买家裁决=两头出账")
+    @DisplayName("已放款订单缺少有效售后窗口时不得退款；领域层仍拒绝错误指定担保池出款（D-FA-011 深防御）")
     void ruledRefundDeniedAfterSettlement() {
         // 直构聚合（模拟遗留形态/库内直改的行）：订单已 COMPLETED+SETTLED+RELEASED，但还挂着一个
-        // FILED 的仲裁案。守卫落在这个形态的"裁决执行"出账咽喉上。
+        // FILED 的仲裁案。应用层因没有有效冻结台账而拒绝退款裁决；领域层独立拒绝把 RELEASED
+        // 订单的退款错误指定到共享担保池，防止调用方绕过卖家钱包资金源。
         PublicId caseId = PublicId.random();
         Instant t0 = Instant.parse("2026-09-18T08:00:00Z");
         SecondhandOrder settledWithCase = new SecondhandOrder(PublicId.random(), TENANT, "NO-DFA011-1",
@@ -722,13 +815,21 @@ class SecondhandStateMachineTest {
                         null, null, null, List.of(), 1L)), null, null, null, null, null, null, null, null, null);
         orders.put(settledWithCase);
 
-        service.ruleArbitration(new RuleArbitration(TENANT, settledWithCase.orderId(), caseId,
-                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0045",
-                "部分支持", "t"), admin);
-
-        assertDenied(() -> service.executeArbitration(new ExecuteArbitration(TENANT,
-                settledWithCase.orderId(), caseId, "执行裁决退款", "t"), admin),
+        Supervision arbitrator = Supervision.bySystem(policy.systemOperatorId(), "部分支持",
+                "ARBITRATION-2026-0045", t0);
+        SecondhandOrder ruled = settledWithCase.ruleArbitration(caseId, ArbitrationCase.Ruling.REFUND_PARTIAL,
+                Money.ofCnyMinor(3_000L), arbitrator, TradeOrderState.COMPLETED, settledWithCase.version());
+        Supervision executor = Supervision.bySystem(policy.systemOperatorId(), "执行裁决退款", caseId.value(), t0);
+        assertDenied(() -> ruled.executeArbitration(caseId,
+                        new SecondhandOrder.RefundTicket(caseId, Money.ofCnyMinor(3_000L), "执行裁决退款"),
+                        executor, ruled.orderState(), ruled.version(), false),
                 ErrorCode.SETTLEMENT_ALREADY_DONE);
+
+        assertDenied(() -> service.ruleArbitration(new RuleArbitration(TENANT, settledWithCase.orderId(), caseId,
+                        ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0045",
+                        "部分支持", "t"), admin),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).isEmpty();
     }
 
     @Test
@@ -840,6 +941,61 @@ class SecondhandStateMachineTest {
     }
 
     @Test
+    @DisplayName("全额专题补贴不会把原本收费的商品识别为免费赠送")
+    void fullySubsidizedPaidListingIsNotAFreeGift() {
+        SecondhandOrder order = SecondhandOrder.open(new SecondhandOrder.NewOrder(
+                PublicId.random(), TENANT, "SH-FULL-SUBSIDY", listingId, sellerId, buyerId,
+                "全额补贴商品", Money.ZERO_CNY, T0, null, null, false, null));
+
+        assertThat(order.price()).isEqualTo(Money.ZERO_CNY);
+        assertThat(order.paymentRequired()).isFalse();
+        assertThat(order.freeGift()).isFalse();
+        assertThat(order.giftClaimDeadlineAt()).isNull();
+
+        SecondhandOrder reserved = order.reserve(TradeOrderState.CREATED, order.version(), T0);
+        SecondhandOrder shipped = reserved.markShipped(
+                new SecondhandOrder.ShipmentProof("CAMPUS_PICKUP", null, null, T0),
+                Supervision.byParty(sellerId, ActorRole.STUDENT, "卖家交付", T0),
+                TradeOrderState.RESERVED, reserved.version());
+        SecondhandOrder completed = shipped.confirmReceipt(
+                Supervision.byParty(buyerId, ActorRole.STUDENT, "买家确认收货", T0),
+                TradeOrderState.SHIPPED, shipped.version());
+        SecondhandOrder settled = completed.confirmSubsidySettlement(
+                completed.orderId().value() + ":SECONDHAND_SUBSIDY_PAYOUT",
+                Supervision.bySystem(adminId, "内部补贴拨付", "subsidy-payout", T0),
+                TradeOrderState.COMPLETED, completed.version());
+
+        assertThat(settled.orderState()).isEqualTo(TradeOrderState.COMPLETED);
+        assertThat(settled.escrowState()).isEqualTo(TradeEscrowState.NONE);
+        assertThat(settled.settlementState()).isEqualTo(SettlementState.SETTLED);
+    }
+
+    @Test
+    @DisplayName("赠送领取超时使用独立配置，到期关闭并释放库存，重复投递保持幂等")
+    void freeGiftClaimTimeoutClosesAndReleasesReservation() {
+        SecondhandTradeNodeSettingsService nodes = nodeSettings(7, 2);
+        service.setTradeNodeSettings(nodes);
+        orders.giftClaimHours(TENANT, 2);
+        SecondhandOrder gift = placed(Money.ZERO_CNY);
+        assertThat(gift.freeGift()).isTrue();
+        assertThat(reservations.available(listingId)).isZero();
+
+        time.advance(Duration.ofHours(2));
+        List<TimeoutTask> due = service.dueTimeouts(TimeoutKind.FREE_GIFT_CLAIM_TIMEOUT,
+                new ScanQuery(null, 50)).items();
+        assertThat(due).hasSize(1);
+        assertThat(due.getFirst().deadline()).isEqualTo(gift.createdAt().plus(Duration.ofHours(2)));
+        assertThat(service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 50)).items())
+                .as("赠送单不能进入普通付款超时队列").isEmpty();
+
+        SecondhandOrder closed = service.applyTimeout(due.getFirst(), "gift-timeout").orElseThrow();
+        assertThat(closed.orderState()).isEqualTo(TradeOrderState.CLOSED);
+        assertThat(reservations.available(listingId)).isEqualTo(1);
+        assertThat(service.applyTimeout(due.getFirst(), "gift-timeout-replay")).isEmpty();
+        assertThat(reservations.available(listingId)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("条件迁移：版本或期望状态不符一律拒绝；并发写只有 CAS 成功者生效")
     void conditionalMoveAndVersionCasAreEnforced() {
         SecondhandOrder placed = placed(PRICE);
@@ -936,8 +1092,9 @@ class SecondhandStateMachineTest {
                 PublicId.random(), PRICE, "TICKET-9528", "直接退", "t"), admin), ErrorCode.TRADE_ALREADY_SHIPPED);
 
         assertDenied(() -> service.ship(new ShipOrder(43L, forced.orderId(), "SF", "SF9", null, "AP", "t"), admin),
-                ErrorCode.TENANT_MISMATCH);
-        assertDenied(() -> orders.findByIdInTenant(forced.orderId(), 43L).orElseThrow(), ErrorCode.TENANT_MISMATCH);
+                ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(orders.findByIdInTenant(forced.orderId(), 43L))
+                .as("跨校与不存在统一返回空，写入口不得泄露订单是否存在").isEmpty();
     }
 
     @Test
@@ -1454,7 +1611,12 @@ class SecondhandStateMachineTest {
     }
 
     private static SecondhandTradeNodeSettingsService nodeSettings(int autoReleaseGraceDays) {
-        SecondhandTradeNodeSettings settings = SecondhandTradeNodeSettings.of(autoReleaseGraceDays, 48);
+        return nodeSettings(autoReleaseGraceDays, 48);
+    }
+
+    private static SecondhandTradeNodeSettingsService nodeSettings(int autoReleaseGraceDays, int giftClaimHours) {
+        SecondhandTradeNodeSettings settings = SecondhandTradeNodeSettings.of(autoReleaseGraceDays, 48,
+                giftClaimHours);
         return new SecondhandTradeNodeSettingsService(new SecondhandTradeNodeSettingsRepository() {
             @Override
             public Optional<SecondhandTradeNodeSettings> find(long tenantId) {
@@ -1531,6 +1693,11 @@ class SecondhandStateMachineTest {
 
     private ReleaseEscrow release(SecondhandOrder order) {
         return new ReleaseEscrow(TENANT, order.orderId(), null, "t");
+    }
+
+    private SettlementReceipt settlementReceipt(SecondhandOrder order, SettlementCommand command, boolean success) {
+        return new SettlementReceipt(TENANT, order.orderId(), command.businessEventId(), success, "结算回执", "t",
+                command.amount(), command.payeeAccountId());
     }
 
     private SettlementReceipt settlementReceipt(SecondhandOrder order, String businessEventId, boolean success) {

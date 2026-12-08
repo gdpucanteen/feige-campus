@@ -116,6 +116,10 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
         conditions.add(ROOT_ID.eq(idBytes(rootCommentId)));
         conditions.add(PARENT_ID.isNotNull());
         conditions.add(visible());
+        var rootComment = table(name("content_comment")).as("root_comment");
+        conditions.add(org.jooq.impl.DSL.exists(dsl.selectOne().from(rootComment)
+                .where(field(name("root_comment", "id"), byte[].class).eq(idBytes(rootCommentId)))
+                .and(field(name("root_comment", "anonymous"), Boolean.class).isFalse())));
         if (cursor != null) {
             // 同上：楼中楼游标只在本根评论的回复流里有效，且不可与顶层流互用
             conditions.add(COMMENT_ID.lt(idBytes(ContentValues.decodeStreamed(cursor, streamKey))));
@@ -141,6 +145,8 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
                 .where(CONTENT_ID.eq(idBytes(contentId)))
                 .and(DELETED_AT.isNull())
                 .and(STATE.ne(STATE_DELETED))
+                .and(ANONYMOUS.isFalse())
+                .and(PARENT_ID.isNull().or(publicRoot()))
                 .fetchOptional(0, Long.class)
                 .orElse(0L);
         return count;
@@ -182,6 +188,7 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
                 .and(PARENT_ID.isNotNull())
                 .and(DELETED_AT.isNull())
                 .and(STATE.ne(STATE_DELETED))
+                .and(ANONYMOUS.isFalse())
                 .groupBy(root)
                 .fetch()
                 .forEach(row -> counts.put(id(row.get(root)).value(), row.get(replyCountField)));
@@ -227,7 +234,8 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
                 anonymous,
                 pseudonymId,
                 id(row.get(PARENT_ID)),
-                openBody(commentId, requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "评论", commentId)),
+                STATE_HIDDEN.equals(row.get(STATE)) ? com.feige.v2.social.domain.Comment.FOLDED_PLACEHOLDER
+                        : openBody(commentId, requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "评论", commentId)),
                 replyCount,
                 requireInstant(row.get(CREATED_AT), "created_at", "评论", commentId),
                 STATE_HIDDEN.equals(row.get(STATE)),
@@ -240,7 +248,15 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
 
     private org.jooq.Condition visible() {
         return DELETED_AT.isNull()
-                .and(STATE.in(STATE_PUBLISHED, STATE_HIDDEN));
+                .and(STATE.in(STATE_PUBLISHED, STATE_HIDDEN))
+                .and(ANONYMOUS.isFalse());
+    }
+
+    private org.jooq.Condition publicRoot() {
+        var root = table(name("content_comment")).as("public_root");
+        return org.jooq.impl.DSL.exists(dsl.selectOne().from(root)
+                .where(field(name("public_root", "id"), byte[].class).eq(ROOT_ID))
+                .and(field(name("public_root", "anonymous"), Boolean.class).isFalse()));
     }
 
     private byte[] idBytes(PublicId value) {

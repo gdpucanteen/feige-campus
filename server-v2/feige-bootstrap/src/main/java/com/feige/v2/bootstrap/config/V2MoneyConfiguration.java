@@ -557,8 +557,10 @@ public class V2MoneyConfiguration {
      */
     @Bean
     PaymentApplicationService paymentApplicationService(MoneyConfiguration.MoneyServices services,
-            org.springframework.core.env.Environment environment) {
+            org.springframework.core.env.Environment environment,
+            com.feige.v2.contracts.access.ActionDecisionPort actions) {
         PaymentApplicationService payments = services.payments();
+        payments.setActionDecisions(actions);
         payments.setTradeFundsMode(environment.getProperty("feige.v2.trade.funds-mode", "PLATFORM_COLLECT"));
         return payments;
     }

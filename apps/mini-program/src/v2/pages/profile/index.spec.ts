@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
+import { resetProfileMenuLayout } from './profile-layout'
 
 const { taro, moneyApi, identityApi, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -31,6 +32,9 @@ const { taro, moneyApi, identityApi, contentApi } = vi.hoisted(() => ({
     // P3-8：total 是契约 FollowListResponse 的必填真实总数，计数行改读它
     listFollows: vi.fn((): Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean; total: number }> =>
       Promise.resolve({ items: [], nextCursor: null, hasMore: false, total: 0 })),
+    // 个人中心入口版式：默认服务端档位 1（分组宫格）
+    getForumSettingsClient: vi.fn((): Promise<{ values: { 'profile.menuLayout': number; 'profile.menuItems'?: string } }> =>
+      Promise.resolve({ values: { 'profile.menuLayout': 1 } })),
   },
 }))
 
@@ -71,6 +75,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetProfileMenuLayout()
   taro.getStorageSync.mockReturnValue('')
   identityApi.me.mockResolvedValue({
     userId: 'u-1', nickname: '小明', role: 'STUDENT', verification: 'PENDING',
@@ -232,6 +237,77 @@ describe('v2 个人中心', () => {
     expect(taro.navigateTo).toHaveBeenCalledWith({
       url: '/v2/pages-trade/follows/index?userId=u-1&relation=FOLLOWERS',
     })
+    wrapper.unmount()
+  })
+
+  it('默认分组宫格：23 个入口一个不少，分 4 组渲染且目标页仍是原路由', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-profile__menu-grid--grid').exists()).toBe(true)
+    expect(wrapper.findAll('.v2-profile__menu-card')).toHaveLength(4)
+    expect(wrapper.findAll('.v2-profile__menu-tile')).toHaveLength(23)
+    expect(wrapper.text()).toContain('交易与收藏')
+    expect(wrapper.text()).toContain('跑腿与骑手')
+    expect(wrapper.text()).toContain('账号与帮助')
+    // 入口换版式不能丢目标页：拿一个只在分组里出现的入口验证跳转
+    const offers = wrapper.findAll('.v2-profile__menu-tile').find((tile) => tile.text().includes('我的还价'))
+    expect(offers).toBeDefined()
+    await offers!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/offers/index' })
+    wrapper.unmount()
+  })
+
+  it('后台档位 2 → 分组 2 列横向卡片；档位 0 → 旧单列 23 行', async () => {
+    contentApi.getForumSettingsClient.mockResolvedValueOnce({ values: { 'profile.menuLayout': 2 } })
+    const bento = await mountPage()
+    await flushPromises()
+    expect(bento.find('.v2-profile__menu-grid--bento').exists()).toBe(true)
+    expect(bento.findAll('.v2-profile__menu-tile--bento')).toHaveLength(23)
+    bento.unmount()
+
+    resetProfileMenuLayout()
+    contentApi.getForumSettingsClient.mockResolvedValueOnce({ values: { 'profile.menuLayout': 0 } })
+    const list = await mountPage()
+    await flushPromises()
+    expect(list.find('.feige-cells').exists()).toBe(true)
+    expect(list.findAll('.feige-cell')).toHaveLength(23)
+    expect(list.findAll('.v2-profile__menu-row')).toHaveLength(23)
+    expect(list.find('.v2-profile__menu-tile').exists()).toBe(false)
+    list.unmount()
+  })
+
+  it('新三版：3 列彩色卡 / 拼图 Bento / 柔光面板都保留 23 个入口与分组', async () => {
+    for (const [mode, layout] of [[4, 'tiles'], [5, 'mosaic'], [6, 'glass']] as const) {
+      resetProfileMenuLayout()
+      contentApi.getForumSettingsClient.mockResolvedValueOnce({ values: { 'profile.menuLayout': mode } })
+      const wrapper = await mountPage()
+      await flushPromises()
+      expect(wrapper.find(`.v2-profile__menu-grid--${layout}`).exists()).toBe(true)
+      expect(wrapper.findAll('.v2-profile__menu-tile')).toHaveLength(23)
+      expect(wrapper.findAll('.v2-profile__menu-card')).toHaveLength(4)
+      wrapper.unmount()
+    }
+  })
+
+  it('后台低代码编排：入口顺序、分组、改名与目标页都由 profile.menuItems 驱动', async () => {
+    contentApi.getForumSettingsClient.mockResolvedValueOnce({
+      values: {
+        'profile.menuLayout': 1,
+        'profile.menuItems': JSON.stringify([
+          { key: 'notifications', group: 'content', label: '', path: '/v2/pages-trade/notifications/index' },
+          { key: 'settings', group: 'account', label: '账号设置', path: '/v2/pages/help/index' },
+        ]),
+      },
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('.v2-profile__menu-card')).toHaveLength(2)
+    expect(wrapper.findAll('.v2-profile__menu-tile')).toHaveLength(2)
+    expect(wrapper.text()).toContain('通知中心')
+    expect(wrapper.text()).toContain('账号设置')
+    const renamed = wrapper.findAll('.v2-profile__menu-tile').find((tile) => tile.text().includes('账号设置'))
+    expect(renamed).toBeDefined()
+    await renamed!.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/help/index' })
     wrapper.unmount()
   })
 

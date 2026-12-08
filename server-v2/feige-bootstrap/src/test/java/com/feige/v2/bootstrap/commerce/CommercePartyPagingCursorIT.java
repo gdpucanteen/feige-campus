@@ -141,6 +141,30 @@ class CommercePartyPagingCursorIT {
     }
 
     @Test
+    @DisplayName("跑腿本人订单 state 筛选落到真实 MySQL 谓词，未筛选时仍返回全部状态")
+    void errandPartyPagingFiltersByState() {
+        long tenant = 9413L;
+        PublicId publisher = PublicId.random();
+        PublicId rider = PublicId.random();
+        String paidOrder = insertErrandOrder(tenant, publisher, rider, "it-ep-state-paid");
+        String acceptedOrder = insertErrandOrder(tenant, publisher, rider, "it-ep-state-accepted");
+        jdbc.update("UPDATE errand_order SET order_state = 'ACCEPTED' WHERE order_no = ?",
+                "it-ep-state-accepted");
+
+        CursorPage<ErrandOrder> unfiltered = errands.findPageByParty(
+                ErrandOrderRepository.PartyRole.PUBLISHER, tenant, publisher, null, 10);
+        CursorPage<ErrandOrder> paidOnly = errands.findPageByParty(
+                ErrandOrderRepository.PartyRole.PUBLISHER, tenant, publisher, null, 10,
+                ErrandOrderState.PAID);
+
+        assertThat(unfiltered.items()).extracting(order -> order.orderId().value())
+                .containsExactlyInAnyOrder(paidOrder, acceptedOrder);
+        assertThat(paidOnly.items()).extracting(order -> order.orderId().value())
+                .containsExactly(paidOrder);
+        assertThat(paidOnly.items()).allMatch(order -> order.orderState() == ErrandOrderState.PAID);
+    }
+
+    @Test
     @DisplayName("二手单当事人翻页游标语义：买卖双侧各自成页、翻页不重不漏、同游标重放结果稳定")
     void secondhandPartyPagingIsStableUnderReplay() {
         long tenant = 9421L;

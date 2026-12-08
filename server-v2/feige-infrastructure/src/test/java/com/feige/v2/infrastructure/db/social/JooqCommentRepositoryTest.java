@@ -57,7 +57,7 @@ class JooqCommentRepositoryTest {
 
     // 与 JooqCommentRepository.COLUMNS 同序：P0-3 的 reply_to_account_id 插在 AUTHOR_ID 后。
     private static final Field<?>[] ROW = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID,
-            field(name("reply_to_account_id"), byte[].class), BODY, ANONYMOUS,
+            field(name("reply_to_account_id"), byte[].class), field(name("reply_to_comment_id"), byte[].class), BODY, ANONYMOUS,
             PSEUDONYM, ANON_ALIAS, ANON_AVATAR_KEY, VERIFICATION, STATE, CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -70,6 +70,68 @@ class JooqCommentRepositoryTest {
     private Comment comment() {
         return Comment.post(PublicId.random(), PublicId.random(), 7301L, PublicId.random(), false, null,
                 VerificationStatus.VERIFIED, "评论正文", T0);
+    }
+
+    @Test
+    @DisplayName("作者历史匿名评论查询保留策略隐藏记录并限定租户、作者、匿名事实和未删除状态")
+    void legacyAnonymousByAuthorIsStrictlyScoped() {
+        PublicId author = PublicId.random();
+        PublicId cursor = PublicId.random();
+
+        repository.legacyAnonymousByAuthor(7301L, author, cursor.value(), 20);
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `content_comment`").contains("`tenant_id` = ?")
+                .contains("`author_id` = ?").contains("`anonymous` = true")
+                .contains("`state` <> ?").contains("`deleted_at` is null")
+                .contains("`id` < ?").contains("order by `content_comment`.`id` desc")
+                .contains("limit ?");
+        assertThat(db.lastBindings()).containsExactly(7301L, UuidBytes.toBytes(author.uuid()), "DELETED",
+                UuidBytes.toBytes(cursor.uuid()), 21L);
+    }
+
+    @Test
+    @DisplayName("论坛历史匿名提醒扫描包含策略隐藏评论、排除删除评论并按 ID 有界分页")
+    void legacyAnonymousNoticePageIsBoundedAndDeduplicated() {
+        PublicId cursor = PublicId.random();
+        db.enqueueEmptySelect();
+
+        repository.findLegacyAnonymousNoticePage(cursor.value(), 20);
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `content_comment`").contains("`anonymous` = true")
+                .contains("`state` <> ?").contains("`deleted_at` is null")
+                .contains("`id` > ?").contains("order by `content_comment`.`id`").contains("limit ?");
+        assertThat(db.lastBindings()).contains("DELETED").doesNotContain("POLICY_HIDDEN");
+        assertThat(db.lastBindings()).contains(
+                UuidBytes.toBytes(cursor.uuid()), 21L);
+    }
+
+    @Test
+    @DisplayName("实名重发来源查询绑定学校、作者、来源 ID，唯一映射不依赖幂等记录 TTL")
+    void legacyRepublishTargetIsScopedByTrustedOwnerAndSource() {
+        PublicId author = PublicId.random();
+        PublicId source = PublicId.random();
+        PublicId target = PublicId.random();
+        db.enqueueRows(new Field<?>[] {ID}, new Object[] {UuidBytes.toBytes(target.uuid())});
+
+        assertThat(repository.legacyRepublishTarget(7301L, author, source)).contains(target);
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `content_comment`").contains("`tenant_id` = ?")
+                .contains("`author_id` = ?").contains("`legacy_source_comment_id` = ?");
+        assertThat(db.lastBindings()).containsExactly(7301L, UuidBytes.toBytes(author.uuid()),
+                UuidBytes.toBytes(source.uuid()), 1L);
+    }
+
+    @Test
+    @DisplayName("实名重发来源行使用排它锁，串行化不同幂等键的竞争请求")
+    void legacyRepublishLocksSourceComment() {
+        db.enqueueEmptySelect();
+
+        assertThat(repository.findForLegacyRepublish(PublicId.random())).isEmpty();
+
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).contains("for update");
     }
 
     private void enqueueContentSnapshot(long policyVersion) {
@@ -108,16 +170,16 @@ class JooqCommentRepositoryTest {
         assertThat(bindings[0]).isEqualTo(UuidBytes.toBytes(comment.id().uuid()));
         // P0-3：reply_to_account_id 插在 AUTHOR_ID 之后（下标 6），正文密文随之后移到 7
         assertThat(bindings[6]).as("reply_to_account_id（顶层回复为 NULL）").isNull();
-        assertThat(bindings[8]).isEqualTo(false);
-        assertThat(bindings[10]).isEqualTo("VERIFIED");
-        assertThat(bindings[11]).isEqualTo("PUBLISHED");
-        assertThat(bindings[12]).isEqualTo(UTC_T0);
-        assertThat(bindings[14]).isEqualTo(1L);
-        assertThat(bindings[15]).as("非匿名评论 persona 两列为 NULL").isNull();
+        assertThat(bindings[9]).isEqualTo(false);
+        assertThat(bindings[11]).isEqualTo("VERIFIED");
+        assertThat(bindings[12]).isEqualTo("PUBLISHED");
+        assertThat(bindings[13]).isEqualTo(UTC_T0);
+        assertThat(bindings[15]).isEqualTo(1L);
         assertThat(bindings[16]).as("非匿名评论 persona 两列为 NULL").isNull();
-        assertThat(bindings[17]).as("继承内容行的 policy_version").isEqualTo(9L);
-        assertThat(bindings[18]).as("继承内容行的认证学校").isEqualTo(7301L);
-        assertThat((byte[]) bindings[7]).as("正文必须以密文落库")
+        assertThat(bindings[17]).as("非匿名评论 persona 两列为 NULL").isNull();
+        assertThat(bindings[18]).as("继承内容行的 policy_version").isEqualTo(9L);
+        assertThat(bindings[19]).as("继承内容行的认证学校").isEqualTo(7301L);
+        assertThat((byte[]) bindings[8]).as("正文必须以密文落库")
                 .isNotEqualTo(comment.persistedBodyForStorage().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -159,8 +221,8 @@ class JooqCommentRepositoryTest {
         assertThat(bindings[3]).isEqualTo(UuidBytes.toBytes(parent.id().uuid()));
         assertThat(bindings[4]).isEqualTo(UuidBytes.toBytes(parent.id().uuid()));
         assertThat(bindings[6]).as("回复顶层楼层：reply_to_account_id 为 NULL").isNull();
-        assertThat(bindings[8]).isEqualTo(true);
-        assertThat(bindings[9]).isEqualTo(UuidBytes.toBytes(reply.pseudonymId().uuid()));
+        assertThat(bindings[9]).isEqualTo(true);
+        assertThat(bindings[10]).isEqualTo(UuidBytes.toBytes(reply.pseudonymId().uuid()));
     }
 
     @Test
@@ -191,7 +253,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("映射正文", JooqCommentRepository.bodyAad(commentId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), null, body, false, null, null, null, "VERIFIED", "HIDDEN",
+                UuidBytes.toBytes(PublicId.random().uuid()), null, null, body, false, null, null, null, "VERIFIED", "HIDDEN",
                 UTC_T0, null, 4L, 7});
 
         Comment restored = repository.findById(commentId).orElseThrow();
@@ -210,7 +272,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 1L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), null, body, false, null, null, null, "VERIFIED", "MYSTERY",
+                UuidBytes.toBytes(PublicId.random().uuid()), null, null, body, false, null, null, null, "VERIFIED", "MYSTERY",
                 UTC_T0, null, 1L, 0});
 
         assertThatExceptionOfType(V2Exception.class)
@@ -230,6 +292,7 @@ class JooqCommentRepositoryTest {
         assertThat(repository.topLevelOf(PublicId.random(), cursor, 20, false).items()).isEmpty();
         RecordingDatabase.Executed executed = db.last();
         assertThat(executed.normalised()).contains("`parent_id` is null");
+        assertThat(executed.normalised()).contains("`anonymous` = false");
         assertThat(executed.normalised()).contains("`content_comment`.`id` < ?");
         Object[] bindings = executed.bindings();
         assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(first.id().uuid()));
@@ -253,14 +316,14 @@ class JooqCommentRepositoryTest {
     }
 
     @Test
-    @DisplayName("楼中楼计数口径三出口统一（B2）：作者已删的回复不再计入热度序与计数")
+    @DisplayName("楼中楼计数口径三出口统一（B2）：已删除和策略隐藏的回复不计入热度序与计数")
     void replyCountExcludesDeletedReplies() {
         db.enqueueEmptySelect();
         repository.topLevelOf(PublicId.random(), null, 20, true);
         String sql = db.last().normalised();
         assertThat(sql).as("SELECT 计数子查询与 WHERE 复合谓词共用同一表达式，口径必须同步")
                 .contains("reply.deleted_at is null")
-                .contains("reply.state <> 'deleted'");
+                .contains("reply.state not in ('deleted', 'policy_hidden')");
     }
 
     @Test
@@ -270,6 +333,7 @@ class JooqCommentRepositoryTest {
         repository.repliesOf(PublicId.random(), null, 10);
         assertThat(db.last().normalised()).contains("`root_id` = ?");
         assertThat(db.last().normalised()).contains("`parent_id` is not null");
+        assertThat(db.last().normalised()).contains("`anonymous` = false");
         assertThat(db.lastBindings()[1]).isEqualTo(11L);
     }
 
@@ -291,7 +355,9 @@ class JooqCommentRepositoryTest {
         assertThat(sql).contains("content_id` = ?");
         assertThat(sql).as("已删行不计入——与内容侧 JooqCommentThreadQueryAdapter.countOf 同名同义")
                 .contains("deleted_at` is null")
-                .contains("state` <> ?");
+                .contains("state` <> ?")
+                .contains("`anonymous` = false")
+                .contains("`public_root`.`anonymous` = false");
         assertThat(db.lastBindings()[1]).as("state 谓词绑定 DELETED").isEqualTo("DELETED");
     }
 
@@ -301,7 +367,7 @@ class JooqCommentRepositoryTest {
         byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
         return new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
                 UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
-                UuidBytes.toBytes(PublicId.random().uuid()), null, body, false, null, null, null, "VERIFIED", "PUBLISHED",
+                UuidBytes.toBytes(PublicId.random().uuid()), null, null, body, false, null, null, null, "VERIFIED", "PUBLISHED",
                 UTC_T0, null, 1L, replyCount};
     }
 

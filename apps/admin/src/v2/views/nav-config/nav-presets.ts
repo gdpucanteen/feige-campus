@@ -32,6 +32,7 @@ export const NAV_ITEM_PRESETS: NavItemPreset[] = [
   { key: 'profile', label: '我的', icon: 'profile', path: '/v2/pages/profile/index', note: '个人主页入口' }, // bug4-ignore: 导航项数据
   { key: 'favorites', label: '收藏', icon: 'notifications', path: '/v2/pages-trade/favorites/index', note: '我的收藏（借用心形图标）' }, // bug4-ignore: 导航项数据
   { key: 'errand', label: '跑腿', icon: 'errand', path: '/v2/pages-trade/errand-publish/index', note: '校园跑腿发布' }, // bug4-ignore: 导航项数据
+  { key: 'listing', label: '闲置', icon: 'create', path: '/v2/pages-trade/listing-publish/index', note: '发布二手闲置（借发布键图标）' }, // bug4-ignore: 导航项数据
 ]
 
 export const NAV_ITEM_PRESET_KEYS = NAV_ITEM_PRESETS.map((p) => p.key)

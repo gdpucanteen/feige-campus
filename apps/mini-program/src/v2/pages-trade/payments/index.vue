@@ -140,6 +140,7 @@ void load()
 <style lang="scss">
 .v2-payments {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx 80rpx;

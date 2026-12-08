@@ -96,7 +96,7 @@ class V2GrowthTaskControllerTest {
     @Test
     @DisplayName("POST /tasks/{code}/claim：路径码原样进用例，返回奖励与是否重放")
     void claimPassesCode() throws Exception {
-        when(tasks.claim(ACCOUNT, "POST")).thenReturn(
+        when(tasks.claim(STUDENT, "POST")).thenReturn(
                 new GrowthTaskApplicationService.ClaimResultView("POST", 5, false, T0));
 
         mvc.perform(post("/api/v2/tasks/POST/claim").header("Authorization", "Bearer student-token"))
@@ -105,6 +105,6 @@ class V2GrowthTaskControllerTest {
                 .andExpect(jsonPath("$.rewardPoints").value(5))
                 .andExpect(jsonPath("$.alreadyClaimed").value(false));
 
-        verify(tasks).claim(ACCOUNT, "POST");
+        verify(tasks).claim(STUDENT, "POST");
     }
 }

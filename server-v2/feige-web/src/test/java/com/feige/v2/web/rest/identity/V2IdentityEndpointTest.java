@@ -113,7 +113,7 @@ class V2IdentityEndpointTest {
     void submitsVerification() throws Exception {
         when(verifications.apply(any(), any(), any())).thenReturn(new ApplicationReceipt(VERIFICATION,
                 VerificationStatus.PENDING, T0.plusSeconds(86400), "https://oss/put?sig=1",
-                T0.plusSeconds(600), false));
+                T0.plusSeconds(600), false, 1L, 1L, com.feige.v2.identity.domain.StudentVerification.Progress.MISSING));
 
         mvc.perform(post("/api/v2/verifications")
                         .header("Authorization", "Bearer student-token")
@@ -165,6 +165,7 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("GET /verifications：只按令牌里的账号×学校取数，返回游标分页")
     void listsOwnVerifications() throws Exception {
+        when(verifications.now()).thenReturn(T0);
         when(verifications.historyFor(any(), any(), any(), any(), anyInt())).thenReturn(
                 new CursorPage<>(List.of(verification(VerificationStatus.REJECTED)), null, false));
 
@@ -280,18 +281,18 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("POST /{id}/evidence-upload-url：重签返回新的上传位与过期时刻，不改动认证状态")
     void reissuesEvidenceUploadUrl() throws Exception {
-        when(verifications.reissueEvidenceUpload(any(), any(), any())).thenReturn(new ApplicationReceipt(
+        when(verifications.reissueEvidenceUpload(any(), any(), any(), eq(1L), eq(1L))).thenReturn(new ApplicationReceipt(
                 VERIFICATION, VerificationStatus.PENDING, T0.plusSeconds(86_400),
-                "https://upload.test/reissued?sig=2", T0.plusSeconds(1_800), false));
+                "https://upload.test/reissued?sig=2", T0.plusSeconds(1_800), false, 1L, 1L, com.feige.v2.identity.domain.StudentVerification.Progress.MISSING));
 
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()).contentType("application/json").content("{\"expectedVersion\":1,\"evidenceVersion\":1}")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.uploadUrl").value("https://upload.test/reissued?sig=2"))
                 .andExpect(jsonPath("$.uploadExpiresAt").value("2026-03-01T00:30:00Z"));
 
         ArgumentCaptor<PublicId> id = ArgumentCaptor.forClass(PublicId.class);
-        verify(verifications).reissueEvidenceUpload(any(), any(), id.capture());
+        verify(verifications).reissueEvidenceUpload(any(), any(), id.capture(), eq(1L), eq(1L));
         org.assertj.core.api.Assertions.assertThat(id.getValue()).isEqualTo(VERIFICATION);
     }
 
@@ -300,22 +301,22 @@ class V2IdentityEndpointTest {
     void reissueGuardsStayInTheDomain() throws Exception {
         // 重复打桩用 doThrow（when(mock.call()) 会先真实调一次桩方法，命中上一条 thenThrow）。
         org.mockito.Mockito.doThrow(ErrorCode.RESOURCE_NOT_FOUND.of("学生认证记录不存在"))
-                .when(verifications).reissueEvidenceUpload(any(), any(), any());
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                .when(verifications).reissueEvidenceUpload(any(), any(), any(), eq(1L), eq(1L));
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()).contentType("application/json").content("{\"expectedVersion\":1,\"evidenceVersion\":1}")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
         org.mockito.Mockito.doThrow(ErrorCode.CONFLICT.of("只有待审核（PENDING）的认证可以重签上传位"))
-                .when(verifications).reissueEvidenceUpload(any(), any(), any());
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                .when(verifications).reissueEvidenceUpload(any(), any(), any(), eq(1L), eq(1L));
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()).contentType("application/json").content("{\"expectedVersion\":1,\"evidenceVersion\":1}")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
 
         org.mockito.Mockito.doThrow(ErrorCode.CONFLICT.of("该认证类型不携带上传材料，没有可重签的上传位"))
-                .when(verifications).reissueEvidenceUpload(any(), any(), any());
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                .when(verifications).reissueEvidenceUpload(any(), any(), any(), eq(1L), eq(1L));
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()).contentType("application/json").content("{\"expectedVersion\":1,\"evidenceVersion\":1}")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
@@ -324,10 +325,10 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("POST /{id}/evidence-upload-url：对象存储未装配按既定口径 503，绝不发空 URL 顶替")
     void reissueWithoutStorageIsFailClosed() throws Exception {
-        when(verifications.reissueEvidenceUpload(any(), any(), any()))
+        when(verifications.reissueEvidenceUpload(any(), any(), any(), eq(1L), eq(1L)))
                 .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("学生认证材料需要对象存储"));
 
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()).contentType("application/json").content("{\"expectedVersion\":1,\"evidenceVersion\":1}")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
@@ -337,7 +338,7 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("POST /{id}/evidence-upload-url：未认证 401，请求不进领域")
     void reissueRequiresAuthentication() throws Exception {
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()))
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()).contentType("application/json").content("{\"expectedVersion\":1,\"evidenceVersion\":1}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(verifications);
@@ -347,7 +348,7 @@ class V2IdentityEndpointTest {
     @DisplayName("POST /{id}/evidence-upload-url：路径 ID 非 UUIDv7 → 400，不进领域")
     void reissueRejectsMalformedId() throws Exception {
         mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url",
-                        "00000000-0000-0000-0000-000000000000")
+                        "00000000-0000-0000-0000-000000000000").contentType("application/json").content("{\"expectedVersion\":1}")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
@@ -359,7 +360,7 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("POST /{id}/evidence-bytes：字节原样进领域，204 无体，H5 不必再走预签名直传")
     void proxiesEvidenceBytesSameOrigin() throws Exception {
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes", VERIFICATION.value())
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes?evidenceVersion=1", VERIFICATION.value())
                         .header("Authorization", "Bearer student-token")
                         .contentType("application/octet-stream")
                         .content("png-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
@@ -367,7 +368,7 @@ class V2IdentityEndpointTest {
                 .andExpect(content().string(""));
 
         ArgumentCaptor<InputStream> payload = ArgumentCaptor.forClass(InputStream.class);
-        verify(verifications).storeProxiedEvidence(any(), any(), eq(VERIFICATION), payload.capture());
+        verify(verifications).storeProxiedEvidence(any(), any(), eq(VERIFICATION), eq(1L), payload.capture());
         org.assertj.core.api.Assertions.assertThat(new String(payload.getValue().readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("png-bytes");
     }
@@ -375,13 +376,13 @@ class V2IdentityEndpointTest {
     @Test
     @DisplayName("POST /{id}/evidence-bytes：未认证 401、路径 ID 非 UUIDv7 400，请求都不进领域")
     void proxiedEvidenceBytesGatesStayAtTheEdge() throws Exception {
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes", VERIFICATION.value())
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes?evidenceVersion=1", VERIFICATION.value())
                         .contentType("application/octet-stream")
                         .content("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
 
-        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes", "not-a-uuid")
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-bytes?evidenceVersion=1", "not-a-uuid")
                         .header("Authorization", "Bearer student-token")
                         .contentType("application/octet-stream")
                         .content("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)))

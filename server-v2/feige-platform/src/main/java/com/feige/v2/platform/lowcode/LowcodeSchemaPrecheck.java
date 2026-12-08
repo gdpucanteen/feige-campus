@@ -21,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** 发布前的 fail-closed Page Schema v3 预检。 */
 public final class LowcodeSchemaPrecheck {
 
-    public static final int MAX_SCHEMA_BYTES = 262_144;
+    public static final int MAX_SCHEMA_BYTES = 524_288;
     private static final int MAX_REGIONS = 30;
     private static final int MAX_NODES_PER_REGION = 100;
     private static final int MAX_NODES_TOTAL = 1_000;
@@ -33,6 +33,8 @@ public final class LowcodeSchemaPrecheck {
     private static final Set<String> SUPPORTED_VERSIONS = Set.of("3.0", "3.1", "3.2");
     /** 容器嵌套层数上限（region 直属节点为第 1 层）。与 TS LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH 同步。 */
     private static final int MAX_NODE_DEPTH = 4;
+    /** 循环容器嵌套层数上限（顶层循环为第 1 层）；超过会让节点数指数膨胀。 */
+    private static final int MAX_REPEAT_DEPTH = 2;
     private static final JsonMapper MAPPER = new JsonMapper();
 
     private static final Pattern PAGE_KEY = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
@@ -41,6 +43,8 @@ public final class LowcodeSchemaPrecheck {
     private static final Pattern ROUTE = Pattern.compile("^/[a-zA-Z0-9/_-]*(?:\\?[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+(?:&[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+)*)?$");
     private static final Pattern COLOR = Pattern.compile("^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|token:[a-z0-9][a-z0-9-]{0,39})$");
     private static final Pattern FIELD = Pattern.compile("^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$");
+    /** 循环条目字段路径：只允许 `$item.` + 受限字段路径（visibleWhen 用）。 */
+    private static final Pattern ITEM_FIELD = Pattern.compile("^\\$item\\.[a-zA-Z0-9_][a-zA-Z0-9_.]{0,56}$");
     private static final Pattern THEME = Pattern.compile("^theme-[a-z0-9][a-z0-9-]{0,62}$");
     private static final Pattern SOURCE = Pattern.compile("^ds-[a-z0-9][a-z0-9-]{0,62}$");
     /**
@@ -79,6 +83,11 @@ public final class LowcodeSchemaPrecheck {
             "boxShadow", "opacity", "overflow");
     /** styleValue 键的取值：数字，或 1..40 位受限串（与 style-spec 的 STYLE_STRING_RE 同形）。 */
     private static final Pattern STYLE_VALUE = Pattern.compile("^[a-zA-Z0-9 .%_-]{1,40}$");
+    /**
+     * boxShadow 专用：要放行 rgba(0,0,0,0.2)、#112233 与多层逗号分隔阴影，
+     * 与 TS `BOX_SHADOW_RE` 逐字同形（排除 ; { } / < >，不留注入面）。
+     */
+    private static final Pattern BOX_SHADOW = Pattern.compile("^[a-zA-Z0-9 ,.#%()_-]{1,120}$");
     private static final Set<String> LENGTH_FIELDS = Set.of("value", "unit");
     private static final Set<String> EVENT_FIELDS = Set.of("event", "actionId");
     private static final Set<String> ACTION_FIELDS = Set.of("id", "actionType", "config");
@@ -124,12 +133,12 @@ public final class LowcodeSchemaPrecheck {
             "trade:secondhand:contact-dm", Set.of("targetUserId"),
             "social:dm:new", Set.of(),
             "social:dm:open", Set.of("targetUserId"),
-            "trade:errand:order-create", Set.of("sourceOrderId", "listingId", "pickupPoint", "deliverToPoint", "itemType", "itemDescription", "itemValueYuanText", "tipYuanText"),
+            "trade:errand:order-create", Set.of("sourceOrderId", "pickupPoint", "deliverToPoint", "itemType", "itemDescription", "itemValueYuanText", "tipYuanText"),
             "activity:signup:open", Set.of("activityId"));
 
         /** 可携带子节点的组件（与 packages/api-contract lowcode component-registry supportsChildren 逐字同步）。 */
     private static final java.util.Set<String> CHILD_BEARING_TYPES =
-            java.util.Set.of("container", "stack", "row", "grid", "card");
+            java.util.Set.of("container", "repeat-container", "stack", "row", "grid", "card");
 
     /**
      * 交易关键组件：报名 / 购买 / 登录 / 订单状态这些原生业务入口。
@@ -169,7 +178,8 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             // 2026-11-11：钱包账本行（direction + balanceAfterMinor 语义）、反馈会话列表、邀请阶梯，注册表 55 类。
             "wallet-ledger-list", "feedback-thread-list", "invite-tier-list", "help-faq-list", "errand-order-card",
             // 2026-11-11：骑手入驻卡片（资格/档案/收益只读），注册表 59 类。
-            "secondhand-order-card", "rider-onboarding-card");
+            // 2026-11-28：循环容器（只吃已登记数据源的 props.items，子模板用 $item. 点号路径），注册表 60 类。
+            "secondhand-order-card", "rider-onboarding-card", "repeat-container");
     private static final Set<String> FORBIDDEN_PARAM_KEYS = Set.of("tenantId", "schoolId", "school_id", "targetSchoolId");
 
     private record PageRoute(String h5, String miniProgram, Set<String> allowedParams) { }
@@ -184,9 +194,11 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             Map.entry("activity-detail", new PageRoute("/activity", "/v2/pages/lowcode/index", Set.of("activityId", "from"))),
             Map.entry("product-detail", new PageRoute("/product", "/v2/pages/lowcode/index", Set.of("listingId", "from"))),
             Map.entry("auth", new PageRoute("/auth", "/v2/pages/auth/index", Set.of("invite"))),
+            Map.entry("agreement", new PageRoute("/v2/pages/agreement/index", "/v2/pages/agreement/index", Set.of("docKey", "category"))),
             Map.entry("campus", new PageRoute("/campus", "/v2/pages-trade/campus/index", Set.of("activityId"))),
+            Map.entry("secondhand-campaign", new PageRoute("/v2/pages-trade/secondhand-campaign/index", "/v2/pages-trade/secondhand-campaign/index", Set.of("campaignKey"))),
             Map.entry("publish", new PageRoute("/publish", "/v2/pages/publish/index", Set.of("threadRootId", "replyTo", "replyToHandle", "replyToExcerpt", "kind"))),
-            Map.entry("chat", new PageRoute(null, "/v2/pages/chat/index", Set.of("id", "targetUserId", "listingId", "listingTitle"))),
+            Map.entry("chat", new PageRoute(null, "/v2/pages/chat/index", Set.of("id", "targetUserId", "listingId", "listingTitle", "orderId"))),
             Map.entry("secondhand-order", new PageRoute("/trade/secondhand", "/v2/pages-trade/secondhand-order/index", Set.of("listingId", "id", "tab"))),
             Map.entry("secondhand-list", new PageRoute("/secondhand", "/v2/pages/lowcode/index", Set.of("keyword", "category", "page"))),
             Map.entry("forum-home", new PageRoute("/forum", "/v2/pages/lowcode/index", Set.of())),
@@ -208,7 +220,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             Map.entry("profile", new PageRoute("/profile", "/v2/pages/lowcode/index", Set.of())),
             Map.entry("activity-list", new PageRoute("/list", "/v2/pages/lowcode/index", Set.of("page"))),
             Map.entry("article", new PageRoute("/article", "/v2/pages/lowcode/index", Set.of("articleId"))),
-            Map.entry("listing-publish", new PageRoute("/trade/publish", "/v2/pages-trade/listing-publish/index", Set.of("listingId"))),
+            Map.entry("listing-publish", new PageRoute("/trade/publish", "/v2/pages-trade/listing-publish/index", Set.of("listingId", "mode"))),
             Map.entry("wallet", new PageRoute("/wallet", "/v2/pages-trade/wallet/index", Set.of())),
             Map.entry("wallet-withdraw", new PageRoute("/wallet/withdraw", "/v2/pages-trade/wallet-withdraw/index", Set.of())),
             Map.entry("wallet-withdrawals", new PageRoute("/wallet/withdrawals", "/v2/pages-trade/withdrawals/index", Set.of())),
@@ -216,18 +228,21 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             Map.entry("address-book", new PageRoute("/address-book", "/v2/pages-trade/address-book/index", Set.of())),
             Map.entry("favorites", new PageRoute("/favorites", "/v2/pages-trade/favorites/index", Set.of())),
             Map.entry("membership", new PageRoute("/membership", "/v2/pages-trade/membership/index", Set.of())),
-            Map.entry("notifications", new PageRoute("/notifications", "/v2/pages-trade/notifications/index", Set.of())),
+            // notifyLayout=grid|bento|dock|chips 是独立页版式预览参数，页面真读（parseNotifyLayout），
+            // 必须与 route-registry.ts 的 notifications.allowedParams 逐字一致。
+            Map.entry("notifications", new PageRoute("/notifications", "/v2/pages-trade/notifications/index", Set.of("notifyLayout"))),
             Map.entry("search", new PageRoute("/search", "/v2/pages-trade/search/index", Set.of("scope"))),
             Map.entry("security", new PageRoute("/security", "/v2/pages-trade/security/index", Set.of())),
             Map.entry("settings", new PageRoute("/settings", "/v2/pages/settings/index", Set.of())),
             Map.entry("topics", new PageRoute("/topics", "/v2/pages/topics/index", Set.of())),
             Map.entry("topic-feed", new PageRoute("/topic", "/v2/pages/topic-feed/index", Set.of("id", "name"))),
-            Map.entry("content-detail", new PageRoute("/content", "/v2/pages/content-detail/index", Set.of("id"))),
-            Map.entry("user-profile", new PageRoute("/user", "/v2/pages/user-profile/index", Set.of("userId"))),
+            // 原生详情页读 ?id=、评论锚点 ?commentId=（通知直达具体楼层）、?focus=actors（赞/表态通知拉名单）
+            Map.entry("content-detail", new PageRoute("/content", "/v2/pages/content-detail/index", Set.of("id", "commentId", "focus", "rootCommentId"))),
+            Map.entry("user-profile", new PageRoute("/user", "/v2/pages/user-profile/index", Set.of("userId", "source"))),
             Map.entry("user-profile-lowcode", new PageRoute("/user-profile-lowcode", "/v2/pages/lowcode/index", Set.of("userId"))),
-            Map.entry("errand-order", new PageRoute("/errand/orders", "/v2/pages-trade/errand-order/index", Set.of("id", "role", "tab"))),
-            Map.entry("errand-publish-native", new PageRoute("/errand-publish-native", "/v2/pages-trade/errand-publish/index", Set.of("sourceOrderId", "listingId", "pickupPoint", "deliverToPoint", "itemType", "itemDescription", "itemValueYuanText", "tipYuanText"))),
-            Map.entry("feedback", new PageRoute("/feedback", "/v2/pages/feedback/index", Set.of("category", "body"))),
+            Map.entry("errand-order", new PageRoute("/errand/orders", "/v2/pages-trade/errand-order/index", Set.of("id", "tab"))),
+            Map.entry("errand-publish-native", new PageRoute("/errand-publish-native", "/v2/pages-trade/errand-publish/index", Set.of("sourceOrderId", "pickupPoint", "deliverToPoint", "itemType", "itemDescription", "itemValueYuanText", "tipYuanText"))),
+            Map.entry("feedback", new PageRoute("/feedback", "/v2/pages/feedback/index", Set.of("category", "body", "sourceType", "sourceId"))),
             Map.entry("wallet-lowcode", new PageRoute("/wallet-lowcode", "/v2/pages/lowcode/index", Set.of())),
             Map.entry("invite-lowcode", new PageRoute("/invite-lowcode", "/v2/pages/lowcode/index", Set.of())),
             Map.entry("feedback-lowcode", new PageRoute("/feedback-lowcode", "/v2/pages/lowcode/index", Set.of())),
@@ -236,18 +251,42 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             Map.entry("secondhand-order-lowcode", new PageRoute("/secondhand-order-lowcode", "/v2/pages/lowcode/index", Set.of("pageKey", "role", "state"))),
             Map.entry("rider-onboarding-lowcode", new PageRoute("/rider-onboarding-lowcode", "/v2/pages/lowcode/index", Set.of("pageKey"))),
             Map.entry("publish-shell", new PageRoute(null, "/v2/pages/publish/index", Set.of("threadRootId", "replyTo", "replyToHandle", "replyToExcerpt", "kind"))),
-            Map.entry("chat-shell", new PageRoute(null, "/v2/pages/chat/index", Set.of("id", "targetUserId", "listingId", "listingTitle"))),
-            Map.entry("content-detail-shell", new PageRoute(null, "/v2/pages/content-detail/index", Set.of("id"))),
+            Map.entry("chat-shell", new PageRoute(null, "/v2/pages/chat/index", Set.of("id", "targetUserId", "listingId", "listingTitle", "orderId"))),
+            Map.entry("content-detail-shell", new PageRoute(null, "/v2/pages/content-detail/index", Set.of("id", "commentId", "focus", "rootCommentId"))),
             Map.entry("dm-list-shell", new PageRoute(null, "/v2/pages/dm-list/index", Set.of())),
-            Map.entry("user-profile-shell", new PageRoute(null, "/v2/pages/user-profile/index", Set.of("userId"))),
+            Map.entry("user-profile-shell", new PageRoute(null, "/v2/pages/user-profile/index", Set.of("userId", "source"))),
             Map.entry("search-shell", new PageRoute(null, "/v2/pages-trade/search/index", Set.of("scope"))),
             Map.entry("wallet-shell", new PageRoute(null, "/v2/pages-trade/wallet/index", Set.of())),
             Map.entry("invite-shell", new PageRoute(null, "/v2/pages-trade/invite/index", Set.of())),
-            Map.entry("feedback-shell", new PageRoute(null, "/v2/pages/feedback/index", Set.of("category", "body"))),
+            Map.entry("feedback-shell", new PageRoute(null, "/v2/pages/feedback/index", Set.of("category", "body", "sourceType", "sourceId"))),
             Map.entry("help-shell", new PageRoute(null, "/v2/pages/help/index", Set.of())),
-            Map.entry("errand-order-shell", new PageRoute(null, "/v2/pages-trade/errand-order/index", Set.of("id", "role", "tab"))),
+            Map.entry("errand-order-shell", new PageRoute(null, "/v2/pages-trade/errand-order/index", Set.of("id", "tab"))),
             Map.entry("secondhand-order-shell", new PageRoute(null, "/v2/pages-trade/secondhand-order/index", Set.of("listingId", "id", "tab"))),
-            Map.entry("rider-onboarding-shell", new PageRoute(null, "/v2/pages-trade/rider-onboarding/index", Set.of()))
+            Map.entry("rider-invites-shell", new PageRoute(null, "/v2/pages-trade/rider-invites/index", Set.of())),
+            Map.entry("rider-onboarding-shell", new PageRoute(null, "/v2/pages-trade/rider-onboarding/index", Set.of())),
+            // 2026-11-28 第二批：原生页顶部运营位（与 route-registry.ts 逐条一致）
+            Map.entry("favorites-slot", new PageRoute(null, "/v2/pages-trade/favorites/index", Set.of())),
+            Map.entry("notifications-slot", new PageRoute(null, "/v2/pages-trade/notifications/index", Set.of())),
+            Map.entry("membership-slot", new PageRoute(null, "/v2/pages-trade/membership/index", Set.of())),
+            Map.entry("topics-slot", new PageRoute(null, "/v2/pages/topics/index", Set.of())),
+            Map.entry("topic-feed-slot", new PageRoute(null, "/v2/pages/topic-feed/index", Set.of())),
+            Map.entry("listing-publish-slot", new PageRoute(null, "/v2/pages-trade/listing-publish/index", Set.of())),
+            Map.entry("errand-publish-slot", new PageRoute(null, "/v2/pages-trade/errand-publish/index", Set.of())),
+            // 信息流顶部运营位：feed 原生页只接管顶部壳，分页/缓存/审核仍走原生。
+            Map.entry("feed-slot", new PageRoute(null, "/v2/pages/feed/index", Set.of())),
+            // 2026-11-29 底部第二运营位：只覆盖内容型页面的页尾可配区，不触碰交易/资金/账户/安全页。
+            Map.entry("feed-bottom-slot", new PageRoute(null, "/v2/pages/feed/index", Set.of())),
+            Map.entry("topics-bottom-slot", new PageRoute(null, "/v2/pages/topics/index", Set.of())),
+            Map.entry("topic-feed-bottom-slot", new PageRoute(null, "/v2/pages/topic-feed/index", Set.of())),
+            Map.entry("favorites-bottom-slot", new PageRoute(null, "/v2/pages-trade/favorites/index", Set.of())),
+            Map.entry("notifications-bottom-slot", new PageRoute(null, "/v2/pages-trade/notifications/index", Set.of())),
+            Map.entry("membership-bottom-slot", new PageRoute(null, "/v2/pages-trade/membership/index", Set.of())),
+            Map.entry("content-detail-bottom-slot", new PageRoute(null, "/v2/pages/content-detail/index", Set.of())),
+            Map.entry("user-profile-bottom-slot", new PageRoute(null, "/v2/pages/user-profile/index", Set.of())),
+            Map.entry("search-bottom-slot", new PageRoute(null, "/v2/pages-trade/search/index", Set.of())),
+            Map.entry("chat-bottom-slot", new PageRoute(null, "/v2/pages/chat/index", Set.of())),
+            Map.entry("feedback-bottom-slot", new PageRoute(null, "/v2/pages/feedback/index", Set.of())),
+            Map.entry("errand-order-bottom-slot", new PageRoute(null, "/v2/pages-trade/errand-order/index", Set.of()))
     );
 
     private static final Map<String, Set<String>> DATA_FIELDS = Map.ofEntries(
@@ -276,7 +315,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             Map.entry("ds-wallet-ledger", Set.of("items", "entryId", "occurredAt", "businessEventId", "category", "direction", "amountMinor", "currency", "balanceAfterMinor", "relatedId", "nextCursor", "hasMore")),
             Map.entry("ds-invite-summary", Set.of("code", "invitedCount", "pointsEarned", "tiers", "tier", "threshold", "bonusPoints", "achieved", "achievedAt")),
             Map.entry("ds-feedback-list", Set.of("items", "id", "category", "content", "state", "outcome", "reply", "createdAt", "repliedAt", "nextCursor", "hasMore")),
-            Map.entry("ds-errand-orders", Set.of("items", "id", "state", "serviceType", "pickupLocation", "dropoffLocation", "itemType", "itemDescription", "itemValueMinor", "rewardAmountMinor", "riderEarningAmountMinor", "currency", "expectedWindowEnd", "autoCompleteDeadlineAt", "autoCompletionBlockReason", "riskLevel", "closeKind", "disputeStatus", "createdAt", "acceptedAt", "pickedUpAt", "deliveredAt", "completedAt", "cancelledAt", "publisher", "handle", "rider", "source", "kind", "sourceOrderId", "nextCursor", "hasMore")),
+            Map.entry("ds-errand-orders", Set.of("items", "id", "state", "serviceType", "pickupLocation", "dropoffLocation", "itemType", "itemDescription", "itemValueMinor", "rewardAmountMinor", "riderEarningAmountMinor", "riderEarningSettlementState", "currency", "expectedWindowEnd", "autoCompleteDeadlineAt", "autoCompletionBlockReason", "riskLevel", "closeKind", "disputeStatus", "createdAt", "acceptedAt", "pickedUpAt", "deliveredAt", "completedAt", "cancelledAt", "publisher", "handle", "rider", "source", "kind", "sourceOrderId", "nextCursor", "hasMore")),
             Map.entry("ds-secondhand-orders", Set.of("items", "id", "orderNo", "listingId", "listingTitle", "coverMediaId", "state", "amountMinor", "refundAmountMinor", "currency", "escrowReleased", "arbitrationState", "evidenceDeadline", "payoutHoldUntil", "paymentDeadlineAt", "shipmentDeadlineAt", "autoReleaseDeadlineAt", "arbitrationCaseId", "deliveryMode", "trackingNo", "remark", "shipNote", "pickupAddress", "createdAt", "paidAt", "shippedAt", "confirmedAt", "completedAt", "autoConfirmDeadlineAt", "feeBreakdown", "itemAmountMinor", "buyerTotalMinor", "sellerNetMinor", "buyer", "seller", "handle", "errand", "nextCursor", "hasMore")),
             Map.entry("ds-rider-profile", Set.of("userId", "state", "online", "serviceAreas", "vehicleType", "completedCount", "positiveRateBps", "updatedAt")),
             Map.entry("ds-rider-eligibility", Set.of("eligible", "denialCodes", "reasons", "requiredDocuments", "submittedDocuments", "acceptedTermsVersion", "riderTermsVersion", "deniedReason", "evaluatedAt")),
@@ -303,6 +342,39 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
     }
     public static void requireV3Safe(String schema) {
         requireV3Safe(schema, null);
+    }
+
+    /** Gets stable article keys pinned by valid v3 navigation actions. Directory links need no article. */
+    public static Set<String> linkedAgreementKeys(String validatedSchema) {
+        return java.util.Collections.unmodifiableSet(linkedAgreementActions(validatedSchema).keySet());
+    }
+
+    /** Lists explicit article links by document key and action ID in the stored v3 schema. */
+    public static Map<String, List<String>> linkedAgreementActions(String schema) {
+        JsonNode root = MAPPER.readTree(schema);
+        Map<String, List<String>> actions = new java.util.LinkedHashMap<>();
+        String version = text(root, "schemaVersion");
+        if (version == null || !SUPPORTED_VERSIONS.contains(version)) {
+            return actions;
+        }
+        for (JsonNode action : root.path("actions")) {
+            if (!"navigate".equals(text(action, "actionType"))) continue;
+            JsonNode config = action.path("config");
+            String target = text(config, "target");
+            if (target == null) continue;
+            boolean agreementRoute = switch (target) {
+                case "internal-page" -> "agreement".equals(text(config, "pageKey"));
+                case "h5-route", "mini-program-route" -> "/v2/pages/agreement/index".equals(text(config, "route"));
+                default -> false;
+            };
+            JsonNode docKey = config.path("params").path("docKey");
+            String key = text(docKey, "value");
+            String actionId = text(action, "id");
+            if (agreementRoute && "literal".equals(text(docKey, "type")) && key != null && actionId != null) {
+                actions.computeIfAbsent(key, ignored -> new java.util.ArrayList<>()).add(actionId);
+            }
+        }
+        return actions;
     }
 
     /**
@@ -376,11 +448,18 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
 
         Set<String> nodeIds = new HashSet<>();
         Map<String, JsonNode> nodeById = new HashMap<>();
-        checkRegions(root.get("regions"), nodeIds, nodeById, issues);
+        int totalNodes = checkRegions(root.get("regions"), nodeIds, nodeById, issues);
         Map<String, JsonNode> actions = checkActions(root.get("actions"), issues);
         checkLoginChains(actions, issues);
         checkDataBindings(root.get("dataBindings"), nodeIds, nodeById, issues);
         checkCompatibility(root.get("compatibility"), issues);
+        // 声明的 maxNodes 必须真被 enforce：端上/契约校验按 min(声明值, 硬顶) 判，
+        // 若这里只看硬顶 1000，一份 maxNodes=300 却塞了 400 节点的文档能发布成功，
+        // 小程序运行时再按 300 拒渲染 → 线上整页退回上次旧版本（2026-11-27 切片 S09 发现的分叉）。
+        int declaredMax = declaredMaxNodes(root.get("compatibility"));
+        if (declaredMax > 0 && totalNodes > declaredMax) {
+            issues.add("节点总数 " + totalNodes + " 超过页面声明的 compatibility.maxNodes " + declaredMax);
+        }
         checkFallback(root.get("fallback"), issues);
         checkReleaseMeta(root.get("releaseMeta"), issues);
         scanDangerous(root, issues);
@@ -512,10 +591,10 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         }
     }
 
-    private static void checkRegions(JsonNode value, Set<String> nodeIds, Map<String, JsonNode> nodeById, List<String> issues) {
+    private static int checkRegions(JsonNode value, Set<String> nodeIds, Map<String, JsonNode> nodeById, List<String> issues) {
         if (value == null || !value.isArray() || value.isEmpty() || value.size() > MAX_REGIONS) {
             issues.add("regions 必须是 1~" + MAX_REGIONS + " 项数组");
-            return;
+            return 0;
         }
         int[] total = {0};
         for (int ri = 0; ri < value.size(); ri++) {
@@ -534,10 +613,18 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                 continue;
             }
             for (int ni = 0; ni < nodes.size(); ni++) {
-                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", 1, nodeIds, nodeById, total, issues);
+                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", 1, 0, nodeIds, nodeById, total, issues);
             }
         }
         if (total[0] > MAX_NODES_TOTAL) issues.add("节点总数超过 " + MAX_NODES_TOTAL);
+        return total[0];
+    }
+
+    /** 页面自己声明的节点上限；缺省/非法由 checkCompatibility 单独报错，这里只取可用值。 */
+    private static int declaredMaxNodes(JsonNode compatibility) {
+        if (compatibility == null || !compatibility.isObject()) return 0;
+        JsonNode maxNodes = compatibility.get("maxNodes");
+        return maxNodes != null && maxNodes.isInt() ? maxNodes.asInt() : 0;
     }
 
     private static void checkLayout(JsonNode value, String path, List<String> issues) {
@@ -554,7 +641,27 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         }
     }
 
-    private static void checkNode(JsonNode node, String path, int depth, Set<String> nodeIds, Map<String, JsonNode> nodeById,
+    private static void checkItemScope(JsonNode node, String path, int repeatDepth, List<String> issues) {
+        if (repeatDepth > 0) return;
+        JsonNode props = node.get("props");
+        if (props != null && props.isObject()) {
+            for (var entry : props.properties()) {
+                JsonNode value = entry.getValue();
+                if (value != null && value.isTextual() && value.asText().startsWith("$item.")) {
+                    issues.add(path + ".props." + entry.getKey() + " 的 $item. 只能出现在循环容器子树内");
+                }
+            }
+        }
+        JsonNode visibleWhen = node.get("visibleWhen");
+        if (visibleWhen != null && visibleWhen.isObject()) {
+            String fieldPath = text(visibleWhen, "fieldPath");
+            if (fieldPath != null && fieldPath.startsWith("$item.")) {
+                issues.add(path + ".visibleWhen.fieldPath 的 $item. 只能出现在循环容器子树内");
+            }
+        }
+    }
+
+    private static void checkNode(JsonNode node, String path, int depth, int repeatDepth, Set<String> nodeIds, Map<String, JsonNode> nodeById,
                                   int[] total, List<String> issues) {
         if (node == null || !node.isObject()) {
             issues.add(path + " 必须是对象");
@@ -567,6 +674,10 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
         else nodeById.put(id, node);
         String component = text(node, "componentType");
         if (!COMPONENT_TYPES.contains(component)) issues.add(path + ".componentType 未注册");
+        if (repeatDepth >= MAX_REPEAT_DEPTH && "repeat-container".equals(component)) {
+            issues.add(path + ".componentType 循环容器最多嵌套 " + MAX_REPEAT_DEPTH + " 层");
+        }
+        checkItemScope(node, path, repeatDepth, issues);
         if (!"1.0.0".equals(text(node, "componentVersion"))) issues.add(path + ".componentVersion 不受支持");
         if (node.get("props") != null && !node.get("props").isObject()) issues.add(path + ".props 必须是对象");
         if (node.get("style") != null) checkStyle(node.get("style"), path + ".style", issues);
@@ -584,7 +695,7 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             if (TRANSACTION_CRITICAL_TYPES.contains(component)) {
                 issues.add(path + ".visibleWhen 交易关键组件 " + component + " 禁止条件隐藏（入口必须始终可见）");
             } else {
-                checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues);
+                checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues, repeatDepth > 0);
             }
         }
         // 3.1 children：布局族与 container 可携带（与 TS 注册表 supportsChildren 同步：V69 起
@@ -598,16 +709,25 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
             } else if (depth >= MAX_NODE_DEPTH) {
                 issues.add(path + ".nodes 容器嵌套最多 " + MAX_NODE_DEPTH + " 层");
             } else {
+                int childRepeatDepth = repeatDepth + ("repeat-container".equals(component) ? 1 : 0);
                 for (int ci = 0; ci < children.size(); ci++) {
-                    checkNode(children.get(ci), path + ".nodes[" + ci + "]", depth + 1, nodeIds, nodeById, total, issues);
+                    checkNode(children.get(ci), path + ".nodes[" + ci + "]", depth + 1, Math.min(MAX_REPEAT_DEPTH, childRepeatDepth),
+                            nodeIds, nodeById, total, issues);
                 }
             }
         }
     }
 
-    private static void checkCondition(JsonNode value, String path, List<String> issues) {
-        if (value == null || !value.isObject() || !FIELD.matcher(text(value, "fieldPath") == null ? "" : text(value, "fieldPath")).matches()) {
+    private static void checkCondition(JsonNode value, String path, List<String> issues, boolean allowItemPath) {
+        if (value == null || !value.isObject()) {
             issues.add(path + " 条件非法");
+            return;
+        }
+        String fieldPath = text(value, "fieldPath");
+        boolean itemPath = fieldPath != null && fieldPath.startsWith("$item.");
+        boolean outsideRepeat = itemPath && !allowItemPath;
+        if (fieldPath == null || (!FIELD.matcher(fieldPath).matches() && !(allowItemPath && ITEM_FIELD.matcher(fieldPath).matches()))) {
+            issues.add(path + (outsideRepeat ? ".fieldPath 的 $item. 只能出现在循环容器子树内" : " 条件非法"));
             return;
         }
         JsonNode onMissing = value.get("onMissing");
@@ -629,8 +749,12 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                 "margin", "marginTop", "marginRight", "marginBottom", "marginLeft")) {
             if (value.has(key)) checkLength(value.get(key), path + "." + key, issues);
         }
-        for (String key : List.of("width", "height", "left", "top", "fontFamily", "boxShadow")) {
+        for (String key : List.of("width", "height", "left", "top", "fontFamily")) {
             if (value.has(key)) checkStyleValue(value.get(key), path + "." + key, issues);
+        }
+        if (value.has("boxShadow") && (!value.get("boxShadow").isTextual()
+                || !BOX_SHADOW.matcher(value.get("boxShadow").asText()).matches())) {
+            issues.add(path + ".boxShadow 必须是受限阴影串");
         }
         for (String key : List.of("backgroundColor", "color", "borderColor", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor")) if (value.has(key) && (!value.get(key).isTextual() || !COLOR.matcher(value.get(key).asText()).matches())) issues.add(path + "." + key + " 颜色非法");
         if (value.has("fontWeight") && !Set.of("normal", "bold").contains(text(value, "fontWeight"))) issues.add(path + ".fontWeight 非法");
@@ -691,13 +815,20 @@ private static final Set<String> COMPONENT_TYPES = Set.of(
                     checkParams(config.get("params"), route == null ? Set.of() : route.allowedParams(), path, issues);
                 } else if ("h5-route".equals(target) || "mini-program-route".equals(target)) {
                     String raw = text(config, "route");
-                    Set<String> allowed = PAGE_ROUTES.values().stream()
-                            .filter(r -> raw != null && (raw.equals(r.h5()) || raw.equals(r.miniProgram())))
-                            .map(PageRoute::allowedParams)
-                            .findFirst()
-                            .orElse(null);
-                    if (allowed == null) issues.add(path + ".config.route 未注册");
-                    checkParams(config.get("params"), allowed == null ? Set.of() : allowed, path, issues);
+                    // 同一目标路由可能同时登记为整页、壳页、底槽（例如 /v2/pages/feedback/index）。
+                    // 每个登记项只声明自己那一格允许的入参；导航键必须取所有命中项的并集，
+                    // 不能按 Map 迭代顺序抽到哪格算哪格——否则底槽的空白名单会把整页的
+                    // category/body 拒掉（2026-11-29 staging append 400 实测）。
+                    Set<String> allowed = new HashSet<>();
+                    boolean registered = false;
+                    for (PageRoute route : PAGE_ROUTES.values()) {
+                        if (raw != null && (raw.equals(route.h5()) || raw.equals(route.miniProgram()))) {
+                            allowed.addAll(route.allowedParams());
+                            registered = true;
+                        }
+                    }
+                    if (!registered) issues.add(path + ".config.route 未注册");
+                    checkParams(config.get("params"), allowed, path, issues);
                 } else if ("external-link".equals(target)) {
                     String url = text(config, "externalUrl");
                     if (!allowedExternalUrl(url)) issues.add(path + ".config.externalUrl 不在 HTTPS 白名单");

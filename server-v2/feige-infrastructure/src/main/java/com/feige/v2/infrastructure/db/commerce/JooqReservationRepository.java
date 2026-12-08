@@ -13,6 +13,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
@@ -105,8 +108,8 @@ public final class JooqReservationRepository implements ReservationRepository {
         if (tenantId <= 0) {
             throw ErrorCode.VALIDATION_FAILED.of("库存行租户非法: " + tenantId);
         }
-        if (available <= 0) {
-            throw ErrorCode.VALIDATION_FAILED.of("库存初值必须为正（单件模型）: " + available);
+        if (available < 1 || available > 1_000) {
+            throw ErrorCode.VALIDATION_FAILED.of("库存初值必须在 1~1000 件之间: " + available);
         }
         // ON DUPLICATE KEY IGNORE：发布重放与崩溃自愈补种都安全——绝不改写已被并发扣减的余量。
         dsl.insertInto(STOCK)
@@ -117,6 +120,47 @@ public final class JooqReservationRepository implements ReservationRepository {
                 .set(STOCK_UPDATED_AT, utc(time.now()))
                 .onDuplicateKeyIgnore()
                 .execute();
+    }
+
+    @Override
+    public int availableStock(PublicId listingId, long tenantId) {
+        Integer available = dsl.select(AVAILABLE).from(STOCK)
+                .where(STOCK_LISTING_ID.eq(UuidBytes.toBytes(Objects.requireNonNull(listingId, "listingId").uuid())))
+                .and(STOCK_TENANT_ID.eq(tenantId)).fetchOne(AVAILABLE);
+        return available == null ? 0 : available;
+    }
+
+    @Override
+    public boolean compareAndSetAvailable(PublicId listingId, long tenantId, int expectedAvailable, int available) {
+        return dsl.update(STOCK)
+                .set(AVAILABLE, available)
+                .set(STOCK_VERSION, STOCK_VERSION.add(1L))
+                .set(STOCK_UPDATED_AT, utc(time.now()))
+                .where(STOCK_LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(STOCK_TENANT_ID.eq(tenantId))
+                .and(AVAILABLE.eq(expectedAvailable))
+                .execute() == 1;
+    }
+
+    @Override
+    public Map<PublicId, Integer> availableStock(long tenantId, List<PublicId> listingIds) {
+        Objects.requireNonNull(listingIds, "listingIds");
+        if (listingIds.isEmpty()) return Map.of();
+        Map<PublicId, Integer> result = new LinkedHashMap<>();
+        dsl.select(STOCK_LISTING_ID, AVAILABLE).from(STOCK)
+                .where(STOCK_TENANT_ID.eq(tenantId))
+                .and(STOCK_LISTING_ID.in(listingIds.stream()
+                        .map(id -> UuidBytes.toBytes(Objects.requireNonNull(id, "listingId").uuid())).toList()))
+                .fetch(row -> result.put(id(row.get(STOCK_LISTING_ID)), row.get(AVAILABLE)));
+        return Map.copyOf(result);
+    }
+
+    @Override
+    public int activeReservations(PublicId listingId, long tenantId) {
+        Integer count = dsl.selectCount().from(RESERVATIONS)
+                .where(LISTING_ID.eq(UuidBytes.toBytes(Objects.requireNonNull(listingId, "listingId").uuid())))
+                .and(TENANT_ID.eq(tenantId)).and(STATE.eq(STATE_ACTIVE)).fetchOne(0, Integer.class);
+        return count == null ? 0 : count;
     }
 
     @Override

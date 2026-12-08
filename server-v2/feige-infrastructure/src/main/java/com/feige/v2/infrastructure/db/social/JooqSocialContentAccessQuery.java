@@ -43,6 +43,7 @@ public final class JooqSocialContentAccessQuery implements ContentAccessQueryPor
     private static final Field<Long> TENANT_ID = field(name("content", "tenant_id"), Long.class);
     private static final Field<byte[]> AUTHOR_ID = field(name("content", "author_id"), byte[].class);
     private static final Field<String> STATE = field(name("content", "state"), String.class);
+    private static final Field<Boolean> COLLAPSED = field(name("content", "collapsed"), Boolean.class);
     private static final Field<String> VISIBILITY = field(name("content", "visibility"), String.class);
     private static final Field<Boolean> ANONYMOUS = field(name("content", "anonymous"), Boolean.class);
     private static final Field<byte[]> PSEUDONYM_ID =
@@ -87,6 +88,25 @@ public final class JooqSocialContentAccessQuery implements ContentAccessQueryPor
     }
 
     @Override
+    public Optional<ContentGovernanceFact> governanceFactOf(PublicId contentId) {
+        Objects.requireNonNull(contentId, "contentId");
+        // 申诉受理的事实源：state + collapsed 两列直读。HIDDEN 判定用状态机词表（与内容侧同源），
+        // 不在 SQL 里硬编码字符串。
+        Record row = dsl.select(AUTHOR_ID, STATE, COLLAPSED).from(CONTENT)
+                .where(ID.eq(com.feige.v2.infrastructure.db.UuidBytes.toBytes(contentId.uuid())))
+                .limit(1)
+                .fetchOne();
+        if (row == null) {
+            return Optional.empty();
+        }
+        PublicId authorId = requireColumn(id(row.get(AUTHOR_ID)), "author_id", "内容", contentId);
+        ContentStatus status = ContentStatus.valueOf(
+                requireColumn(row.get(STATE), "state", "内容", contentId));
+        boolean collapsed = Boolean.TRUE.equals(row.get(COLLAPSED));
+        return Optional.of(new ContentGovernanceFact(authorId, status == ContentStatus.HIDDEN, collapsed));
+    }
+
+    @Override
     public Optional<Long> tenantOf(PublicId contentId) {
         Record row = dsl.select(TENANT_ID).from(CONTENT)
                 .where(ID.eq(com.feige.v2.infrastructure.db.UuidBytes.toBytes(contentId.uuid())))
@@ -121,6 +141,14 @@ public final class JooqSocialContentAccessQuery implements ContentAccessQueryPor
                 .limit(1)
                 .fetchOne();
         return Optional.ofNullable(row).map(r -> id(row.get(AUTHOR_ID)));
+    }
+
+    @Override
+    public Optional<PublicId> authorOf(long tenantId, PublicId contentId) {
+        Objects.requireNonNull(contentId, "contentId");
+        return dsl.select(AUTHOR_ID).from(CONTENT).where(ID.eq(SocialValues.bytes(contentId)))
+                .and(TENANT_ID.eq(tenantId)).and(DELETED_AT.isNull())
+                .fetchOptional(r -> id(r.get(AUTHOR_ID)));
     }
 
     @Override

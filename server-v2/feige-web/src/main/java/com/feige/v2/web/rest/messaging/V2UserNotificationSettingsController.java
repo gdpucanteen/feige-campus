@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  *       与 profile-privacy 同型。</li>
  *   <li><b>默认全开</b>：无设置行时投影为 5 个 {@code true} + 空免打扰（"00:00"），
  *       与 {@link UserNotificationSettings#allOn()} 同口径。</li>
- *   <li><b>免打扰关闭</b>：{@code quietStart} 为 "00:00" 或起止相同即写空窗口，
+ *   <li><b>免打扰关闭</b>：起止相同即写空窗口，单边 "00:00" 表示午夜边界，
  *       与列上 NULL 同语义；跨零点由 {@code start > end} 自解释。</li>
  *   <li><b>与细粒度退订集合分工</b>：本控制器只管总开关与免打扰时段，
  *       不动 {@code muted_kinds}（见 {@code V2NotificationPreferenceController}）。</li>

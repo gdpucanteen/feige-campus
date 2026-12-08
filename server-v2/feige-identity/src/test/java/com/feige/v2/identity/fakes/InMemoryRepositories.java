@@ -305,6 +305,42 @@ public final class InMemoryRepositories {
 
     public static final class StudentVerifications implements StudentVerificationRepository {
 
+        private final Map<PublicId, Slot> slots = new LinkedHashMap<>();
+
+        @Override public List<StudentVerification> expiredOccupants(long school, PublicId account, String hmac, Instant now) {
+            return rows.values().stream().filter(v -> v.schoolId() == school && v.dueForExpiry(now)
+                    && (v.accountId().equals(account) || v.studentNumber().hmacIndex().equals(hmac))).toList();
+        }
+        @Override public void insertSlot(Slot slot) { slots.put(slot.id(), slot); }
+        @Override public Optional<Slot> slot(long school, PublicId id, long version) {
+            return slots.values().stream().filter(s -> s.schoolId() == school && s.verificationId().equals(id)
+                    && s.version() == version).findFirst();
+        }
+        private void setSlot(Slot s, String status, Instant expires, Instant purge) {
+            slots.put(s.id(), new Slot(s.id(), s.schoolId(), s.verificationId(), s.version(),
+                    s.stagingKey(), s.sealedKey(), status, expires, purge));
+        }
+        @Override public void renewSlot(Slot s, Instant expires, Instant purge) { setSlot(s, "STAGED", expires, purge); }
+        @Override public void confirmSlot(Slot s, com.feige.v2.identity.port.VerificationEvidencePort.FrozenEvidence frozen) {
+            setSlot(s, "CONFIRMED", s.uploadExpiresAt(), null);
+        }
+        @Override public void schedulePurge(long school, PublicId id, Instant purge) {
+            slots.values().stream().filter(s -> s.schoolId() == school && s.verificationId().equals(id)
+                            && ("CONFIRMED".equals(s.status()) || "LEGACY".equals(s.status()))
+                            && (s.purgeAfter() == null || s.purgeAfter().isAfter(purge))).toList()
+                    .forEach(s -> setSlot(s, s.status(), s.uploadExpiresAt(), purge));
+        }
+        @Override public List<Slot> dueSlots(Instant now, int limit) {
+            return slots.values().stream().filter(s -> s.purgeAfter() != null && !s.purgeAfter().isAfter(now)
+                    && !s.uploadExpiresAt().isAfter(now)).limit(limit).toList();
+        }
+        @Override public boolean claimPurge(Slot s, Instant now) {
+            setSlot(s, "PURGING", s.uploadExpiresAt(), now.plusSeconds(300));
+            return true;
+        }
+        @Override public void completePurge(Slot s) { setSlot(s, "PURGED", s.uploadExpiresAt(), null); }
+        @Override public void retryPurge(Slot s, Instant retry) { setSlot(s, "PURGING", s.uploadExpiresAt(), retry); }
+
         private final Map<PublicId, StudentVerification> rows = new LinkedHashMap<>();
 
         @Override
@@ -343,9 +379,10 @@ public final class InMemoryRepositories {
 
         @Override
         public CursorPage<StudentVerification> listForReview(long schoolId, VerificationStatus status,
-                                                             PublicId afterVerificationId, int limit) {
+                                                             PublicId afterVerificationId, int limit, StudentVerification.Progress progress) {
             List<StudentVerification> page = rows.values().stream()
                     .filter(v -> v.schoolId() == schoolId && v.status() == status)
+                    .filter(v -> progress == null || progress == v.material().progress())
                     .filter(v -> afterVerificationId == null
                             || PublicId.compare(v.verificationId(), afterVerificationId) > 0)
                     .sorted(Comparator.comparing(StudentVerification::verificationId, PublicId::compare))
@@ -451,6 +488,9 @@ public final class InMemoryRepositories {
     public static final class AccessPolicies implements SchoolAccessPolicyRepository {
 
         private final Map<Long, SchoolAccessPolicy> rows = new LinkedHashMap<>();
+
+        @Override
+        public SchoolAccessPolicy lockForIntake(long schoolId) { return findBySchoolId(schoolId).orElseThrow(); }
 
         @Override
         public Optional<SchoolAccessPolicy> findBySchoolId(long schoolId) {

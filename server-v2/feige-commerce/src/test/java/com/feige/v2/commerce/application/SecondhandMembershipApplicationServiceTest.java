@@ -80,6 +80,33 @@ class SecondhandMembershipApplicationServiceTest {
     }
 
     @Test
+    void schoolAllowsUnverifiedStudentToBuyEnabledPlan() {
+        var unverified = new SecondhandPolicyApplicationService(listings, settings, entitlements,
+                new Verifications(false), time);
+        var gated = new SecondhandMembershipApplicationService(unverified, settings, entitlements,
+                idempotency, identifiers, time, com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+        gated.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE,
+                request.action().unverified, 10));
+        var pending = gated.openPurchase(actor, SecondhandGlobalSettings.PlanCode.MONTHLY,
+                IdempotencyKey.of("unverified-school-open"));
+        assertThat(entitlements.findPending(TENANT, actor.actorId())).hasValue(pending);
+    }
+
+    @Test
+    @DisplayName("学校策略拒绝会员购买时不建立待支付权益")
+    void actionDecisionDeniesPurchaseBeforeEntitlementWrite() {
+        service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().verified, 4L));
+
+        assertThat(catchThrowable(() -> service.openPurchase(actor, SecondhandGlobalSettings.PlanCode.MONTHLY,
+                IdempotencyKey.of("member-buy-denied"))))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(entitlements.findPending(TENANT, actor.actorId())).isEmpty();
+    }
+
+    @Test
     @DisplayName("未启用/未知周期拒绝（CAPABILITY_NOT_CONFIGURED），价格配置驱动")
     void disabledPlanRejected() {
         Throwable thrown = catchThrowable(() -> service.openPurchase(actor, SecondhandGlobalSettings.PlanCode.QUARTERLY,

@@ -47,7 +47,7 @@ class JooqSecondhandOfferRepositoryTest {
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).startsWith("insert into `secondhand_offer`");
         Object[] binds = db.lastBindings();
-        assertThat(binds).hasSize(15);
+        assertThat(binds).hasSize(16);
         assertThat((byte[]) binds[0]).isEqualTo(UuidBytes.toBytes(offerId.uuid()));
         assertThat(binds[1]).as("租户必须落在 tenant_id 列").isEqualTo(TENANT);
         assertThat((byte[]) binds[2]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
@@ -57,7 +57,8 @@ class JooqSecondhandOfferRepositoryTest {
         assertThat(binds[6]).isEqualTo("CNY");
         assertThat(binds[7]).as("留言由领域层 trim").isEqualTo("能便宜点吗");
         assertThat(binds[8]).isEqualTo("PENDING");
-        assertThat(binds[14]).as("新报价版本从 1 起").isEqualTo(1L);
+        assertThat(binds[14]).as("新报价尚无独占").isEqualTo(false);
+        assertThat(binds[15]).as("新报价版本从 1 起").isEqualTo(1L);
 
         db.enqueueDuplicateKey("uk_offer_active");
         assertThat(repository.insert(offer)).as("同一买家对同一商品已有有效报价不是异常").isFalse();
@@ -74,7 +75,7 @@ class JooqSecondhandOfferRepositoryTest {
     void updateRequiresVersionAndExpectedState() {
         SecondhandOffer pending = SecondhandOffer.request(PublicId.random(), TENANT, PublicId.random(),
                 PublicId.random(), PublicId.random(), Money.ofMinor(1999L, "CNY"), null, T0);
-        SecondhandOffer accepted = pending.accept(pending.sellerId(), T0.plusSeconds(60));
+        SecondhandOffer accepted = pending.accept(pending.sellerId(), T0.plusSeconds(60), SecondhandOffer.ACCEPTED_TTL, true);
 
         assertThat(repository.update(accepted, pending.version(), SecondhandOffer.State.PENDING)).isTrue();
         String where = db.wherePart();
@@ -82,11 +83,12 @@ class JooqSecondhandOfferRepositoryTest {
         String set = db.setPart();
         assertThat(set).contains("`state`").contains("`version`").contains("`expires_at`").contains("`responded_at`");
         Object[] binds = db.lastBindings();
-        assertThat(binds).hasSize(10);
+        assertThat(binds).hasSize(11);
         assertThat(binds[0]).isEqualTo("ACCEPTED");
-        assertThat(binds[5]).as("写回的是新版本").isEqualTo(2L);
-        assertThat(binds[8]).as("CAS 绑的是调用方读到的版本，不是对象版本").isEqualTo(1L);
-        assertThat(binds[9]).as("CAS 同时钉住期望状态").isEqualTo("PENDING");
+        assertThat(binds[5]).as("独占在接受时落库").isEqualTo(true);
+        assertThat(binds[6]).as("写回的是新版本").isEqualTo(2L);
+        assertThat(binds[9]).as("CAS 绑的是调用方读到的版本，不是对象版本").isEqualTo(1L);
+        assertThat(binds[10]).as("CAS 同时钉住期望状态").isEqualTo("PENDING");
 
         db.enqueueUpdateCount(0);
         assertThat(repository.update(accepted, pending.version(), SecondhandOffer.State.PENDING))
@@ -105,7 +107,7 @@ class JooqSecondhandOfferRepositoryTest {
         db.enqueueRows(columns(), new Object[] {
                 UuidBytes.toBytes(offerId.uuid()), TENANT, UuidBytes.toBytes(listingId.uuid()),
                 UuidBytes.toBytes(buyerId.uuid()), UuidBytes.toBytes(sellerId.uuid()), 1999L, "CNY",
-                "能便宜点吗", "ACCEPTED", created, created, created.plusHours(2), created, null, 2L});
+                "能便宜点吗", "ACCEPTED", created, created, created.plusHours(2), created, null, 2L, true});
 
         SecondhandOffer offer = repository.findById(TENANT, offerId).orElseThrow();
         assertThat(db.wherePart()).contains("`id`").contains("`tenant_id`");
@@ -118,6 +120,18 @@ class JooqSecondhandOfferRepositoryTest {
         assertThat(offer.expiresAt()).isEqualTo(T0.plusSeconds(7200));
         assertThat(offer.version()).isEqualTo(2L);
         assertThat(offer.orderId()).isNull();
+        assertThat(offer.exclusiveReservation()).isTrue();
+    }
+
+    @Test
+    void activeLookupUsesListingAndGeneratedBuyerKeyWithinTenant() {
+        var listing = PublicId.random();
+        var buyer = PublicId.random();
+
+        assertThat(repository.findActive(TENANT, listing, buyer)).isEmpty();
+        assertThat(db.wherePart()).contains("`tenant_id`").contains("`listing_id`").contains("`active_buyer`");
+        assertThat(db.lastBindings()).containsExactly(TENANT,
+                UuidBytes.toBytes(listing.uuid()), UuidBytes.toBytes(buyer.uuid()));
     }
 
     @Test
@@ -159,6 +173,7 @@ class JooqSecondhandOfferRepositoryTest {
                 DSL.field(DSL.name("expires_at"), LocalDateTime.class),
                 DSL.field(DSL.name("responded_at"), LocalDateTime.class),
                 DSL.field(DSL.name("order_id"), byte[].class),
-                DSL.field(DSL.name("version"), Long.class)};
+                DSL.field(DSL.name("version"), Long.class),
+                DSL.field(DSL.name("exclusive_reservation"), Boolean.class)};
     }
 }

@@ -37,4 +37,12 @@ describe('FeigeErrorPhase', () => {
     expect(taro.navigateTo).not.toHaveBeenCalled()
     expect(wrapper.emitted('retry')).toHaveLength(1)
   })
+
+  it('校级处分拒绝：按钮跳转本人处分回执页', async () => {
+    const wrapper = mount(FeigeErrorPhase, { props: { text: '当前操作受校级个人处分限制', kind: 'schoolSanctions' } })
+    const button = wrapper.find('button')
+    expect(button.text()).toBe('查看处分回执')
+    await button.trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/sanctions/index' })
+  })
 })

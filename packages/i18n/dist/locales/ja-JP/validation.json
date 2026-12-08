@@ -1,5 +1,6 @@
 {
     "validation": {
+        "@review": "needs-native-review",
         "required": "{field}は必須です",
         "tooLong": "{field}は{max}文字以内で入力してください",
         "tooShort": "{field}は{min}文字以上で入力してください",

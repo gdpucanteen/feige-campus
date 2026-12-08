@@ -15,4 +15,9 @@ public interface TenantAccountProvisioningPort {
 
     /** 为租户备好平台收入户（幂等）。失败必须抛出，由建校用例整体回滚。 */
     void provisionPlatformRevenue(long tenantId, Instant at);
+
+    /** 为租户备好补贴负债池（幂等）。不支持该账户的旧适配器必须显式失败，阻止不完整建校。 */
+    default void provisionPlatformSubsidy(long tenantId, Instant at) {
+        throw new UnsupportedOperationException("平台补贴账户开户未实现");
+    }
 }

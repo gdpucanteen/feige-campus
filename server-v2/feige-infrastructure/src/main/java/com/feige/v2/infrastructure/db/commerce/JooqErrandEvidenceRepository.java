@@ -187,6 +187,25 @@ public final class JooqErrandEvidenceRepository implements ErrandEvidenceReposit
         return counted;
     }
 
+    @Override
+    public int countPendingOrAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage, PublicId riderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(riderId, "riderId");
+        Integer counted = dsl.selectCount()
+                .from(EVIDENCE)
+                .where(TENANT_ID.eq(tenantId)
+                        .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                        .and(STAGE.eq(stage.name()))
+                        .and(UPLOADED_BY.eq(UuidBytes.toBytes(riderId.uuid())))
+                        .and(REVIEW_STATUS.in(ErrandEvidenceStatus.PENDING.name(),
+                                ErrandEvidenceStatus.ACCEPTED.name())))
+                .fetchOne(0, Integer.class);
+        if (counted == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("阶段证据占额计数未返回结果");
+        }
+        return counted;
+    }
+
     /** 审核台扫描：租户 + 阶段 + 审核状态三条件，游标按 ID 升序（UUIDv7 即登记序）。 */
     @Override
     public CursorPage<ErrandEvidence> scanByReviewStatus(long tenantId, ErrandEvidenceStage stage,

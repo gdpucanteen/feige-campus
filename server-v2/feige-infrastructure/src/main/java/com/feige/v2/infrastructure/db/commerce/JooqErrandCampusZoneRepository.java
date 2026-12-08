@@ -121,6 +121,17 @@ public final class JooqErrandCampusZoneRepository implements ErrandCampusZoneRep
     }
 
     @Override
+    public List<ZoneRow> findAllByTenant(long tenantId, int limit) {
+        if (limit < 1 || limit > 1001) throw ErrorCode.VALIDATION_FAILED.of("区域预览尺寸必须落在 1~1001");
+        return dsl.select(COLUMNS)
+                .from(ZONES)
+                .where(TENANT_ID.eq(tenantId))
+                .orderBy(CAMPUS_ID.asc(), ID.asc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    @Override
     public CursorPage<ZoneRow> page(long tenantId, PublicId campusId, String cursor, int limit) {
         Condition predicate = TENANT_ID.eq(tenantId);
         if (campusId != null) {

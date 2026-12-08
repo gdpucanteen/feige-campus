@@ -126,10 +126,12 @@ public class V2AdminErrandRiderController {
         com.feige.v2.commerce.application.RiderApplicationService.EarningsBucketView lifetime =
                 riders.adminLifetimeEarnings(admin, riderId);
         Long walletAvailableMinor = null;
+        Long walletFrozenMinor = null;
         String currency = "CNY";
         try {
             WalletAccount wallet = wallets.walletOf(admin.tenantId(), riderId);
             walletAvailableMinor = wallet.available().minor();
+            walletFrozenMinor = wallet.frozen().minor();
             currency = wallet.currency();
         } catch (V2Exception ex) {
             // 无钱包读模型：余额列缺省（与 riderRowOf 同一"没有事实不是空值"口径）
@@ -142,12 +144,12 @@ public class V2AdminErrandRiderController {
         return new AdminRiderEarningsView(riderId.uuid(),
                 new ErrandRiderEarningsBucket(lifetime.completedCount(), lifetime.incomeMinor(),
                         AdminStateVocabulary.requireEmitted("ErrandRiderEarningsBucket.currency", "CNY", riderId)),
-                walletAvailableMinor, currency, withdrawalRows);
+                walletAvailableMinor, walletFrozenMinor, currency, withdrawalRows);
     }
 
     /** 契约 {@code AdminRiderEarningsView}。 */
     public record AdminRiderEarningsView(UUID riderId, ErrandRiderEarningsBucket lifetime,
-                                          Long walletAvailableMinor, String currency,
+                                          Long walletAvailableMinor, Long walletFrozenMinor, String currency,
                                           List<V2AdminWithdrawalController.WithdrawalRecord> withdrawals) {
     }
 

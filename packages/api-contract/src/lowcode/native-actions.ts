@@ -24,7 +24,7 @@ export const LOWCODE_NATIVE_ACTIONS: readonly LowcodeNativeActionRegistration[] 
   { key: 'social:dm:new', path: '/v2/pages-trade/dm-new/index', requiresAuth: true, allowedParams: [] },
   /** 私信：进入某个对端的原生聊天页（低代码会话记录页只读展示，回复交回原生页完成）。 */
   { key: 'social:dm:open', path: '/v2/pages/chat/index', requiresAuth: true, allowedParams: ['targetUserId'] },
-  { key: 'trade:errand:order-create', path: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['sourceOrderId', 'listingId', 'pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
+  { key: 'trade:errand:order-create', path: '/v2/pages-trade/errand-publish/index', requiresAuth: true, allowedParams: ['sourceOrderId', 'pickupPoint', 'deliverToPoint', 'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText'] },
   /** 活动详情页的报名入口：带 activityId 落到原生校园页的活动卡（真实报名在原生页完成）。 */
   { key: 'activity:signup:open', path: '/v2/pages-trade/campus/index', requiresAuth: true, allowedParams: ['activityId'] },
 ]

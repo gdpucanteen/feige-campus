@@ -4,7 +4,7 @@
  * 这个脚本就是那份证据的**可重跑版本**（而不是某人某次手工点出来的截图）。
  *
  * 它证明的是四件以前只是"写在文件里"的事：
- *   ① 仓里那份 `docker-v2/monitoring/alertmanager.yml` 真的能被 alertmanager v0.27.0 装载并对外答 `/api/v2/receivers`；
+ *   ① 仓里那份 `docker-v2/monitoring/alertmanager.yml` 真的能被 alertmanager v0.34.1 装载并对外答 `/api/v2/receivers`；
  *   ② 按 severity 分流**确实落到不同 webhook 路径**（critical → `/dingtalk/critical`，warning → `/dingtalk/default`），
  *      且 payload 里 `receiver` 与 `groupKey` 就是那两条子路由算出来的；
  *   ③ R12 钉的那条 `annotations.runbook_url` **真的会跟着告警走到出口**（在 payload 的 alerts[0].annotations 里）；
@@ -121,7 +121,7 @@ sh('run', '-d', '--name', SINK, '--network', NET, '--network-alias', 'alertbridg
 sh('run', '-d', '--name', AM, '--network', NET,
     '-v', `${AM_FILE}:/etc/alertmanager/alertmanager.yml:ro`,
     '-p', `127.0.0.1:${PORT}:9093`, '--entrypoint', '/bin/alertmanager',
-    'prom/alertmanager:v0.27.0', '--config.file=/etc/alertmanager/alertmanager.yml', '--log.level=info');
+    'prom/alertmanager:v0.34.1', '--config.file=/etc/alertmanager/alertmanager.yml', '--log.level=info');
 
 let ok = true;
 const say = (pass, msg) => {
@@ -146,7 +146,7 @@ try {
         try { if ((await fetch(`${BASE}/-/ready`)).ok) { ready = true; break; } } catch (e) { }
         await sleep(500);
     }
-    say(ready, `Alertmanager v0.27.0（compose 里同一个镜像 tag）装载仓里那份配置后 /-/ready 通过`);
+    say(ready, `Alertmanager v0.34.1（compose 里同一个镜像 tag）装载仓里那份配置后 /-/ready 通过`);
 
     // ① "在跑的就是仓里那份"——不能靠比原文：/api/v2/status 的 config.original 是**补全默认值并脱敏**后的
     //    再序列化结果（实测 `url: <secret>`，且从 1045 字节变成 1397 字节）。改成比语义：接收器集合 + 抑制规则在位。

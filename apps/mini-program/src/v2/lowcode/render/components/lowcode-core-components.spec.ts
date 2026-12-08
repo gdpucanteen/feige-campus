@@ -40,10 +40,10 @@ describe('低代码核心组件 · 地址选择器（跑腿模板取送地址）
     // jsdom：hex→rgb；border-width/height 的 rpx 长度被丢弃，用存活的 border-style 证明描边分支已执行
     expect(style).toContain('border-color: rgb(22, 119, 255)')
     expect(style).toContain('border-style: solid')
-    expect(style).toContain('border-radius: 16rpx')
+    expect(style).toContain('border-radius: calc(16 * var(--feige-rpx))')
     // fontSize 作用于 label 样式（非根容器）
     const labelStyle = wrapper.find('.lowcode-address-picker__label').attributes('style') ?? ''
-    expect(labelStyle).toContain('font-size: calc(32rpx * var(--feige-font-scale, 1))')
+    expect(labelStyle).toContain('font-size: calc(calc(32 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     wrapper.unmount()
   })
 
@@ -96,11 +96,27 @@ describe('低代码核心组件 · 按钮（节点级 overrideStyle 双通道）
       global,
     })
     const style = wrapper.find('.lowcode-button').attributes('style') ?? ''
-    expect(style).toContain('font-size: calc(40rpx * var(--feige-font-scale, 1))')
+    expect(style).toContain('font-size: calc(40 * var(--feige-rpx) * var(--feige-font-scale, 1))')
     expect(style).toContain('font-weight: 700')
     expect(style).toContain('color: rgb(255, 77, 79)')
     expect(style).toContain('text-align: left')
     wrapper.unmount()
+  })
+
+  it('多样化：前置图标只认受限字形、block 通栏、success 语义色', () => {
+    const wrapper = mount(LowcodeButton, {
+      props: { label: '提交', size: 'md', tone: 'success', iconKey: 'star', block: true },
+      global,
+    })
+    expect(wrapper.find('.lowcode-button__icon').text()).toBe('★')
+    expect(wrapper.find('.lowcode-button').classes()).toContain('lowcode-button--block')
+    expect(wrapper.find('.lowcode-button').classes()).toContain('lowcode-button--success')
+    wrapper.unmount()
+
+    // 未登记 key 不渲染方块/问号，只留文案
+    const unknown = mount(LowcodeButton, { props: { label: '提交', size: 'md', tone: 'primary', iconKey: 'not-registered' }, global })
+    expect(unknown.find('.lowcode-button__icon').exists()).toBe(false)
+    unknown.unmount()
   })
 })
 
@@ -115,11 +131,27 @@ describe('低代码核心组件 · 容器（布局外壳样式注入）', () => 
     const style = root.attributes('style') ?? ''
     // jsdom：hex→rgb；padding/margin/border 简写（含 rpx）被丢弃，断言存活属性证明注入
     expect(style).toContain('background: rgb(245, 246, 250)')
-    expect(style).toContain('border-radius: 16rpx')
-    expect(style).toContain('min-height: 120rpx')
+    expect(style).toContain('border-radius: calc(16 * var(--feige-rpx))')
+    expect(style).toContain('min-height: calc(120 * var(--feige-rpx))')
     wrapper.unmount()
 
     const bare = mount(LowcodeContainer, { global })
+    expect(bare.find('.lowcode-layout--container').attributes('style')).toBeUndefined()
+    bare.unmount()
+  })
+
+  it('布局表达力：gap/align/justify/wrap 注入；未配置不改变默认布局', () => {
+    const wrapper = mount(LowcodeContainer, {
+      props: { direction: 'horizontal', gap: 16, align: 'center', justify: 'between', wrap: true },
+      global,
+    })
+    const style = wrapper.find('.lowcode-layout--container').attributes('style') ?? ''
+    expect(style).toContain('align-items: center')
+    expect(style).toContain('justify-content: space-between')
+    expect(style).toContain('flex-wrap: wrap')
+    wrapper.unmount()
+
+    const bare = mount(LowcodeContainer, { props: { direction: 'horizontal' }, global })
     expect(bare.find('.lowcode-layout--container').attributes('style')).toBeUndefined()
     bare.unmount()
   })
@@ -184,7 +216,7 @@ describe('低代码核心组件 · 富文本（受限 markdown + 双通道样式
     expect(rootStyle).toContain('line-height: 1.6')
     expect(rootStyle).toContain('text-align: center')
     const blockStyle = wrapper.find('.lowcode-rich-text__paragraph').attributes('style') ?? ''
-    expect(blockStyle).toContain('font-size: calc(30rpx * var(--feige-font-scale, 1))')
+    expect(blockStyle).toContain('font-size: calc(calc(30 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(blockStyle).toContain('color: rgb(255, 77, 79)')
     wrapper.unmount()
   })

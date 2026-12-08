@@ -14,6 +14,15 @@ import com.feige.v2.kernel.id.PublicId;
  */
 public interface SecondhandListingWantRepository {
 
+    enum Admission { ALLOWED, ALREADY_WANTED, COOLDOWN, DAILY_LIMIT }
+
+    /**
+     * 在同一数据库事务内原子预留一次想要额度。实现对 (tenant,user,UTC日) 计数行加锁，
+     * 已想要直接幂等返回；冷却与日额度都在锁内判定。调用方随后插入 want，失败由事务回滚预留。
+     */
+    Admission reserveWant(long tenantId, PublicId listingId, PublicId userId, Instant at,
+                          boolean unlimited, Integer dailyLimit, int cooldownSeconds);
+
     /**
      * 登记一条"想要"。唯一键冲突（已想要）返回 {@code false}——幂等重放由应用层按
      * "返回当前状态"处理，不产生第二条事实，也不报错。

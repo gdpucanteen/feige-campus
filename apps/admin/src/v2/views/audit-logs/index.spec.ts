@@ -339,4 +339,47 @@ describe('审计日志页（V2）', () => {
     expect(wrapper.vm.list.errorText.value).toContain('ACCESS_DENIED')
     wrapper.unmount()
   })
+
+  it('自由文本改了但没点「查询」：旧游标作废，「加载更多」消失；点查询后按新条件重建翻页链', async () => {
+    // 第一页带游标：hasMore=true
+    mockAdminApi.listAuditLogs.mockResolvedValue({
+      items: [row()], nextCursor: 'cur-1', hasMore: true,
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.list.hasMore.value).toBe(true)
+    expect(wrapper.vm.list.nextCursor.value).toBe('cur-1')
+
+    // 敲了动作码但没点查询：游标立即作废（loadMore 用新条件拼旧游标会把两批行混成一条链）
+    wrapper.vm.actionFilter = 'BAN_ACCOUNT'
+    await flushPromises()
+    expect(wrapper.vm.list.nextCursor.value).toBeNull()
+    expect(wrapper.vm.list.hasMore.value).toBe(false)
+    await wrapper.vm.list.loadMore()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledTimes(1) // 游标没了，加载更多发不出请求
+
+    // 点「查询」：新条件 + 新游标链恢复
+    mockAdminApi.listAuditLogs.mockClear()
+    mockAdminApi.listAuditLogs.mockResolvedValue({
+      items: [row({ action: 'BAN_ACCOUNT' })], nextCursor: 'cur-2', hasMore: true,
+    })
+    await wrapper.vm.runQuery()
+    await flushPromises()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith(expect.objectContaining({ action: 'BAN_ACCOUNT' }))
+    expect(wrapper.vm.list.nextCursor.value).toBe('cur-2')
+    expect(wrapper.vm.list.hasMore.value).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('时间窗输入同样触发游标作废；与快照一致时不动游标', async () => {
+    mockAdminApi.listAuditLogs.mockResolvedValue({
+      items: [row()], nextCursor: 'cur-1', hasMore: true,
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.list.hasMore.value).toBe(true)
+
+    wrapper.vm.timeFrom = '2026-09-10T00:00:00Z'
+    await flushPromises()
+    expect(wrapper.vm.list.hasMore.value).toBe(false)
+    wrapper.unmount()
+  })
 })

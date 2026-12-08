@@ -33,9 +33,19 @@
             <el-form-item :label="t('admin.v2.contactConfig.qrLabel')">
               <div class="v2-contact-config__row">
                 <el-image v-if="qrPreviewUrl" fit="contain" :src="qrPreviewUrl"
-                          class="v2-contact-config__qr" :preview-src-list="[qrPreviewUrl]" />
+                          class="v2-contact-config__qr" :preview-src-list="[qrPreviewUrl]">
+                  <template #error>
+                    <div class="v2-contact-config__qr v2-contact-config__qr--empty">{{ t('admin.v2.contentReview.mediaLoadFailed') }}</div>
+                  </template>
+                </el-image>
                 <div v-else class="v2-contact-config__qr v2-contact-config__qr--empty">
                   <span>{{ t('admin.v2.contactConfig.qrEmpty') }}</span>
+                </div>
+                <!-- 已配置但预览签名失败：配置仍在（C 端保存后正常显示），不能把"签不出 URL"
+                     显示成"未配置"——那会诱导运营重新上传甚至误清配置。 -->
+                <div v-if="draftServiceQrMediaId && !qrPreviewUrl"
+                     class="v2-contact-config__qr-warn" data-test="contact-qr-sign-failed">
+                  {{ t('admin.v2.contactConfig.qrSignFailed') }}
                 </div>
                 <div class="v2-contact-config__qr-actions">
                   <input ref="uploadInput" type="file" accept="image/png,image/jpeg,image/webp"
@@ -84,7 +94,8 @@
       <!-- 同 nav-config：加载失败时没有可保存内容，footer 不渲染 -->
       <template v-if="ready" #footer>
         <el-button :disabled="saving" @click="load">{{ t('admin.v2.contactConfig.cancel') }}</el-button>
-        <el-button type="primary" :disabled="loading || saving" @click="save">
+        <!-- 上传在飞时按住保存：半程的 mediaId/旧二维码混存会被当成完整配置发出去 -->
+        <el-button type="primary" :disabled="loading || saving || uploading" @click="save">
           {{ saving ? t('admin.v2.contactConfig.saving') : t('admin.v2.contactConfig.save') }}
         </el-button>
       </template>
@@ -117,6 +128,7 @@ import {
   type AdminContactConfig,
 } from '../../api/admin'
 import { formatRfc3339 } from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
 
 const { t } = useI18n()
 
@@ -236,6 +248,7 @@ async function onUploadFileChange(event: Event): Promise<void> {
 }
 
 async function save(): Promise<void> {
+  if (uploading.value) return // 上传在飞：按住保存，避免半程状态被当完整配置发出
   if (reason.value.trim().length < 2) {
     ElMessage.warning(t('admin.v2.contactConfig.reasonRequired'))
     return
@@ -270,7 +283,9 @@ async function save(): Promise<void> {
       ElMessage.warning(t('admin.v2.contactConfig.conflict'))
       await load()
     } else {
-      ElMessage.error(t('admin.v2.contactConfig.saveFailed'))
+      // 失败原话透出（media 不存在/校验/权限各有各的成因），不再折叠成一句"保存失败"；
+      // nav-config / page-release 同款 describeActionFailure。
+      ElMessage.error(describeActionFailure(error))
     }
   } finally {
     saving.value = false
@@ -278,6 +293,8 @@ async function save(): Promise<void> {
 }
 
 // 测试挂点：只读暴露 draft 与 loaded 原值（与 nav-config 页同范式）。
+// uploading 一并暴露：在飞态测试通过 vm 置位驱动按钮禁用（未暴露时赋值落在
+// 非响应式代理属性上，ref 本体不变，测试钉不住禁用态）。
 defineExpose({
   version,
   reason,
@@ -285,6 +302,7 @@ defineExpose({
   draftAnnouncement,
   qrPreviewUrl,
   loaded,
+  uploading,
   load,
   save,
   clearQr,
@@ -353,6 +371,12 @@ onMounted(() => {
   color: var(--feige-text-secondary);
   font-size: 12px;
 }
+.v2-contact-config__qr-warn {
+  width: 100%;
+  color: var(--feige-warning-text, #b7791f);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .v2-contact-config__qr-actions {
   display: flex;
   flex-direction: column;
@@ -367,7 +391,7 @@ onMounted(() => {
   margin-top: 6px;
 }
 .v2-contact-config__err {
-  color: var(--feige-danger);
+  color: var(--feige-danger-text);
   font-size: 12px;
 }
 .v2-contact-config__phone {

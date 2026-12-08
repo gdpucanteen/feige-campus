@@ -109,6 +109,9 @@ final class ErrandDisputeService extends ErrandServiceSupport {
                     ErrorCode.CONFLICT, "该订单的售后争议事实已存在，不能重复开单");
             publish(EventKind.ERRAND_DISPUTE_OPENED, disputed, command.traceId(),
                     new DisputePayload(order.orderId(), actor.actorId(), command.category(), true));
+            // 售后争议与履约期争议是两轮不同的对方待办；独立模板键避免按“模板键+订单”去重时
+            // 吞掉此前履约期争议已发出的通知。
+            notify(order.riderId(), disputed, "errand.dispute.post-sale.opened");
             return disputed;
         });
     }
@@ -133,6 +136,7 @@ final class ErrandDisputeService extends ErrandServiceSupport {
                             "AWAITING_CONFIRMATION", admin.operatorId()),
                     ErrorCode.CONFLICT, "争议已被并发裁决");
             submitRemainingRefund(resolved, admin, command.traceId());
+            notifyBroadcast(resolved, "errand.dispute.resolved");
             return resolved;
         });
     }
@@ -154,6 +158,7 @@ final class ErrandDisputeService extends ErrandServiceSupport {
                             "POST_SALE", admin.operatorId()),
                     ErrorCode.CONFLICT, "售后争议已被并发裁决");
             submitRemainingRefund(restored, admin, command.traceId());
+            notifyBroadcast(restored, "errand.dispute.postsale.resolved");
             return restored;
         });
     }

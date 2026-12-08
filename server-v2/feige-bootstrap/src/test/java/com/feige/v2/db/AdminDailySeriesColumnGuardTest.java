@@ -298,7 +298,15 @@ class AdminDailySeriesColumnGuardTest {
             assertThat(end)
                     .as("R2 派生表 %s 的声明找不到语句结束符，无法解析底层表", identifier)
                     .isNotNegative();
-            List<String> underlying = fromTargets(joinStringLiterals(source.substring(start, end)));
+            String initializer = source.substring(start, end);
+            Matcher literalTable = Pattern.compile("table\\(name\\(\\\"([a-zA-Z0-9_]+)\\\"\\)\\)")
+                    .matcher(initializer);
+            if (literalTable.find()) {
+                pairs.add(new Pair(site.line(), site.metric(), literalTable.group(1), site.column(),
+                        "常量表 " + identifier));
+                continue;
+            }
+            List<String> underlying = fromTargets(joinStringLiterals(initializer));
             assertThat(underlying)
                     .as("R2 派生表 %s（行 %d）解析不到任何底层表 ⇒ 守卫在这个调用点空转，必须红",
                             identifier, site.line())

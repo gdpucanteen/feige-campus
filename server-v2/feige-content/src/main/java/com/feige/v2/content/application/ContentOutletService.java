@@ -1,5 +1,7 @@
 package com.feige.v2.content.application;
 
+import com.feige.v2.contracts.access.BusinessAction;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -55,6 +57,21 @@ public final class ContentOutletService {
     private final ContentAccessPolicy access;
     private final ContentCacheKeyFactory keys;
     private final ContentCachePort cache;
+    private volatile com.feige.v2.content.port.ContentEngagementStatsQuery engagementStats;
+
+    public void setEngagementStatsQuery(com.feige.v2.content.port.ContentEngagementStatsQuery query) {
+        engagementStats = Objects.requireNonNull(query, "query");
+    }
+    private com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort port) {
+        actionDecisions = java.util.Objects.requireNonNull(port);
+    }
+
+    public void requireActions(ViewerAccess viewer, PublicId objectId, BusinessAction... actions) {
+        if (actionDecisions == null) return;
+        actionDecisions.require(viewer.actionActor(), objectId, null, actions);
+    }
     private final CommentThreadQueryPort commentThread;
     private final MediaAccessPort media;
     private final SearchIndexPort searchIndex;
@@ -230,7 +247,7 @@ public final class ContentOutletService {
             return null;
         }
         try {
-            return query.statsOf(content.id());
+            return query.statsOf(content.tenantId(), content.id());
         } catch (RuntimeException ex) {
             // 降级可观测：静默吞掉等于计数永远黑盒（与投票态/组局态同一教训）。
             LOG.warn("内容计数读回失败，详情降级为无统计 contentId={} type={} status={}",
@@ -298,9 +315,10 @@ public final class ContentOutletService {
 
     private ContentDetailView detail(ViewerAccess viewer, PublicId contentId, AccessPurpose purpose,
                                      String reviewJustification, boolean useCache) {
+        if (purpose == AccessPurpose.USER_READ && useCache) requireActions(viewer, contentId, BusinessAction.FORUM_DETAIL);
         Content content = load(contentId);
         long tenantId = content.tenantId();
-        long policyVersion = access.policyOf(tenantId).policyVersion();
+        long policyVersion = access.policyOf(tenantId, viewer).policyVersion();
         AccessDecision decision = access.canRead(viewer, content, purpose, reviewJustification);
         ViewerClass viewerClass = keys.classOf(viewer, tenantId);
         String cacheKey = keys.outlet(ContentOutlet.DETAIL, tenantId, policyVersion, viewer, contentId);
@@ -352,7 +370,7 @@ public final class ContentOutletService {
                     time.now()), settings.get().cacheTtl());
         }
         return assemble(viewer, content, decision, body, resolvedAuthor,
-                loadComments(content, decision, policyVersion, null),
+                purpose == AccessPurpose.USER_READ ? CommentPage.EMPTY : loadComments(content, decision, policyVersion, null),
                 signFor(content, decision), cacheKey, policyVersion, false);
     }
 
@@ -372,9 +390,20 @@ public final class ContentOutletService {
 
     /** 供 {@code ContentApplicationService} 复用：候选已经过 canList 过滤，游标仍取存储层结果。 */
     public CursorPage<ContentListItem> toItems(ViewerAccess viewer, ContentListQuery query, CursorPage<Content> page) {
+        switch (query.scope()) {
+            case HOT -> requireActions(viewer, null, BusinessAction.FORUM_LIST, BusinessAction.FORUM_HOT);
+            case TOPIC -> requireActions(viewer, null, BusinessAction.FORUM_LIST, BusinessAction.FORUM_TOPIC_READ);
+            case BOARD -> requireActions(viewer, null, BusinessAction.FORUM_LIST, BusinessAction.FORUM_BOARD_READ);
+            case THREAD -> requireActions(viewer, null, BusinessAction.FORUM_LIST, BusinessAction.FORUM_DETAIL);
+            case AUTHOR_HOME -> requireActions(viewer, null, BusinessAction.FORUM_LIST, BusinessAction.PROFILE_PUBLIC_READ);
+            case FEED, FOLLOWING -> requireActions(viewer, null, BusinessAction.FORUM_LIST);
+            case REVIEW_QUEUE -> { }
+        }
         ContentListAccess listAccess = access.canList(viewer, ContentListQueryContext.of(query, page.items()));
-        long policyVersion = access.policyOf(query.tenantId()).policyVersion();
+        long policyVersion = access.policyOf(query.tenantId(), viewer).policyVersion();
         List<Content> visible = filterBlocked(viewer, listAccess.allowed());
+        java.util.Map<PublicId, com.feige.v2.content.port.ContentEngagementStatsQuery.Stats> engagement =
+                resolveEngagementStats(query.tenantId(), visible);
         java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), visible);
         java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), visible);
         // R-56：作者句柄一次性批量取数——修复前本循环逐帖 realHandleOf → findAuthor（2 SQL/帖）。
@@ -394,9 +423,23 @@ public final class ContentOutletService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility(),
                     content.mediaRefs().stream().map(ref -> ref.mediaId().value()).toList(),
-                    topicsOf(content, topicNames), partySummaries.get(content.id()), null));
+                    topicsOf(content, topicNames), partySummaries.get(content.id()), null,
+                    engagement.containsKey(content.id()) ? engagement.get(content.id()).actualReactionCount() : null,
+                    engagement.containsKey(content.id()) ? engagement.get(content.id()).reactionCount() : null));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
+
+    private java.util.Map<PublicId, com.feige.v2.content.port.ContentEngagementStatsQuery.Stats>
+    resolveEngagementStats(long tenantId, List<Content> page) {
+        var query = engagementStats;
+        if (query == null || page.isEmpty()) return java.util.Map.of();
+        try {
+            return query.byContentIds(tenantId, page.stream().map(Content::id).toList());
+        } catch (RuntimeException ex) {
+            LOG.warn("信息流表态计数批量读取失败，当前页省略互动数 tenantId={} size={}", tenantId, page.size(), ex);
+            return java.util.Map.of();
+        }
     }
 
     /**
@@ -495,21 +538,29 @@ public final class ContentOutletService {
 
     /** 检索链路：先带 policy filter 召回，再逐条判定，最后只输出允许条目的摘要。 */
     public CursorPage<ContentListItem> search(ViewerAccess viewer, SearchIndexPort.Query query) {
-        SearchPolicyFilter filter = SearchPolicyFilter.forViewer(viewer, access.policyOf(query.tenantId()));
+        requireActions(viewer, null, BusinessAction.FORUM_SEARCH);
+        SearchPolicyFilter filter = SearchPolicyFilter.forViewer(viewer, access.policyOf(query.tenantId(), viewer));
         SearchIndexPort.SearchPage searchPage = searchIndex.searchPage(query, filter);
         List<PublicId> ids = searchPage.contentIds();
         if (ids.isEmpty()) {
             return CursorPage.empty();
         }
-        long policyVersion = access.policyOf(query.tenantId()).policyVersion();
+        long policyVersion = access.policyOf(query.tenantId(), viewer).policyVersion();
         List<Content> recalled = contents.findByIds(ids);
-        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), recalled);
-        java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), recalled);
+        // A3（2026-11-15）：搜索出口与列表出口同口径——与 viewer 存在任一方向拉黑关系的作者
+        // 不再进入搜索结果（此前只在 list/toItems 过滤，搜索召回面漏了这层偏好过滤）。
+        // fail-open 与列表同口径：拉黑是偏好不是安全边界，端口故障放行并记降级指标。
+        List<Content> visible = filterBlocked(viewer, recalled);
+        // A2（2026-11-15）：作者句柄一次批量取（R-56 同型）——修掉此前循环内逐条
+        // realHandleOf→findAuthor 的 N+1（每页最多 50 次）。候选集是拉黑过滤后的放行面。
+        java.util.Map<PublicId, String> handlesById = resolveHandlesOf(visible);
+        java.util.Map<PublicId, TopicRef> topicNames = resolveTopics(query.tenantId(), visible);
+        java.util.Map<PublicId, ContentPartyState> partySummaries = resolvePartySummaries(query.tenantId(), visible);
         // 匿名帖主 persona 一次批量取（V138）：与 feed 同口径，页面内匿名帖共享一次 IN 查询。
         java.util.Map<PublicId, com.feige.v2.kernel.anon.AnonymousPersona> personaById =
-                resolveAnonymousPersonas(recalled);
+                resolveAnonymousPersonas(visible);
         List<ContentListItem> items = new ArrayList<>();
-        for (Content content : recalled) {
+        for (Content content : visible) {
             AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
             if (!decision.allowed()) {
                 // ES 不可用降级到 SQL 时 filter 可能形同虚设，这里兜住第二条链路。
@@ -518,7 +569,7 @@ public final class ContentOutletService {
             }
             metrics.contentRead("search");
             AuthorPresentation author = presentationWithPersona(content.visibility(), decision,
-                    realHandleOf(content, decision), personaById);
+                    resolveHandle(content, decision, handlesById), personaById);
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
                             content.summary(decision, settings.get().searchExcerptCodePoints()), author, policyVersion),
@@ -528,6 +579,24 @@ public final class ContentOutletService {
                     topicsOf(content, topicNames), partySummaries.get(content.id()), null));
         }
         return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
+    }
+
+    /** 搜索出口的作者句柄批查（A2）：非匿名候选的作者一次 IN 取回；与 {@link #resolveHandles} 同口径。 */
+    private java.util.Map<PublicId, String> resolveHandlesOf(List<Content> candidates) {
+        java.util.Set<PublicId> needed = new java.util.LinkedHashSet<>();
+        for (Content content : candidates) {
+            if (!content.visibility().anonymous()) {
+                needed.add(content.visibility().authorId());
+            }
+        }
+        if (needed.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<PublicId, String> handles = new java.util.HashMap<>();
+        for (AuthorSnapshot snapshot : authors.findAuthors(List.copyOf(needed))) {
+            handles.put(snapshot.authorId(), snapshot.handle());
+        }
+        return handles;
     }
 
     public OutletProjection searchSummary(ViewerAccess viewer, PublicId contentId) {
@@ -581,9 +650,10 @@ public final class ContentOutletService {
     // ------------------------------------------------------------------ 出口 5~8：评论 / 通知 / WS / AI
 
     public List<ContentDetailView.CommentView> commentThread(ViewerAccess viewer, PublicId contentId, String cursor) {
+        requireActions(viewer, contentId, BusinessAction.FORUM_DETAIL, BusinessAction.FORUM_COMMENTS_READ);
         Content content = load(contentId);
         long tenantId = content.tenantId();
-        long policyVersion = access.policyOf(tenantId).policyVersion();
+        long policyVersion = access.policyOf(tenantId, viewer).policyVersion();
         AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
         if (!decision.allowed()) {
             recordDenial(viewer, content);
@@ -670,9 +740,11 @@ public final class ContentOutletService {
 
     private OutletProjection project(ContentOutlet outlet, ViewerAccess viewer, PublicId contentId,
                                       Function<Content, String> textExtractor) {
+        requireActions(viewer, contentId, outlet == ContentOutlet.SEARCH_SUMMARY
+                ? BusinessAction.FORUM_SEARCH : BusinessAction.FORUM_DETAIL);
         Content content = load(contentId);
         long tenantId = content.tenantId();
-        long policyVersion = access.policyOf(tenantId).policyVersion();
+        long policyVersion = access.policyOf(tenantId, viewer).policyVersion();
         AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
         ViewerClass viewerClass = keys.classOf(viewer, tenantId);
         String cacheKey = keys.outlet(outlet, tenantId, policyVersion, viewer, contentId);
@@ -712,7 +784,7 @@ public final class ContentOutletService {
     }
 
     private AuthorPresentation commentAuthor(CommentThreadQueryPort.RawComment raw, AccessDecision decision) {
-        if (!decision.allowed()) {
+        if (!decision.allowed() || raw.reportedHidden()) {
             return AuthorPresentation.undisclosed();
         }
         return raw.anonymous()

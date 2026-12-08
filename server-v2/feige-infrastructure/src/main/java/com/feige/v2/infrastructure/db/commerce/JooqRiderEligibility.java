@@ -6,12 +6,14 @@ import static org.jooq.impl.DSL.table;
 
 import java.time.Instant;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Objects;
 
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.MinuteOfDayWindow;
 import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository;
 import com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
@@ -41,7 +43,7 @@ import org.jooq.Record;
  * 下线即 {@code RIDER_OFFLINE}；但它**不**进 {@code blocksEarningSettlement}——
  * 下线是"此刻想不想接"的自陈开关，不是骑手身份事实，不能事后扣住已完成劳务的应得收入。
  */
-public final class JooqRiderEligibility implements RiderEligibilityPort {
+public final class JooqRiderEligibility implements RiderEligibilityPort, RiderEligibilityPort.Candidates {
 
     private static final Field<String> QUALIFICATION =
             field(name("errand_rider_profile", "qualification_level"), String.class);
@@ -76,6 +78,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
      * 装配根在 {@code V2CommerceConfiguration} 里注入。
      */
     private final ErrandCampusZoneRepository campusZones;
+    private final ErrandCampusPolicyRepository campusPolicies;
     /**
      * 本校发布配置（V147）：距离上限与当日配额优先取发布行，无发布行回落部署变量。
      * 可空 = 只看部署变量（测试直构口径）。
@@ -93,6 +96,13 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
 
     public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota,
                                 ErrandCampusZoneRepository campusZones, ErrandFulfillmentConfigRepository configs) {
+        this(dsl, time, maxDistanceMeters, dailyAcceptedQuota, campusZones, null, configs);
+    }
+
+    public JooqRiderEligibility(DSLContext dsl, TimeProvider time, int maxDistanceMeters, int dailyAcceptedQuota,
+                                ErrandCampusZoneRepository campusZones,
+                                ErrandCampusPolicyRepository campusPolicies,
+                                ErrandFulfillmentConfigRepository configs) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.time = Objects.requireNonNull(time, "time");
         if (maxDistanceMeters <= 0 || dailyAcceptedQuota <= 0) {
@@ -102,6 +112,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         this.maxDistanceMeters = maxDistanceMeters;
         this.dailyAcceptedQuota = dailyAcceptedQuota;
         this.campusZones = campusZones;
+        this.campusPolicies = campusPolicies;
         this.configs = configs;
     }
 
@@ -140,8 +151,24 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
                 .from(table(name("errand_rider_profile")))
                 .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
                 .fetchOne();
-        Instant evaluatedAt = time.now();
-        RiderLimits limits = limitsOf(request.tenantId());
+        return decide(request, profile, time.now(), limitsOf(request.tenantId()),
+                zone -> withinAllowedZone(zone, request, request.serviceAt()));
+    }
+
+    @Override
+    public RiderEligibility evaluateForSettlement(Request request) {
+        Objects.requireNonNull(request,"request");
+        Record profile = dsl.select(QUALIFICATION,PROFILE_TENANT_ID,ACTIVE_FROM,ACTIVE_TO,ALLOWED_ZONE,
+                        SUSPENDED_UNTIL,APPROVED_AT,DENIED_AT,ONLINE)
+                .from(table(name("errand_rider_profile")))
+                .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
+                .forUpdate().fetchOne();
+        return decide(request,profile,time.now(),limitsOf(request.tenantId()),
+                zone -> withinAllowedZone(zone,request,request.serviceAt()));
+    }
+
+    private RiderEligibility decide(Request request, Record profile, Instant evaluatedAt, RiderLimits limits,
+                                    java.util.function.Predicate<String> allowed) {
         int distanceCap = limits.maxDistanceMeters();
         if (profile == null || profile.get(APPROVED_AT) == null) {
             java.time.LocalDateTime deniedAt = profile == null ? null : profile.get(DENIED_AT);
@@ -168,13 +195,13 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
             return ineligible(request, RiderEligibility.Decision.RIDER_OFFLINE, "已关闭在线接单，请在骑手档案页重新开启",
                     evaluatedAt, distanceCap);
         }
-        if (!withinServiceWindow(profile, request.serviceAt())) {
+        if (!withinServiceWindow(profile, request.tenantId(), request.serviceAt())) {
             return ineligible(request, RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW,
                     "服务时刻 " + request.serviceAt() + " 不在骑手可服务时段内", evaluatedAt, distanceCap);
         }
         // P3-29：可服务校园区域（allowed_zone）。放在时段之后：两者都是"服务范围"事实，
         // 而等级/距离/配额是"这一单能不能接"的事实。NULL 或未注入区域行 = 不限制（向后兼容）。
-        if (!withinAllowedZone(profile, request, request.serviceAt())) {
+        if (!allowed.test(profile.get(ALLOWED_ZONE))) {
             return ineligible(request, RiderEligibility.Decision.ZONE_NOT_ALLOWED,
                     "骑手可服务区域「" + profile.get(ALLOWED_ZONE) + "」不含订单校园 " + request.campusId()
                             + " 的开放区域", evaluatedAt, distanceCap);
@@ -233,7 +260,7 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
         java.time.LocalDateTime suspendedUntil = profile == null ? null : profile.get(SUSPENDED_UNTIL);
         java.time.LocalDateTime deniedAt = profile == null ? null : profile.get(DENIED_AT);
         String deniedReason = profile == null ? null : profile.get(DENIED_REASON);
-        boolean withinWindow = profile != null && withinServiceWindow(profile, request.serviceAt());
+        boolean withinWindow = profile != null && withinServiceWindow(profile, request.tenantId(), request.serviceAt());
         int tier = profile == null || profile.get(APPROVED_AT) == null ? 0 : tierOf(profile.get(QUALIFICATION));
         Long profileTenant = profile == null ? null : profile.get(PROFILE_TENANT_ID);
         boolean belongsToTenant = profileTenant != null && profileTenant == request.tenantId();
@@ -290,9 +317,16 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
      * "夜班窗口"上是要命的：运维配 22:00–06:00，校园门认为是合法夜班，骑手门认为永关，
      * 骑手永久接不了单而页面只说"此刻不在可服务时段内"。
      */
-    private boolean withinServiceWindow(Record profile, Instant serviceAt) {
+    private boolean withinServiceWindow(Record profile, long tenantId, Instant serviceAt) {
         LocalTime at = serviceAt.atZone(java.time.ZoneOffset.UTC).toLocalTime();
         return MinuteOfDayWindow.of(profile.get(ACTIVE_FROM), profile.get(ACTIVE_TO)).covers(at);
+    }
+
+    /** 校园时区缺失时回落 UTC：与校园服务区域门同一约定，避免用进程默认时区改变判定。 */
+    private ZoneId campusZone(long tenantId) {
+        return campusPolicies == null ? ZoneId.of("UTC") : campusPolicies.find(tenantId)
+                .map(ErrandCampusPolicyRepository.PolicyRow::timeZone)
+                .orElse(ZoneId.of("UTC"));
     }
 
     /**
@@ -302,15 +336,58 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
      * <p>NULL = 不限制（历史行与绝大多数骑手就是这个值，行为与加上本判定之前完全一致）。
      * 注入缺失（{@code campusZones == null}）同样不判：与校园闸同一约定。
      */
-    private boolean withinAllowedZone(Record profile, Request request, Instant serviceAt) {
-        String allowedZone = profile.get(ALLOWED_ZONE);
+    private boolean withinAllowedZone(String allowedZone, Request request, Instant serviceAt) {
         if (allowedZone == null || allowedZone.isBlank() || campusZones == null) {
             return true;
         }
-        LocalTime at = serviceAt.atZone(java.time.ZoneOffset.UTC).toLocalTime();
+        ZoneId campusTimeZone = campusZone(request.tenantId());
+        LocalTime at = serviceAt.atZone(campusTimeZone).toLocalTime();
         return campusZones.findByCampus(request.tenantId(), request.campusId()).stream()
                 .filter(row -> row.serviceable() && allowedZone.equals(row.name()))
                 .anyMatch(row -> row.coversMinuteOfDay(at));
+    }
+
+    @Override
+    public java.util.List<Candidate> find(com.feige.v2.commerce.domain.errand.ErrandOrder order, Instant now,
+                                          String query, PublicId exact, PublicId after, int limit) {
+        long tenant = order.tenantId();
+        Field<String> displayName = field(name("account", "display_name"), String.class);
+        var filter = PROFILE_TENANT_ID.eq(tenant).and(APPROVED_AT.isNotNull());
+        if (after != null) filter = filter.and(PROFILE_ACCOUNT_ID.gt(UuidBytes.toBytes(after.uuid())));
+        if (exact != null) filter = filter.and(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(exact.uuid())));
+        if (query != null && !query.isBlank()) {
+            var match = displayName.like("%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%", '!');
+            if (query.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+                match = match.or(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(query)));
+            }
+            filter = filter.and(match);
+        }
+        var rows = dsl.select(PROFILE_ACCOUNT_ID, displayName, QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM,
+                        ACTIVE_TO, ALLOWED_ZONE, SUSPENDED_UNTIL, APPROVED_AT, DENIED_AT, ONLINE)
+                .from(table(name("errand_rider_profile"))).join(table(name("account")))
+                .on(field(name("account", "id"), byte[].class).eq(PROFILE_ACCOUNT_ID))
+                .where(filter).orderBy(PROFILE_ACCOUNT_ID.asc()).limit(limit).fetch();
+        if (rows.isEmpty()) return java.util.List.of();
+        var limits = limitsOf(tenant);
+        var day = com.feige.v2.commerce.domain.errand.RiderServiceDay.containing(now);
+        var counts = JooqErrandOrderRepository.acceptedCounts(dsl, tenant,
+                rows.map(row -> row.get(PROFILE_ACCOUNT_ID)), day.from(), day.to());
+        var zones = campusZones == null ? java.util.List.<ErrandCampusZoneRepository.ZoneRow>of()
+                : campusZones.findByCampus(tenant, order.campusId());
+        var local = now.atZone(campusZone(tenant)).toLocalTime();
+        var open = zones.stream().filter(zone -> zone.serviceable() && zone.coversMinuteOfDay(local))
+                .map(ErrandCampusZoneRepository.ZoneRow::name).collect(java.util.stream.Collectors.toSet());
+        return rows.map(row -> {
+            var id = PublicId.of(UuidBytes.fromBytes(row.get(PROFILE_ACCOUNT_ID)));
+            var request = new Request(id, order.orderId(), order.campusId(), tenant, order.requiredRiderTier(),
+                    order.distanceMeters(), order.serviceWindowStart(), order.serviceWindowEnd(), now,
+                    counts.getOrDefault(id.value(), 0));
+            var decision = decide(request, row, now, limits,
+                    zone -> campusZones == null || zone == null || zone.isBlank() || open.contains(zone));
+            String reason = !zones.isEmpty() && open.isEmpty() ? "ZONE_NOT_ALLOWED"
+                    : decision.eligible() ? null : decision.decision().name();
+            return new Candidate(id.value(), row.get(displayName), row.get(QUALIFICATION), reason == null, reason);
+        });
     }
 
     private static int tierOf(String qualificationLevel) {

@@ -6,11 +6,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
-const { mockApi, mockElMessage } = vi.hoisted(() => ({
+const { mockApi, mockElMessage, chartOptions } = vi.hoisted(() => ({
   mockApi: {
     statsOverview: vi.fn(),
   },
   mockElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  chartOptions: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock('../../api/admin', () => ({
@@ -27,11 +28,14 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {}, path: '/v2/dashboard', meta: { title: '数据看板' } }),
 }))
 
-vi.mock('echarts', () => ({
-  init: vi.fn(() => ({
-    setOption: vi.fn(),
+vi.mock('echarts/core', () => ({
+  use: vi.fn(),
+  init: vi.fn((el: HTMLElement) => ({
+    setOption: vi.fn((option: Record<string, unknown>) => chartOptions.push(option)),
     resize: vi.fn(),
     dispose: vi.fn(),
+    isDisposed: vi.fn(() => false),
+    getDom: vi.fn(() => el),
   })),
 }))
 
@@ -74,6 +78,7 @@ async function mountDashboard() {
 describe('数据看板（V79 改版）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    chartOptions.length = 0
   })
 
   // 首屏重挂载（echarts 真实渲染）在并行负载下单跑约 4.5s，贴 5s 默认上限会假红——显式放宽到 15s。
@@ -156,9 +161,9 @@ describe('数据看板（V79 改版）', () => {
     vm.enterScreen()
     await flushPromises()
     expect(vm.screenMode).toBe(true)
-    // 大屏标题与五个 KPI 标签上屏
+    // 大屏标题与订单 KPI 标签上屏
     expect(w.text()).toContain('实时运营大屏')
-    expect(w.text()).toContain('二手成交单')
+    expect(w.text()).toContain('二手已支付单')
     expect(w.text()).toContain('跑腿订单')
     // 常规视图的覆盖矩阵在大屏下不渲染
     expect(w.text()).not.toContain('监控覆盖矩阵')
@@ -191,6 +196,108 @@ describe('数据看板（V79 改版）', () => {
     // 两天合计：二手 1+1=2，跑腿 2+1=3；其余窗口内补零日为 0
     expect(vm.windowSecondhandTotal).toBe(2)
     expect(vm.windowErrandTotal).toBe(3)
+    w.unmount()
+  })
+
+  it('赠送订单单列展示，只有赠送事实时不提示趋势全零', async () => {
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+    const base = overviewPayload()
+    base.series = [{
+      date: day, newContentCount: 0, newVerificationCount: 0,
+      newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0,
+      secondhandGiftOrderCount: 2,
+    }]
+    mockApi.statsOverview.mockResolvedValue(base)
+    const mod = await import('./index.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    await flushPromises()
+    const vm = w.vm as unknown as {
+      enterScreen: () => void
+      seriesAllZero: boolean
+      windowGiftTotal: number
+    }
+    expect(vm.seriesAllZero).toBe(false)
+    vm.enterScreen()
+    await flushPromises()
+    expect(w.text()).toContain('赠送领取')
+    expect(vm.windowGiftTotal).toBe(2)
+    const giftSeries = chartOptions.flatMap((option) => (option.series ?? []) as Array<Record<string, unknown>>)
+      .find((series) => series.name === '赠送领取')
+    expect(giftSeries?.data).toContain(2)
+    w.unmount()
+  })
+
+  it('仅有赠送完成时仍显示趋势，并单列完成数', async () => {
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+    const base = overviewPayload()
+    base.series = [{
+      date: day, newContentCount: 0, newVerificationCount: 0,
+      newSessionCount: 0, orderCount: 0, gmvAmountMinor: 0,
+      secondhandGiftOrderCompletedCount: 1,
+    }]
+    mockApi.statsOverview.mockResolvedValue(base)
+    const mod = await import('./index.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    await flushPromises()
+    const vm = w.vm as unknown as {
+      enterScreen: () => void
+      seriesAllZero: boolean
+      windowGiftCompletedTotal: number
+    }
+    expect(vm.seriesAllZero).toBe(false)
+    vm.enterScreen()
+    await flushPromises()
+    expect(w.text()).toContain('赠送完成')
+    expect(vm.windowGiftCompletedTotal).toBe(1)
+    const completionSeries = chartOptions.flatMap((option) => (option.series ?? []) as Array<Record<string, unknown>>)
+      .find((series) => series.name === '赠送完成')
+    expect(completionSeries?.data).toContain(1)
+    w.unmount()
+  })
+
+  it('大屏模式加载失败：错误文案与退出大屏按钮上屏，退出后回到常规错误态', async () => {
+    mockApi.statsOverview.mockRejectedValue(
+      Object.assign(new Error('服务内部错误'), { httpStatus: 500, code: 'INTERNAL_ERROR' }))
+    const mod = await import('./index.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    await flushPromises()
+    const vm = w.vm as unknown as { enterScreen: () => void; screenMode: boolean }
+    vm.enterScreen()
+    await flushPromises()
+    expect(vm.screenMode).toBe(true)
+    // 失败时大屏不再是空白死胡同：错误文案 + 「退出大屏」出口
+    expect(w.text()).not.toBe('')
+    const exitBtn = w.findAll('button').find((b) => b.text().includes('退出大屏'))
+    expect(exitBtn).toBeDefined()
+    await exitBtn!.trigger('click')
+    await flushPromises()
+    expect(vm.screenMode).toBe(false)
+    // 回到常规视图：那里有既有错误分支（错误文案 + 重试）
+    expect(w.text()).toContain('重试')
+    w.unmount()
+  })
+
+  it('清空自定义区间：回落到默认近7天并重打，而不是卡死在 custom', async () => {
+    const w = await mountDashboard()
+    const vm = w.vm as unknown as {
+      rangeKey: string
+      activeWindow: { from: string; to: string } | null
+      onCustomRangeChange: (value: unknown) => void
+    }
+    mockApi.statsOverview.mockClear()
+    vm.onCustomRangeChange(['2026-01-01', '2026-01-05'])
+    await flushPromises()
+    expect(vm.rangeKey).toBe('custom')
+    expect(mockApi.statsOverview).toHaveBeenCalledTimes(1)
+    // 清空（el-date-picker clearable 触发 null）：必须回落近7天，不能提前 return 留下 null 窗口
+    vm.onCustomRangeChange(null)
+    await flushPromises()
+    expect(vm.rangeKey).toBe('last7')
+    expect(vm.activeWindow).not.toBeNull()
+    expect(mockApi.statsOverview).toHaveBeenCalledTimes(2)
     w.unmount()
   })
 })

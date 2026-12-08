@@ -65,6 +65,24 @@ public final class NotificationApplicationService {
     private final TimeProvider time;
     private final Map<NotificationDelivery.Channel, NotificationChannelGateway> channels =
             new EnumMap<>(NotificationDelivery.Channel.class);
+    private java.util.function.UnaryOperator<NotificationFact> referenceProjection = java.util.function.UnaryOperator.identity();
+
+    public void setReferenceProjection(java.util.function.UnaryOperator<NotificationFact> projection) {
+        this.referenceProjection = Objects.requireNonNull(projection);
+    }
+
+    public NotificationFact currentFact(PublicId id, long tenantId, PublicId recipient) {
+        var fact = facts.findById(id).filter(row -> row.tenantId() == tenantId && row.recipientId().equals(recipient))
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("通知不存在"));
+        return referenceProjection.apply(fact);
+    }
+
+    private NotificationDelivery currentDelivery(NotificationDelivery delivery) {
+        var fact = currentFact(delivery.notificationId(), delivery.tenantId(), delivery.recipientId());
+        return new NotificationDelivery(fact.id(), fact.tenantId(), fact.recipientId(), delivery.channel(),
+                fact.kind(), fact.title(), fact.body(), fact.route(), fact.masked(), delivery.payloadToken(),
+                delivery.phoneE164(), delivery.traceId(), delivery.createdAt());
+    }
 
     public NotificationApplicationService(NotificationFactGateway facts,
                                           NotificationPreferenceGateway preferences,
@@ -98,7 +116,10 @@ public final class NotificationApplicationService {
         // TRADE_ORDER/…）是渠道配置词表，与开关词表不相交——只看 kind 时除公告外全部落空
         // （开关即假控件）。公告开关对应运营推送 kind=SYSTEM_ANNOUNCEMENT（AdminPushTaskWorker.KIND），
         // 仍按 kind 命中。值域一致性由 NotificationMuteValueDomainConsistencyTest 钉死。
-        if (preference.muted(command.action()) || preference.muted(command.kind())) {
+        // 二手交易通知承载付款、履约和退款状态事实，不能被可选通知退订偏好隐藏。
+        // 即使偏好存储中残留了非法的 TRADE_ORDER/action 值，仍要保留事实并继续渠道编排。
+        if (!"TRADE_ORDER".equals(command.kind())
+                && (preference.muted(command.action()) || preference.muted(command.kind()))) {
             return NotificationOutcome.suppressed(command.recipientId(),
                     "已退订类型 " + command.kind() + "/" + command.action(), now);
         }
@@ -126,6 +147,9 @@ public final class NotificationApplicationService {
             return NotificationOutcome.inAppOnly(fact.id(), command.recipientId(), rendered.masked());
         }
         boolean quiet = preference.inQuietHours(now);
+        if (command.deferExternalDelivery()) {
+            return deferExternalDelivery(fact, command, selected, quiet, preference, now, rendered.masked());
+        }
         Map<NotificationDelivery.Channel, String> delivered = new EnumMap<>(NotificationDelivery.Channel.class);
         List<NotificationDelivery.Channel> deferred = new ArrayList<>();
         List<NotificationDelivery.Channel> retrying = new ArrayList<>();
@@ -146,7 +170,7 @@ public final class NotificationApplicationService {
                     fact.route(), rendered.masked(), tokenFor(channel, command.recipientId(), preference),
                     phoneFor(channel, command.recipientId(), preference), command.traceId(), now);
             try {
-                gateway.deliver(delivery);
+                gateway.deliver(currentDelivery(delivery));
                 delivered.put(channel, "OK");
                 facts.markDelivered(fact.id(), channel.name());
             } catch (NotificationChannelGateway.ChannelException ex) {
@@ -170,6 +194,29 @@ public final class NotificationApplicationService {
         return new NotificationOutcome(fact.id(), command.recipientId(), OutcomeStatus.SENT,
                 List.copyOf(delivered.keySet()), List.copyOf(retrying), List.copyOf(dropped),
                 List.copyOf(deferred), rendered.masked(), now);
+    }
+
+    private NotificationOutcome deferExternalDelivery(NotificationFact fact, NotificationCommand command,
+            Set<NotificationDelivery.Channel> selected, boolean quiet,
+            NotificationPreferenceGateway.Preference preference, Instant now, boolean masked) {
+        List<NotificationDelivery.Channel> queued = new ArrayList<>();
+        List<NotificationDelivery.Channel> dropped = new ArrayList<>();
+        List<NotificationDelivery.Channel> deferred = new ArrayList<>();
+        for (NotificationDelivery.Channel channel : selected) {
+            if (quiet && channel != NotificationDelivery.Channel.WEBSOCKET) {
+                deferred.add(channel);
+            } else {
+                scheduleForRetry(fact.id().value() + ":" + channel.name(), Duration.ZERO, channel, queued, dropped);
+            }
+        }
+        if (!deferred.isEmpty()) {
+            String quietKey = quietBusinessKey(fact.id(), deferred);
+            if (!schedule(JOB_NOTIFY_QUIET, quietKey, durationUntilQuietEnd(preference, now))) {
+                accountStuckSchedule(JOB_NOTIFY_QUIET, quietKey, deferred, dropped);
+            }
+        }
+        return new NotificationOutcome(fact.id(), command.recipientId(), OutcomeStatus.SENT,
+                List.of(), List.copyOf(queued), List.copyOf(dropped), List.copyOf(deferred), masked, now);
     }
 
     /**
@@ -229,7 +276,7 @@ public final class NotificationApplicationService {
                     fact.masked(), tokenFor(channel, fact.recipientId(), preference),
                     phoneFor(channel, fact.recipientId(), preference), null, now);
             try {
-                gateway.deliver(delivery);
+                gateway.deliver(currentDelivery(delivery));
                 facts.markDelivered(fact.id(), channel.name());
                 flushed++;
             } catch (NotificationChannelGateway.ChannelException ex) {
@@ -257,7 +304,7 @@ public final class NotificationApplicationService {
             return false;
         }
         try {
-            gateway.deliver(delivery);
+            gateway.deliver(currentDelivery(delivery));
             facts.markDelivered(delivery.notificationId(), delivery.channel().name());
             return true;
         } catch (NotificationChannelGateway.ChannelException | RuntimeException ex) {
@@ -293,10 +340,15 @@ public final class NotificationApplicationService {
             return true;
         }
         NotificationPreferenceGateway.Preference preference = preferences.of(fact.recipientId());
+        Instant now = time.now();
+        if (channel != NotificationDelivery.Channel.WEBSOCKET && preference.inQuietHours(now)) {
+            throw new com.feige.v2.platform.jobs.DurableJobRunner.DeferUntil(
+                    now.plus(durationUntilQuietEnd(preference, now)));
+        }
         NotificationDelivery delivery = new NotificationDelivery(fact.id(), fact.tenantId(), fact.recipientId(),
                 channel, fact.kind(), fact.title(), fact.body(), fact.route(), fact.masked(),
                 tokenFor(channel, fact.recipientId(), preference),
-                phoneFor(channel, fact.recipientId(), preference), null, time.now());
+                phoneFor(channel, fact.recipientId(), preference), null, now);
         return retryChannel(delivery);
     }
 
@@ -314,12 +366,13 @@ public final class NotificationApplicationService {
     // ------------------------------------------------------------------ 退订偏好（论坛 B9）
 
     /**
-     * 可退订类型（论坛 B9）：值域即 social 侧 {@code NotificationAction} 的社交互动子集。
+     * 可退订类型：论坛互动事件与二手商品降价/恢复在售等可选提醒。
      * REPORT（滥用通道）、DIRECT_MESSAGE（已有私信四档策略管辖）、SYSTEM（账号安全事实）
      * 不可退订——退订了安全与合规通道等于关闭告警，必须拒绝而不是过滤。
      */
     public static final List<String> MUTEABLE_KIND_ORDER =
-            List.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST", "FOLLOW", "MENTION");
+            List.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST", "FOLLOW", "MENTION",
+                    "secondhand.price.drop.subscribed", "secondhand.sale.restock", "secondhand.campaign.started");
 
     /** 与 {@link #MUTEABLE_KIND_ORDER} 同值的集合判定域。 */
     public static final Set<String> MUTEABLE_KINDS = Set.copyOf(MUTEABLE_KIND_ORDER);
@@ -357,8 +410,8 @@ public final class NotificationApplicationService {
     /**
      * 全量保存用户侧通知设置：5 个总开关 + 免打扰时段。
      *
-     * <p>免打扰时段入参为 {@code "HH:mm"} 字符串：{@code "00:00"} 或二者相同 = 关闭免打扰
-     * （写 null）；其余值必须是 00:00–23:59 的合法时刻，否则 400。跨零点由列语义自解释
+     * <p>免打扰时段入参为 {@code "HH:mm"} 字符串：二者相同或未设置 = 关闭免打扰
+     * （写 null）；单边 {@code "00:00"} 是合法午夜边界。其余值必须是 00:00–23:59 的合法时刻，否则 400。跨零点由列语义自解释
      * （start > end），不在此做额外校验。
      */
     public NotificationPreferenceGateway.UserNotificationSettings updateUserSettings(PublicId accountId,
@@ -367,7 +420,7 @@ public final class NotificationApplicationService {
         Objects.requireNonNull(accountId, "accountId");
         LocalTime start = parseQuietTime(quietStartRaw, "quietStart");
         LocalTime end = parseQuietTime(quietEndRaw, "quietEnd");
-        // "00:00" 或起止相同 = 关闭免打扰：与列上 NULL（未设置）同口径，避免写一个永远
+        // 未设置或起止相同 = 关闭免打扰：与列上 NULL（未设置）同口径，避免写一个永远
         // 命中的空窗口。
         if (start == null || end == null || start.equals(end)) {
             start = null;
@@ -380,13 +433,16 @@ public final class NotificationApplicationService {
     }
 
     private static LocalTime parseQuietTime(String raw, String field) {
-        if (raw == null || raw.isBlank() || "00:00".equals(raw.trim())) {
+        if (raw == null || raw.isBlank()) {
             return null;
         }
         try {
+            if (!raw.trim().matches("([01]\\d|2[0-3]):[0-5]\\d")) {
+                throw new java.time.DateTimeException("时刻格式必须为 HH:mm");
+            }
             return LocalTime.parse(raw.trim());
         } catch (java.time.DateTimeException ex) {
-            throw ErrorCode.VALIDATION_FAILED.of(field + " 必须是 HH:mm 格式（00:00 = 关闭）: " + raw);
+            throw ErrorCode.VALIDATION_FAILED.of(field + " 必须是 HH:mm 格式: " + raw);
         }
     }
 
@@ -460,13 +516,12 @@ public final class NotificationApplicationService {
             return Duration.ofHours(1);
         }
         ZoneId zone = preference.quietZone() == null ? ZoneId.of("UTC") : preference.quietZone();
-        LocalTime local = LocalTime.ofInstant(now, zone);
-        LocalTime end = preference.quietEnd();
-        long seconds = end.isAfter(local)
-                ? Duration.between(local, end).getSeconds()
-                : Duration.between(local, LocalTime.MIDNIGHT).getSeconds()
-                        + Duration.between(LocalTime.MIDNIGHT, end).getSeconds();
-        return Duration.ofSeconds(Math.max(60L, seconds));
+        var local = now.atZone(zone);
+        var end = local.toLocalDate().atTime(preference.quietEnd()).atZone(zone);
+        if (!end.isAfter(local)) {
+            end = local.toLocalDate().plusDays(1).atTime(preference.quietEnd()).atZone(zone);
+        }
+        return Duration.ofSeconds(Math.max(60L, Duration.between(now, end.toInstant()).getSeconds()));
     }
 
     /**
@@ -612,6 +667,7 @@ public final class NotificationApplicationService {
         private final Set<NotificationDelivery.Channel> requestedChannels;
         private final String traceId;
         private final String dedupeToken;
+        private final boolean deferExternalDelivery;
 
         public NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
                                    String kind, String targetType, PublicId targetId, PublicId contentId,
@@ -632,7 +688,8 @@ public final class NotificationApplicationService {
                                    ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
                                    String traceId, String dedupeToken) {
             this(tenantId, recipientId, actorId, action, kind, targetType, targetId, contentId, sourceEventId,
-                    title, body, null, notificationId, recipientViewer, requestedChannels, traceId, dedupeToken);
+                    title, body, null, notificationId, recipientViewer, requestedChannels, traceId, dedupeToken,
+                    false);
         }
 
         /**
@@ -646,6 +703,17 @@ public final class NotificationApplicationService {
                                    PublicId notificationId, ViewerAccess recipientViewer,
                                    Set<NotificationDelivery.Channel> requestedChannels,
                                    String traceId, String dedupeToken) {
+            this(tenantId, recipientId, actorId, action, kind, targetType, targetId, contentId, sourceEventId,
+                    title, body, route, notificationId, recipientViewer, requestedChannels, traceId, dedupeToken,
+                    false);
+        }
+
+        private NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
+                                   String kind, String targetType, PublicId targetId, PublicId contentId,
+                                   String sourceEventId, String title, String body, String route,
+                                   PublicId notificationId, ViewerAccess recipientViewer,
+                                   Set<NotificationDelivery.Channel> requestedChannels,
+                                   String traceId, String dedupeToken, boolean deferExternalDelivery) {
             this.tenantId = tenantId;
             this.recipientId = recipientId;
             this.actorId = actorId;
@@ -664,6 +732,17 @@ public final class NotificationApplicationService {
                     ? Set.of() : Set.copyOf(requestedChannels);
             this.traceId = traceId;
             this.dedupeToken = dedupeToken;
+            this.deferExternalDelivery = deferExternalDelivery;
+        }
+
+        public NotificationCommand withDeferredExternalDelivery() {
+            return new NotificationCommand(tenantId, recipientId, actorId, action, kind, targetType, targetId,
+                    contentId, sourceEventId, title, body, route, notificationId, recipientViewer,
+                    requestedChannels, traceId, dedupeToken, true);
+        }
+
+        private boolean deferExternalDelivery() {
+            return deferExternalDelivery;
         }
 
         public long tenantId() {

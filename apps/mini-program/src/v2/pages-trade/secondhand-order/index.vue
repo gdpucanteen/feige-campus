@@ -37,13 +37,14 @@
         >{{ tab.label }}</text>
       </view>
 
-      <!-- 发现：本校在售商品（契约 GET /secondhand/listings，keyword 标题子串匹配）——闲鱼式瀑布流 -->
+      <!-- 发现：校内在售商品列表，关键词和搜索词表由服务端处理。 -->
       <template v-if="activeTab === 'DISCOVER'">
+        <MarketCampaignBanner v-if="!keyword.trim()" />
         <view class="v2-sh-order__search">
           <view class="v2-sh-order__field">
             <view class="feige-i feige-i-search-gray v2-sh-order__search-glyph" />
-            <input
-              v-model="keyword"
+            <input v-model="keyword" placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-sh-order__search-input"
               :placeholder="t('mini.secondhandOrder.searchPlaceholder')"
               confirm-type="search"
@@ -53,7 +54,7 @@
           </view>
           <button class="v2-sh-order__search-btn" @tap="searchListings">{{ t('mini.common.searchAction') }}</button>
         </view>
-        <!-- 快捷搜索：校园高频品类一键填词（keyword=标题子串匹配，不发明服务端能力） -->
+        <!-- 快捷搜索与手动输入使用同一个商品搜索入口。 -->
         <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
           <view class="v2-sh-order__quick-track">
             <text
@@ -99,9 +100,9 @@
           </view>
         </scroll-view>
         <view class="v2-sh-order__price-filter">
-          <input v-model="filterMinPrice" class="v2-sh-order__price-input" type="digit" :placeholder="t('mini.secondhandOrder.minPrice')" />
+          <input v-model="filterMinPrice" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__price-input" type="digit" :placeholder="t('mini.secondhandOrder.minPrice')" />
           <text class="v2-sh-order__price-sep">-</text>
-          <input v-model="filterMaxPrice" class="v2-sh-order__price-input" type="digit" :placeholder="t('mini.secondhandOrder.maxPrice')" />
+          <input v-model="filterMaxPrice" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__price-input" type="digit" :placeholder="t('mini.secondhandOrder.maxPrice')" />
           <button class="v2-sh-order__price-apply" @tap="applyPriceFilter">{{ t('mini.secondhandOrder.apply') }}</button>
         </view>
         <!-- P1 排序切换：最新 / 价格升 / 价格降 / 好评优先，点选即带 sort 重查 -->
@@ -161,6 +162,8 @@
                 <view class="v2-sh-order__goods-body">
                   <text class="v2-sh-order__goods-title">{{ item.title }}</text>
                   <view class="v2-sh-order__goods-tags">
+                    <text v-if="item.homePlacement === 'FEATURED'" class="feige-tag feige-tag--soft" data-test="home-featured-label">{{ t('mini.secondhandV2.homeFeatured') }}</text>
+                    <text v-else-if="item.homePlacement === 'FILL'" class="feige-tag feige-tag--soft">{{ t('mini.secondhandV2.homeRecommended') }}</text>
                     <text class="feige-tag">{{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
                     <text v-if="item.category" class="feige-tag">{{ item.category }}</text>
                     <text v-if="tradeModeTagOf(item)" class="feige-tag feige-tag--soft">{{ tradeModeTagOf(item) }}</text>
@@ -168,9 +171,9 @@
                     <text v-if="wantCountTextOfListing(item)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(item) }}</text>
                   </view>
                   <view class="v2-sh-order__goods-price-row">
-                    <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
-                    <text v-if="originalPriceYuanOf(item)" class="v2-sh-order__goods-price-origin">¥{{ originalPriceYuanOf(item) }}</text>
-                    <text v-if="discountPercentOf(item)" class="v2-sh-order__goods-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(item) }) }}</text>
+                    <text class="v2-sh-order__goods-price" :class="{ 'feige-price': item.priceAmountMinor !== 0 }">{{ listingPriceLabelOf(item) }}</text>
+                    <text v-if="item.priceAmountMinor !== 0 && originalPriceYuanOf(item)" class="v2-sh-order__goods-price-origin">¥{{ originalPriceYuanOf(item) }}</text>
+                    <text v-if="item.priceAmountMinor !== 0 && discountPercentOf(item)" class="v2-sh-order__goods-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(item) }) }}</text>
                   </view>
                   <view class="v2-sh-order__goods-seller">
                     <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? t('mini.tpl.avatar-fallback-seller')).slice(0, 1).toUpperCase() }}</view>
@@ -193,6 +196,8 @@
                 <view class="v2-sh-order__goods-body">
                   <text class="v2-sh-order__goods-title">{{ item.title }}</text>
                   <view class="v2-sh-order__goods-tags">
+                    <text v-if="item.homePlacement === 'FEATURED'" class="feige-tag feige-tag--soft" data-test="home-featured-label">{{ t('mini.secondhandV2.homeFeatured') }}</text>
+                    <text v-else-if="item.homePlacement === 'FILL'" class="feige-tag feige-tag--soft">{{ t('mini.secondhandV2.homeRecommended') }}</text>
                     <text class="feige-tag">{{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
                     <text v-if="item.category" class="feige-tag">{{ item.category }}</text>
                     <text v-if="tradeModeTagOf(item)" class="feige-tag feige-tag--soft">{{ tradeModeTagOf(item) }}</text>
@@ -200,9 +205,9 @@
                     <text v-if="wantCountTextOfListing(item)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(item) }}</text>
                   </view>
                   <view class="v2-sh-order__goods-price-row">
-                    <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
-                    <text v-if="originalPriceYuanOf(item)" class="v2-sh-order__goods-price-origin">¥{{ originalPriceYuanOf(item) }}</text>
-                    <text v-if="discountPercentOf(item)" class="v2-sh-order__goods-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(item) }) }}</text>
+                    <text class="v2-sh-order__goods-price" :class="{ 'feige-price': item.priceAmountMinor !== 0 }">{{ listingPriceLabelOf(item) }}</text>
+                    <text v-if="item.priceAmountMinor !== 0 && originalPriceYuanOf(item)" class="v2-sh-order__goods-price-origin">¥{{ originalPriceYuanOf(item) }}</text>
+                    <text v-if="item.priceAmountMinor !== 0 && discountPercentOf(item)" class="v2-sh-order__goods-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(item) }) }}</text>
                   </view>
                   <view class="v2-sh-order__goods-seller">
                     <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? t('mini.tpl.avatar-fallback-seller')).slice(0, 1).toUpperCase() }}</view>
@@ -228,30 +233,51 @@
             <text
               class="v2-sh-order__quick-chip"
               :class="{ 'v2-sh-order__quick-chip--active': mineFilter === 'ON_SALE' }"
-              @tap="mineFilter = 'ON_SALE'"
+              @tap="setMineFilter('ON_SALE')"
             >{{ t('mini.secondhandV2.onSaleTab') }}</text>
             <text
               class="v2-sh-order__quick-chip"
               :class="{ 'v2-sh-order__quick-chip--active': mineFilter === 'REMOVED' }"
-              @tap="mineFilter = 'REMOVED'"
+              @tap="setMineFilter('REMOVED')"
             >{{ t('mini.secondhandV2.offSaleTab') }}</text>
+            <text
+              class="v2-sh-order__quick-chip"
+              :class="{ 'v2-sh-order__quick-chip--active': mineFilter === 'OFFLINE_SOLD' }"
+              @tap="setMineFilter('OFFLINE_SOLD')"
+            >{{ t('mini.secondhandOrder.soldOffline') }}</text>
           </view>
         </scroll-view>
         <feige-loading v-if="state === 'loading'" />
         <template v-else>
           <view v-if="visibleMineListings.length === 0" class="v2-sh-order__empty">
-            {{ mineFilter === 'REMOVED' ? t('mini.secondhandV2.deletedEmptyHint') : t('mini.tpl.no-listings-yet-post-one-from-the-me-tab') }}
+            {{ mineEmptyText }}
           </view>
           <view v-for="item in visibleMineListings" :key="item.id" class="v2-sh-order__card v2-sh-order__mine-item">
             <view class="v2-sh-order__row v2-sh-order__row--split">
               <text class="v2-sh-order__title">{{ item.title }}</text>
-              <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ listingStateLabel(item.state) }}</text>
+              <text class="v2-sh-order__state-chip" :class="{ 'v2-sh-order__state-chip--on': item.state === 'ON_SALE' }">{{ listingStatusText(item) }}</text>
             </view>
             <text class="v2-sh-order__price">{{ priceText(item.priceAmountMinor) }}</text>
             <text class="v2-sh-order__meta">{{ t('mini.tpl.condition') }} {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '-' }} {{ t('mini.tpl.published-at', { p1: formatDateTime(item.createdAt) }) }}</text>
+            <text v-if="item.state === 'ON_SALE' && item.lastConfirmedOnSaleAt" class="v2-sh-order__meta">
+              {{ t('mini.secondhandOrder.saleConfirmedAt', { at: formatDateTime(item.lastConfirmedOnSaleAt) }) }}
+            </text>
+            <text v-if="item.soldOfflineAt" class="v2-sh-order__meta">{{ formatDateTime(item.soldOfflineAt) }}</text>
             <view v-if="item.state === 'ON_SALE' || item.state === 'LOCKED'" class="v2-sh-order__row">
               <button
-                v-if="item.state === 'ON_SALE'"
+                v-if="item.state === 'ON_SALE' && !item.anonymous && item.stockRemaining !== 0"
+                class="v2-sh-order__ghost v2-sh-order__confirm-on-sale"
+                :disabled="pendingListingId !== ''"
+                @tap="handleConfirmOnSale(item)"
+              >{{ t('mini.secondhandOrder.confirmOnSale') }}</button>
+              <button
+                v-if="item.state === 'ON_SALE' && !item.anonymous && item.stockRemaining && item.version"
+                class="v2-sh-order__ghost v2-sh-order__sold-offline"
+                :disabled="pendingListingId !== ''"
+                @tap="handleMarkSoldOffline(item)"
+              >{{ t('mini.secondhandOrder.markSoldOffline') }}</button>
+              <button
+                v-if="item.state === 'ON_SALE' && !item.anonymous"
                 class="v2-sh-order__ghost v2-sh-order__ghost--dm v2-sh-order__listing-edit"
                 @tap="editListing(item)"
               >{{ t('mini.tpl.edit-lower-price') }}</button>
@@ -262,13 +288,14 @@
               >{{ pendingListingId === item.id ? t('mini.common.processing') : t('mini.tpl.unlist') }}</button>
             </view>
             <!-- P2-4 已下架：重新上架（复活为 ON_SALE）/ 删除（软删，不可恢复，二次确认） -->
-            <view v-if="item.state === 'REMOVED'" class="v2-sh-order__row">
+            <view v-if="item.state === 'REMOVED' && !item.takedownAt" class="v2-sh-order__row">
               <button
                 class="v2-sh-order__ghost v2-sh-order__ghost--dm"
                 :disabled="pendingListingId !== ''"
                 @tap="handleRelist(item)"
-              >{{ pendingListingId === item.id ? t('mini.common.processing') : t('mini.secondhandV2.relist') }}</button>
+              >{{ pendingListingId === item.id ? t('mini.common.processing') : item.anonymous ? t('mini.secondhandV2.relistWithIdentity') : t('mini.secondhandV2.relist') }}</button>
               <button
+                v-if="!item.saleExpiredAt"
                 class="v2-sh-order__ghost v2-sh-order__ghost--danger"
                 :disabled="pendingListingId !== ''"
                 @tap="handleDeleteListing(item)"
@@ -315,7 +342,9 @@
             <view class="v2-sh-order__order-goods-main">
               <text class="v2-sh-order__order-title">{{ order.listingTitle || t('mini.tpl.item-info') }}</text>
               <text v-if="order.trackingNo" class="v2-sh-order__order-tracking">{{ t('mini.tpl.tracking-no') }} {{ order.trackingNo }}</text>
-              <text class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(order.amountMinor) }}</text>
+              <text v-if="order.freeGift" class="v2-sh-order__order-price">{{ t('mini.secondhandV2.freeGift') }}</text>
+              <text v-else-if="isZeroPaySubsidizedOrder(order)" class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(order.feeBreakdown?.itemAmountMinor ?? order.amountMinor) }}</text>
+              <text v-else class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(order.amountMinor) }}</text>
             </view>
           </view>
           <view class="v2-sh-order__order-foot">
@@ -328,7 +357,7 @@
           </view>
 
           <!-- 最近一次支付意图（按订单归属展示；契约视图 = PaymentOrder，状态以服务端为准） -->
-          <template v-if="paymentOrder && paymentOrder.bizId === order.id">
+          <template v-if="paymentOrder && paymentOrder.bizId === order.id && !order.freeGift && !isZeroPaySubsidizedOrder(order)">
             <text class="v2-sh-order__meta">
               {{ t('mini.tpl.payment-intent') }}{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · {{ t('mini.tpl.channel-label') }} {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
             </text>
@@ -336,7 +365,7 @@
           </template>
 
           <!-- 买家：待支付 → 去支付 / 取消订单（取消即关闭并立即释放库存，服务端 409 = 已支付走退款） -->
-          <view v-if="activeTab === 'BUYER' && order.state === 'AWAITING_PAYMENT'" class="v2-sh-order__actions">
+          <view v-if="activeTab === 'BUYER' && order.state === 'AWAITING_PAYMENT' && !order.freeGift && !isZeroPaySubsidizedOrder(order)" class="v2-sh-order__actions">
             <text v-if="paymentDeadlineTextOf(order.paymentDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ paymentDeadlineTextOf(order.paymentDeadlineAt, t, formatDateTime) }}</text>
             <button
               class="v2-sh-order__primary"
@@ -348,6 +377,18 @@
               :disabled="pendingOrderId !== ''"
               @tap="handleCancel(order)"
             >{{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.common.cancelOrder') }}</button>
+          </view>
+          <view v-if="activeTab === 'BUYER' && order.state === 'AWAITING_PAYMENT' && isZeroPaySubsidizedOrder(order)" class="v2-sh-order__actions">
+            <text class="v2-sh-order__hint">{{ t('mini.tpl.awaiting-shipment') }}</text>
+            <button class="v2-sh-order__ghost v2-sh-order__ghost--dm" :disabled="pendingOrderId !== ''" @tap="handleCancel(order)">
+              {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.common.cancelOrder') }}
+            </button>
+          </view>
+          <view v-if="activeTab === 'BUYER' && order.state === 'AWAITING_PAYMENT' && order.freeGift" class="v2-sh-order__actions">
+            <text v-if="giftClaimDeadlineTextOf(order)" class="v2-sh-order__hint v2-sh-order__hint--warn">{{ giftClaimDeadlineTextOf(order) }}</text>
+            <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleCancel(order)">
+              {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.secondhandV2.giftCancelClaim') }}
+            </button>
           </view>
 
           <!-- 买家：已发货 → 确认收货 -->
@@ -369,7 +410,7 @@
                 @tap="refundFormOf(order.id).reason = reason.value"
               >{{ reason.label }}</text>
             </view>
-            <input v-model="refundFormOf(order.id).detail" class="v2-sh-order__input" maxlength="200" :placeholder="t('mini.tpl.additional-notes-optional')" />
+            <input v-model="refundFormOf(order.id).detail" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" maxlength="200" :placeholder="t('mini.tpl.additional-notes-optional')" />
             <button
               class="v2-sh-order__ghost"
               :disabled="pendingOrderId !== ''"
@@ -386,8 +427,32 @@
             >{{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.withdraw-refund-request') }}</button>
           </view>
 
+          <!-- 卖家：买家已申请退款 → 同意/拒绝（此前只在详情有，列表层到点自动按主张额通过，
+               卖家在列表里既看不到提醒也没有处理入口；与详情同构：截止提示 + 同意 + 理由必填的拒绝） -->
+          <view v-if="activeTab === 'SELLER' && order.state === 'REFUND_REQUESTED'" class="v2-sh-order__actions">
+            <text class="v2-sh-order__hint">{{ t('mini.secondhandOrder.sellerRefundHint') }}</text>
+            <text v-if="sellerRefundDeadlineHintOf(order)" class="v2-sh-order__hint">{{ sellerRefundDeadlineHintOf(order) }}</text>
+            <button
+              class="v2-sh-order__primary"
+              :disabled="pendingOrderId !== ''"
+              @tap="handleApproveRefund(order)"
+            >{{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.enums.data.approve-refund') }}</button>
+            <input v-model="rejectFormOf(order.id).reason" placeholder-class="feige-ph"
+              cursor-spacing="20"
+              class="v2-sh-order__input"
+              maxlength="512"
+              :placeholder="t('mini.tpl.refund-reject-reason-required')"
+            />
+            <button
+              class="v2-sh-order__ghost"
+              :disabled="pendingOrderId !== ''"
+              @tap="handleRejectRefund(order)"
+            >{{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.reject-refund') }}</button>
+          </view>
+
           <!-- 卖家：已支付待发货 → 发货（EXPRESS 必填运单号） -->
-          <view v-if="activeTab === 'SELLER' && order.state === 'PAID'" class="v2-sh-order__actions">
+          <view v-if="activeTab === 'SELLER' && (order.state === 'PAID' || (order.state === 'AWAITING_PAYMENT' && (order.freeGift || isZeroPaySubsidizedOrder(order))))" class="v2-sh-order__actions">
+            <text v-if="order.freeGift" class="v2-sh-order__hint">{{ t('mini.secondhandV2.giftWaitingSeller') }}</text>
             <text v-if="shipmentDeadlineTextOf(order.shipmentDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ shipmentDeadlineTextOf(order.shipmentDeadlineAt, t, formatDateTime) }}</text>
             <view class="v2-sh-order__row">
               <text
@@ -398,23 +463,23 @@
                 @tap="shipFormOf(order.id).mode = mode.value"
               >{{ mode.label }}</text>
             </view>
-            <input
-              v-if="shipFormOf(order.id).mode === 'EXPRESS'"
-              v-model="shipFormOf(order.id).trackingNo"
+            <input v-if="shipFormOf(order.id).mode === 'EXPRESS'" v-model="shipFormOf(order.id).trackingNo"
+              placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-sh-order__input"
               :placeholder="t('mini.tpl.tracking-number-required-for-delivery')"
             />
             <text v-if="shipFormOf(order.id).mode !== 'EXPRESS' && order.pickupAddress" class="v2-sh-order__pickup-hint">{{ t('mini.tpl.buyer-pickup') }}{{ order.pickupAddress }}</text>
-            <input v-model="shipFormOf(order.id).note" class="v2-sh-order__input" maxlength="120" :placeholder="t('mini.tpl.shipping-note-optional')" />
+            <input v-model="shipFormOf(order.id).note" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" maxlength="120" :placeholder="t('mini.tpl.shipping-note-optional')" />
             <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(order)">
               {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.confirm-shipment') }}
             </button>
             <!-- 来源联动（V154）：同一笔交易在售中叫跑腿送货，跑腿单带着来源事实，后台可对账、
                  同一笔交易只允许一张在途跑腿单，买家也不能承接卖家发起的这一单 -->
-            <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleErrandDelivery(order)">
+            <button v-if="!order.freeGift" class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleErrandDelivery(order)">
               {{ t('mini.tpl.ask-errand-to-send') }}
             </button>
-            <text class="v2-sh-order__hint">{{ t('mini.tpl.ask-errand-hint') }}</text>
+            <text v-if="!order.freeGift" class="v2-sh-order__hint">{{ t('mini.tpl.ask-errand-hint') }}</text>
           </view>
 
           <!-- 卖家：买家已确认、托管未放款 → 完成放款（二次确认）；不给的话系统最迟何时自动放款（V183 兜底闸外显） -->
@@ -446,7 +511,7 @@
                 @tap="arbFormOf(order.id).claimType = claim.value"
               >{{ claim.label }}</text>
             </view>
-            <input v-model="arbFormOf(order.id).description" class="v2-sh-order__input" maxlength="500" :placeholder="t('mini.tpl.arbitration-description-required')" />
+            <input v-model="arbFormOf(order.id).description" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" maxlength="500" :placeholder="t('mini.tpl.arbitration-description-required')" />
             <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleArbitration(order)">
               {{ pendingOrderId === order.id ? t('mini.common.processing') : t('mini.tpl.start-arbitration') }}
             </button>
@@ -461,7 +526,7 @@
               :disabled="pendingOrderId !== '' || evidenceFormOf(order.id).uploading"
               @tap="chooseEvidence(order)"
             >{{ evidenceFormOf(order.id).uploading ? t('mini.common.uploading') : (evidenceFormOf(order.id).fileName || t('mini.tpl.select-evidence-image')) }}</button>
-            <input v-model="evidenceFormOf(order.id).description" class="v2-sh-order__input" :placeholder="t('mini.tpl.evidence-note-optional-up-to-500-chars')" />
+            <input v-model="evidenceFormOf(order.id).description" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" :placeholder="t('mini.tpl.evidence-note-optional-up-to-500-chars')" />
             <text v-if="evidenceFormOf(order.id).error" class="v2-sh-order__hint">{{ evidenceFormOf(order.id).error }}</text>
             <button
               class="v2-sh-order__primary"
@@ -503,12 +568,12 @@
                 >{{ tag }}</text>
               </view>
               <view class="v2-sh-order__row">
-                <input v-model.number="ratingFormOf(order.id).score" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.overall-rating-0-100')" />
-                <input v-model.number="ratingFormOf(order.id).communication" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.communication-0-100')" />
-                <input v-model.number="ratingFormOf(order.id).itemAccuracy" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.item-as-described-0-100')" />
-                <input v-model.number="ratingFormOf(order.id).handoff" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.handoff-0-100')" />
+                <input v-model.number="ratingFormOf(order.id).score" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.overall-rating-0-100')" />
+                <input v-model.number="ratingFormOf(order.id).communication" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.communication-0-100')" />
+                <input v-model.number="ratingFormOf(order.id).itemAccuracy" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.item-as-described-0-100')" />
+                <input v-model.number="ratingFormOf(order.id).handoff" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.handoff-0-100')" />
               </view>
-              <textarea v-model="ratingFormOf(order.id).comment" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" :placeholder="t('mini.tpl.review-content-optional-up-to-500-chars')" />
+              <textarea v-model="ratingFormOf(order.id).comment" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" :placeholder="t('mini.tpl.review-content-optional-up-to-500-chars')" />
               <button
                 class="v2-sh-order__primary"
                 :disabled="ratingStateOf(order.id) === 'submitting'"
@@ -565,9 +630,13 @@
           <view class="v2-sh-order__listing-body">
             <!-- 价格区：价格 + 担保交易标识 + 浏览量（viewCount 为契约字段，缺失即隐藏） -->
             <view class="v2-sh-order__price-row">
-              <text class="v2-sh-order__price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
-              <text v-if="originalPriceYuanOf(viewingListing)" class="v2-sh-order__price-origin">¥{{ originalPriceYuanOf(viewingListing) }}</text>
-              <text v-if="discountPercentOf(viewingListing)" class="v2-sh-order__price-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(viewingListing) }) }}</text>
+              <text v-if="isFreeGiftListing" class="v2-sh-order__price">{{ t('mini.secondhandV2.freeGift') }}</text>
+              <text v-else class="v2-sh-order__price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
+              <text v-if="viewingListing.stockRemaining != null" class="v2-sh-order__meta">
+                {{ t('mini.secondhandV2.stockRemaining', { count: viewingListing.stockRemaining }) }}
+              </text>
+              <text v-if="!isFreeGiftListing && originalPriceYuanOf(viewingListing)" class="v2-sh-order__price-origin">¥{{ originalPriceYuanOf(viewingListing) }}</text>
+              <text v-if="!isFreeGiftListing && discountPercentOf(viewingListing)" class="v2-sh-order__price-discount">{{ t('mini.secondhandV2.offBadge', { percent: discountPercentOf(viewingListing) }) }}</text>
               <text class="v2-sh-order__trust-badge">{{ t('mini.tpl.escrow-trade') }}</text>
               <text v-if="viewCountTextOf(viewingListing)" class="v2-sh-order__views">{{ viewCountTextOf(viewingListing) }}</text>
               <!-- 方向 A：在售商品「生成海报」入口——卖家拉新成交（对标闲鱼商品海报）；
@@ -579,16 +648,66 @@
               >{{ t('mini.tpl.generate-poster') }}</text>
             </view>
             <text class="v2-sh-order__title">{{ viewingListing.title }}</text>
+            <text class="v2-sh-order__detail-copy" @tap="openSupportTicket('SECONDHAND_LISTING', viewingListing.id)">
+              {{ t('mini.feedback.tradeSupport') }}
+            </text>
             <view class="v2-sh-order__goods-tags">
               <text class="feige-tag">{{ CONDITION_LABELS[viewingListing.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
               <text v-if="viewingListing.category" class="feige-tag">{{ viewingListing.category }}</text>
               <text v-if="tradeModeTagOf(viewingListing)" class="feige-tag feige-tag--soft">{{ tradeModeTagOf(viewingListing) }}</text>
               <text v-if="wantCountTextOfListing(viewingListing)" class="v2-sh-order__goods-want">{{ wantCountTextOfListing(viewingListing) }}</text>
             </view>
+            <view v-if="isViewingOwnListing(viewingListing) && viewingListing.moderationReason
+                         && (viewingListing.state === 'REJECTED' || viewingListing.takedownAt)"
+                  class="v2-sh-order__moderation-reason" data-test="listing-moderation-reason">
+              <text class="v2-sh-order__meta">{{ viewingListing.state === 'REJECTED'
+                ? t('mini.secondhandOrder.reviewRejected')
+                : t('mini.secondhandOrder.takedownReason') }}</text>
+              <text>{{ viewingListing.moderationReason }}</text>
+            </view>
+            <view v-if="canAppealListing(viewingListing)"
+                  class="v2-sh-order__appeal" data-test="listing-appeal">
+              <button v-if="!appealPanelOpen" class="v2-sh-order__ghost v2-sh-order__ghost--dm"
+                      data-test="listing-appeal-open" :disabled="appealLoading" @tap="openListingAppeal">
+                {{ t('mini.secondhandAppeal.open') }}
+              </button>
+              <view v-else class="v2-sh-order__appeal-panel">
+                <text class="v2-sh-order__section-title">{{ t('mini.secondhandAppeal.title') }}</text>
+                <text v-if="appealLoading" class="v2-sh-order__meta">{{ t('mini.common.loading') }}</text>
+                <text v-else-if="appealError" class="v2-sh-order__error">{{ appealError }}</text>
+                <template v-else-if="listingAppeal">
+                  <text class="v2-sh-order__state-chip" data-test="listing-appeal-status">
+                    {{ appealOutcomeLabel(listingAppeal) }}
+                  </text>
+                  <text class="v2-sh-order__meta">{{ listingAppeal.submissionText }}</text>
+                  <text v-if="listingAppeal.decisionReason" class="v2-sh-order__meta">
+                    {{ t('mini.secondhandAppeal.decisionReason', { reason: listingAppeal.decisionReason }) }}
+                  </text>
+                </template>
+                <template v-else>
+                  <textarea v-model="appealText" placeholder-class="feige-ph" cursor-spacing="20"
+                            class="v2-sh-order__appeal-input" maxlength="2000"
+                            :placeholder="t('mini.secondhandAppeal.reasonPlaceholder')" />
+                  <text class="v2-sh-order__meta">{{ t('mini.secondhandAppeal.mediaCount', { count: appealMediaIds.length }) }}</text>
+                  <view class="v2-sh-order__row">
+                    <button class="v2-sh-order__ghost" :disabled="appealUploading || appealSubmitting || appealMediaIds.length >= 9"
+                            @tap="chooseAppealMedia">
+                      {{ appealUploading ? t('mini.common.uploading') : t('mini.secondhandAppeal.addImage') }}
+                    </button>
+                    <button class="v2-sh-order__ghost v2-sh-order__ghost--dm"
+                            data-test="listing-appeal-submit"
+                            :disabled="appealSubmitting || appealUploading || appealText.trim().length < 10"
+                            @tap="submitListingAppeal">
+                      {{ appealSubmitting ? t('mini.common.processing') : t('mini.secondhandAppeal.submit') }}
+                    </button>
+                  </view>
+                </template>
+              </view>
+            </view>
             <!-- 交易地点（V76）：卖家声明的当面交易参考点，未声明缺席 -->
             <text v-if="viewingListing.tradeLocation" class="v2-sh-order__trade-location">{{ t('mini.tpl.trade-location') }}{{ viewingListing.tradeLocation }}{{ t('mini.tpl.trade-location-note-suffix') }}</text>
 
-            <!-- 卖家卡：身份 + 学生认证标识 + 相对发布时间 + 成交/评价概览（#4）；点卡片进卖家橱窗（#3），砍价/验货约时间走 DM（契约 source=LISTING） -->
+            <!-- 卖家卡：统一身份、认证标识与完成卖单数。 -->
             <view class="v2-sh-order__seller" @tap="openSellerProfile">
               <view class="feige-avatar feige-avatar--sm">{{ (viewingListing.seller?.handle ?? t('mini.tpl.avatar-fallback-seller')).slice(0, 1).toUpperCase() }}</view>
               <view class="v2-sh-order__seller-info">
@@ -598,7 +717,6 @@
                 </view>
                 <text v-if="sellerSummaryTextOf()" class="v2-sh-order__seller-meta">{{ sellerSummaryTextOf() }}</text>
                 <text v-else-if="relativeTimeOf(viewingListing.createdAt)" class="v2-sh-order__seller-meta">{{ relativeTimeOf(viewingListing.createdAt) }}{{ t('mini.tpl.publish') }}</text>
-                <text v-if="sellerRatingTextOf()" class="v2-sh-order__seller-meta v2-sh-order__seller-meta--rate">{{ sellerRatingTextOf() }}</text>
               </view>
               <view class="v2-sh-order__seller-actions">
                 <button
@@ -609,7 +727,7 @@
                   @tap.stop="toggleFollowSeller"
                 >{{ sellerFollowed ? t('mini.secondhandV2.following') : t('mini.secondhandV2.followSeller') }}</button>
                 <button
-                  v-if="viewingListing.seller?.authorId"
+                  v-if="viewingListing.seller?.authorId && !isViewingOwnListing(viewingListing)"
                   class="v2-sh-order__ghost v2-sh-order__ghost--dm v2-sh-order__seller-contact"
                   @tap.stop="contactListingSeller"
                 >{{ t('mini.tpl.chat') }}</button>
@@ -619,6 +737,7 @@
             <view v-if="viewingListing.description" class="v2-sh-order__desc">
               <text class="v2-sh-order__desc-text">{{ viewingListing.description }}</text>
             </view>
+            <ListingDisclosure :disclosure="viewingListing.disclosure" />
 
             <!-- 互动行：想要（#1，Toggle）+ 收藏（#7，默认收藏夹兜底）+ 我想要（P2-6，拉起卖家会话带商品卡）；自己的商品不出现 -->
             <view v-if="!isViewingOwnListing(viewingListing)" class="v2-sh-order__listing-actions">
@@ -639,8 +758,8 @@
                 <text class="v2-sh-order__action-heart">⚑</text>
                 <text>{{ t('mini.common.report') }}</text>
               </view>
-              <view v-if="viewingListing.state === 'ON_SALE' && !hasActiveOffer"
-                    class="v2-sh-order__action-pill" @tap="openOfferSheet">
+              <view v-if="viewingListing.state === 'ON_SALE' && !hasActiveOffer && !isFreeGiftListing"
+                    class="v2-sh-order__action-pill v2-sh-order__action-offer" @tap="openOfferSheet">
                 <text class="v2-sh-order__action-heart">¥</text>
                 <text>{{ t('mini.tpl.make-offer') }}</text>
               </view>
@@ -652,14 +771,18 @@
             </view>
             <!-- P0-1 修复（2026-11-06）：状态条只认有效态（PENDING/ACCEPTED）——此前对一切非
                  PENDING 状态渲染"报价已通过"，取消/拒绝/过期被显示成已通过，向买家展示假事实 -->
-            <view v-if="hasActiveOffer" class="v2-sh-order__offer-status">
+            <view v-if="hasActiveOffer && !isFreeGiftListing" class="v2-sh-order__offer-status">
               <text v-if="myOffer?.state === 'PENDING'" class="v2-sh-order__offer-status-text">
                 {{ t('mini.secondhandV2.offerPending', { amount: priceText(myOffer?.amountMinor ?? 0) }) }}
               </text>
               <text v-else class="v2-sh-order__offer-status-text v2-sh-order__offer-status-text--accepted">
                 {{ t('mini.secondhandV2.offerAccepted', { amount: priceText(myOffer?.amountMinor ?? 0) }) }}
               </text>
-              <button v-if="myOffer?.state === 'PENDING'" class="v2-sh-order__offer-cancel"
+              <text v-if="acceptedOffer?.exclusiveReservation" class="v2-sh-order__meta">
+                {{ t('mini.secondhandOrder.exclusiveForYou', { at: formatDateTime(acceptedOffer.expiresAt) }) }}
+              </text>
+              <button v-if="myOffer?.state === 'PENDING' || acceptedOffer?.exclusiveReservation" class="v2-sh-order__offer-cancel"
+                      :disabled="offerActionBusyId === myOffer?.id"
                       @tap="cancelMyOffer">{{ t('mini.secondhandV2.offerCancel') }}</button>
             </view>
           </view>
@@ -677,7 +800,7 @@
                 @tap="openListing(item)"
               >
                 <FeigeImage class="v2-sh-order__reco-cover" :src="inlineCoverUrlOf(item)" mode="aspectFill" />
-                <text class="v2-sh-order__reco-price feige-price">¥{{ priceYuanOf(item) }}</text>
+                <text class="v2-sh-order__reco-price" :class="{ 'feige-price': item.priceAmountMinor !== 0 }">{{ listingPriceLabelOf(item) }}</text>
               </view>
             </view>
           </scroll-view>
@@ -695,7 +818,7 @@
             >
               <FeigeImage class="v2-sh-order__reco-cover" :src="inlineCoverUrlOf(item)" mode="aspectFill" />
               <text class="v2-sh-order__reco-title">{{ item.title }}</text>
-              <text class="v2-sh-order__reco-price feige-price">¥{{ priceYuanOf(item) }}</text>
+              <text class="v2-sh-order__reco-price" :class="{ 'feige-price': item.priceAmountMinor !== 0 }">{{ listingPriceLabelOf(item) }}</text>
             </view>
           </view>
         </view>
@@ -714,14 +837,19 @@
               </view>
               <text class="v2-sh-order__comment-body">{{ entry.body }}</text>
             </view>
-            <text v-if="isMyComment(entry)" class="v2-sh-order__comment-del" @tap="removeComment(entry)">{{ t('mini.common.delete') }}</text>
+            <text
+              v-if="isMyComment(entry)"
+              class="v2-sh-order__comment-del"
+              :class="{ 'v2-sh-order__comment-del--busy': commentDeletingId === entry.id }"
+              @tap="removeComment(entry)"
+            >{{ t('mini.common.delete') }}</text>
           </view>
           <view v-if="commentsMore" class="v2-sh-order__more" @tap="loadMoreComments">
             {{ commentsLoadingMore ? t('mini.tpl.loading') : t('mini.tpl.more-comments') }}
           </view>
           <view class="v2-sh-order__comment-input-row">
-            <input
-              v-model="commentDraft"
+            <input v-model="commentDraft" placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-sh-order__input v2-sh-order__comment-input"
               :placeholder="t('mini.tpl.ask-about-condition-or-price')"
               maxlength="500"
@@ -744,7 +872,24 @@
                 <text class="v2-sh-order__checkout-name">{{ viewingListing.title }}</text>
                 <text class="v2-sh-order__checkout-condition">{{ CONDITION_LABELS[viewingListing.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
               </view>
-              <text class="v2-sh-order__checkout-price feige-price">¥{{ priceYuanOf(viewingListing) }}</text>
+              <text class="v2-sh-order__checkout-price" :class="{ 'feige-price': !isFreeGiftListing }">{{ isFreeGiftListing ? t('mini.secondhandV2.freeGift') : `¥${priceYuanOf(viewingListing)}` }}</text>
+            </view>
+            <view class="v2-sh-order__terms">
+              <text class="v2-sh-order__section-title">{{ t('mini.secondhandOrder.listingAtCheckout') }}</text>
+              <text class="v2-sh-order__desc-text">{{ viewingListing.description || t('mini.secondhandOrder.noListingDescription') }}</text>
+              <ListingDisclosure :disclosure="viewingListing.disclosure" />
+              <view v-if="previousCheckoutListing">
+                <text class="v2-sh-order__meta">{{ t('mini.secondhandOrder.previousListingInformation') }}</text>
+                <text class="v2-sh-order__meta">
+                  {{ CONDITION_LABELS[previousCheckoutListing.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}
+                </text>
+                <text v-if="previousCheckoutListing.description !== viewingListing.description"
+                      class="v2-sh-order__desc-text">{{ previousCheckoutListing.description || t('mini.secondhandOrder.noListingDescription') }}</text>
+                <text v-if="listingImagesChanged(previousCheckoutListing, viewingListing)"
+                      class="v2-sh-order__meta">{{ t('mini.secondhandOrder.checkoutImagesChanged') }}</text>
+                <ListingDisclosure v-if="listingDisclosureChanged(previousCheckoutListing, viewingListing)"
+                                   :disclosure="previousCheckoutListing.disclosure" />
+              </view>
             </view>
             <view v-if="isViewingOwnListing(viewingListing) && receivedOffers.length > 0"
                   class="v2-sh-order__received-offers">
@@ -755,20 +900,37 @@
                   <text v-if="offer.message" class="v2-sh-order__meta">{{ offer.message }}</text>
                 </view>
                 <view class="v2-sh-order__received-actions">
-                  <button class="v2-sh-order__received-accept" @tap="acceptOfferAction(offer)">{{ t('mini.secondhandV2.offerAccept') }}</button>
-                  <button class="v2-sh-order__received-reject" @tap="rejectOfferAction(offer)">{{ t('mini.secondhandV2.offerReject') }}</button>
+                  <button class="v2-sh-order__received-accept" :disabled="offerActionBusyId === offer.id" @tap="acceptOfferAction(offer)">{{ t('mini.secondhandV2.offerAccept') }}</button>
+                  <button class="v2-sh-order__received-reject" :disabled="offerActionBusyId === offer.id" @tap="rejectOfferAction(offer)">{{ t('mini.secondhandV2.offerReject') }}</button>
                 </view>
               </view>
             </view>
-            <view class="v2-sh-order__addr-row">
-              <input v-model="pickupAddress" class="v2-sh-order__input v2-sh-order__input--addr" :placeholder="t('mini.tpl.pickup-location-optional-e-g-parcel-locker-in-do')" />
+            <MeetingPlacePicker v-if="viewingListing.tradeMode === 'F2F' && !isViewingOwnListing(viewingListing)"
+              :key="viewingListing.id" v-model="meetingSelection" :disabled="pendingOrderId !== ''" />
+            <view v-if="!meetingSelection" class="v2-sh-order__addr-row">
+              <input v-model="pickupAddress" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__input--addr" :placeholder="t('mini.tpl.pickup-location-optional-e-g-parcel-locker-in-do')" />
               <text class="v2-sh-order__addr-btn" @tap="addressPickerVisible = true">{{ t('mini.common.addressBook') }}</text>
             </view>
-            <view v-if="!pickupAddress && viewingListing.tradeLocation" class="v2-sh-order__addr-hint-row">
+            <view v-if="!meetingSelection && !pickupAddress && viewingListing.tradeLocation" class="v2-sh-order__addr-hint-row">
               <text class="v2-sh-order__pickup-hint">{{ t('mini.tpl.seller-location') }}{{ viewingListing.tradeLocation }}</text>
               <text class="v2-sh-order__addr-use-btn" @tap="pickupAddress = viewingListing.tradeLocation ?? ''">{{ t('mini.tpl.fill-in') }}</text>
             </view>
-            <input v-model="remark" class="v2-sh-order__input" :placeholder="t('mini.tpl.message-the-seller-optional-agree-on-handover-ti')" />
+            <input v-model="remark" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" :placeholder="t('mini.tpl.message-the-seller-optional-agree-on-handover-ti')" />
+            <view v-if="!isViewingOwnListing(viewingListing) && viewingListing.state === 'ON_SALE'"
+                  class="v2-sh-order__terms">
+              <text class="v2-sh-order__section-title">{{ t('mini.secondhandOrder.applicableTerms') }}</text>
+              <text v-if="checkoutTermsPhase === 'loading'" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.termsLoading') }}</text>
+              <button v-else-if="checkoutTermsPhase === 'error'" @tap="reloadCheckoutTerms">{{ t('mini.secondhandOrder.termsRetry') }}</button>
+              <view v-for="term in checkoutTerms" :key="term.revisionId">
+                <button @tap="toggleTerm(term.revisionId)">{{ term.title }} · {{ term.version }}</button>
+                <rich-text v-if="expandedTermId === term.revisionId" :nodes="agreementImageSources(term.content)" />
+                <checkbox-group v-if="term.explicitConsentRequired" @change="setTermConsent(term.revisionId, $event)">
+                  <label><checkbox :value="term.revisionId" :checked="acceptedTermIds.includes(term.revisionId)"
+                                   :disabled="pendingOrderId !== '' || checkoutTermsPhase !== 'ready'" />
+                    {{ t('mini.secondhandOrder.acceptTerm', { title: term.title }) }}</label>
+                </checkbox-group>
+              </view>
+            </view>
             <view class="v2-sh-order__escrow">
               <text class="v2-sh-order__escrow-badge">{{ t('mini.tpl.escrow-trade') }}</text>
               <text class="v2-sh-order__hint">{{ t('mini.tpl.funds-are-held-in-escrow-by-the-platform-and-rel') }}</text>
@@ -781,7 +943,9 @@
         <view class="v2-sh-order__detail-state">
           <text class="v2-sh-order__detail-state-text">{{ orderStateTextOf(activeOrder) }}</text>
           <text v-if="refundAmountTextOf(activeOrder)" class="v2-sh-order__detail-state-money">{{ refundAmountTextOf(activeOrder) }}</text>
-          <text class="v2-sh-order__detail-state-hint">{{ orderStateHintOf(activeOrder.state) }}</text>
+          <text class="v2-sh-order__detail-state-hint">{{ orderStateHintOf(activeOrder.state, activeOrder) }}</text>
+          <text v-if="activeOrder.freeGift" class="v2-sh-order__detail-state-hint">{{ t('mini.secondhandV2.freeGift') }}</text>
+          <text v-if="giftClaimDeadlineTextOf(activeOrder)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ giftClaimDeadlineTextOf(activeOrder) }}</text>
           <!-- 自动确认收货倒计时（2026-10-25 PM 审查 B）：发货后未确认时外显，逾期系统自动确认并放款 -->
           <text v-if="autoConfirmHintOf(activeOrder)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ autoConfirmHintOf(activeOrder) }}</text>
           <!-- 付款/发货截止（V184）：窗口均按后台配置下发绝对时刻；后台设成"不自动"时服务端不下发，这里自然不显示 -->
@@ -796,23 +960,70 @@
           <text v-if="refundRejectHintOf(activeOrder)" class="v2-sh-order__detail-state-hint v2-sh-order__detail-state-hint--warn">{{ refundRejectHintOf(activeOrder) }}</text>
         </view>
 
+        <view class="v2-sh-order__terms">
+          <button :disabled="historicalTermsPhase === 'loading'" @tap="loadHistoricalTerms(activeOrder.id)">
+            {{ t(historicalTermsPhase === 'error' ? 'mini.secondhandOrder.termsRetry' : 'mini.secondhandOrder.orderEvidence') }}
+          </button>
+          <text v-if="historicalTermsPhase === 'loading'" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.termsLoading') }}</text>
+          <view v-if="historicalListing">
+            <text class="v2-sh-order__section-title">{{ t('mini.secondhandOrder.listingAtCheckout') }}</text>
+            <text class="v2-sh-order__meta">{{ CONDITION_LABELS[historicalListing.conditionLevel] }}</text>
+            <text class="v2-sh-order__desc-text">{{ historicalListing.description || t('mini.secondhandOrder.noListingDescription') }}</text>
+            <ListingDisclosure :disclosure="historicalListing.disclosure" />
+            <view v-if="historicalListingImages.length" class="v2-sh-order__archive-images">
+              <view v-for="image in historicalListingImages" :key="image.mediaId">
+                <FeigeImage class="v2-sh-order__checkout-thumb" :src="image.url" mode="aspectFill"
+                            @tap="previewHistoricalListingImage(image.url)" />
+                <text v-if="image.position !== undefined" class="v2-sh-order__meta">
+                  {{ t('mini.listingPublish.disclosurePhotoPosition', { position: image.position + 1 }) }}
+                </text>
+              </view>
+            </view>
+            <text v-if="historicalListingImages.length < historicalListing.imageCount" class="v2-sh-order__meta">
+              {{ t('mini.secondhandOrder.archivedImagesUnavailable') }}
+            </text>
+          </view>
+          <text v-else-if="historicalTermsPhase === 'ready'" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.noArchivedListing') }}</text>
+          <text v-if="historicalTermsPhase === 'ready' && historicalTerms.length === 0" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.noArchivedTerms') }}</text>
+          <template v-if="sellerPublication">
+            <text class="v2-sh-order__meta">{{ t('mini.secondhandOrder.sellerPublication') }}</text>
+            <text v-if="!sellerPublication.recorded" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.sellerPublicationMissing') }}</text>
+            <text v-else-if="!sellerPublication.terms.length" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.sellerPublicationEmpty') }}</text>
+            <view v-for="term in sellerPublication.terms" :key="term.revisionId">
+              <text>{{ term.title }} · {{ term.version }}</text>
+              <text v-if="term.sellerConsentedAt">{{ t('mini.secondhandOrder.sellerPublicationAccepted', { at: formatDateTime(term.sellerConsentedAt) }) }}</text>
+              <rich-text :nodes="agreementImageSources(term.previewContent ?? term.content)" />
+            </view>
+          </template>
+          <view v-for="term in historicalTerms" :key="term.revisionId">
+            <button @tap="toggleTerm(term.revisionId)">{{ term.title }} · {{ term.version }}</button>
+            <view v-if="expandedTermId === term.revisionId">
+              <text class="v2-sh-order__meta">{{ t('mini.secondhandOrder.termPublishedAt', { at: formatDateTime(term.publishedAt) }) }}</text>
+              <text v-if="term.buyerConsentedAt" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.termAcceptedAt', { at: formatDateTime(term.buyerConsentedAt) }) }}</text>
+              <rich-text :nodes="agreementImageSources(term.previewContent ?? term.content)" />
+            </view>
+          </view>
+        </view>
+
         <!-- 商品卡：订单快照（标题冻结 + 封面），点击尝试回商品视图（已下架如实提示） -->
         <view class="v2-sh-order__order-goods" @tap="openOrderListing(activeOrder)">
           <FeigeImage class="v2-sh-order__order-thumb" :src="orderCoverUrlOf(activeOrder)" mode="aspectFill" />
           <view class="v2-sh-order__order-goods-main">
             <text class="v2-sh-order__order-title">{{ activeOrder.listingTitle || t('mini.tpl.item-info') }}</text>
             <text v-if="activeOrder.trackingNo" class="v2-sh-order__order-tracking">{{ t('mini.tpl.tracking-no') }} {{ activeOrder.trackingNo }}</text>
-            <text class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(activeOrder.amountMinor) }}</text>
+            <text v-if="activeOrder.freeGift" class="v2-sh-order__order-price">{{ t('mini.secondhandV2.freeGift') }}</text>
+            <text v-else-if="isZeroPaySubsidizedOrder(activeOrder)" class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(activeOrder.feeBreakdown?.itemAmountMinor ?? activeOrder.amountMinor) }}</text>
+            <text v-else class="v2-sh-order__order-price feige-price">¥{{ priceYuanMinorOf(activeOrder.amountMinor) }}</text>
           </view>
         </view>
 
         <view class="v2-sh-order__detail-amount">
-          <text class="v2-sh-order__label">{{ t('mini.tpl.amount-paid') }}</text>
-          <text class="v2-sh-order__price feige-price">{{ priceText(activeOrder.amountMinor) }}</text>
+          <text class="v2-sh-order__label">{{ activeOrder.freeGift ? t('mini.secondhandV2.freeGift') : t('mini.tpl.amount-paid') }}</text>
+          <text v-if="!activeOrder.freeGift" class="v2-sh-order__price feige-price">{{ priceText(activeOrder.amountMinor) }}</text>
         </view>
 
         <!-- 费用明细：下单时冻结的快照（货款/买家服务费/佣金/净额）；历史无快照的订单不渲染 -->
-        <view v-if="activeOrder.feeBreakdown" class="v2-sh-order__fee-breakdown">
+        <view v-if="activeOrder.feeBreakdown && !activeOrder.freeGift" class="v2-sh-order__fee-breakdown">
           <text class="v2-sh-order__label">{{ t('mini.tpl.feeBreakdownTitle') }}</text>
           <view class="v2-sh-order__fee-row">
             <text class="v2-sh-order__meta">{{ t('mini.tpl.feeItemAmount') }}</text>
@@ -847,6 +1058,9 @@
             <text class="v2-sh-order__meta">{{ t('mini.tpl.order-number') }} {{ activeOrder.orderNo }}</text>
             <text class="v2-sh-order__detail-copy" @tap="copyOrderNo(activeOrder)">{{ t('mini.tpl.copy') }}</text>
           </view>
+          <text class="v2-sh-order__detail-copy" @tap="openSupportTicket('SECONDHAND_ORDER', activeOrder.id)">
+            {{ t('mini.feedback.tradeSupport') }}
+          </text>
           <text class="v2-sh-order__meta">{{ t('mini.tpl.placed-at') }}{{ formatDateTime(activeOrder.createdAt) }}</text>
           <text v-if="activeOrder.pickupAddress" class="v2-sh-order__meta">{{ t('mini.tpl.pickup') }}{{ activeOrder.pickupAddress }}</text>
           <text v-if="activeOrder.paidAt" class="v2-sh-order__meta">{{ t('mini.tpl.paid-at') }}{{ formatDateTime(activeOrder.paidAt) }}</text>
@@ -862,6 +1076,19 @@
           <text v-if="payoutHoldText" class="v2-sh-order__meta">{{ payoutHoldText }}</text>
         </view>
 
+        <OrderMeetingDetails v-if="isMyOrderBuyer(activeOrder) || isMyOrderSeller(activeOrder)"
+          :key="activeOrder.id" :order-id="activeOrder.id" />
+        <OrderHandoff
+          v-if="(activeOrder.deliveryMode === 'IN_PERSON' || activeOrder.deliveryMode === 'CAMPUS_PICKUP')
+            && (isMyOrderBuyer(activeOrder) || isMyOrderSeller(activeOrder))"
+          :key="activeOrder.id"
+          :order-id="activeOrder.id"
+          :buyer="isMyOrderBuyer(activeOrder)"
+          :phase="`${activeOrder.state}:${activeOrder.arbitrationState ?? ''}`"
+          @verified="loadOrderTimeline(activeOrder.id, true)"
+          @rejection="handleHandoffRejection(activeOrder)"
+        />
+
         <!-- M3：订单状态轨迹（当事人可见的脱敏事实；不含管理端备注/内部引用） -->
         <view class="v2-sh-order__detail-timeline">
           <text class="v2-sh-order__detail-guarantee-title">{{ t('mini.tpl.order-timeline') }}</text>
@@ -873,7 +1100,9 @@
               <view class="v2-sh-order__timeline-dot" />
               <view class="v2-sh-order__timeline-main">
                 <text class="v2-sh-order__timeline-state">
-                  {{ orderStateLabel(entry.orderStateFrom) }} → {{ orderStateLabel(entry.orderStateTo) }}
+                  {{ entry.action === 'verify-handoff'
+                    ? t('mini.secondhandHandoff.title')
+                    : `${orderStateLabel(entry.orderStateFrom)} → ${orderStateLabel(entry.orderStateTo)}` }}
                 </text>
                 <text class="v2-sh-order__timeline-meta">{{ entry.operatorRole }} · {{ formatDateTime(entry.movedAt) }}</text>
               </view>
@@ -887,7 +1116,7 @@
           <text class="v2-sh-order__detail-guarantee-body">{{ t('mini.tpl.escrow-trade-funds-are-held-by-the-platform-and-') }}</text>
         </view>
 
-        <template v-if="paymentOrder && paymentOrder.bizId === activeOrder.id">
+        <template v-if="paymentOrder && paymentOrder.bizId === activeOrder.id && !activeOrder.freeGift && !isZeroPaySubsidizedOrder(activeOrder)">
           <text class="v2-sh-order__meta">
             {{ t('mini.tpl.payment-intent') }}{{ PAY_STATUS_LABELS[paymentOrder.status] ?? paymentOrder.status }} · {{ t('mini.tpl.channel-label') }} {{ PAY_CHANNEL_LABELS[paymentOrder.channel] ?? paymentOrder.channel }} · {{ priceText(paymentOrder.amountMinor) }}
           </text>
@@ -895,7 +1124,7 @@
         </template>
 
         <!-- 买家退款：与列表卡片同构（理由 + 补充说明） -->
-        <view v-if="canRequestRefund(activeOrder)" class="v2-sh-order__actions">
+        <view v-if="canRequestRefund(activeOrder) && isMyOrderBuyer(activeOrder)" class="v2-sh-order__actions">
           <view class="v2-sh-order__row">
             <text
               v-for="reason in REFUND_REASONS"
@@ -905,7 +1134,7 @@
               @tap="refundFormOf(activeOrder.id).reason = reason.value"
             >{{ reason.label }}</text>
           </view>
-          <input v-model="refundFormOf(activeOrder.id).detail" class="v2-sh-order__input" :placeholder="t('mini.tpl.additional-notes-optional')" />
+          <input v-model="refundFormOf(activeOrder.id).detail" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" maxlength="200" :placeholder="t('mini.tpl.additional-notes-optional')" />
           <button
             class="v2-sh-order__ghost"
             :disabled="pendingOrderId !== ''"
@@ -934,7 +1163,7 @@
               @tap="arbFormOf(activeOrder.id).claimType = claim.value"
             >{{ claim.label }}</text>
           </view>
-          <input v-model="arbFormOf(activeOrder.id).description" class="v2-sh-order__input" :placeholder="t('mini.tpl.arbitration-description-required')" />
+          <input v-model="arbFormOf(activeOrder.id).description" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" :placeholder="t('mini.tpl.arbitration-description-required')" />
           <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleArbitration(activeOrder)">
             {{ pendingOrderId === activeOrder.id ? t('mini.common.processing') : t('mini.tpl.start-arbitration') }}
           </button>
@@ -949,7 +1178,7 @@
             :disabled="pendingOrderId !== '' || evidenceFormOf(activeOrder.id).uploading"
             @tap="chooseEvidence(activeOrder)"
           >{{ evidenceFormOf(activeOrder.id).uploading ? t('mini.common.uploading') : (evidenceFormOf(activeOrder.id).fileName || t('mini.tpl.select-evidence-image')) }}</button>
-          <input v-model="evidenceFormOf(activeOrder.id).description" class="v2-sh-order__input" :placeholder="t('mini.tpl.evidence-note-optional-up-to-500-chars')" />
+          <input v-model="evidenceFormOf(activeOrder.id).description" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" :placeholder="t('mini.tpl.evidence-note-optional-up-to-500-chars')" />
           <text v-if="evidenceFormOf(activeOrder.id).error" class="v2-sh-order__hint">{{ evidenceFormOf(activeOrder.id).error }}</text>
           <button
             class="v2-sh-order__primary"
@@ -959,7 +1188,8 @@
         </view>
 
         <!-- 卖家：已支付待发货 → 发货（EXPRESS 必填运单号）；深链进详情同样需要该入口 -->
-        <view v-if="activeOrder.state === 'PAID' && isMyOrderSeller(activeOrder)" class="v2-sh-order__actions">
+        <view v-if="(activeOrder.state === 'PAID' || (activeOrder.state === 'AWAITING_PAYMENT' && (activeOrder.freeGift || isZeroPaySubsidizedOrder(activeOrder)))) && isMyOrderSeller(activeOrder)" class="v2-sh-order__actions">
+          <text v-if="activeOrder.freeGift" class="v2-sh-order__hint">{{ t('mini.secondhandV2.giftWaitingSeller') }}</text>
           <view class="v2-sh-order__row">
             <text
               v-for="mode in DELIVERY_MODES"
@@ -969,14 +1199,14 @@
               @tap="shipFormOf(activeOrder.id).mode = mode.value"
             >{{ mode.label }}</text>
           </view>
-          <input
-            v-if="shipFormOf(activeOrder.id).mode === 'EXPRESS'"
-            v-model="shipFormOf(activeOrder.id).trackingNo"
+          <input v-if="shipFormOf(activeOrder.id).mode === 'EXPRESS'" v-model="shipFormOf(activeOrder.id).trackingNo"
+            placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-sh-order__input"
             :placeholder="t('mini.tpl.tracking-number-required-for-delivery')"
           />
           <text v-if="shipFormOf(activeOrder.id).mode !== 'EXPRESS' && activeOrder.pickupAddress" class="v2-sh-order__pickup-hint">{{ t('mini.tpl.buyer-pickup') }}{{ activeOrder.pickupAddress }}</text>
-          <input v-model="shipFormOf(activeOrder.id).note" class="v2-sh-order__input" :placeholder="t('mini.tpl.shipping-note-optional')" />
+          <input v-model="shipFormOf(activeOrder.id).note" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" :placeholder="t('mini.tpl.shipping-note-optional')" />
           <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(activeOrder)">
             {{ pendingOrderId === activeOrder.id ? t('mini.common.processing') : t('mini.tpl.confirm-shipment') }}
           </button>
@@ -991,9 +1221,9 @@
             class="v2-sh-order__primary"
             :disabled="pendingOrderId !== ''"
             @tap="handleApproveRefund(activeOrder)"
-          >{{ pendingOrderId === activeOrder.id ? t('mini.common.processing') : t('mini.tpl.approve-refund') }}</button>
-          <input
-            v-model="rejectFormOf(activeOrder.id).reason"
+          >{{ pendingOrderId === activeOrder.id ? t('mini.common.processing') : t('mini.enums.data.approve-refund') }}</button>
+          <input v-model="rejectFormOf(activeOrder.id).reason" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-sh-order__input"
             maxlength="512"
             :placeholder="t('mini.tpl.refund-reject-reason-required')"
@@ -1030,12 +1260,12 @@
                 >{{ tag }}</text>
               </view>
             <view class="v2-sh-order__row">
-              <input v-model.number="ratingFormOf(activeOrder.id).score" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.overall-rating-0-100')" />
-              <input v-model.number="ratingFormOf(activeOrder.id).communication" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.communication-0-100')" />
-              <input v-model.number="ratingFormOf(activeOrder.id).itemAccuracy" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.item-as-described-0-100')" />
-              <input v-model.number="ratingFormOf(activeOrder.id).handoff" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.handoff-0-100')" />
+              <input v-model.number="ratingFormOf(activeOrder.id).score" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.overall-rating-0-100')" />
+              <input v-model.number="ratingFormOf(activeOrder.id).communication" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.communication-0-100')" />
+              <input v-model.number="ratingFormOf(activeOrder.id).itemAccuracy" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.item-as-described-0-100')" />
+              <input v-model.number="ratingFormOf(activeOrder.id).handoff" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-input" type="number" :placeholder="t('mini.tpl.handoff-0-100')" />
             </view>
-            <textarea v-model="ratingFormOf(activeOrder.id).comment" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" :placeholder="t('mini.tpl.review-content-optional-up-to-500-chars')" />
+            <textarea v-model="ratingFormOf(activeOrder.id).comment" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" :placeholder="t('mini.tpl.review-content-optional-up-to-500-chars')" />
             <button
               class="v2-sh-order__primary"
               :disabled="ratingStateOf(activeOrder.id) === 'submitting'"
@@ -1057,19 +1287,19 @@
         >{{ t('mini.tpl.contact-the-other-party') }}</button>
         <view class="v2-sh-order__bar-spacer" />
         <button
-          v-if="activeOrder.state === 'AWAITING_PAYMENT'"
+          v-if="activeOrder.state === 'AWAITING_PAYMENT' && isMyOrderBuyer(activeOrder)"
           class="v2-sh-order__bar-ghost"
           :disabled="pendingOrderId !== ''"
           @tap="handleCancel(activeOrder)"
         >{{ pendingOrderId === activeOrder.id ? t('mini.common.processing') : t('mini.common.cancelOrder') }}</button>
         <button
-          v-if="activeOrder.state === 'AWAITING_PAYMENT'"
+          v-if="activeOrder.state === 'AWAITING_PAYMENT' && isMyOrderBuyer(activeOrder) && !isZeroPaySubsidizedOrder(activeOrder)"
           class="v2-sh-order__bar-primary"
           :disabled="pendingOrderId !== ''"
           @tap="handlePay(activeOrder)"
         >{{ pendingOrderId === activeOrder.id ? t('mini.tpl.starting-payment') : t('mini.tpl.pay') }}</button>
         <button
-          v-if="activeOrder.state === 'SHIPPED'"
+          v-if="activeOrder.state === 'SHIPPED' && isMyOrderBuyer(activeOrder)"
           class="v2-sh-order__bar-primary"
           :disabled="pendingOrderId !== ''"
           @tap="handleConfirm(activeOrder)"
@@ -1093,24 +1323,97 @@
         >{{ t('mini.tpl.buy-again') }}</button>
       </view>
 
-      <!-- 粘性提交栏（移动端边界）：合计 + 聊一聊（议价/咨询入口，对标闲鱼）+ 立即下单，落在 safe-area 内；下单后随 activeOrder 消失 -->
+      <view v-if="!activeOrder && viewingListing && isViewingOwnListing(viewingListing)
+                   && ((viewingListing.state === 'ON_SALE' && !viewingListing.anonymous)
+                     || (viewingListing.saleExpiredAt && !viewingListing.takedownAt)
+                     || listingFeedbackId === viewingListing.id)"
+            class="v2-sh-order__card">
+        <text v-if="viewingListing.lastConfirmedOnSaleAt && viewingListing.state === 'ON_SALE'" class="v2-sh-order__meta">
+          {{ t('mini.secondhandOrder.saleConfirmedAt', { at: formatDateTime(viewingListing.lastConfirmedOnSaleAt) }) }}
+        </text>
+        <view v-if="viewingListing.state === 'ON_SALE' && !viewingListing.anonymous" class="v2-sh-order__row">
+          <button v-if="viewingListing.stockRemaining" class="v2-sh-order__ghost" data-test="detail-confirm-sale"
+                  :disabled="pendingListingId !== ''" @tap="handleConfirmOnSale(viewingListing)">
+            {{ t('mini.secondhandOrder.confirmOnSale') }}
+          </button>
+          <button v-if="viewingListing.stockRemaining && viewingListing.version" class="v2-sh-order__ghost"
+                  :disabled="pendingListingId !== ''" @tap="handleMarkSoldOffline(viewingListing)">
+            {{ t('mini.secondhandOrder.markSoldOffline') }}
+          </button>
+          <button class="v2-sh-order__ghost" :disabled="pendingListingId !== ''" @tap="handleDelist(viewingListing)">
+            {{ t('mini.tpl.unlist') }}
+          </button>
+        </view>
+        <button v-if="viewingListing.saleExpiredAt && !viewingListing.takedownAt" class="v2-sh-order__ghost" data-test="detail-expiry-relist"
+                :disabled="pendingListingId !== ''" @tap="handleRelist(viewingListing)">
+          {{ t('mini.secondhandV2.relist') }}
+        </button>
+        <text v-if="listingFeedbackId === viewingListing.id" :class="listingFeedbackOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">
+          {{ listingFeedback }}
+        </text>
+      </view>
+
+      <view v-if="restockListing && (restockError || restockState?.subscribed || restockState?.canSubscribe || restockState?.exclusiveUntil)"
+            class="v2-sh-order__card">
+        <text v-if="restockState?.exclusiveUntil" class="v2-sh-order__meta" data-test="exclusive-offer-status">
+          {{ t('mini.secondhandOrder.exclusiveUntil', { at: formatDateTime(restockState.exclusiveUntil) }) }}
+        </text>
+        <button v-if="restockState?.subscribed || restockState?.canSubscribe" class="v2-sh-order__ghost"
+                data-test="restock-subscription" :disabled="restockBusy" @tap="toggleRestockSubscription">
+          {{ restockState.subscribed ? t('mini.secondhandOrder.restockUnsubscribe') : t('mini.secondhandOrder.restockSubscribe') }}
+        </button>
+        <text v-if="restockState?.subscribed && restockState.expiresAt" class="v2-sh-order__meta">
+          {{ t('mini.secondhandOrder.restockUntil', { at: formatDateTime(restockState.expiresAt) }) }}
+        </text>
+        <text v-if="restockError" class="v2-sh-order__error">{{ restockError }}</text>
+        <button v-if="restockError && !restockState" class="v2-sh-order__ghost"
+                :disabled="restockBusy" @tap="loadRestockSubscription">
+          {{ t('mini.secondhandOrder.restockRetry') }}
+        </button>
+      </view>
+
+      <view v-if="priceDropListing && (priceDropError || priceDropState?.subscribed || priceDropState?.canSubscribe)"
+            class="v2-sh-order__card" data-test="price-drop-subscription-card">
+        <button v-if="priceDropState?.subscribed || priceDropState?.canSubscribe"
+                class="v2-sh-order__ghost" data-test="price-drop-subscription"
+                :disabled="priceDropBusy" @tap="togglePriceDropSubscription">
+          {{ priceDropState.subscribed ? t('mini.secondhandOrder.priceDropUnsubscribe') : t('mini.secondhandOrder.priceDropSubscribe') }}
+        </button>
+        <text v-if="priceDropState?.subscribed && priceDropState.expiresAt" class="v2-sh-order__meta">
+          {{ t('mini.secondhandOrder.priceDropUntil', { at: formatDateTime(priceDropState.expiresAt) }) }}
+        </text>
+        <text v-if="priceDropError" class="v2-sh-order__error">{{ priceDropError }}</text>
+        <button v-if="priceDropError && !priceDropState" class="v2-sh-order__ghost"
+                :disabled="priceDropBusy" @tap="loadPriceDropSubscription">
+          {{ t('mini.secondhandOrder.restockRetry') }}
+        </button>
+      </view>
+
+      <!-- 粘性提交栏：商品金额、咨询和下单入口，落在 safe-area 内。 -->
       <view v-if="!activeOrder && viewingListing" class="v2-sh-order__checkout-bar">
         <view class="v2-sh-order__checkout-bar-total">
-          <text class="v2-sh-order__checkout-bar-label">{{ viewingListing.state === 'ON_SALE' ? t('mini.tpl.total') : listingStateLabel(viewingListing.state, t('mini.tpl.not-available-now')) }}</text>
-          <text class="v2-sh-order__checkout-bar-price feige-price">¥{{ priceText(effectiveOrderPriceMinor) }}</text>
+          <text class="v2-sh-order__checkout-bar-label">{{ viewingListing.state === 'ON_SALE' ? t('mini.tpl.feeItemAmount') : listingStatusText(viewingListing, t('mini.tpl.not-available-now')) }}</text>
+          <text class="v2-sh-order__checkout-bar-price" :class="{ 'feige-price': !isFreeGiftListing }">{{ isFreeGiftListing ? t('mini.secondhandV2.freeGift') : priceText(effectiveOrderPriceMinor) }}</text>
           <text v-if="acceptedOffer" class="v2-sh-order__checkout-bar-offer">{{ t('mini.secondhandV2.offerApplied') }}</text>
         </view>
         <button
-          v-if="canContactSeller(viewingListing)"
+          v-if="canContactSeller(viewingListing) && !isViewingOwnListing(viewingListing)"
           class="v2-sh-order__checkout-chat"
           :disabled="pendingOrderId !== ''"
           @tap="contactListingSeller"
         >{{ t('mini.tpl.chat') }}</button>
+        <!-- 自己的商品不出现"立即下单/聊一聊"（此前点了必吃服务端 403）：在售自有商品才给"编辑商品"直达发布页编辑模式；审核中/终态为必败入口，不渲染（LA-04） -->
         <button
+          v-if="isViewingOwnListing(viewingListing) && viewingListing?.state === 'ON_SALE'"
           class="v2-sh-order__checkout-submit"
-          :disabled="pendingOrderId !== '' || viewingListing.state !== 'ON_SALE'"
+          @tap="editListing(viewingListing)"
+        >{{ t('mini.tpl.edit-listing') }}</button>
+        <button
+          v-else
+          class="v2-sh-order__checkout-submit"
+          :disabled="pendingOrderId !== '' || (!canRetryCreate && (viewingListing.state !== 'ON_SALE' || !!restockState?.exclusiveUntil))"
           @tap="handleCreateOrder"
-        >{{ pendingOrderId !== '' ? t('mini.tpl.placing-order') : viewingListing.state === 'ON_SALE' ? t('mini.tpl.buy-now') : t('mini.tpl.cannot-order') }}</button>
+        >{{ pendingOrderId !== '' ? t('mini.tpl.placing-order') : canRetryCreate ? t('mini.secondhandOrder.retryCreate') : restockState?.exclusiveUntil ? t('mini.secondhandOrder.exclusiveUnavailable') : viewingListing.state !== 'ON_SALE' ? t('mini.tpl.cannot-order') : isFreeGiftListing ? t('mini.secondhandV2.giftClaimNow') : t('mini.tpl.buy-now') }}</button>
       </view>
 
       <view v-if="view === 'listing' && !listingParam" class="v2-sh-order__more" @tap="backToTabs">{{ t('mini.tpl.back-to-list') }}</view>
@@ -1145,9 +1448,9 @@
     <FeigeBottomSheet :visible="offerSheetOpen" :title="t('mini.tpl.make-offer')" @close="offerSheetOpen = false">
       <view class="v2-sh-order__offer-form">
         <text class="v2-sh-order__meta">{{ t('mini.secondhandV2.offerFormHint', { price: priceText(viewingListing?.priceAmountMinor ?? 0) }) }}</text>
-        <input v-model="offerAmountYuan" class="v2-sh-order__input" type="digit"
+        <input v-model="offerAmountYuan" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" type="digit"
                :placeholder="t('mini.secondhandV2.offerAmountPlaceholder')" />
-        <textarea v-model="offerMessage" class="v2-sh-order__report-detail" maxlength="200"
+        <textarea v-model="offerMessage" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__report-detail" maxlength="200"
                   :placeholder="t('mini.secondhandV2.offerMessagePlaceholder')" />
         <button class="v2-sh-order__report-submit" :disabled="offerSubmitting" @tap="submitOffer">
           {{ offerSubmitting ? t('mini.common.processing') : t('mini.secondhandV2.offerSubmit') }}
@@ -1169,8 +1472,8 @@
       </template>
       <template v-else>
         <text class="v2-sh-order__report-confirm-text">{{ t('mini.tpl.report') }}{{ listingReportReasonLabel }}{{ t('mini.tpl.for-this-content-the-platform-will-verify-after-') }}</text>
-        <textarea
-          v-model="listingReportDetail"
+        <textarea v-model="listingReportDetail" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-sh-order__report-detail"
           :maxlength="REPORT_DETAIL_MAX_CODEPOINTS"
           :placeholder="t('mini.feed.reportDetailPlaceholder')"
@@ -1198,7 +1501,7 @@ import { requestSubscribe } from '../../shared/subscribe'
  *  - 契约无"买家取消未支付订单"端点，未支付订单的退出路径是等待超时关单（服务端责任）；
  *  - 动作可操作性全部来自服务端返回的订单状态（state/escrowReleased/refundId），客户端不做本地裁决。
  */
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
@@ -1211,6 +1514,7 @@ import {
   cancelSecondhandOrder,
   approveSecondhandRefund,
   confirmSecondhandOrder,
+  confirmSecondhandListingOnSale,
   createListingComment,
   createSecondhandOrder,
   acceptSecondhandOffer,
@@ -1222,13 +1526,22 @@ import {
   deleteListingComment,
   getListing,
   getSellerSummary,
-  getUserRating,
   getSecondhandOrder,
+  getCurrentSecondhandOrderTerms,
+  getSecondhandCheckoutQuote,
+  getSecondhandRestockSubscription,
+  setSecondhandRestockSubscription,
+  getSecondhandPriceDropSubscription,
+  setSecondhandPriceDropSubscription,
+  getMySecondhandListingAppeal,
+  submitSecondhandListingAppeal,
+  getSecondhandOrderTerms,
   getSecondhandOrderTimeline,
   getWantState,
   listListingComments,
   listListings,
   listMyListings,
+  markSecondhandListingSoldOffline,
   listSecondhandOrders,
   listUserListings,
   openSecondhandArbitration,
@@ -1247,15 +1560,20 @@ import {
   unwantListing,
   wantListing,
   relistSecondhandListing,
+  getSecondhandCategoryDisclosureTemplates,
+  getPublishPolicy,
   deleteSecondhandListing,
   inquireSellerListing,
   followSeller,
   unfollowSeller,
   getSellerFollowState,
 } from '../../services/api/trade'
-import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingComment, SecondhandOffer, SecondhandOrder, SecondhandOrderTimelineEntry, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState, SecondhandSort } from '../../services/api/trade'
-import type { UserRatingSummary } from '../../services/api/trade'
-import { runPaymentFlow } from '../../payments/payment-flow'
+import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingAppeal, SecondhandListingComment, SecondhandOffer, SecondhandOrder, SecondhandOrderTimelineEntry, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState, SecondhandSort } from '../../services/api/trade'
+import type { MyListingState, SecondhandOrderAgreementTerm, SecondhandOrderTermsResponse, SecondhandRestockSubscription } from '../../services/api/trade'
+import type { SecondhandPriceDropSubscription } from '../../services/api/trade'
+import { currentIdentityGeneration, onTokensLifecycle } from '../../services/api/client'
+import { agreementImageSources } from '../../shared/agreement-image'
+import { recoverLatestPayment, paymentOutcomeText, runPaymentFlow } from '../../payments/payment-flow'
 import { errorTextOf, formatDateTime, describePageError, relativeTimeCn, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import { REPORT_REASONS, reportReasonLabel as reasonText, type ReportReasonValue } from '../../pages/shared/report-reasons'
 import { isReportInCooldown, markReportSubmitted } from '../../pages/shared/report-guard'
@@ -1265,8 +1583,14 @@ import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
 import FeigeImage from '../../pages/shared/FeigeImage.vue'
 import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
 import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
+import MarketCampaignBanner from '../secondhand-campaign/MarketCampaignBanner.vue'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
 import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
+import ListingDisclosure from './ListingDisclosure.vue'
+import OrderHandoff from './OrderHandoff.vue'
+import MeetingPlacePicker from './MeetingPlacePicker.vue'
+import OrderMeetingDetails from './OrderMeetingDetails.vue'
+import type { SecondhandMeetingSelection } from '../../services/api/secondhand-meeting'
 // 方向 A：商品分享海报——与 feed 帖子海报共用同一组绘制原语/保存流程（shared/poster/）
 import {
   POSTER_H,
@@ -1308,7 +1632,7 @@ const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const PAGE_LIMIT = 20
 
-/** 快捷搜索词：校园高频闲置品类，一键填词走既有 keyword 搜索（不发明服务端能力）。 */
+/** 校园高频闲置品类的快捷搜索词。 */
 const QUICK_KEYWORDS = [t('mini.tpl.textbook'), t('mini.tpl.bicycle'), t('mini.tpl.e-bike'), t('mini.tpl.desk-lamp'), t('mini.tpl.cable'), t('mini.tpl.hair-dryer'), t('mini.tpl.basketball'), t('mini.tpl.umbrella')] as const
 
 const TABS = [
@@ -1321,6 +1645,14 @@ type TabKey = (typeof TABS)[number]['key']
 
 const listingStateLabel = (code: string, unknownFallback = code): string =>
   secondhandLabelOf(SECONDHAND_LISTING_STATE_KEYS, code, t) || unknownFallback
+
+function listingStatusText(listing: SecondhandListing, fallback?: string): string {
+  if (listing.takedownAt) return t('mini.secondhandOrder.takedownStatus')
+  if (listing.saleExpiredAt) return t('mini.secondhandOrder.saleExpired')
+  if (listing.soldOfflineAt) return t('mini.secondhandOrder.soldOffline')
+  return listingStateLabel(listing.state, fallback)
+}
+
 const orderStateLabel = (code: string): string =>
   secondhandLabelOf(SECONDHAND_ORDER_STATE_KEYS, code, t) || code
 const deliveryModeLabel = (code: string): string =>
@@ -1420,26 +1752,253 @@ const pendingListingId = ref('')
 
 // 下单视图（发现列表点入或路由直达）
 const viewingListing = ref<SecondhandListing | null>(null)
+const meetingSelection = ref<SecondhandMeetingSelection>()
 const activeOrder = ref<SecondhandOrder | null>(null)
+const restockListing = computed(() => {
+  const listing = viewingListing.value
+  return !activeOrder.value && listing && (listing.state === 'LOCKED' || listing.state === 'ON_SALE') && !listing.anonymous
+    && !isViewingOwnListing(listing) ? listing.id : ''
+})
+const restockState = ref<SecondhandRestockSubscription | null>(null)
+const restockError = ref('')
+const restockBusy = ref(false)
+const restockIdentity = ref(currentIdentityGeneration())
+const stopRestockIdentity = onTokensLifecycle(() => { restockIdentity.value = currentIdentityGeneration() })
+onUnmounted(() => { restockGeneration++; stopRestockIdentity() })
+let restockGeneration = 0
+
+watch(() => restockState.value?.exclusiveUntil, (until, _, onCleanup) => {
+  if (!until) return
+  const timer = setTimeout(() => {
+    const current = restockState.value
+    if (current?.exclusiveUntil !== until) return
+    restockState.value = { ...current, exclusiveUntil: null, canSubscribe: false }
+    void loadRestockSubscription()
+  }, Math.max(15_000, Date.parse(until) - Date.now()))
+  onCleanup(() => clearTimeout(timer))
+})
+
+async function loadRestockSubscription(): Promise<void> {
+  const listingId = restockListing.value
+  if (!listingId || restockBusy.value) return
+  const identity = currentIdentityGeneration()
+  const generation = restockGeneration
+  restockBusy.value = true
+  restockError.value = ''
+  try {
+    const state = await getSecondhandRestockSubscription(listingId)
+    if (generation === restockGeneration && identity === currentIdentityGeneration()) restockState.value = state
+  } catch (error) {
+    if (generation === restockGeneration && identity === currentIdentityGeneration()) {
+      restockError.value = errorTextOf(error, t('mini.secondhandOrder.restockFailed'))
+    }
+  } finally {
+    if (generation === restockGeneration) restockBusy.value = false
+  }
+}
+
+async function toggleRestockSubscription(): Promise<void> {
+  const listingId = restockListing.value
+  const state = restockState.value
+  if (!listingId || !state || restockBusy.value) return
+  const identity = currentIdentityGeneration()
+  const generation = restockGeneration
+  restockBusy.value = true
+  restockError.value = ''
+  try {
+    const saved = await setSecondhandRestockSubscription(listingId, !state.subscribed)
+    if (generation === restockGeneration && identity === currentIdentityGeneration()) restockState.value = saved
+  } catch (error) {
+    if (generation === restockGeneration && identity === currentIdentityGeneration()) {
+      restockError.value = errorTextOf(error, t('mini.secondhandOrder.restockFailed'))
+    }
+  } finally {
+    if (generation === restockGeneration) restockBusy.value = false
+  }
+}
+
+watch([restockListing, restockIdentity], () => {
+  restockGeneration++
+  restockState.value = null
+  restockError.value = ''
+  restockBusy.value = false
+  if (restockListing.value) void loadRestockSubscription()
+}, { flush: 'sync' })
+
+const priceDropListing = computed(() => {
+  const listing = viewingListing.value
+  return !activeOrder.value && listing?.state === 'ON_SALE' && !listing.anonymous
+    && !isViewingOwnListing(listing) ? listing.id : ''
+})
+const priceDropState = ref<SecondhandPriceDropSubscription | null>(null)
+const priceDropError = ref('')
+const priceDropBusy = ref(false)
+let priceDropGeneration = 0
+
+async function loadPriceDropSubscription(): Promise<void> {
+  const listingId = priceDropListing.value
+  if (!listingId || priceDropBusy.value) return
+  const identity = currentIdentityGeneration()
+  const generation = priceDropGeneration
+  priceDropBusy.value = true
+  priceDropError.value = ''
+  try {
+    const state = await getSecondhandPriceDropSubscription(listingId)
+    if (generation === priceDropGeneration && identity === currentIdentityGeneration()) priceDropState.value = state
+  } catch (error) {
+    if (generation === priceDropGeneration && identity === currentIdentityGeneration()) {
+      priceDropError.value = errorTextOf(error, t('mini.secondhandOrder.priceDropFailed'))
+    }
+  } finally {
+    if (generation === priceDropGeneration) priceDropBusy.value = false
+  }
+}
+
+async function togglePriceDropSubscription(): Promise<void> {
+  const listingId = priceDropListing.value
+  const state = priceDropState.value
+  if (!listingId || !state || priceDropBusy.value) return
+  const identity = currentIdentityGeneration()
+  const generation = priceDropGeneration
+  priceDropBusy.value = true
+  priceDropError.value = ''
+  try {
+    const saved = await setSecondhandPriceDropSubscription(listingId, !state.subscribed)
+    if (generation === priceDropGeneration && identity === currentIdentityGeneration()) priceDropState.value = saved
+  } catch (error) {
+    if (generation === priceDropGeneration && identity === currentIdentityGeneration()) {
+      priceDropError.value = errorTextOf(error, t('mini.secondhandOrder.priceDropFailed'))
+    }
+  } finally {
+    if (generation === priceDropGeneration) priceDropBusy.value = false
+  }
+}
+
+watch([priceDropListing, restockIdentity], () => {
+  priceDropGeneration++
+  priceDropState.value = null
+  priceDropError.value = ''
+  priceDropBusy.value = false
+  if (priceDropListing.value) void loadPriceDropSubscription()
+}, { flush: 'sync' })
+const checkoutTerms = ref<SecondhandOrderAgreementTerm[]>([])
+const checkoutTermsPhase = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+const acceptedTermIds = ref<string[]>([])
+const historicalTerms = ref<SecondhandOrderAgreementTerm[]>([])
+const sellerPublication = ref<SecondhandOrderTermsResponse['sellerPublication']>()
+const historicalListing = ref<Awaited<ReturnType<typeof getSecondhandOrderTerms>>['listingSnapshot']>()
+const historicalListingImages = computed(() => (historicalListing.value?.images ?? [])
+  .flatMap((image) => image.url ? [{ mediaId: image.mediaId, url: image.url, position: image.position }] : []))
+const historicalTermsPhase = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+const expandedTermId = ref('')
+const previousCheckoutListing = ref<SecondhandListing | null>(null)
+let checkoutTermsRequest: Promise<boolean> | null = null
+
+function toggleTerm(revisionId: string): void {
+  expandedTermId.value = expandedTermId.value === revisionId ? '' : revisionId
+}
+
+function setTermConsent(revisionId: string, event: { detail: { value: string[] } }): void {
+  if (pendingOrderId.value || checkoutTermsPhase.value !== 'ready') return
+  const remaining = acceptedTermIds.value.filter((id) => id !== revisionId)
+  acceptedTermIds.value = event.detail.value.includes(revisionId) ? [...remaining, revisionId] : remaining
+}
+
+function reloadCheckoutTerms(): Promise<boolean> {
+  if (checkoutTermsRequest) return checkoutTermsRequest
+  const listingId = viewingListing.value?.id
+  const identity = currentIdentityGeneration()
+  checkoutTermsPhase.value = 'loading'
+  checkoutTermsRequest = (async () => {
+    try {
+      const response = await getCurrentSecondhandOrderTerms()
+      if (viewingListing.value?.id !== listingId || identity !== currentIdentityGeneration()) return false
+      checkoutTerms.value = response.terms
+      acceptedTermIds.value = acceptedTermIds.value.filter((id) =>
+        response.terms.some((term) => term.revisionId === id && term.explicitConsentRequired))
+      checkoutTermsPhase.value = 'ready'
+      return true
+    } catch {
+      if (viewingListing.value?.id === listingId && identity === currentIdentityGeneration()) {
+        checkoutTerms.value = []
+        acceptedTermIds.value = []
+        checkoutTermsPhase.value = 'error'
+      }
+      return false
+    }
+  })().finally(() => {
+    checkoutTermsRequest = null
+    if (viewingListing.value?.id && !activeOrder.value
+      && (viewingListing.value.id !== listingId || identity !== currentIdentityGeneration())) {
+      void reloadCheckoutTerms()
+    }
+  })
+  return checkoutTermsRequest
+}
+
+watch([() => viewingListing.value?.id, restockIdentity], ([listingId]) => {
+  meetingSelection.value = undefined
+  previousCheckoutListing.value = null
+  checkoutTerms.value = []
+  acceptedTermIds.value = []
+  expandedTermId.value = ''
+  checkoutTermsPhase.value = 'idle'
+  if (listingId) void reloadCheckoutTerms()
+})
+
+async function loadHistoricalTerms(orderId: string): Promise<void> {
+  if (historicalTermsPhase.value === 'loading') return
+  const identity = currentIdentityGeneration()
+  historicalTermsPhase.value = 'loading'
+  historicalListing.value = undefined
+  historicalTerms.value = []
+  sellerPublication.value = undefined
+  try {
+    const response = await getSecondhandOrderTerms(orderId)
+    if (activeOrder.value?.id !== orderId || identity !== currentIdentityGeneration()) return
+    historicalTerms.value = response.terms
+    sellerPublication.value = response.sellerPublication
+    historicalListing.value = response.listingSnapshot
+    historicalTermsPhase.value = 'ready'
+  } catch {
+    if (activeOrder.value?.id === orderId && identity === currentIdentityGeneration()) historicalTermsPhase.value = 'error'
+  }
+}
+
+function previewHistoricalListingImage(current: string): void {
+  void Taro.previewImage({ current, urls: historicalListingImages.value.map((image) => image.url) })
+}
 /** M3：订单状态轨迹（当事人可见、服务端已脱敏）；随 activeOrder 变化重拉。 */
 const timelineEntries = ref<SecondhandOrderTimelineEntry[]>([])
 const timelinePhase = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
 
-async function loadOrderTimeline(orderId: string): Promise<void> {
+let timelineRequest = 0
+async function loadOrderTimeline(orderId: string, fresh = false): Promise<void> {
+  const identity = currentIdentityGeneration()
+  const generation = ++timelineRequest
+  const current = () => activeOrder.value?.id === orderId && identity === currentIdentityGeneration()
+    && generation === timelineRequest
   timelinePhase.value = 'loading'
   timelineEntries.value = []
   try {
-    const response = await getSecondhandOrderTimeline(orderId)
-    if (activeOrder.value?.id !== orderId) return
+    const response = await (fresh
+      ? getSecondhandOrderTimeline(orderId, { skipCache: true })
+      : getSecondhandOrderTimeline(orderId))
+    if (!current()) return
     timelineEntries.value = response.items
     timelinePhase.value = 'success'
   } catch {
-    if (activeOrder.value?.id !== orderId) return
+    if (!current()) return
     timelinePhase.value = 'error'
   }
 }
 
-watch(() => activeOrder.value?.id, (orderId) => {
+watch([() => activeOrder.value?.id, restockIdentity], ([orderId]) => {
+  historicalTerms.value = []
+  sellerPublication.value = undefined
+  historicalListing.value = undefined
+  historicalTermsPhase.value = 'idle'
+  expandedTermId.value = ''
   if (orderId) {
     void loadOrderTimeline(orderId)
   } else {
@@ -1457,7 +2016,21 @@ const offerSheetOpen = ref(false)
 const offerAmountYuan = ref('')
 const offerMessage = ref('')
 const offerSubmitting = ref(false)
+// 接受/拒绝/取消报价在途闸：与报价列表 busyId 同口径，同一报价在响应返回前连点只发一次，避免并发重复成交/撤销
+const offerActionBusyId = ref('')
+// 删评论在途闸：确认弹窗后响应返回前连点只发一次 deleteListingComment，避免并发重复删除
+const commentDeletingId = ref('')
 const acceptedOffer = computed(() => myOffer.value?.state === 'ACCEPTED' ? myOffer.value : null)
+
+watch(() => acceptedOffer.value?.expiresAt, (until, _, onCleanup) => {
+  if (!until) return
+  const timer = setTimeout(() => {
+    const listing = viewingListing.value
+    if (listing && acceptedOffer.value?.expiresAt === until) void loadListingOffers(listing)
+  }, Math.max(15_000, Date.parse(until) - Date.now()))
+  onCleanup(() => clearTimeout(timer))
+})
+const isFreeGiftListing = computed(() => viewingListing.value?.priceAmountMinor === 0)
 const effectiveOrderPriceMinor = computed(() => acceptedOffer.value?.amountMinor
   ?? viewingListing.value?.priceAmountMinor ?? 0)
 const effectiveOrderCurrency = computed(() => acceptedOffer.value?.currency
@@ -1471,32 +2044,41 @@ const hasActiveOffer = computed(() =>
   myOffer.value !== null
   && (myOffer.value.state === 'PENDING' || myOffer.value.state === 'ACCEPTED'))
 
-/** 当前商品的有效还价（买家视角）与待处理报价（卖家视角）；失败静默，不影响商品详情。 */
-async function loadListingOffers(listing: SecondhandListing): Promise<void> {
+let listingOffersGeneration = 0
+watch(restockIdentity, () => {
+  listingOffersGeneration++
   myOffer.value = null
   receivedOffers.value = []
+  if (viewingListing.value && !activeOrder.value) void loadListingOffers(viewingListing.value)
+})
+
+/** 当前商品的有效还价（买家视角）与待处理报价（卖家视角）；失败静默，不影响商品详情。 */
+async function loadListingOffers(listing: SecondhandListing): Promise<void> {
+  const generation = ++listingOffersGeneration
+  const identity = currentIdentityGeneration()
+  const isCurrent = () => generation === listingOffersGeneration
+    && identity === currentIdentityGeneration() && viewingListing.value?.id === listing.id
+  myOffer.value = null
+  receivedOffers.value = []
+  if (listing.priceAmountMinor === 0) return
   try {
-    // P1（2026-11-06）：按状态分别取前 100 条——此前只取无过滤前 50 条，报价多的买家
-    // 我方 PENDING/ACCEPTED 报价可能落在窗口外，误判"无报价"并放行重复报价。
-    const pending = await listMySecondhandOffers({ state: 'PENDING', limit: 100 })
-    myOffer.value = pending.items.find((offer) => offer.listingId === listing.id) ?? null
-    if (myOffer.value === null) {
-      const accepted = await listMySecondhandOffers({ state: 'ACCEPTED', limit: 100 })
-      myOffer.value = accepted.items.find((offer) => offer.listingId === listing.id) ?? null
+    if (isViewingOwnListing(listing)) {
+      const received = await listReceivedSecondhandOffers({ state: 'PENDING', limit: 50 })
+      if (!isCurrent()) return
+      receivedOffers.value = received.items.filter((offer) => offer.listingId === listing.id)
+    } else {
+      const result = await listMySecondhandOffers({ listingId: listing.id, limit: 1 })
+      if (!isCurrent()) return
+      myOffer.value = result.items.find((offer) => offer.listingId === listing.id
+        && (offer.state === 'PENDING' || offer.state === 'ACCEPTED')) ?? null
     }
   } catch {
-    myOffer.value = null
-  }
-  if (!isViewingOwnListing(listing)) return
-  try {
-    const received = await listReceivedSecondhandOffers({ state: 'PENDING', limit: 50 })
-    receivedOffers.value = received.items.filter((offer) => offer.listingId === listing.id)
-  } catch {
-    receivedOffers.value = []
+    // 商品资料仍可浏览。报价失败后可通过重新进入详情恢复。
   }
 }
 
 function openOfferSheet(): void {
+  if (isFreeGiftListing.value) return
   if (!viewingListing.value || myOffer.value) return
   offerAmountYuan.value = ''
   offerMessage.value = ''
@@ -1535,7 +2117,8 @@ async function submitOffer(): Promise<void> {
 }
 
 async function cancelMyOffer(): Promise<void> {
-  if (!myOffer.value) return
+  if (!myOffer.value || offerActionBusyId.value) return
+  offerActionBusyId.value = myOffer.value.id
   try {
     const cancelled = await cancelSecondhandOffer(myOffer.value.id)
     // P0-1 修复（2026-11-06）：撤销是终态事实，把 CANCELLED 写回 myOffer 曾让状态条
@@ -1546,26 +2129,36 @@ async function cancelMyOffer(): Promise<void> {
     feigeToast(t('mini.secondhandV2.offerCancelled'))
   } catch (cause) {
     feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
+  } finally {
+    offerActionBusyId.value = ''
   }
 }
 
 async function acceptOfferAction(offer: SecondhandOffer): Promise<void> {
+  if (offerActionBusyId.value) return
+  offerActionBusyId.value = offer.id
   try {
     const accepted = await acceptSecondhandOffer(offer.id)
     receivedOffers.value = receivedOffers.value.filter((item) => item.id !== accepted.id)
     feigeToast(t('mini.secondhandV2.offerAcceptedToast'))
   } catch (cause) {
     feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
+  } finally {
+    offerActionBusyId.value = ''
   }
 }
 
 async function rejectOfferAction(offer: SecondhandOffer): Promise<void> {
+  if (offerActionBusyId.value) return
+  offerActionBusyId.value = offer.id
   try {
     await rejectSecondhandOffer(offer.id)
     receivedOffers.value = receivedOffers.value.filter((item) => item.id !== offer.id)
     feigeToast(t('mini.secondhandV2.offerRejectedToast'))
   } catch (cause) {
     feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
+  } finally {
+    offerActionBusyId.value = ''
   }
 }
 /** 地址簿选择器（V70）：自取地点支持从常用地址带入，选中即触达 lastUsedAt（组件内处理）。 */
@@ -1960,6 +2553,52 @@ const commentDraft = ref('')
 const commentPending = ref(false)
 /** 当前登录用户 id：仅用于"是否展示删除入口"的本地判断，权限仍由服务端裁决。 */
 const myUserId = ref('')
+const appealPanelOpen = ref(false)
+const appealLoading = ref(false)
+const appealSubmitting = ref(false)
+const appealUploading = ref(false)
+const appealError = ref('')
+const appealText = ref('')
+const appealMediaIds = ref<string[]>([])
+const listingAppeal = ref<SecondhandListingAppeal | null>(null)
+let appealGeneration = 0
+let appealIdentity = currentIdentityGeneration()
+
+function resetListingAppeal(): void {
+  appealGeneration++
+  appealPanelOpen.value = false
+  appealLoading.value = false
+  appealSubmitting.value = false
+  appealUploading.value = false
+  appealError.value = ''
+  appealText.value = ''
+  appealMediaIds.value = []
+  listingAppeal.value = null
+}
+
+const stopAppealIdentity = onTokensLifecycle(() => {
+  const identity = currentIdentityGeneration()
+  if (identity === appealIdentity) return
+  appealIdentity = identity
+  resetListingAppeal()
+})
+onUnmounted(() => {
+  appealGeneration++
+  stopAppealIdentity()
+})
+
+function listingAppealScope(listingId: string) {
+  const generation = appealGeneration
+  const identity = currentIdentityGeneration()
+  const current = () => generation === appealGeneration && identity === currentIdentityGeneration()
+    && viewingListing.value?.id === listingId
+  return {
+    current,
+    assertCurrent() {
+      if (!current()) throw new Error('Listing appeal context changed')
+    },
+  }
+}
 
 async function loadMyUserId(): Promise<void> {
   if (myUserId.value) return
@@ -1978,13 +2617,15 @@ async function loadComments(listingId: string, cursor?: string): Promise<void> {
   if (!cursor) commentsError.value = ''
   try {
     const page = await listListingComments(listingId, { limit: 20, ...(cursor ? { cursor } : {}) })
+    // 竞态守卫（P2 修复）：快速切商品时 A 的留言回包不得渲染进 B 的详情（含游标）。
+    if (viewingListing.value?.id !== listingId) return
     comments.value = cursor ? [...comments.value, ...page.items] : page.items
     commentsCursor.value = page.nextCursor
     commentsMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    if (cursor) commentsError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-comments'))
-    // 首屏留言失败不打断商品主视图：留言区保持空态 + 可重试行
-    else commentsError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-comments'))
+    if (viewingListing.value?.id !== listingId) return
+    // 首屏与翻页失败统一走行内可重试（此前 if/else 两分支赋值完全相同，死分支顺手收掉）
+    commentsError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-comments'))
   }
 }
 
@@ -2015,14 +2656,17 @@ async function submitComment(): Promise<void> {
 }
 
 async function removeComment(comment: SecondhandListingComment): Promise<void> {
-  if (!isMyComment(comment)) return
+  if (!isMyComment(comment) || commentDeletingId.value) return
   const confirmed = await Taro.showModal({ title: t('mini.tpl.delete-comment-2'), content: t('mini.tpl.other-students-will-no-longer-see-this-comment-d') })
   if (!confirmed.confirm) return
+  commentDeletingId.value = comment.id
   try {
     await deleteListingComment(comment.id, { skipRetry: true })
     comments.value = comments.value.filter((entry) => entry.id !== comment.id)
   } catch (cause) {
     dedupeToast(errorTextOf(cause, t('mini.tpl.failed-to-delete-comment')))
+  } finally {
+    commentDeletingId.value = ''
   }
 }
 
@@ -2037,42 +2681,18 @@ async function loadSellerSummary(listing: SecondhandListing): Promise<void> {
   if (!sellerId || (listing.anonymous && !isViewingOwnListing(listing))) return
   try {
     sellerSummary.value = await getSellerSummary(sellerId)
+    // 竞态守卫（P2 修复）：回包时仍在看同一商品才落地，慢回包不得渲染到下一个商品详情下。
+    if (viewingListing.value?.id !== listing.id) sellerSummary.value = null
   } catch {
     sellerSummary.value = null
   }
 }
 
-/** 卖家卡概览文案：成交数 + 评分（无评分缺席，不编造）；概览未就绪回落到发布时间。 */
+/** 卖家卡只展示完成卖单数；概览未就绪回落到发布时间。 */
 function sellerSummaryTextOf(): string {
   const summary = sellerSummary.value
   if (!summary) return ''
-  const parts: string[] = [t('mini.secondhandOrder.soldCountLine', { count: summary.soldCount })]
-  if (typeof summary.ratingAverage === 'number' && summary.ratingCount > 0) {
-    parts.push(t('mini.secondhandOrder.ratingLine', { score: summary.ratingAverage, count: summary.ratingCount }))
-  }
-  return parts.join(' · ')
-}
-
-// ---- 卖家好评率（#4 外显补强）：GET /users/{id}/rating，totalCount=0 显示"暂无评价" ----
-const sellerRating = ref<UserRatingSummary | null>(null)
-
-async function loadSellerRating(listing: SecondhandListing): Promise<void> {
-  sellerRating.value = null
-  const sellerId = listing.seller?.authorId
-  if (!sellerId || (listing.anonymous && !isViewingOwnListing(listing))) return
-  try {
-    sellerRating.value = await getUserRating(sellerId)
-  } catch {
-    sellerRating.value = null
-  }
-}
-
-/** 好评率文案：有评价才出百分比；totalCount=0 回落到"暂无评价"，绝不把 0% 当事实。 */
-function sellerRatingTextOf(): string {
-  const rating = sellerRating.value
-  if (!rating) return ''
-  if (!rating.totalCount || rating.totalCount <= 0) return t('mini.secondhandOrder.noRatingYet')
-  return t('mini.secondhandOrder.positiveRate', { rate: Math.round(rating.rate) })
+  return t('mini.secondhandOrder.soldCountLine', { count: summary.soldCount })
 }
 
 // ---- 同卖家在售（#3 橱窗内联）：复用 GET /users/{id}/listings，剔除当前商品 ----
@@ -2084,9 +2704,12 @@ async function loadSellerOtherListings(listing: SecondhandListing): Promise<void
   if (!sellerId || (listing.anonymous && !isViewingOwnListing(listing))) return
   try {
     const page = await listUserListings(sellerId, { limit: 10 })
+    // 竞态守卫（P2 修复）：回包时仍在看同一商品才落地，橱窗不得串台。
+    if (viewingListing.value?.id !== listing.id) return
     sellerOtherListings.value = page.items.filter((item) => item.id !== listing.id)
     for (const item of sellerOtherListings.value) void ensureListingMedia(item, 'cover')
   } catch {
+    if (viewingListing.value?.id !== listing.id) return
     sellerOtherListings.value = []
   }
 }
@@ -2100,12 +2723,15 @@ async function loadRelatedListings(listing: SecondhandListing): Promise<void> {
   if (!category) return
   try {
     const page = await listListings({ category, limit: 12 })
+    // 竞态守卫（P2 修复）：回包时仍在看同一商品才落地，"猜你喜欢"不得串台。
+    if (viewingListing.value?.id !== listing.id) return
     const otherSellerIds = new Set(sellerOtherListings.value.map((item) => item.id))
     relatedListings.value = page.items
       .filter((item) => item.id !== listing.id && !otherSellerIds.has(item.id))
       .slice(0, 6)
     for (const item of relatedListings.value) void ensureListingMedia(item, 'cover')
   } catch {
+    if (viewingListing.value?.id !== listing.id) return
     relatedListings.value = []
   }
 }
@@ -2126,6 +2752,90 @@ function isViewingOwnListing(listing: SecondhandListing): boolean {
   return myUserId.value !== '' && listing.seller?.authorId === myUserId.value
 }
 
+function canAppealListing(listing: SecondhandListing): boolean {
+  return isViewingOwnListing(listing) && (listing.state === 'REJECTED' || Boolean(listing.takedownAt))
+}
+
+function appealOutcomeLabel(appeal: SecondhandListingAppeal): string {
+  if (!appeal.outcome) return t('mini.secondhandAppeal.OPEN')
+  return appeal.outcome === 'UPHELD'
+    ? t('mini.secondhandAppeal.UPHELD')
+    : t('mini.secondhandAppeal.OVERTURNED')
+}
+
+async function openListingAppeal(): Promise<void> {
+  const listing = viewingListing.value
+  if (!listing || !canAppealListing(listing) || appealLoading.value) return
+  resetListingAppeal()
+  const scope = listingAppealScope(listing.id)
+  appealPanelOpen.value = true
+  appealLoading.value = true
+  try {
+    const appeal = await getMySecondhandListingAppeal(listing.id, scope)
+    if (scope.current()) listingAppeal.value = appeal
+  } catch (cause) {
+    if (!scope.current() || (cause instanceof V2ApiError && cause.httpStatus === 404)) return
+    appealError.value = errorTextOf(cause, t('mini.secondhandAppeal.loadFailed'))
+  } finally {
+    if (scope.current()) appealLoading.value = false
+  }
+}
+
+function chooseAppealMedia(): void {
+  const listing = viewingListing.value
+  if (!listing || appealUploading.value || appealMediaIds.value.length >= 9) return
+  const scope = listingAppealScope(listing.id)
+  Taro.chooseMedia({
+    count: 1,
+    mediaType: ['image'],
+    success: (result: { tempFiles: { tempFilePath?: string }[] }) => {
+      const path = result.tempFiles[0]?.tempFilePath
+      if (path && scope.current()) void uploadAppealMedia(path)
+    },
+  })
+}
+
+async function uploadAppealMedia(filePath: string): Promise<void> {
+  const listing = viewingListing.value
+  if (!listing || !canAppealListing(listing) || appealUploading.value || appealMediaIds.value.length >= 9) return
+  const scope = listingAppealScope(listing.id)
+  appealUploading.value = true
+  appealError.value = ''
+  try {
+    const uploaded = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' }, scope)
+    if (!scope.current()) return
+    if (uploaded.state !== 'AVAILABLE') {
+      appealError.value = t('mini.secondhandAppeal.imageReviewPending')
+      return
+    }
+    if (!appealMediaIds.value.includes(uploaded.id)) appealMediaIds.value.push(uploaded.id)
+  } catch (cause) {
+    if (scope.current()) appealError.value = errorTextOf(cause, t('mini.secondhandAppeal.imageUploadFailed'))
+  } finally {
+    if (scope.current()) appealUploading.value = false
+  }
+}
+
+async function submitListingAppeal(): Promise<void> {
+  const listing = viewingListing.value
+  const submissionText = appealText.value.trim()
+  if (!listing || !canAppealListing(listing) || submissionText.length < 10 || appealSubmitting.value) return
+  const scope = listingAppealScope(listing.id)
+  appealSubmitting.value = true
+  appealError.value = ''
+  try {
+    const appeal = await submitSecondhandListingAppeal(listing.id, {
+      submissionText,
+      ...(appealMediaIds.value.length ? { mediaIds: [...appealMediaIds.value] } : {}),
+    }, scope)
+    if (scope.current()) listingAppeal.value = appeal
+  } catch (cause) {
+    if (scope.current()) appealError.value = errorTextOf(cause, t('mini.secondhandAppeal.submitFailed'))
+  } finally {
+    if (scope.current()) appealSubmitting.value = false
+  }
+}
+
 /** 详情粘性栏视角裁决：完成放款只属于卖家本人（契约 complete 的角色约束）。 */
 function isMyOrderSeller(order: SecondhandOrder): boolean {
   return myUserId.value !== '' && order.seller?.authorId === myUserId.value
@@ -2141,7 +2851,7 @@ function openSellerProfile(): void {
   const listing = viewingListing.value
   if (!listing?.seller?.authorId) return
   if (listing.anonymous && !isViewingOwnListing(listing)) return
-  void Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${listing.seller.authorId}` })
+  void Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${listing.seller.authorId}&source=SECONDHAND` })
 }
 
 // ---- 编辑入口（#2）：在售商品可进发布页编辑模式（PATCH），审核中/终态不给入口 ----
@@ -2167,16 +2877,16 @@ const filterCondition = ref('')
 const filterMinPrice = ref('')
 const filterMaxPrice = ref('')
 
-/** P1 排序切换：LATEST 默认最新；价格升/降、好评优先走服务端 sort 参数。 */
-const SORT_OPTIONS: Array<{ value: SecondhandSort; label: string }> = [
+type DiscoverSort = SecondhandSort | 'HOME'
+const SORT_OPTIONS: Array<{ value: DiscoverSort; label: string }> = [
+  { value: 'HOME', get label() { return t('mini.secondhandV2.homeRecommended') } },
   { value: 'LATEST', get label() { return t('mini.secondhandV2.sortLatest') } },
   { value: 'PRICE_ASC', get label() { return t('mini.secondhandV2.sortPriceAsc') } },
   { value: 'PRICE_DESC', get label() { return t('mini.secondhandV2.sortPriceDesc') } },
-  { value: 'RATING_DESC', get label() { return t('mini.secondhandV2.sortRating') } },
 ]
-const sortMode = ref<SecondhandSort>('LATEST')
+const sortMode = ref<DiscoverSort>('HOME')
 
-function setSortMode(value: SecondhandSort): void {
+function setSortMode(value: DiscoverSort): void {
   if (sortMode.value === value) return
   sortMode.value = value
   void searchListings()
@@ -2306,7 +3016,16 @@ function canSubmitEvidence(order: SecondhandOrder): boolean {
 }
 
 function ratingSideForView(): RatingSide | null {
-  return activeTab.value === 'BUYER' || activeTab.value === 'SELLER' ? activeTab.value : null
+  if (activeTab.value === 'BUYER' || activeTab.value === 'SELLER') return activeTab.value
+  // 深链订单详情（?id= 命中订单兜底、或经商品页下钻）落在 DISCOVER Tab：
+  // 按"我在这单里的角色"派生评价视角，否则完成订单在深链里永远出不来评价区块
+  // （旧实现只认 Tab，深链评价功能是死路；注释声称"深链进详情同样可评价"从未成立）。
+  const order = activeOrder.value
+  if (order) {
+    if (isMyOrderBuyer(order)) return 'BUYER'
+    if (isMyOrderSeller(order)) return 'SELLER'
+  }
+  return null
 }
 
 function ratingKey(orderId: string, side = ratingSideForView() ?? 'BUYER'): string {
@@ -2365,7 +3084,7 @@ function isRateableOrder(order: SecondhandOrder): boolean {
 async function handleApproveRefund(order: SecondhandOrder): Promise<void> {
   if (pendingOrderId.value !== '') return
   const confirmed = await Taro.showModal({
-    title: t('mini.tpl.approve-refund'),
+    title: t('mini.enums.data.approve-refund'),
     content: t('mini.secondhandOrder.sellerApproveConfirm'),
   })
   if (!confirmed.confirm) return
@@ -2510,6 +3229,12 @@ function priceYuanOf(listing: SecondhandListing): string {
   return priceYuanMinorOf(listing.priceAmountMinor)
 }
 
+function listingPriceLabelOf(listing: SecondhandListing): string {
+  return listing.priceAmountMinor === 0
+    ? t('mini.secondhandV2.freeGift')
+    : `¥${priceYuanOf(listing)}`
+}
+
 /** 全页统一价签：带 ¥ 符号 + 元位整数省略小数（与发现瀑布流一致）。
  *  原先商品列表用 "¥299"、订单实付款/我的在售用 formatMoney 的 "¥299.00"，同页两种价签；
  *  统一走这里，避免 ¥299 与 ¥299.00 混用。本系统币种恒为 CNY。 */
@@ -2525,6 +3250,7 @@ const ORDER_STATE_TABS = [
   { value: 'SHIPPED', label: t('mini.tpl.awaiting-delivery') },
   { value: 'COMPLETED', get label() { return t('mini.enums.data.completed') } },
   { value: 'REFUND_REQUESTED', get label() { return t('mini.enums.data.refunding') } },
+  { value: 'REFUNDED', get label() { return t('mini.enums.data.refunded') } },
 ] as const
 const orderStateFilter = ref('')
 
@@ -2551,7 +3277,8 @@ function orderStateToneOf(state: string): string {
   return ORDER_STATE_META[state]?.tone ?? 'neutral'
 }
 
-function orderStateHintOf(state: string): string {
+function orderStateHintOf(state: string, order?: SecondhandOrder): string {
+  if (order && isZeroPaySubsidizedOrder(order)) return t('mini.tpl.awaiting-shipment')
   return ORDER_STATE_META[state]?.hint ?? ''
 }
 
@@ -2574,7 +3301,14 @@ function errandPhaseTextOf(state: string): string {
  * 不发明状态。用退款**金额**而不是工单号：契约不声明工单号（领域只把工单号当结算命令的幂等键），
  * 而"退过多少钱"才是订单聚合里的真事实。
  */
+function isZeroPaySubsidizedOrder(order: SecondhandOrder): boolean {
+  const fees = order.feeBreakdown
+  return !order.freeGift && !!fees && fees.itemAmountMinor > 0 && fees.buyerTotalMinor === 0
+}
+
 function orderStateTextOf(order: SecondhandOrder): string {
+  if (order.freeGift && order.state === 'AWAITING_PAYMENT') return t('mini.secondhandV2.giftWaitingSeller')
+  if (order.state === 'AWAITING_PAYMENT' && isZeroPaySubsidizedOrder(order)) return t('mini.tpl.awaiting-shipment')
   if (order.state === 'COMPLETED') return t('mini.tpl.transaction-succeeded')
   if (order.state === 'REFUNDED') return t('mini.tpl.trade-closed-with-refund')
   if (order.state === 'CLOSED') return order.refundAmountMinor !== undefined ? t('mini.tpl.trade-closed-with-refund') : t('mini.tpl.transaction-closed')
@@ -2595,6 +3329,11 @@ function refundAmountTextOf(order: SecondhandOrder): string {
   return typeof order.refundAmountMinor === 'number' && order.refundAmountMinor > 0
     ? t('mini.secondhandOrder.refundReturned', { amount: priceYuanMinorOf(order.refundAmountMinor) })
     : ''
+}
+
+function giftClaimDeadlineTextOf(order: SecondhandOrder): string {
+  if (!order.freeGift || !order.giftClaimDeadlineAt) return ''
+  return t('mini.secondhandV2.giftClaimDeadline', { at: formatDateTime(order.giftClaimDeadlineAt) })
 }
 
 /**
@@ -2708,14 +3447,24 @@ function orderCoverUrlOf(order: SecondhandOrder): string {
 
 async function ensureOrderCover(order: SecondhandOrder): Promise<void> {
   const coverId = order.coverMediaId
-  if (!coverId || listingMedia[coverId]) return
-  listingMedia[coverId] = { url: '', failed: false }
+  if (!coverId) return
+  const cached = listingMedia[coverId]
+  // 与商品图集同一 TTL 口径：签名直链分钟级过期，过期/失败满 30 秒允许重取（下拉刷新可自愈）。
+  if (cached && !cached.failed && Date.now() - cached.at < MEDIA_URL_TTL_MS) return
+  if (cached && cached.failed && Date.now() - cached.at < MEDIA_FAILURE_RETRY_MS) return
+  listingMedia[coverId] = { url: '', failed: false, at: Date.now() }
   try {
     const download = await getMediaDownloadUrl(coverId)
-    if (listingMedia[coverId]) listingMedia[coverId].url = download.url
+    if (listingMedia[coverId]) {
+      listingMedia[coverId].url = download.url
+      listingMedia[coverId].at = Date.now()
+    }
   } catch {
     // 取链失败按"无图"呈现，不因封面挂掉整卡
-    if (listingMedia[coverId]) listingMedia[coverId].failed = true
+    if (listingMedia[coverId]) {
+      listingMedia[coverId].failed = true
+      listingMedia[coverId].at = Date.now()
+    }
   }
 }
 
@@ -2730,11 +3479,38 @@ function openOrderDetail(order: SecondhandOrder): void {
   void loadMyUserId()
 }
 
-/** 详情商品卡/再次购买 → 拉商品并切到商品视图（已下架/无权时如实提示，订单信息仍完整可看）。 */
+let orderListingRequest = 0
+
+/** 商品已到期、被违规下架或公开详情不可读时，从原订单展示只读卡片。 */
 async function openOrderListing(order: SecondhandOrder): Promise<void> {
   if (state.value === 'loading') return
+  const request = ++orderListingRequest
+  const identity = currentIdentityGeneration()
+  const originOrder = activeOrder.value
+  const originView = view.value
+  const originTab = activeTab.value
+  const current = () => request === orderListingRequest && identity === currentIdentityGeneration()
+    && activeOrder.value === originOrder && view.value === originView && activeTab.value === originTab
   try {
-    const listing = await getListing(order.listingId)
+    const listing = await getListing(order.listingId, { skipCache: true }).catch((cause: unknown) => {
+      if (cause instanceof V2ApiError && [403, 404, 410].includes(cause.httpStatus)) return null
+      throw cause
+    })
+    if (!current()) return
+    if (!listing || listing.saleExpiredAt || listing.takedownAt) {
+      const historical = await getSecondhandOrder(order.id, { skipCache: true })
+      if (!current()) return
+      if (historical.listingId !== order.listingId) {
+        feigeToast(t('mini.secondhandOrder.unavailable'))
+        return
+      }
+      await Taro.showModal({
+        title: historical.listingTitle || t('mini.chat.listingHistory'),
+        content: t('mini.secondhandOrder.historyOrderAmount', { amount: priceText(historical.amountMinor) }),
+        showCancel: false,
+      })
+      return
+    }
     // 换商品清掉上一家的下单留言/自取地点
     if (viewingListing.value?.id !== listing.id) {
       pickupAddress.value = ''
@@ -2747,8 +3523,12 @@ async function openOrderListing(order: SecondhandOrder): Promise<void> {
     void ensureListingMedia(listing)
     loadListingInteractions(listing)
   } catch {
-    feigeToast(t('mini.secondhandOrder.unavailable'))
+    if (current()) feigeToast(t('mini.secondhandOrder.unavailable'))
   }
+}
+
+function openSupportTicket(type: 'SECONDHAND_LISTING' | 'SECONDHAND_ORDER', id: string): void {
+  void Taro.navigateTo({ url: `/v2/pages/feedback/index?sourceType=${type}&sourceId=${encodeURIComponent(id)}&__lc=native` })
 }
 
 async function copyOrderNo(order: SecondhandOrder): Promise<void> {
@@ -2817,13 +3597,15 @@ function counterpartyHandle(order: SecondhandOrder): string {
   return peer?.handle ?? t('mini.common.unknown')
 }
 
-/** 联系对方：建 DM 会话（契约 source=ORDER，targetId 携带订单事实）后跳聊天页。 */
+/** 联系对方：用订单快照的商品范围开聊，避免复用双方的论坛私信。 */
 async function contactOrderPeer(order: SecondhandOrder): Promise<void> {
   const peerId = counterpartyId(order)
   if (!peerId) return
   try {
-    const conversation = await createDmConversation({ peerUserId: peerId, source: 'ORDER' })
-    await Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversation.id}` })
+    const conversation = await createDmConversation({ peerUserId: peerId, source: 'ORDER', listingId: order.listingId })
+    await Taro.navigateTo({
+      url: `/v2/pages/chat/index?id=${conversation.id}&listingId=${order.listingId}&orderId=${order.id}`,
+    })
   } catch (cause) {
     dedupeToast(errorTextOf(cause, t('mini.common.dmCreateFailed')))
   }
@@ -2933,7 +3715,13 @@ async function handleInquire(): Promise<void> {
 
 /** 动作返回的是迁移后的订单：就地替换三个视图里的同 id 订单，保证所有视图一致。 */
 function replaceOrder(updated: SecondhandOrder): void {
-  if (activeOrder.value?.id === updated.id) activeOrder.value = updated
+  const previous = activeOrder.value
+  if (previous?.id === updated.id) {
+    activeOrder.value = updated
+    // 同 id 就地替换不触发 activeOrder.id 的 watch：状态轴动了就重拉时间线，
+    // 否则"订单状态轨迹"停在动作前（同意/拒绝退款、发货、确认收货后缺最后一行，重进详情才恢复）。
+    if (previous.state !== updated.state) void loadOrderTimeline(updated.id)
+  }
   for (const list of [buyerOrders, sellerOrders]) {
     const index = list.value.findIndex((item) => item.id === updated.id)
     if (index >= 0) list.value.splice(index, 1, updated)
@@ -2951,9 +3739,12 @@ function discoverQuery(): Parameters<typeof listListings>[0] {
   const trimmed = keyword.value.trim()
   const minMinor = priceFilterMinorOf(filterMinPrice.value)
   const maxMinor = priceFilterMinorOf(filterMaxPrice.value)
+  const home = sortMode.value === 'HOME' && !trimmed && !filterCategory.value && !filterCondition.value
+    && minMinor === null && maxMinor === null
   return {
     limit: PAGE_LIMIT,
-    sort: sortMode.value,
+    sort: sortMode.value === 'HOME' ? 'LATEST' : sortMode.value,
+    ...(home ? { home: true } : {}),
     ...(trimmed ? { keyword: trimmed } : {}),
     ...(filterCategory.value ? { category: filterCategory.value } : {}),
     ...(filterCondition.value ? { conditionLevel: filterCondition.value as SecondhandListing['conditionLevel'] } : {}),
@@ -2988,16 +3779,22 @@ async function loadDiscover(): Promise<void> {
 async function loadMoreListings(): Promise<void> {
   if (!listingsCursor.value || listingsLoadingMore.value) return
   const generation = viewGeneration
+  const query = discoverQuery()
   listingsLoadingMore.value = true
   listingsError.value = ''
   try {
-    const page = await listListings({ ...discoverQuery(), cursor: listingsCursor.value })
+    const page = await listListings({ ...query, cursor: listingsCursor.value })
     if (generation !== viewGeneration) return
     listings.value = [...listings.value, ...page.items]
     listingsCursor.value = page.nextCursor
     listingsMore.value = page.hasMore && page.nextCursor !== null
     for (const item of page.items) void ensureListingMedia(item, 'cover')
   } catch (cause) {
+    if (generation !== viewGeneration) return
+    if (query?.home && cause instanceof V2ApiError && cause.code === 'OPTIMISTIC_LOCK_CONFLICT') {
+      await loadDiscover()
+      return
+    }
     listingsError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
   } finally {
     listingsLoadingMore.value = false
@@ -3071,22 +3868,37 @@ async function loadRatingsForOrders(orders: SecondhandOrder[], side: RatingSide,
   }))
 }
 
+let latestSaleConfirmation: { identity: number; listingId: string; confirmedAt: string } | undefined
+
 async function loadMine(cursor?: string): Promise<void> {
   const generation = ++viewGeneration
+  const identity = currentIdentityGeneration()
+  const sellerState = mineFilter.value
   if (!cursor) {
     state.value = 'loading'
     errorText.value = ''
+    mineListings.value = []
+    mineCursor.value = null
+    mineMore.value = false
   }
   mineError.value = ''
   try {
-    const page = await listMyListings({ limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) })
-    if (generation !== viewGeneration) return
-    mineListings.value = cursor ? [...mineListings.value, ...page.items] : page.items
+    const page = await listMyListings({ limit: PAGE_LIMIT, state: sellerState, ...(cursor ? { cursor } : {}) })
+    if (generation !== viewGeneration || identity !== currentIdentityGeneration()) return
+    const confirmation = latestSaleConfirmation
+    const items = page.items.map((item) => {
+      if (confirmation?.identity !== identity || confirmation.listingId !== item.id) return item
+      if (item.lastConfirmedOnSaleAt && Date.parse(item.lastConfirmedOnSaleAt) >= Date.parse(confirmation.confirmedAt)) {
+        return item
+      }
+      return { ...item, lastConfirmedOnSaleAt: confirmation.confirmedAt }
+    })
+    mineListings.value = cursor ? [...mineListings.value, ...items] : items
     mineCursor.value = page.nextCursor
     mineMore.value = page.hasMore && page.nextCursor !== null
     state.value = 'success'
   } catch (cause) {
-    if (generation !== viewGeneration) return
+    if (generation !== viewGeneration || identity !== currentIdentityGeneration()) return
     if (cursor) {
       mineError.value = errorTextOf(cause, t('mini.common.loadMoreFailed'))
     } else {
@@ -3106,21 +3918,76 @@ function loadMoreMine(): Promise<void> {
   })
 }
 
-/** 卖家下架：终态不可复活，二次确认后按同一幂等键提交；重复下架由服务端 409 如实反馈。 */
+async function handleConfirmOnSale(listing: SecondhandListing): Promise<void> {
+  if (pendingListingId.value !== '') return
+  pendingListingId.value = listing.id
+  listingFeedbackId.value = ''
+  const identity = currentIdentityGeneration()
+  try {
+    const result = await confirmSecondhandListingOnSale(listing.id)
+    if (identity !== currentIdentityGeneration()) return
+    latestSaleConfirmation = { identity, listingId: listing.id, confirmedAt: result.lastConfirmedOnSaleAt }
+    const current = mineListings.value.find((item) => item.id === listing.id)
+    if (current) current.lastConfirmedOnSaleAt = result.lastConfirmedOnSaleAt
+    if (viewingListing.value?.id === listing.id) viewingListing.value.lastConfirmedOnSaleAt = result.lastConfirmedOnSaleAt
+  } catch (cause) {
+    if (identity !== currentIdentityGeneration()) return
+    setListingFeedback(listing.id, false, errorTextOf(cause, t('mini.secondhandOrder.saleConfirmFailed')))
+  } finally {
+    pendingListingId.value = ''
+  }
+}
+
+async function handleMarkSoldOffline(listing: SecondhandListing): Promise<void> {
+  if (pendingListingId.value || !listing.version) return
+  const identity = currentIdentityGeneration()
+  pendingListingId.value = listing.id
+  listingFeedbackId.value = ''
+  try {
+    const decision = await Taro.showModal({
+      title: t('mini.secondhandOrder.markSoldOffline'),
+      content: t('mini.secondhandOrder.soldOfflineConfirm'),
+    })
+    if (!decision.confirm || identity !== currentIdentityGeneration()) return
+    const receipt = await markSecondhandListingSoldOffline(listing.id, listing.version)
+    if (identity !== currentIdentityGeneration()) return
+    feigeToast(t('mini.secondhandOrder.soldOffline'))
+    if (viewingListing.value?.id === listing.id) {
+      viewingListing.value = { ...viewingListing.value, state: 'SOLD', stockRemaining: 0, ...receipt }
+    }
+    if (view.value === 'tabs' && activeTab.value === 'MINE' && mineFilter.value === 'ON_SALE') {
+      await setMineFilter('OFFLINE_SOLD')
+    }
+  } catch (cause) {
+    if (identity === currentIdentityGeneration()) {
+      setListingFeedback(listing.id, false, errorTextOf(cause, t('mini.secondhandOrder.soldOfflineFailed')))
+    }
+  } finally {
+    pendingListingId.value = ''
+  }
+}
+
+/** 卖家下架：二次确认后提交；重复下架由服务端 409 如实反馈。 */
 async function handleDelist(listing: SecondhandListing): Promise<void> {
   if (pendingListingId.value !== '') return
-  const confirmed = await Taro.showModal({
-    get title() { return t('mini.enums.data.unlist-item') },
-    content: t('mini.secondhandOrder.takeDownConfirm', { title: listing.title }),
-  })
-  if (!confirmed.confirm) return
+  const identity = currentIdentityGeneration()
   pendingListingId.value = listing.id
   try {
+    const confirmed = await Taro.showModal({
+      get title() { return t('mini.enums.data.unlist-item') },
+      content: t('mini.secondhandOrder.takeDownConfirm', { title: listing.title }),
+    })
+    if (!confirmed.confirm || identity !== currentIdentityGeneration()) return
     const removed = await removeSecondhandListing(listing.id)
+    if (identity !== currentIdentityGeneration()) return
+    // 就地用服务端回执替换该行：下架是单条状态变更，整页重拉会丢掉用户当前的
+    // 筛选/滚动位置（也会让"已下架"反馈落后一拍）。回执就是权威状态。
     const index = mineListings.value.findIndex((item) => item.id === removed.id)
     if (index >= 0) mineListings.value.splice(index, 1, removed)
+    if (viewingListing.value?.id === removed.id) viewingListing.value = removed
     setListingFeedback(removed.id, true, t('mini.tpl.removed'))
   } catch (cause) {
+    if (identity !== currentIdentityGeneration()) return
     setListingFeedback(listing.id, false, errorTextOf(cause, t('mini.tpl.failed-to-unlist-try-again-later')))
   } finally {
     pendingListingId.value = ''
@@ -3138,10 +4005,22 @@ function setListingFeedback(listingId: string, ok: boolean, text: string): void 
 }
 
 // ---------- P2-4 我的在售/已下架子 tab + 重新上架/删除 ----------
-const mineFilter = ref<'ON_SALE' | 'REMOVED'>('ON_SALE')
+const mineFilter = ref<MyListingState>('ON_SALE')
+const mineEmptyText = computed(() => {
+  if (mineFilter.value === 'OFFLINE_SOLD') return t('mini.secondhandOrder.soldOfflineEmpty')
+  if (mineFilter.value === 'REMOVED') return t('mini.secondhandV2.deletedEmptyHint')
+  return t('mini.tpl.no-listings-yet-post-one-from-the-me-tab')
+})
+
+function setMineFilter(filter: MyListingState): Promise<void> {
+  if (mineFilter.value === filter) return Promise.resolve()
+  mineFilter.value = filter
+  return loadMine()
+}
 
 /** 在售视图聚合 ON_SALE/LOCKED/REVIEWING；已下架只看 REMOVED（SOLD 终态不进这两个自助视图）。 */
 const visibleMineListings = computed<SecondhandListing[]>(() => {
+  if (mineFilter.value === 'OFFLINE_SOLD') return mineListings.value.filter((item) => Boolean(item.soldOfflineAt))
   if (mineFilter.value === 'REMOVED') return mineListings.value.filter((item) => item.state === 'REMOVED')
   return mineListings.value.filter((item) => item.state === 'ON_SALE' || item.state === 'LOCKED' || item.state === 'REVIEWING')
 })
@@ -3149,16 +4028,53 @@ const visibleMineListings = computed<SecondhandListing[]>(() => {
 /** 重新上架：REMOVED 复活为 ON_SALE，就地替换列表项。 */
 async function handleRelist(listing: SecondhandListing): Promise<void> {
   if (pendingListingId.value !== '') return
+  const identity = currentIdentityGeneration()
   pendingListingId.value = listing.id
   try {
-    const relisted = await relistSecondhandListing(listing.id)
-    const index = mineListings.value.findIndex((item) => item.id === relisted.id)
-    if (index >= 0) mineListings.value.splice(index, 1, relisted)
-    setListingFeedback(relisted.id, true, t('mini.secondhandV2.relisted'))
+    const policy = await getPublishPolicy({ skipCache: true })
+    if (identity !== currentIdentityGeneration()) return
+    if (policy.sellerTerms?.terms.length) {
+      await Taro.navigateTo({ url: `/v2/pages-trade/listing-publish/index?listingId=${encodeURIComponent(listing.id)}&mode=relist` })
+      return
+    }
+    if (listing.category) {
+      const { categories } = await getSecondhandCategoryDisclosureTemplates({ skipCache: true })
+      if (identity !== currentIdentityGeneration()) return
+      const applicable = categories.some((template) => template.categoryCode === listing.category
+        || template.categoryName === listing.category)
+      if (applicable) {
+        await Taro.navigateTo({ url: `/v2/pages-trade/listing-publish/index?listingId=${encodeURIComponent(listing.id)}&mode=relist` })
+        return
+      }
+    }
+    const consentToPublicIdentity = Boolean(listing.anonymous)
+    if (consentToPublicIdentity) {
+      const confirmed = await Taro.showModal({
+        title: t('mini.secondhandV2.confirmIdentityRelistTitle'),
+        content: t('mini.secondhandV2.confirmIdentityRelistBody'),
+        confirmText: t('mini.secondhandV2.confirmIdentityRelistAction'),
+        cancelText: t('mini.common.cancel'),
+      }).catch(() => ({ confirm: false, cancel: true }))
+      if (!confirmed.confirm || identity !== currentIdentityGeneration()) return
+    }
+    const relisted = await relistSecondhandListing(listing.id, consentToPublicIdentity)
+    if (identity !== currentIdentityGeneration()) return
+    if (viewingListing.value?.id === listing.id) viewingListing.value = relisted
+    const result = relisted.state === 'REVIEWING'
+      ? t('mini.secondhandV2.relistPendingReview')
+      : t('mini.secondhandV2.relisted')
+    setListingFeedback(consentToPublicIdentity ? relisted.id : listing.id, true, consentToPublicIdentity
+      ? t('mini.secondhandV2.republishedWithIdentity')
+      : result)
+    if (view.value === 'tabs') {
+      if (consentToPublicIdentity || listing.saleExpiredAt) mineFilter.value = 'ON_SALE'
+      await loadMine()
+    }
   } catch (cause) {
+    if (identity !== currentIdentityGeneration()) return
     setListingFeedback(listing.id, false, errorTextOf(cause, t('mini.common.operationFailed')))
   } finally {
-    pendingListingId.value = ''
+    if (identity === currentIdentityGeneration()) pendingListingId.value = ''
   }
 }
 
@@ -3173,8 +4089,8 @@ async function handleDeleteListing(listing: SecondhandListing): Promise<void> {
   pendingListingId.value = listing.id
   try {
     await deleteSecondhandListing(listing.id)
-    mineListings.value = mineListings.value.filter((item) => item.id !== listing.id)
     feigeToast(t('mini.secondhandV2.listingDeleted'))
+    await loadMine()
   } catch (cause) {
     setListingFeedback(listing.id, false, errorTextOf(cause, t('mini.common.deleteFailed')))
   } finally {
@@ -3184,9 +4100,12 @@ async function handleDeleteListing(listing: SecondhandListing): Promise<void> {
 
 // ---------- 商品图片（契约 GET /media/{id}/download-url，短时效直链；与内容详情页同一机制） ----------
 
-interface MediaViewState { url: string; failed: boolean }
+interface MediaViewState { url: string; failed: boolean; at: number }
 /** 以 mediaId 为键的下载直链缓存：列表封面与商品视图图集共享，重复渲染不重复取链。 */
 const listingMedia = reactive<Record<string, MediaViewState>>({})
+/** 直链是服务端签名的分钟级短时效 URL：缓存过期/取链失败满 30 秒即可重取，否则长会话里图片会 403 变灰且永不恢复。 */
+const MEDIA_URL_TTL_MS = 60_000
+const MEDIA_FAILURE_RETRY_MS = 30_000
 
 function coverUrlOf(listing: SecondhandListing): string {
   const coverId = listing.mediaIds?.[0]
@@ -3196,20 +4115,30 @@ function coverUrlOf(listing: SecondhandListing): string {
 
 /**
  * 解析商品图片直链：{@code cover} 只取首图（发现卡封面，一页 20 卡不至于打出几十个取链请求），
- * {@code all} 全量取（商品视图图集）；已缓存（含失败）的 mediaId 不重复请求。
+ * {@code all} 全量取（商品视图图集）。缓存带写入时刻：签名直链是分钟级 TTL，
+ * 过期条目与"失败满 30 秒"的条目允许重取——旧实现一次写入永久命中（失败也写 failed=true），
+ * 长会话里图片 403 变灰、下拉刷新也不恢复。
  */
 async function ensureListingMedia(listing: SecondhandListing, scope: 'cover' | 'all' = 'all'): Promise<void> {
   const allIds = listing.mediaIds ?? []
   const ids = scope === 'cover' ? allIds.slice(0, 1) : allIds
   await Promise.all(ids.map(async (mediaId) => {
-    if (listingMedia[mediaId]) return
-    listingMedia[mediaId] = { url: '', failed: false }
+    const cached = listingMedia[mediaId]
+    if (cached && !cached.failed && Date.now() - cached.at < MEDIA_URL_TTL_MS) return
+    if (cached && cached.failed && Date.now() - cached.at < MEDIA_FAILURE_RETRY_MS) return
+    listingMedia[mediaId] = { url: '', failed: false, at: Date.now() }
     try {
       const download = await getMediaDownloadUrl(mediaId)
-      if (listingMedia[mediaId]) listingMedia[mediaId].url = download.url
+      if (listingMedia[mediaId]) {
+        listingMedia[mediaId].url = download.url
+        listingMedia[mediaId].at = Date.now()
+      }
     } catch {
-      // 取链失败按"无图"呈现：卡片仍有标题/价格/成色，不因图挂掉整卡
-      if (listingMedia[mediaId]) listingMedia[mediaId].failed = true
+      // 取链失败按"无图"呈现：卡片仍有标题/价格/成色，不因图挂掉整卡；满 30 秒后允许重取
+      if (listingMedia[mediaId]) {
+        listingMedia[mediaId].failed = true
+        listingMedia[mediaId].at = Date.now()
+      }
     }
   }))
 }
@@ -3235,7 +4164,7 @@ function switchTab(tab: TabKey): Promise<void> {
   return loadOrders(tab)
 }
 
-/** 进入商品视图时加载互动层事实（想要/留言/卖家概览/好评率/同卖家在售/猜你喜欢/我的 id），各自独立失败不打断主视图。 */
+/** 进入商品视图时加载互动层事实（想要/留言/卖家概览/同卖家在售/猜你喜欢/我的 id），各自独立失败不打断主视图。 */
 function loadListingInteractions(listing: SecondhandListing): void {
   void refreshWantState(listing.id)
   comments.value = []
@@ -3245,7 +4174,6 @@ function loadListingInteractions(listing: SecondhandListing): void {
   void loadComments(listing.id)
   void loadMyUserId().then(() => {
     void loadSellerSummary(listing)
-    void loadSellerRating(listing)
     void loadFollowState(listing)
   })
   // 同卖家在售先于猜你喜欢：猜你喜欢要按它去重，避免同一件货在两个推荐位重复出现
@@ -3259,6 +4187,7 @@ async function openListing(listing: SecondhandListing): Promise<void> {
     remark.value = ''
   }
   viewingListing.value = listing
+  resetListingAppeal()
   activeOrder.value = null
   viewingImageIndex.value = 0
   view.value = 'listing'
@@ -3276,8 +4205,9 @@ async function loadListing(listingId: string): Promise<void> {
   // loadMyUserId 内部有 myUserId 缓存守卫，提前调用幂等，不改变任何裁决分支。
   void loadMyUserId()
   try {
-    const listing = await getListing(listingId)
+    const listing = await getListing(listingId, { skipCache: true })
     viewingListing.value = listing
+    resetListingAppeal()
     void loadListingOffers(listing)
     // 同一商品的在途订单面板不能在 onShow/下拉刷新时被清掉：用户刚下单后去聊天再回来，
     // 面板消失会重新显示"立即下单"，再点只会撞上"已锁定/售出"。换商品才清，同商品则静默刷新状态。
@@ -3313,6 +4243,15 @@ async function loadListing(listingId: string): Promise<void> {
       // 与 openOrderDetail 对齐：详情粘性栏里"完成放款/登记退货/发货"这些只属于本人的动作
       // 全靠 myUserId 裁决。深链直达此前不加载身份，卖家从推送点进自己的订单详情会看不到任何主动作。
       void loadMyUserId()
+      // 评价事实此前只在 loadOrders（Tab 列表路径）加载——深链订单详情的评价状态恒为 idle，
+      // "已评价"永不出来、表单也出不来（ratingSideForView 现按订单角色派生，加载事实补齐闭环）。
+      const order = activeOrder.value
+      if (order.state === 'COMPLETED') {
+        void loadMyUserId().then(() => {
+          const side = ratingSideForView()
+          if (side) void loadRatingsForOrders([order], side, viewGeneration)
+        })
+      }
     } catch (orderCause) {
       errorText.value = errorTextOf(orderCause, t('mini.secondhandOrder.empty'))
       state.value = orderCause instanceof V2ApiError && orderCause.httpStatus === 404 ? 'empty' : 'error'
@@ -3324,6 +4263,9 @@ function backToTabs(): void {
   view.value = 'tabs'
   viewingListing.value = null
   activeOrder.value = null
+  // 详情里新创建/推进的订单要出现在对应列表里：回 Tab 时按当前 Tab 静默重拉
+  // （switchTab 自带首屏 loading；详情动作路径此前已 replaceOrder 就地更新，这里只补"深链新建订单"的遗漏）。
+  void switchTab(activeTab.value)
 }
 
 async function load(): Promise<void> {
@@ -3331,8 +4273,9 @@ async function load(): Promise<void> {
   feedbackOrderId.value = ''
   listingFeedback.value = ''
   listingFeedbackId.value = ''
-  pendingOrderId.value = ''
-  pendingListingId.value = ''
+  // pendingOrderId/pendingListingId 是动作在途的防双击闸，只归各动作的 finally 复位。
+  // 下拉刷新/onShow 重拉不得越权清空：动作 RTT 内清掉闸，按钮解锁、可再点一次，
+  // 第二个动作靠服务端 409 兜底但会出脏错误提示。此前 load() 无条件清零，已在途即漏。
   if (listingParam.value) {
     await loadListing(listingParam.value)
     return
@@ -3342,7 +4285,7 @@ async function load(): Promise<void> {
     if (viewingListing.value) {
       const listingId = viewingListing.value.id
       try {
-        const fresh = await getListing(listingId)
+        const fresh = await getListing(listingId, { skipCache: true })
         if (view.value === 'listing' && viewingListing.value?.id === listingId) {
           viewingListing.value = fresh
           void ensureListingMedia(fresh)
@@ -3384,12 +4327,71 @@ let didApplyInitialTab = false
 /** 同一表单快照复用幂等键：超时重试不能换新键，否则服务端已落单时第二次会撞 CONFLICT。 */
 let pendingCreateKey: string | null = null
 let pendingCreateSignature = ''
+const uncertainCreate = shallowRef<{ identity: number; listingId: string; pickup: string; remark: string;
+  body: Parameters<typeof createSecondhandOrder>[0]; key: string } | null>(null)
+const canRetryCreate = computed(() => uncertainCreate.value?.listingId === viewingListing.value?.id &&
+  uncertainCreate.value?.identity === currentIdentityGeneration() &&
+  uncertainCreate.value?.pickup === (meetingSelection.value ? '' : pickupAddress.value.trim()) &&
+  JSON.stringify(uncertainCreate.value?.body.meeting) === JSON.stringify(meetingSelection.value) &&
+  uncertainCreate.value?.remark === remark.value.trim())
+
+function showPlacedOrder(order: SecondhandOrder): void {
+  activeOrder.value = order
+  pendingCreateKey = null
+  pendingCreateSignature = ''
+  uncertainCreate.value = null
+  setCardFeedback(order.id, true, t('mini.tpl.order-created'))
+  void ensureOrderCover(order)
+  state.value = 'success'
+  void requestSubscribe(['TRADE_ORDER'])
+}
+
+function listingImagesChanged(before: SecondhandListing, after: SecondhandListing): boolean {
+  return (before.mediaIds ?? []).join() !== (after.mediaIds ?? []).join()
+}
+
+function listingDisclosureChanged(before: SecondhandListing, after: SecondhandListing): boolean {
+  return JSON.stringify(before.disclosure) !== JSON.stringify(after.disclosure)
+}
+
+function showUpdatedCheckout(before: SecondhandListing, fresh: SecondhandListing,
+  message = t('mini.secondhandOrder.checkoutListingChanged')): void {
+  const imagesChanged = listingImagesChanged(before, fresh)
+  viewingListing.value = fresh
+  if (fresh.tradeMode !== 'F2F') meetingSelection.value = undefined
+  if (imagesChanged) {
+    viewingImageIndex.value = 0
+    void ensureListingMedia(fresh)
+  }
+  if (fresh.priceAmountMinor === 0) myOffer.value = null
+  if (before.description !== fresh.description || before.conditionLevel !== fresh.conditionLevel
+      || imagesChanged || listingDisclosureChanged(before, fresh)) {
+    previousCheckoutListing.value = before
+  }
+  setCardFeedback('create', false, message)
+}
+
+async function refreshCheckoutAfterPriceChange(before: SecondhandListing, identity: number,
+  message = t('mini.secondhandOrder.checkoutListingChanged')): Promise<void> {
+  const fresh = await getListing(before.id, { skipCache: true }).catch(() => null)
+  if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== before.id) return
+  if (fresh) {
+    showUpdatedCheckout(before, fresh, message)
+  } else {
+    setCardFeedback('create', false, message)
+  }
+}
 
 async function handleCreateOrder(): Promise<void> {
   const listing = viewingListing.value
   if (!listing || pendingOrderId.value !== '') return
+  const identity = currentIdentityGeneration()
+  const meeting = meetingSelection.value
+  const pickup = meeting ? '' : pickupAddress.value.trim()
+  const note = remark.value.trim()
+  const retry = canRetryCreate.value ? uncertainCreate.value : null
   // 只有 ON_SALE 可下单（服务端对非在售一律 409）：深链进来看到"立即下单"是点一个必败的按钮
-  if (listing.state !== 'ON_SALE') {
+  if (listing.state !== 'ON_SALE' && !retry) {
     setCardFeedback('create', false,
       t('mini.secondhandOrder.orderBlockedByState', { state: listingStateLabel(listing.state) }))
     return
@@ -3397,42 +4399,127 @@ async function handleCreateOrder(): Promise<void> {
   pendingOrderId.value = 'create'
   feedback.value = ''
   try {
-    // 下单前重新拉取商品最新价：详情页快照可能是卖家改价前的旧价。
-    // 服务端下单取的是 listing.price() 权威价，但契约要求客户端回传 amountMinor 做交叉核对
-    // （不等即 409）；用最新价下单可避免旧快照误触 409，并把改价同步到本地展示。
-    const fresh = await getListing(listing.id)
+    if (retry) {
+      const order = await createSecondhandOrder(retry.body, { skipRetry: true, idempotencyKey: retry.key })
+      if (identity === currentIdentityGeneration() && viewingListing.value?.id === listing.id) showPlacedOrder(order)
+      return
+    }
+    if (checkoutTermsPhase.value !== 'ready' && !await reloadCheckoutTerms()) {
+      setCardFeedback('create', false, t('mini.secondhandOrder.termsRetry'))
+      return
+    }
+    if (checkoutTerms.value.some((term) => term.explicitConsentRequired && !acceptedTermIds.value.includes(term.revisionId))) {
+      setCardFeedback('create', false, t('mini.secondhandOrder.termsConfirmationRequired'))
+      return
+    }
+    const fresh = await getListing(listing.id, { skipCache: true })
+    if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
     viewingListing.value = fresh
     if (fresh.state !== 'ON_SALE') {
       setCardFeedback('create', false,
         t('mini.secondhandOrder.orderBlockedByState', { state: listingStateLabel(fresh.state) }))
       return
     }
-    const accepted = acceptedOffer.value
+    if ((listing.version !== undefined && fresh.version !== undefined && listing.version !== fresh.version)
+      || listing.priceAmountMinor !== fresh.priceAmountMinor || listing.currency !== fresh.currency
+      || listing.description !== fresh.description || listing.conditionLevel !== fresh.conditionLevel
+      || listingImagesChanged(listing, fresh) || listingDisclosureChanged(listing, fresh)
+      || listing.tradeMode !== fresh.tradeMode || listing.tradeLocation !== fresh.tradeLocation
+      || listing.weightGrams !== fresh.weightGrams) {
+      showUpdatedCheckout(listing, fresh)
+      return
+    }
+    const accepted = fresh.priceAmountMinor === 0 ? null : acceptedOffer.value
+    const quote = await getSecondhandCheckoutQuote(fresh.id, accepted?.id).catch((cause: unknown) => {
+      if (identity === currentIdentityGeneration() && viewingListing.value?.id === listing.id) {
+        setCardFeedback('create', false, errorTextOf(cause, t('mini.secondhandOrder.createFailed')))
+        void loadRestockSubscription()
+        void loadListingOffers(fresh)
+      }
+      return null
+    })
+    if (!quote || identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+    if ((fresh.version !== undefined && quote.listingVersion !== fresh.version)
+        || quote.itemAmountMinor !== (accepted?.amountMinor ?? fresh.priceAmountMinor)
+        || quote.currency !== (accepted?.currency ?? fresh.currency)) {
+      await refreshCheckoutAfterPriceChange(fresh, identity)
+      return
+    }
+    const expiresAt = Date.parse(quote.expiresAt)
+    const deadlineWasAhead = expiresAt > Date.now()
+    if (quote.itemAmountMinor > 0 || quote.buyerTotalMinor > 0) {
+      const amounts = [
+        `${t('mini.tpl.feeItemAmount')} ${priceText(quote.itemAmountMinor)}`,
+        `${t('mini.tpl.feeBuyerService')} ${priceText(quote.buyerServiceFeeMinor)}`,
+        `${t('mini.tpl.feeErrandFee')} ${priceText(quote.errandFeeMinor)}`,
+        ...(quote.subsidyDiscountMinor > 0
+          ? [`${t('mini.secondhandOrder.checkoutSubsidyDiscount')} -${priceText(quote.subsidyDiscountMinor)}`]
+          : []),
+        `${t('mini.secondhandOrder.checkoutBuyerPayable')} ${priceText(quote.buyerTotalMinor)}`,
+      ]
+      if (quote.paymentChannel) {
+        amounts.push(`${t('mini.tpl.channel-label')} ${PAY_CHANNEL_LABELS[quote.paymentChannel] ?? quote.paymentChannel}`)
+      }
+      if (Number.isFinite(expiresAt)) {
+        amounts.push(t('mini.secondhandOrder.checkoutQuoteUntil', { at: formatDateTime(quote.expiresAt) }))
+      }
+      const decision = await Taro.showModal({ title: t('mini.tpl.confirm-order'), content: amounts.join('\n') })
+      if (!decision.confirm || identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+    }
+    // 本机时钟可能偏快，只有确认期间跨过截止时间才在本地提前提示。最终以下单接口为准。
+    if (deadlineWasAhead && Date.now() >= expiresAt) {
+      setCardFeedback('create', false, t('mini.secondhandOrder.checkoutQuoteExpired'))
+      return
+    }
     const body = {
       listingId: fresh.id,
-      amountMinor: accepted ? accepted.amountMinor : fresh.priceAmountMinor,
-      currency: accepted ? accepted.currency : fresh.currency,
-      ...(pickupAddress.value.trim() ? { pickupAddress: pickupAddress.value.trim() } : {}),
-      ...(remark.value.trim() ? { remark: remark.value.trim() } : {}),
+      amountMinor: quote.itemAmountMinor,
+      currency: quote.currency,
+      listingVersion: quote.listingVersion,
+      quoteFingerprint: quote.quoteFingerprint,
+      ...(pickup ? { pickupAddress: pickup } : {}),
+      ...(meeting ? { meeting } : {}),
+      ...(note ? { remark: note } : {}),
       ...(accepted ? { offerId: accepted.id } : {}),
+      ...(acceptedTermIds.value.length ? { consentedAgreementRevisionIds: [...acceptedTermIds.value].sort() } : {}),
     }
     const signature = JSON.stringify(body)
     if (!pendingCreateKey || pendingCreateSignature !== signature) {
       pendingCreateKey = generateIdempotencyKey()
       pendingCreateSignature = signature
     }
-    activeOrder.value = await createSecondhandOrder(body, {
+    uncertainCreate.value = { identity, listingId: listing.id, pickup, remark: note, body, key: pendingCreateKey }
+    const order = await createSecondhandOrder(body, {
       skipRetry: true,
       idempotencyKey: pendingCreateKey,
     })
-    pendingCreateKey = null
-    pendingCreateSignature = ''
-    setCardFeedback(activeOrder.value.id, true, t('mini.tpl.order-created'))
-    void ensureOrderCover(activeOrder.value)
-    state.value = 'success'
-    // 买家下单成功后静默请求"订单状态提醒"订阅授权（卖家发货/打款/退款通知；拒绝/失败不阻塞）
-    void requestSubscribe(['TRADE_ORDER'])
+    if (identity === currentIdentityGeneration() && viewingListing.value?.id === listing.id) showPlacedOrder(order)
   } catch (cause) {
+    if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+    if (cause instanceof V2ApiError && cause.httpStatus >= 400 && cause.httpStatus < 500 && !cause.retryable) {
+      uncertainCreate.value = null
+    }
+    if (cause instanceof V2ApiError && cause.code === 'OPTIMISTIC_LOCK_CONFLICT') {
+      uncertainCreate.value = null
+      await refreshCheckoutAfterPriceChange(listing, identity, t('mini.secondhandOrder.checkoutQuoteStale'))
+      if (identity === currentIdentityGeneration() && viewingListing.value?.id === listing.id) {
+        void loadListingOffers(viewingListing.value)
+      }
+      return
+    }
+    if (cause instanceof V2ApiError && cause.code === 'CONFLICT') {
+      if (meeting) {
+        setCardFeedback('create', false, errorTextOf(cause, t('mini.secondhandMeeting.retry')))
+        return
+      }
+      const previousTerms = checkoutTerms.value
+        .map((term) => [term.revisionId, term.explicitConsentRequired]).join('|')
+      if (await reloadCheckoutTerms() && previousTerms !== checkoutTerms.value
+        .map((term) => [term.revisionId, term.explicitConsentRequired]).join('|')) {
+        setCardFeedback('create', false, t('mini.secondhandOrder.termsChanged'))
+        return
+      }
+    }
     setCardFeedback('create', false, cause instanceof V2ApiError && cause.code === 'CONFLICT'
       ? t('mini.tpl.this-item-cannot-be-ordered-now-locked-or-sold')
       : errorTextOf(cause, t('mini.secondhandOrder.createFailed')))
@@ -3447,29 +4534,58 @@ async function handleCreateOrder(): Promise<void> {
  * "支付渠道未开通"如实文案。收银台参数（gatewayParams）下发齐备时调起微信支付，
  * 调起结果只作为提示——钱是否到账始终以服务端订单状态（渠道回调）为准。
  */
+async function recoverPayment(): Promise<void> {
+  const generation = currentIdentityGeneration()
+  try {
+    const attempt = await recoverLatestPayment('secondhand')
+    if (!attempt || generation !== currentIdentityGeneration()) return
+    const message = paymentOutcomeText(attempt.outcome, t)
+    setCardFeedback(attempt.bizKey.slice('secondhand:'.length), true, message)
+
+  } catch {
+    if (generation !== currentIdentityGeneration()) return
+    // 订单页保留原单操作入口，可再次主动查询。
+  }
+}
+
 async function handlePay(order: SecondhandOrder): Promise<void> {
+  if (order.freeGift) {
+    feigeToast(t('mini.secondhandV2.freeGiftNoPayment'))
+    return
+  }
   if (pendingOrderId.value !== '') return
+  const generation = currentIdentityGeneration()
   pendingOrderId.value = order.id
   try {
+    let created: PaymentOrder | undefined
     const flow = await runPaymentFlow({
       bizKey: `secondhand:${order.id}`,
       h5: isH5,
-      createIntent: async () => {
-        const intent = await paySecondhandOrder(order.id, { skipRetry: true })
-        paymentOrder.value = intent
+      createIntent: async (idempotencyKey) => {
+        const intent = await paySecondhandOrder(order.id, { idempotencyKey, skipRetry: true })
+        created = intent
         return { paymentId: intent.id, status: intent.status, channel: intent.channel, gatewayParams: intent.gatewayParams }
       },
     })
     // 回读订单刷新本地状态；回读失败不掩盖"意图已创建"这一服务端事实
-    await getSecondhandOrder(order.id).then(replaceOrder).catch(() => undefined)
+    if (generation !== currentIdentityGeneration()) return
+    if (created) paymentOrder.value = created
+    const refreshed = await getSecondhandOrder(order.id).catch(() => undefined)
+    if (generation !== currentIdentityGeneration()) return
+    if (refreshed) replaceOrder(refreshed)
     const intent = flow.order ?? paymentOrder.value
-    if (flow.outcome === 'paid') {
+    if (generation !== currentIdentityGeneration()) return
+    if (flow.outcome === 'refunded' || flow.outcome === 'partial-refunded' || flow.outcome === 'closed') {
+      setCardFeedback(order.id, true, paymentOutcomeText(flow.outcome, t))
+    } else if (flow.outcome === 'paid') {
+      setCardFeedback(order.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
+    } else if (flow.outcome === 'pending') {
       setCardFeedback(order.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
     } else if (flow.outcome === 'cancelled') {
+      // flow.reason 在取消路径是宿主原始 errMsg（如 "requestPayment:fail cancel"），
+      // 对用户没有信息量还暴露英文内部串：一律落统一的"已取消或支付失败"文案。
       setCardFeedback(order.id, false, t('mini.secondhandOrder.payIncomplete', {
-        reason: flow.reason && flow.reason !== 'cancelled'
-          ? flow.reason
-          : t('mini.tpl.cancelled-by-user-or-payment-channel-failure'),
+        reason: t('mini.tpl.cancelled-by-user-or-payment-channel-failure'),
       }))
     } else {
       const status = intent?.status ?? 'PAYING'
@@ -3489,6 +4605,7 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
       )
     }
   } catch (cause) {
+    if (generation !== currentIdentityGeneration()) return
     if (cause instanceof V2ApiError && (cause.code === 'CAPABILITY_NOT_CONFIGURED' || cause.httpStatus === 503)) {
       setCardFeedback(order.id, false, cause.envelope && cause.message ? t('mini.secondhandOrder.payChannelReason', { reason: cause.message }) : t('mini.tpl.payment-channel-unavailable-cannot-pay-now'))
     } else {
@@ -3671,8 +4788,14 @@ async function handleComplete(order: SecondhandOrder): Promise<void> {
 async function handleArbitration(order: SecondhandOrder): Promise<void> {
   if (pendingOrderId.value !== '') return
   const form = arbFormOf(order.id)
-  if (!form.description.trim()) {
+  const trimmedDescription = form.description.trim()
+  if (!trimmedDescription) {
     setCardFeedback(order.id, false, t('mini.tpl.please-fill-in-the-arbitration-description'))
+    return
+  }
+  // 契约 ArbitrationRequest.description minLength 5：1–4 字本地拦下，避免必吃服务端 400（LA-05）。
+  if (trimmedDescription.length < 5) {
+    setCardFeedback(order.id, false, t('mini.tpl.arbitration-description-too-short'))
     return
   }
   const confirmed = await Taro.showModal({ title: t('mini.tpl.start-arbitration'), content: t('mini.tpl.platform-will-arbitrate-the-refund-start-arbitra') })
@@ -3681,7 +4804,7 @@ async function handleArbitration(order: SecondhandOrder): Promise<void> {
   try {
     replaceOrder(await openSecondhandArbitration(order.id, {
       claimType: form.claimType,
-      description: form.description.trim(),
+      description: trimmedDescription,
     }, { skipRetry: true }))
     arbForms[order.id] = { claimType: 'REFUND_FOR_ME', description: '' }
     setCardFeedback(order.id, true, t('mini.tpl.arbitration-accepted'))
@@ -3692,7 +4815,16 @@ async function handleArbitration(order: SecondhandOrder): Promise<void> {
   }
 }
 
-/** 选图：先上传成媒体，拿到 mediaId 才能当契约的 fileReference（"媒体 ID 或受控存储路径"）。 */
+/** 面交拒收只预填现有仲裁申请并沿用其确认步骤，不直接创建退款或确认收货。 */
+async function handleHandoffRejection(order: SecondhandOrder): Promise<void> {
+  if (!canOpenArbitration(order)) return
+  const form = arbFormOf(order.id)
+  form.claimType = 'REFUND_FOR_ME'
+  form.description = t('mini.secondhandHandoff.rejectionDescription')
+  await handleArbitration(order)
+}
+
+/** 选图：先上传成媒体，拿到 mediaId 才能当契约的 fileReference。 */
 function chooseEvidence(order: SecondhandOrder): void {
   const form = evidenceFormOf(order.id)
   if (form.uploading) return
@@ -3794,6 +4926,18 @@ defineExpose({
   loadMoreMine,
   handleDelist,
   viewingListing,
+  appealPanelOpen,
+  appealLoading,
+  appealSubmitting,
+  appealUploading,
+  appealError,
+  appealText,
+  appealMediaIds,
+  listingAppeal,
+  openListingAppeal,
+  chooseAppealMedia,
+  uploadAppealMedia,
+  submitListingAppeal,
   activeOrder,
   paymentOrder,
   myOffer,
@@ -3805,6 +4949,7 @@ defineExpose({
   offerAmountYuan,
   offerMessage,
   offerSubmitting,
+  offerActionBusyId,
   openOfferSheet,
   submitOffer,
   cancelMyOffer,
@@ -3879,6 +5024,7 @@ defineExpose({
   loadMoreComments,
   submitComment,
   removeComment,
+  commentDeletingId,
   isMyComment,
   myUserId,
   sellerSummary,
@@ -3934,6 +5080,7 @@ defineExpose({
 })
 
 onMounted(() => {
+  void recoverPayment()
   void load()
 })
 
@@ -3941,8 +5088,14 @@ onMounted(() => {
 // onShow 为准；首次进入不重复拉（onMounted 已经拉过）。
 let didShowFirst = true
 Taro.useDidShow(() => {
+  void recoverPayment()
   if (didShowFirst) {
     didShowFirst = false
+    return
+  }
+  if (restockListing.value) void loadRestockSubscription()
+  if (activeTab.value === 'MINE') {
+    void loadMine()
     return
   }
   // P1 修复（2026-11-06）：已翻页（游标推进）后 onShow 全量重拉会把列表打回第一页、
@@ -3973,6 +5126,7 @@ Taro.useReachBottom(() => {
 <style lang="scss">
 .v2-sh-order {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   /* 左右边距 28rpx；底部留白 ≥ 固定栏/FAB 高度 + 安全区 */
   padding: 0 28rpx;
@@ -4021,12 +5175,23 @@ Taro.useReachBottom(() => {
     &[disabled] { opacity: 0.45; }
   }
   &__search-clear {
-    flex-shrink: 0; width: 44rpx; height: 44rpx; line-height: 40rpx; text-align: center;
+    /* <text> 是行内元素：只写 width/height 不生效（命中区实际只有一个「×」字形，约 13px 宽）。
+       改 inline-flex 真撑成 56rpx 方块，并把字形居中，避免与 line-height 差的 4rpx 上下偏。 */
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0; width: 56rpx; height: 56rpx; line-height: 1; text-align: center;
     border-radius: var(--feige-radius-full); background: var(--feige-field-bg);
     color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1));
   }
   /* 快捷搜索：横向滚动品类词 */
-  &__quick { width: 100%; white-space: nowrap; }
+  &__quick {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
   &__quick-track { display: inline-flex; gap: 12rpx; padding: 2rpx; }
   &__quick-chip {
     display: inline-block; padding: 10rpx 28rpx; border-radius: var(--feige-radius-full);
@@ -4072,7 +5237,7 @@ Taro.useReachBottom(() => {
   &__goods-count {
     position: absolute; right: 12rpx; bottom: 12rpx;
     padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
-    background: rgba(16, 16, 16, 0.55); color: var(--feige-on-cta);
+    background: rgba(16, 16, 16, 0.55); color: var(--feige-on-media);
     font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -4121,6 +5286,7 @@ Taro.useReachBottom(() => {
   &__comment-del {
     flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
     padding: 4rpx 8rpx;
+    &--busy { opacity: 0.6; }
   }
   &__comment-input-row { display: flex; gap: 14rpx; align-items: center; margin-top: 4rpx; }
   &__comment-input { height: 72rpx; border-radius: var(--feige-radius-full); }
@@ -4128,6 +5294,7 @@ Taro.useReachBottom(() => {
   &__goods-body { padding: 18rpx 20rpx 20rpx; display: flex; flex-direction: column; gap: 12rpx; }
   &__goods-title {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.45;
+    word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
   &__goods-tags { display: flex; flex-wrap: wrap; gap: 8rpx; }
@@ -4282,7 +5449,7 @@ Taro.useReachBottom(() => {
   &__gallery-counter {
     position: absolute; right: 20rpx; bottom: 20rpx;
     padding: 6rpx 20rpx; border-radius: var(--feige-radius-full);
-    background: rgba(16, 16, 16, 0.55); color: var(--feige-on-cta);
+    background: rgba(16, 16, 16, 0.55); color: var(--feige-on-media);
     font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
@@ -4339,7 +5506,15 @@ Taro.useReachBottom(() => {
   &__seller-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__seller-meta--rate { color: var(--feige-primary); font-weight: 600; }
   /* 同卖家在售横滑 + 猜你喜欢双列：小卡封面 + 红价，与发现瀑布流同口径 */
-  &__reco-scroll { width: 100%; white-space: nowrap; }
+  &__reco-scroll {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
   &__reco-track { display: inline-flex; gap: 16rpx; padding-top: 4rpx; }
   &__reco-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16rpx; }
   &__reco-card {
@@ -4380,10 +5555,13 @@ Taro.useReachBottom(() => {
   &__checkout-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
   &__checkout-name {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.45;
+    word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
   &__checkout-condition { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__checkout-price { font-size: calc(32rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
+  &__terms { display: flex; flex-direction: column; gap: 12rpx; margin: 16rpx 0; }
+  &__archive-images { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 12rpx; }
   &__escrow { display: flex; align-items: flex-start; gap: 12rpx; }
   &__escrow-badge {
     flex-shrink: 0; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
@@ -4460,6 +5638,7 @@ Taro.useReachBottom(() => {
   &__order-goods-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
   &__order-title {
     font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.45;
+    word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
   &__order-tracking { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
@@ -4536,7 +5715,9 @@ Taro.useReachBottom(() => {
   }
   /* 粘性提交栏（移动端边界）：合计 + 主 CTA，safe-area 内 */
   &__checkout-bar {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
+    position: fixed; left: 50%; right: auto; transform: translateX(-50%);
+    width: 100%; max-width: var(--h5-app-w); box-sizing: border-box;
+    bottom: 0; z-index: 25;
     display: flex; align-items: center; gap: 20rpx;
     padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
     background: var(--feige-surface);
@@ -4578,7 +5759,7 @@ Taro.useReachBottom(() => {
     line-height: 48rpx;
     border-radius: var(--feige-radius-full);
   }
-  &__received-accept { color: var(--feige-on-cta); background: var(--feige-primary); }
+  &__received-accept { color: var(--feige-primary-contrast); background: var(--feige-primary); }
   &__received-reject { color: var(--feige-text-secondary); background: var(--feige-bg); }
   &__offer-form { display: flex; flex-direction: column; gap: 14rpx; padding: 8rpx 0 16rpx; }
   &__checkout-submit {
@@ -4668,6 +5849,9 @@ Taro.useReachBottom(() => {
   &__error { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); }
   &__ok { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-success-text); }
   &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
+  &__appeal { margin-top: 20rpx; padding: 20rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); }
+  &__appeal-panel { display: flex; flex-direction: column; gap: 16rpx; }
+  &__appeal-input { width: 100%; min-height: 180rpx; padding: 16rpx; box-sizing: border-box; border-radius: var(--feige-radius-sm); background: var(--feige-surface); color: var(--feige-text); }
 }
 
 @keyframes feige-skeleton-shimmer {

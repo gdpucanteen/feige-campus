@@ -47,6 +47,12 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  */
 public class ErrandFulfillmentConfigService {
 
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+
     /** 费用区间闸门（V98）：下单时跑腿费必须落在 [minFeeMinor, maxFeeMinor]。 */
     public record FeeBounds(long minFeeMinor, long maxFeeMinor) {
         public FeeBounds {
@@ -427,6 +433,13 @@ public class ErrandFulfillmentConfigService {
                     bounds.minFeeMinor(), bounds.maxFeeMinor(), billedKm,
                     ConfigPayload.QUOTE_FORMULA_VERSION, etaMinutes, row.operations().itemValueCeilingMinor());
         });
+    }
+
+    public Optional<QuoteView> quote(com.feige.v2.contracts.tenant.ActiveTenant actor, int distanceMeters) {
+        Objects.requireNonNull(actor, "actor");
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_QUOTE);
+        return quote(actor.tenantId(), distanceMeters);
     }
 
     public List<ConfigView> drafts(long tenantId) {

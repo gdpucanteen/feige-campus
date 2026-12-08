@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.port;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 
 /**
  * 卖家成交与评价概览端口（契约 {@code GET /secondhand/sellers/{id}/summary}）。
@@ -12,8 +13,20 @@ import com.feige.v2.kernel.id.PublicId;
  */
 public interface SecondhandSellerSummaryRepository {
 
-    /** 卖家侧成交件数：{@code secondhand_order WHERE tenant_id=? AND seller_id=? AND order_state='COMPLETED'}。 */
-    long countSold(long tenantId, PublicId sellerUserId);
+    /** 卖家侧完成订单数，退款及赠送按学校当前策略解释。 */
+    default long countSold(long tenantId, PublicId sellerUserId) {
+        return countSold(tenantId, sellerUserId, SecondhandGlobalSettings.SellerCountPolicy.defaults());
+    }
+
+    long countSold(long tenantId, PublicId sellerUserId,
+                   SecondhandGlobalSettings.SellerCountPolicy policy);
+
+    /** 预览学校内完成卖单口径变更；affectedOrders 按订单去重计数。 */
+    SoldCountPreview previewSoldCount(long tenantId,
+                                     SecondhandGlobalSettings.SellerCountPolicy current,
+                                     SecondhandGlobalSettings.SellerCountPolicy proposed);
+
+    record SoldCountPreview(long currentCount, long proposedCount, long affectedOrders) { }
 
     /**
      * 卖家收到的评分聚合：四舍五入整数均值；无评分行返回 {@code count=0, average=null}。

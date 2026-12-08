@@ -11,10 +11,12 @@ import com.feige.v2.commerce.application.TradeApplicationService.RuleArbitration
 import com.feige.v2.commerce.application.TradeApplicationService.SubmitArbitrationEvidence;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
+import com.feige.v2.commerce.port.SecondhandArbitrationEvidenceMediaPort;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -42,8 +44,9 @@ final class SecondhandArbitrationService {
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
     private final CommercePolicy policy;
-    /** 仲裁定责落信用分（P1-S8）：compose 里 credit 晚于 trades 构造，走 setter 后置接线。 */
-    private SecondhandCreditApplicationService credits;
+    private volatile SecondhandArbitrationEvidenceMediaPort evidenceMedia = (tenantId, uploaderId, mediaId) -> {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("仲裁证据媒体校验未配置");
+    };
 
     /**
      * 节点时限（V183）：立案时按租户算举证截止（默认 48 小时）。未接线 = 沿用
@@ -59,14 +62,13 @@ final class SecondhandArbitrationService {
         this.policy = Objects.requireNonNull(policy, "policy");
     }
 
-    /** compose 装配完成后由 {@link TradeApplicationService#setCreditService} 接线。 */
-    void setCredits(SecondhandCreditApplicationService credits) {
-        this.credits = credits;
-    }
-
     /** 节点时限接线（V183）：立案时按租户取举证窗；{@code null} = 用 CommercePolicy 的静态窗口。 */
     void setTradeNodeSettings(SecondhandTradeNodeSettingsService service) {
         this.nodeSettings = service;
+    }
+
+    void setEvidenceMedia(SecondhandArbitrationEvidenceMediaPort port) {
+        this.evidenceMedia = Objects.requireNonNull(port, "port");
     }
 
     /** 举证窗（V183）：按租户读当前值；未接线回落 CommercePolicy 静态窗口（2 天）。 */
@@ -80,6 +82,8 @@ final class SecondhandArbitrationService {
     SecondhandOrder fileArbitrationInTx(FileArbitration command, ActiveTenant actor) {
         SecondhandOrder order = orderWrites.load(command.tenantId(), command.orderId());
         Instant now = time.now();
+        Invariant.check(!order.settlementState().inFlight(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "放款命令仍在途，请等待到账回执后再发起售后仲裁；期间不得同时占用同一笔担保余额");
         // 确认收货之后的立案（V179，对齐行业）：到账期内是售后投诉，到账期外是调解申请——两种都收。
         // 真正决定"能不能退钱"的不是立案，而是裁决与执行两处的到账期闸
         // （requireRefundWithinArrivalWindow）：期外的案件只能出调解结论（驳回/继续履行），不会生成退款命令。
@@ -90,6 +94,9 @@ final class SecondhandArbitrationService {
         SecondhandOrder filed = order.openArbitration(new SecondhandOrder.ArbitrationFiling(
                         identifiers.nextPublicId(), actor.actorId(), command.respondentId(), command.claim(), now),
                 supervision, timeouts, order.orderState(), order.version());
+        if (order.orderState().terminal()) {
+            orderWrites.lockListingForHistoricalArbitration(order);
+        }
         orderWrites.commit(order, filed, ACTION_ARBITRATION_FILE, supervision, command.traceId());
         orderWrites.notify(command.respondentId(), filed, "secondhand.arbitration.filed");
         return filed;
@@ -100,8 +107,15 @@ final class SecondhandArbitrationService {
         SecondhandOrder order = orderWrites.load(command.tenantId(), command.orderId());
         ArbitrationCase target = requireCase(order, command.caseId());
         Instant now = time.now();
+        PublicId mediaId;
+        try {
+            mediaId = PublicId.parse(command.fileReference());
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("仲裁证据必须引用已上传的媒体 ID");
+        }
+        evidenceMedia.requireAttachable(command.tenantId(), actor.actorId(), mediaId);
         ArbitrationCase.Evidence evidence = new ArbitrationCase.Evidence(identifiers.nextPublicId(), actor.actorId(),
-                command.fileReference(), command.description(), now, target.evidenceClosed(now));
+                mediaId.value(), command.description(), now, target.evidenceClosed(now));
         Supervision supervision = orderWrites.supervisionFor(actor, "提交仲裁证据", null);
         SecondhandOrder updated = order.submitArbitrationEvidence(command.caseId(), evidence, supervision,
                 order.orderState(), order.version());
@@ -122,37 +136,8 @@ final class SecondhandArbitrationService {
         SecondhandOrder ruled = order.ruleArbitration(command.caseId(), command.ruling(), command.refundAmount(),
                 arbitrator, order.orderState(), order.version());
         orderWrites.commit(order, ruled, ACTION_ARBITRATION_RULE, arbitrator, command.traceId());
-        recordArbitrationLoss(ruled, command.caseId(), time.now());
         orderWrites.notifyBoth(ruled, "secondhand.arbitration.ruled");
         return ruled;
-    }
-
-    /**
-     * 仲裁定责落信用分（审查 P1-S8，2026-11-06）：此前 {@code onArbitrationLoss} 是死代码，
-     * 信用分只涨不跌。口径：REFUND_FULL/REFUND_PARTIAL = 卖家担责（−10），
-     * RELEASE_ESCROW/DISMISS_CLAIM = 买家担责（−10）。事件按 (tenant, dedupeKey) 唯一，
-     * 同一订单的重复裁决只计一次；与裁决同一事务落库，事件链丢失也不会少计。
-     */
-    private void recordArbitrationLoss(SecondhandOrder ruled, PublicId caseId, Instant now) {
-        if (credits == null) {
-            // compose 未接线（理论不可达）时不阻断裁决主链路；缺口靠信用事件对账发现。
-            return;
-        }
-        ruled.arbitration(caseId).ifPresent(caseData -> {
-            if (caseData.ruling() == null || caseData.executed()) {
-                return;
-            }
-            if (caseData.ruling() == ArbitrationCase.Ruling.MEDIATED) {
-                // 调解结案是"双方谈成了"，不是"谁输了"：给出任何一方扣 −10 都会让和解变成惩罚。
-                return;
-            }
-            PublicId loser = switch (caseData.ruling()) {
-                case REFUND_FULL, REFUND_PARTIAL -> ruled.sellerId();
-                case CONTINUE_PERFORMANCE, RELEASE_ESCROW, DISMISS_CLAIM -> ruled.buyerId();
-                case MEDIATED -> throw new IllegalStateException("MEDIATED 已在上面提前返回");
-            };
-            credits.onArbitrationLoss(ruled.tenantId(), ruled.orderId(), loser, now);
-        });
     }
 
     /** 执行裁决整链（CAS + 审计 + 双方通知 + 退款命令投递）一个工作单元。 */

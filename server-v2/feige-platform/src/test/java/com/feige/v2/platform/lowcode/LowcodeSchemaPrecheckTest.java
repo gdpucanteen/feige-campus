@@ -2,10 +2,12 @@ package com.feige.v2.platform.lowcode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
 
@@ -67,6 +69,22 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
+    @DisplayName("同一目标路由多格登记时，入参白名单取并集")
+    void sharedTargetRouteUnionsAllowedParams() {
+        String feedbackNav = "\"actions\":[{\"id\":\"go\",\"actionType\":\"navigate\",\"config\":{"
+                + "\"target\":\"mini-program-route\",\"route\":\"/v2/pages/feedback/index\","
+                + "\"params\":{\"category\":{\"type\":\"literal\",\"value\":\"help\"},"
+                + "\"body\":{\"type\":\"literal\",\"value\":\"hi\"}}}}]";
+        String schema = VALID_V3.replace("\"actions\":[{\"id\":\"go\",\"actionType\":\"navigate\",\"config\":{\"target\":\"internal-page\",\"pageKey\":\"activity-detail\"}}]",
+                feedbackNav);
+        // feedback 整页、feedback-shell、feedback-bottom-slot 共用同一 miniProgram 路由；
+        // 底槽白名单为空，旧实现按 Map 顺序 findFirst 会偶发抽到空集合并拒绝 category/body。
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema)).doesNotThrowAnyException();
+        assertThat(codeOf(schema.replace("\"category\":{\"type\":\"literal\",\"value\":\"help\"}",
+                "\"schoolId\":{\"type\":\"literal\",\"value\":\"42\"}"))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
     @DisplayName("完整 v3 Schema 通过，空值、legacy 和非对象 fail-closed")
     void validOnlyAndLegacyRejected() {
         assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(VALID_V3)).doesNotThrowAnyException();
@@ -121,7 +139,7 @@ class LowcodeSchemaPrecheckTest {
                 "page-footer", "quick-entry-grid", "operation-slot", "notice-bar", "banner-carousel",
                 "post-card", "order-card", "user-card", "topic-chip", "stats-row", "price-tag", "status-pill",
                 "wallet-ledger-list", "feedback-thread-list", "invite-tier-list", "help-faq-list", "errand-order-card",
-                "secondhand-order-card", "rider-onboarding-card");
+                "secondhand-order-card", "rider-onboarding-card", "repeat-container");
         for (String component : components) {
             String schema = VALID_V3.replace("\"componentType\":\"text\"",
                     "\"componentType\":\"" + component + "\"");
@@ -188,14 +206,21 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
-    @DisplayName("native-business-action：跑腿发单可携带二手来源两键；白名单外参数拒绝")
+    @DisplayName("native-business-action：跑腿发单携带来源单号与预填键；listingId/schoolId 拒绝")
     void nativeBusinessActionErrandSourceParamsValidated() {
         String errandFromSecondhand = "[{\"id\":\"na\",\"actionType\":\"native-business-action\",\"config\":{"
                 + "\"nativeActionKey\":\"trade:errand:order-create\","
                 + "\"params\":{\"sourceOrderId\":{\"type\":\"route\",\"value\":\"sourceOrderId\"},"
-                + "\"listingId\":{\"type\":\"route\",\"value\":\"listingId\"}}}}]";
+                + "\"pickupPoint\":{\"type\":\"route\",\"value\":\"pickupPoint\"}}}}]";
         assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(errandFromSecondhand)))
                 .doesNotThrowAnyException();
+
+        // 页面从未读取 listingId，白名单不能放行“无人消费”的参数。
+        String unusedListing = errandFromSecondhand.replace(
+                "\"pickupPoint\":{\"type\":\"route\",\"value\":\"pickupPoint\"}",
+                "\"listingId\":{\"type\":\"route\",\"value\":\"listingId\"}");
+        assertThat(codeOf(withActions(unusedListing), "listingId 未被宿主页读取，必须拒绝"))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
 
         assertThat(codeOf(withActions(errandFromSecondhand.replace("\"sourceOrderId\"", "\"schoolId\"")),
                 "schoolId 属于租户上下文，必须拒绝")).isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -253,6 +278,22 @@ class LowcodeSchemaPrecheckTest {
     }
 
     @Test
+    @DisplayName("规则中心导航允许目录或指定协议，但拒绝租户参数")
+    void agreementNavigationUsesPublishedPageOnly() {
+        String directory = "[{\"id\":\"rules\",\"actionType\":\"navigate\",\"config\":{"
+                + "\"target\":\"internal-page\",\"pageKey\":\"agreement\"}}]";
+        String document = "[{\"id\":\"rules\",\"actionType\":\"navigate\",\"config\":{"
+                + "\"target\":\"internal-page\",\"pageKey\":\"agreement\","
+                + "\"params\":{\"docKey\":{\"type\":\"literal\",\"value\":\"TRADING_RULES\"}}}}]";
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(directory)))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(withActions(document)))
+                .doesNotThrowAnyException();
+        assertThat(codeOf(withActions(document.replace("\"docKey\"", "\"schoolId\""))))
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
     @DisplayName("动作 config 按类型收窄：navigate 携带 fieldMapping 被拒（不再到运行时才失败）")
     void perActionConfigKeysEnforced() {
         String navigateWithMapping = "[{\"id\":\"go\",\"actionType\":\"navigate\",\"config\":{\"target\":\"internal-page\",\"pageKey\":\"activity-detail\"," +
@@ -264,7 +305,7 @@ class LowcodeSchemaPrecheckTest {
     @DisplayName("UTF-8 大小和节点数量限制生效")
     void limitsRejected() {
         StringBuilder filler = new StringBuilder(VALID_V3.replace("\"releaseMeta\":{", "\"pad\":\""));
-        filler.append("a".repeat(262200));
+        filler.append("a".repeat(524300));
         filler.append("\",\"releaseMeta\":{}");
         assertThat(codeOf(filler.toString())).isEqualTo(ErrorCode.VALIDATION_FAILED);
 
@@ -275,6 +316,37 @@ class LowcodeSchemaPrecheckTest {
             list.append("{\"id\":\"n").append(i).append("\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\",\"props\":{\"content\":\"x\"},\"style\":{},\"events\":[],\"visibleWhen\":null}");
         }
         assertThat(codeOf(nodes.toString().replace("__NODES__", list.toString()))).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("1000 节点带 9 个常规样式实测超过 256KB：512KB 上限内通过预检")
+    void thousandStyledNodesAcceptedWithin512Kb() {
+        StringBuilder regions = new StringBuilder();
+        for (int r = 0; r < 10; r++) {
+            if (r > 0) regions.append(',');
+            regions.append("{\"id\":\"r").append(r).append("\",\"layout\":{\"type\":\"stack\"},\"nodes\":[");
+            for (int i = 0; i < 100; i++) {
+                if (i > 0) regions.append(',');
+                regions.append("{\"id\":\"n").append(r).append('-').append(i)
+                        .append("\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\",")
+                        .append("\"props\":{\"content\":\"节点 ").append(r).append('-').append(i).append(" 说明文案\"},")
+                        .append("\"style\":{\"fontSize\":20,\"color\":\"#1f2329\",\"lineHeight\":1.5,\"textAlign\":\"left\",")
+                        .append("\"padding\":{\"value\":16,\"unit\":\"rpx\"},\"margin\":{\"value\":8,\"unit\":\"rpx\"},")
+                        .append("\"fontWeight\":\"bold\",\"backgroundColor\":\"#ffffff\",\"borderRadius\":8},")
+                        .append("\"events\":[],\"visibleWhen\":null}");
+            }
+            regions.append("]}");
+        }
+        String schema = "{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\",\"target\":[\"h5\",\"mini-program\"]," +
+                "\"pageMeta\":{\"title\":\"Home\",\"route\":{\"h5\":\"/home\",\"miniProgram\":\"/v2/pages/lowcode/index\"},\"templateKey\":\"campus-home-v1\"}," +
+                "\"themeRef\":\"theme-campus-default-v1\",\"regions\":[" + regions + "]," +
+                "\"actions\":[],\"dataBindings\":[]," +
+                "\"compatibility\":{\"minSupportedVersion\":\"1.0.0\",\"supportedTargets\":[\"h5\",\"mini-program\"]," +
+                "\"maxNodes\":1000,\"maxSchemaBytes\":524288}," +
+                "\"fallback\":{\"mode\":\"page-safe-fallback\",\"message\":\"Unable to load\"}," +
+                "\"releaseMeta\":{\"createdBy\":\"test\",\"createdAt\":\"2026-11-29T00:00:00Z\"}}";
+        assertThat(schema.getBytes(StandardCharsets.UTF_8).length).isGreaterThan(262_144);
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schema)).doesNotThrowAnyException();
     }
 
     // ---------- 3.1 容器节点 ----------
@@ -299,6 +371,12 @@ class LowcodeSchemaPrecheckTest {
                 (children.isEmpty() ? "" : ",\"nodes\":[" + children + "]") + "}";
     }
 
+    private static String repeatNode(String id, String children) {
+        return "{\"id\":\"" + id + "\",\"componentType\":\"repeat-container\",\"componentVersion\":\"1.0.0\"," +
+                "\"props\":{\"items\":[],\"limit\":20},\"style\":{},\"events\":[],\"visibleWhen\":null" +
+                (children.isEmpty() ? "" : ",\"nodes\":[" + children + "]") + "}";
+    }
+
     @Test
     @DisplayName("3.1 容器：container 携带子节点通过预检")
     void container31Accepted() {
@@ -317,6 +395,39 @@ class LowcodeSchemaPrecheckTest {
             assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.1", layoutNode)))
                     .as("布局组件 %s 应可携带子节点", layout).doesNotThrowAnyException();
         }
+    }
+
+    @Test
+    @DisplayName("循环容器：$item. 只能在循环子树内；两层放行，三层拒绝")
+    void repeatItemScopeAndDepth() {
+        assertThat(codeOf(v3Page("3.1", textNode("n1", "$item.title"))))
+                .as("循环容器外的 $item. 必须拒绝").isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3Page("3.1", repeatNode("rep1", textNode("in1", "$item.title")))))
+                .doesNotThrowAnyException();
+
+        String two = repeatNode("rep1", repeatNode("rep2", textNode("in2", "$item.title")));
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.1", two)))
+                .as("两层循环应放行").doesNotThrowAnyException();
+
+        String three = repeatNode("rep1", repeatNode("rep2", repeatNode("rep3", textNode("in3", "$item.title"))));
+        assertThat(codeOf(v3Page("3.1", three)))
+                .as("三层循环必须拒绝").isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("循环容器：visibleWhen 的 $item. 同样只允许出现在循环子树内")
+    void repeatVisibleWhenItemScope() {
+        String condition = "\"visibleWhen\":{\"fieldPath\":\"$item.state\",\"operator\":\"eq\",\"value\":\"OPEN\"}";
+        String inside = textNode("in1", "$item.title").replace("\"visibleWhen\":null", condition);
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(
+                v3Page("3.1", repeatNode("rep1", inside))))
+                .as("循环子树内的 $item. 条件应放行").doesNotThrowAnyException();
+
+        String outside = textNode("n1", "hi").replace("\"visibleWhen\":null", condition);
+        assertThatThrownBy(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.1", outside)))
+                .hasMessageContaining("visibleWhen.fieldPath")
+                .hasMessageContaining("$item.");
     }
 
     @Test
@@ -410,6 +521,29 @@ class LowcodeSchemaPrecheckTest {
     }
 
     // ---------- 交易关键组件禁止条件隐藏（CT-B1） ----------
+
+    @Test
+    @DisplayName("style.boxShadow：rgba()/十六进制与多层阴影放行；分号、超长串拒绝（与 TS 同形）")
+    void boxShadowMatchesContractPattern() {
+        String shadow = "0 2px 8px rgba(0, 0, 0, 0.2), 0 1px 2px #00000033";
+        String ok = textNode("n1", "hi").replace("\"style\":{}", "\"style\":{\"boxShadow\":\"" + shadow + "\"}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", ok)))
+                .doesNotThrowAnyException();
+
+        String injected = textNode("n1", "hi")
+                .replace("\"style\":{}", "\"style\":{\"boxShadow\":\"0 2px 8px; color red\"}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", injected)))
+                .hasMessageContaining("boxShadow");
+
+        String tooLong = textNode("n1", "hi")
+                .replace("\"style\":{}", "\"style\":{\"boxShadow\":\"" + "a".repeat(121) + "\"}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", tooLong)))
+                .hasMessageContaining("boxShadow");
+
+        String numeric = textNode("n1", "hi").replace("\"style\":{}", "\"style\":{\"boxShadow\":8}");
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(v3Page("3.0", numeric)))
+                .hasMessageContaining("boxShadow");
+    }
 
     private static String criticalNode(String id, String componentType, String visibleWhen) {
         return "{\"id\":\"" + id + "\",\"componentType\":\"" + componentType + "\",\"componentVersion\":\"1.0.0\"," +
@@ -672,5 +806,50 @@ class LowcodeSchemaPrecheckTest {
                 .replace("\"route\":{", "\"route\":{\"h5\":\"/search-shell\",")
                 .replace("\"miniProgram\":\"/v2/pages/chat/index\"", "\"miniProgram\":\"/v2/pages-trade/search/index\"");
         assertThat(codeOf(fakeShellH5, "search-shell")).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("compatibility.maxNodes 必须真生效：声明 300 却塞 301 个节点，发布预检拒绝")
+    void declaredMaxNodesIsEnforced() {
+        // 背景：端上 validateLowcodePageSchema 按 min(声明值, 1000) 判；Java 过去只盯硬顶 1000，
+        // 于是 301 节点的文档过了发布闸，小程序运行时再拒渲染 → 线上退回旧版本。
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schemaWithNodeCount(300, 300)))
+                .as("300 节点 + 声明 300 应通过")
+                .doesNotThrowAnyException();
+        assertThat(codeOf(schemaWithNodeCount(301, 300)))
+                .as("301 节点 + 声明 300 必须拒绝")
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatCode(() -> LowcodeSchemaPrecheck.requireV3Safe(schemaWithNodeCount(301, 1000)))
+                .as("声明 1000 时 301 节点在硬顶内，仍应通过")
+                .doesNotThrowAnyException();
+        assertThat(codeOf(schemaWithNodeCount(1001, 1000)))
+                .as("超过硬顶 1000 必须拒绝")
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    /** 生成指定节点数的合法文档；每区域 ≤100，便于越过 300 而保持在单区域上限内。 */
+    private static String schemaWithNodeCount(int count, int declaredMax) {
+        StringBuilder regions = new StringBuilder("[");
+        int made = 0;
+        int region = 0;
+        while (made < count) {
+            if (region > 0) regions.append(',');
+            regions.append("{\"id\":\"r").append(region).append("\",\"layout\":{\"type\":\"stack\"},\"nodes\":[");
+            int inRegion = Math.min(100, count - made);
+            for (int i = 0; i < inRegion; i++) {
+                if (i > 0) regions.append(',');
+                regions.append("{\"id\":\"n").append(made + i)
+                        .append("\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\",")
+                        .append("\"props\":{\"content\":\"x\"},\"style\":{},\"events\":[],\"visibleWhen\":null}");
+            }
+            regions.append("]}");
+            made += inRegion;
+            region++;
+        }
+        regions.append("]");
+        return VALID_V3
+                .replace("\"regions\":[{\"id\":\"r1\",\"layout\":{\"type\":\"stack\"},\"nodes\":[{\"id\":\"n1\",\"componentType\":\"text\",\"componentVersion\":\"1.0.0\",\"props\":{\"content\":\"hi\"},\"style\":{},\"events\":[],\"visibleWhen\":null}]}]",
+                        "\"regions\":" + regions)
+                .replace("\"maxNodes\":300", "\"maxNodes\":" + declaredMax);
     }
 }

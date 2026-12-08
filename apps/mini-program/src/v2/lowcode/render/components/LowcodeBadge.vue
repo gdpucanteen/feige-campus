@@ -3,6 +3,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, type CSSProperties } from 'vue'
 
 /** 标签：tone 决定语义配色；节点级 style.fontSize 以行内样式覆盖 class 默认字号。 */
@@ -14,7 +15,7 @@ const props = defineProps<{
 
 const overrideStyle = computed<CSSProperties>(() =>
   props.fontSize !== undefined
-    ? { fontSize: `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))` }
+    ? { fontSize: `calc(${rpxLength(props.fontSize)} * var(--feige-font-scale, 1))` }
     : {},
 )
 </script>

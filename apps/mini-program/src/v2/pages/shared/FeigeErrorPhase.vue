@@ -16,6 +16,8 @@
       class="feige-button feige-error-phase__action"
       @tap="goVerify"
     >{{ studentVerifyActionText() }}</button>
+    <button v-else-if="schoolRecovery" class="feige-button feige-error-phase__action"
+      @tap="Taro.navigateTo({url: schoolRecovery.url})">{{ schoolRecovery.label }}</button>
     <!-- gone（404/410 永久终态）不给重试键：点了必然再失败一次，等于把用户留在原地点空。
          返回出口由 FeigeTopbar 的返回键承担，这里只如实说"没有了"。
          missing（URL 缺必需参数）同理：重试还是同一个坏 URL，键留着只是骗人点。
@@ -44,7 +46,7 @@
  */
 import { computed } from 'vue'
 import Taro from '@tarojs/taro'
-import { signInActionText, studentVerifyActionText } from './page-utils'
+import { signInActionText, studentVerifyActionText, schoolActionRemedyFor } from './page-utils'
 import { useMiniI18n } from '../../i18n'
 
 const { t } = useMiniI18n()
@@ -57,6 +59,9 @@ const isGone = computed(() => props.kind === 'gone')
 const isMissing = computed(() => props.kind === 'missing')
 const isForbidden = computed(() => props.kind === 'forbidden')
 const isVerify = computed(() => props.kind === 'verify')
+const schoolRecovery = computed(() => props.kind === 'schoolHelp' || props.kind === 'verificationProgress' || props.kind === 'schoolSanctions'
+  ? schoolActionRemedyFor('SCHOOL_ACTION_DENIED', props.kind === 'schoolHelp' ? 'SCHOOL_HELP'
+    : props.kind === 'verificationProgress' ? 'VERIFICATION_PROGRESS' : 'SCHOOL_SANCTIONS') : null)
 const iconClass = computed(() => {
   if (isAuth.value || isForbidden.value || isVerify.value) return 'feige-i-lock-gray'
   if (isGone.value || isMissing.value) return 'feige-i-message-gray'
@@ -66,7 +71,7 @@ const titleText = computed(() => {
   if (isAuth.value) return t('mini.common.needLogin')
   if (isGone.value) return t('mini.shared.goneTitle')
   if (isMissing.value) return t('mini.shared.missingParamsTitle')
-  if (isForbidden.value) return t('mini.shared.forbiddenTitle')
+  if (isForbidden.value || schoolRecovery.value) return t('mini.shared.forbiddenTitle')
   if (isVerify.value) return t('mini.shared.verifyRequiredTitle')
   return t('mini.common.loadFailedTitle')
 })
@@ -85,7 +90,7 @@ function goVerify(): void {
   margin-top: 12rpx;
   min-width: 260rpx;
   background: var(--feige-cta);
-  color: var(--feige-accent-contrast);
+  color: var(--feige-on-cta);
 }
 .feige-error-phase__action.feige-button--soft {
   background: var(--feige-surface-muted);

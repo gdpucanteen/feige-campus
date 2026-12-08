@@ -2,9 +2,19 @@ package com.feige.v2.bootstrap.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import tools.jackson.databind.JsonNode;
+import com.feige.v2.content.application.ContentCacheKeyFactory;
+import com.feige.v2.content.application.ContentCacheKeyFactory.ViewerClass;
+import com.feige.v2.content.port.ContentCachePort;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.event.InboxEventDispatcher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +39,12 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
 
     @Autowired
     private StringRedisTemplate redis;
+
+    @Autowired
+    private ContentCachePort contentCache;
+
+    @Autowired
+    private InboxEventDispatcher eventDispatcher;
 
     @Test
     @DisplayName("发文字动态 201 → 详情 200 正文回读一致，且真 Redis 里落了带三段维度的 key")
@@ -56,6 +72,58 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
         Response again = author.get("/api/v2/contents/" + contentId);
         assertThat(again.status()).isEqualTo(200);
         assertThat(again.body().path("body").asText()).isEqualTo(text);
+    }
+
+    @Test
+    @DisplayName("认证变更事件经真实 Inbox/Redis 定向清除账户旧作者流 key，重放去重且不碰同校他人")
+    void studentVerificationChangedEvictsOnlyTheTargetAccountKeysInRealRedis() {
+        Session account = registerAndLogin(SCHOOL_A);
+        PublicId accountId = PublicId.parse(account.accountId);
+        PublicId otherAccountId = PublicId.random();
+        PublicId contentId = PublicId.random();
+        long policyVersion = schoolAccessPolicyRepository.findBySchoolId(SCHOOL_A)
+                .map(com.feige.v2.identity.domain.SchoolAccessPolicy::policyVersion).orElse(1L);
+        ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
+
+        List<String> targetKeys = keys.viewerVerificationChangeKeys(SCHOOL_A, policyVersion, accountId,
+                ViewerClass.PENDING, List.of());
+        String untouchedKey = keys.viewerVerificationChangeKeys(SCHOOL_A, policyVersion, otherAccountId,
+                ViewerClass.PENDING, List.of()).getFirst();
+        seedAuthorFeedKeys(targetKeys, contentId, accountId, policyVersion);
+        seedAuthorFeedKeys(List.of(untouchedKey), contentId, otherAccountId, policyVersion);
+        assertThat(targetKeys).isNotEmpty().allSatisfy(key -> assertThat(redis.hasKey(key)).isTrue());
+        assertThat(redis.hasKey(untouchedKey)).isTrue();
+
+        String eventId = PublicId.random().value();
+        DomainEventEnvelope<JsonNode> event = DomainEventEnvelope.of(EventKind.STUDENT_VERIFICATION_CHANGED,
+                eventId, PublicId.random().value(), SCHOOL_A, Instant.now(), "e2e-cache-change",
+                json.valueToTree(Map.of("verificationId", PublicId.random().value(),
+                        "accountId", accountId.value(), "schoolId", SCHOOL_A,
+                        "previousStatus", "PENDING", "status", "VERIFIED", "changedAt", Instant.now().toString(),
+                        "policyVersion", policyVersion)));
+        InboxEventDispatcher.DecodedEvent delivery = new InboxEventDispatcher.DecodedEvent(
+                EventKind.STUDENT_VERIFICATION_CHANGED.queueName(), event, "sha256:" + eventId);
+
+        assertThat(eventDispatcher.consume(delivery)).isEqualTo(
+                com.feige.v2.platform.event.InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(targetKeys).as("真实 Redis 中目标账户的作者流投影全部删除")
+                .allSatisfy(key -> assertThat(redis.hasKey(key)).isFalse());
+        assertThat(redis.hasKey(untouchedKey)).as("同校其他账户缓存不受影响").isTrue();
+        assertThat(eventDispatcher.consume(delivery)).as("同一事件重放只走 Inbox 去重")
+                .isEqualTo(com.feige.v2.platform.event.InboxConsumerTemplate.Result.DUPLICATE);
+
+        redis.delete(untouchedKey);
+    }
+
+    private void seedAuthorFeedKeys(List<String> cacheKeys, PublicId contentId, PublicId exposedAuthorId,
+                                    long policyVersion) {
+        for (String key : cacheKeys) {
+            String viewerClass = key.substring(("v2:content:" + SCHOOL_A + ":" + policyVersion + ":").length(),
+                    key.indexOf(":list:author:"));
+            contentCache.put(key, new ContentCachePort.CachedProjection(contentId, policyVersion, viewerClass,
+                    true, false, "cached-author-feed", exposedAuthorId, "student", "VERIFIED", Instant.now()),
+                    Duration.ofMinutes(5));
+        }
     }
 
     @Test

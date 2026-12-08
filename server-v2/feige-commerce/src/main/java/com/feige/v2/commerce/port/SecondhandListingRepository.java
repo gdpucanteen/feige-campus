@@ -1,6 +1,8 @@
 package com.feige.v2.commerce.port;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
@@ -26,16 +28,85 @@ import com.feige.v2.kernel.pagination.CursorPage;
  */
 public interface SecondhandListingRepository {
 
+    /** 持有商品行锁时记录卖家确认，保持商品修改时间和版本。 */
+    default boolean recordSaleConfirmation(long tenantId, PublicId listingId, Instant confirmedAt) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("在售确认存储未配置");
+    }
+
+    /** 持有商品行锁时，以所见版本关闭在售商品并同时记录线下成交。 */
+    default boolean recordOfflineSale(long tenantId, PublicId listingId, long expectedVersion, Instant soldAt) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("线下售出存储未配置");
+    }
+
+    default List<SaleReminderItem> scanSaleReminders(long tenantId, Instant firstCutoff,
+                                                   SaleReminderCursor after, int limit) {
+        return List.of();
+    }
+
+    default Optional<SaleReminderCandidate> findSaleReminderForUpdate(long tenantId, PublicId listingId) {
+        return Optional.empty();
+    }
+
+    default boolean recordSaleReminder(long tenantId, PublicId listingId, Instant anchor, Instant sentAt, int ordinal) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("在售提醒进度存储未配置");
+    }
+
+    default boolean recordSaleExpiryWarning(long tenantId, PublicId listingId, Instant anchor,
+                                            Instant warnedAt, Instant deadline) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("在售宽限期存储未配置");
+    }
+
+    default boolean hideExpiredSale(long tenantId, PublicId listingId, Instant anchor, Instant at) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("在售到期隐藏存储未配置");
+    }
+
+    record SaleReminderCandidate(PublicId sellerId, Instant anchor, int sentCount, Instant lastSentAt,
+                                 String category, Instant expiryWarnedAt, Instant expiryDeadline) {
+    }
+
+    record SaleReminderCursor(Instant anchor, PublicId listingId) {
+    }
+
+    record SaleReminderItem(SaleReminderCursor cursor, int sentCount, Instant lastSentAt, String category,
+                            Instant expiryWarnedAt, Instant expiryDeadline) {
+    }
+
     Optional<SecondhandListing> findById(PublicId listingId);
 
-    /** 租户内读取：跨校商品必须表现为"不存在"，所以这里抛 {@code TENANT_MISMATCH} 而不是静默过滤。 */
+    /**
+     * 租户内读取：适配器必须在 SQL 中同时限定主键与租户，且只映射命中的行。
+     * 跨校与不存在都返回空，由应用层统一翻译为 404；默认实现仅用于非持久化替身。
+     */
     default Optional<SecondhandListing> findByIdInTenant(PublicId listingId, long tenantId) {
-        return findById(listingId).filter(listing -> {
-            if (listing.tenantId() != tenantId) {
-                throw ErrorCode.TENANT_MISMATCH.of("商品 " + listingId + " 不属于租户 " + tenantId);
-            }
-            return true;
-        });
+        return findById(listingId).filter(listing -> listing.tenantId() == tenantId);
+    }
+
+    /**
+     * 租户内锁定读取：订单创建与消息销毁使用同一商品行作为并发闸门。
+     * 真实持久化实现必须把锁保持到当前事务提交；默认实现仅供非持久化替身使用。
+     */
+    default Optional<SecondhandListing> findByIdInTenantForUpdate(PublicId listingId, long tenantId) {
+        return findByIdInTenant(listingId, tenantId);
+    }
+
+    /** Bounded same-school, same-seller sampling for the PC review detail. Digests are never public. */
+    default PhotoReviewSample sampleSellerPhotos(long tenantId, PublicId sellerId, PublicId listingId,
+            String category, List<PublicId> currentMedia, Instant since, Instant until, int limit) {
+        return new PhotoReviewSample(List.of(), Map.of(), 0, false);
+    }
+
+    record PhotoReviewCandidate(PublicId listingId, String title, Instant createdAt, List<PublicId> mediaIds) {
+        public PhotoReviewCandidate {
+            mediaIds = List.copyOf(mediaIds);
+        }
+    }
+
+    record PhotoReviewSample(List<PhotoReviewCandidate> candidates, Map<PublicId, String> verifiedDigests,
+                             int examinedCount, boolean truncated) {
+        public PhotoReviewSample {
+            candidates = List.copyOf(candidates);
+            verifiedDigests = Map.copyOf(verifiedDigests);
+        }
     }
 
     /** 新增商品；主键冲突返回 false（幂等键重放时由上层按已存在处理）。 */
@@ -50,6 +121,15 @@ public interface SecondhandListingRepository {
      */
     CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId, String cursor, int pageSize);
 
+    /** 卖家自助视图；ON_SALE 聚合在售、锁单与审核中。 */
+    enum SellerState {
+        ON_SALE, REMOVED, OFFLINE_SOLD
+    }
+
+    /** 按卖家自助视图过滤；游标必须绑定同一视图，禁止跨状态翻页。 */
+    CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId, SellerState state,
+                                                  String cursor, int pageSize);
+
     /**
      * 校内浏览：只暴露 {@code ON_SALE} 且未软删的商品。
      *
@@ -61,10 +141,26 @@ public interface SecondhandListingRepository {
     CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, ListingFilter filter, String cursor,
                                                             int pageSize);
 
+    record HomeCandidate(PublicId listingId, PublicId sellerId) {}
+
+    default List<HomeCandidate> homeCandidates(long tenantId, PublicId anchor, boolean featured, int limit) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("首页推荐未装配");
+    }
+
+    default List<SecondhandListing> homeListings(long tenantId, List<PublicId> ids) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("首页推荐未装配");
+    }
+
+    default CursorPage<SecondhandListing> homeRemainder(long tenantId, PublicId anchor, List<PublicId> excluded,
+                                                      PublicId after, int limit) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("首页推荐未装配");
+    }
+
     /**
      * 浏览/橱窗共用的展示过滤（V65 批次）：字段全可空，null = 该维度不过滤。
      *
-     * <p>{@code keyword} 与 {@code category} 都按不区分大小写子串匹配（% 与 _ 按字面量处理），
+     * <p>{@code keyword} 搜标题并应用本校有效词表，{@code category} 仍按不区分大小写的子串筛选。
+     * 标题及类目子串中的 % 与 _ 按字面量处理。
      * {@code conditionLevel} 精确匹配，价格是闭区间。min > max 在构造期即拒绝：
      * 一个空集语义的区间要么 400 要么返回空页，静默吞掉区间只会让调用方把"筛选无结果"
      * 当成"库里没货"。
@@ -212,6 +308,13 @@ public interface SecondhandListingRepository {
 
     /** 有在线商品的租户（到期处理扫描的租户枚举）。 */
     List<Long> tenantsWithOnline();
+
+    /** 仍在售的历史匿名商品作者提醒候选；未实现的非持久化替身返回空。 */
+    default CursorPage<LegacyListingNotice> findLegacyAnonymousNoticePage(String cursor, int pageSize) {
+        return CursorPage.empty();
+    }
+
+    record LegacyListingNotice(long tenantId, PublicId sellerId, PublicId listingId) { }
 
     record SellerOnlineCount(PublicId sellerId, long onlineCount) {
     }

@@ -86,6 +86,8 @@ public final class V2GatewayGateFilter extends OncePerRequestFilter {
 
     private boolean exempt(HttpServletRequest request) {
         String path = request.getRequestURI();
+        if ("GET".equals(request.getMethod()) && path.matches(
+                "/api/v2/agreements/images/[0-9a-f-]{36}/preview")) return true;
         return exemptPaths.stream().anyMatch(path::startsWith);
     }
 

@@ -69,14 +69,29 @@ public class ErrandContactService {
      */
     public ContactView adminContactView(long tenantId, PublicId orderId, PublicId targetAccountId,
                                         ActiveTenant admin) {
-        ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
         Invariant.check(admin.isAdmin(), ErrorCode.ACCESS_DENIED, "只有管理员可以敏感查看联系方式");
-        boolean party = order.publisherId().equals(targetAccountId)
-                || (order.riderId() != null && order.riderId().equals(targetAccountId));
+        return authorizedContact(tenantId, orderId, targetAccountId, admin, true);
+    }
+
+    /** 管理端细粒度授权后的读取。沿用参与方归属校验与管理端审计窗口例外。 */
+    public ContactView authorizedContact(long tenantId, PublicId orderId, PublicId targetAccountId, ActiveTenant admin,
+                                         boolean builtInRole) {
+        admin.requireSameTenant(tenantId);
+        var parties = orders.contactParties(tenantId, orderId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
+        boolean party = parties.publisher().equals(targetAccountId) || targetAccountId.equals(parties.rider());
         Invariant.check(party, ErrorCode.VALIDATION_FAILED,
                 "查看目标不是该订单的参与方（userId 须为发布者或骑手）");
-        return realPhoneFor(order, targetAccountId);
+        boolean outsideWindowAllowed = builtInRole && switch (admin.role()) {
+            case SCHOOL_ADMIN, PLATFORM_ADMIN -> true;
+            default -> false;
+        };
+        boolean open = parties.state().accepted() && (parties.completedAt() == null
+                || time.now().isBefore(parties.completedAt().plusSeconds(parties.visibleMinutes() * 60L)));
+        if (!outsideWindowAllowed && !open) {
+            return new ContactView(null, false, true, null, false);
+        }
+        return realPhoneFor(tenantId, targetAccountId);
     }
 
     /**
@@ -113,8 +128,8 @@ public class ErrandContactService {
      * {@code hidden=true, phone=null}。{@code visibleUntil} 恒为 null——管理员不受窗口约束，
      * 且管理端回执（{@code AdminErrandContactView}）本就不携带该字段。
      */
-    private ContactView realPhoneFor(ErrandOrder order, PublicId targetAccountId) {
-        return directory.realPhone(order.tenantId(), targetAccountId)
+    private ContactView realPhoneFor(long tenantId, PublicId targetAccountId) {
+        return directory.realPhone(tenantId, targetAccountId)
                 .map(phone -> new ContactView(phone, false, false, null, true))
                 .orElseGet(() -> new ContactView(null, false, true, null, false));
     }

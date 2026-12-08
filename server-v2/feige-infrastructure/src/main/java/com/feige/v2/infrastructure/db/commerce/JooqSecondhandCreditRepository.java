@@ -1,6 +1,7 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
@@ -25,8 +26,8 @@ import org.jooq.Table;
  * {@code secondhand_credit_score} / {@code secondhand_credit_event} 的 jOOQ 仓储。
  *
  * <p>幂等在库层收口：{@code uk_credit_event_dedupe(tenant_id, dedupe_key)} 让事件重放
- * 落不进第二行；分值更新以 (tenant,user) 行的 version CAS——并发计分只有一方生效，
- * 分值是收敛量不是资金，CAS 失败按"下一事件追平"处理而不是重试风暴。
+ * 落不进第二行。事件先以 {@code applied_at IS NULL} 登记，应用服务在同一事务内完成
+ * 分值 version CAS 和状态迁移；任一步失败都回滚，重投继续处理该待应用事实。
  */
 public final class JooqSecondhandCreditRepository implements SecondhandCreditRepository {
 
@@ -62,6 +63,8 @@ public final class JooqSecondhandCreditRepository implements SecondhandCreditRep
             field(name("secondhand_credit_event", "rule_version"), Integer.class);
     private static final Field<java.time.LocalDateTime> EVENT_CREATED_AT =
             field(name("secondhand_credit_event", "created_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> EVENT_APPLIED_AT =
+            field(name("secondhand_credit_event", "applied_at"), java.time.LocalDateTime.class);
 
     private final DSLContext dsl;
 
@@ -105,20 +108,55 @@ public final class JooqSecondhandCreditRepository implements SecondhandCreditRep
                 .where(EVENT_TENANT.eq(tenantId))
                 .and(EVENT_USER.eq(UuidBytes.toBytes(userId.uuid())))
                 .orderBy(EVENT_CREATED_AT.asc(), EVENT_ID.asc())
-                .fetch(row -> new Event(
-                        requireColumn(id(row.get(EVENT_ID)), "id", "信用事件", userId),
-                        requireColumn(row.get(EVENT_TENANT), "tenant_id", "信用事件", userId),
-                        requireColumn(id(row.get(EVENT_USER)), "user_id", "信用事件", userId),
-                        requireColumn(row.get(EVENT_DELTA), "delta", "信用事件", userId),
-                        requireColumn(row.get(EVENT_REASON), "reason_code", "信用事件", userId),
-                        requireColumn(row.get(EVENT_SOURCE_TYPE), "source_type", "信用事件", userId),
-                        requireColumn(row.get(EVENT_SOURCE_REF), "source_ref", "信用事件", userId),
-                        requireColumn(row.get(EVENT_DEDUPE), "dedupe_key", "信用事件", userId),
-                        requireColumn(row.get(EVENT_RULE_VERSION), "rule_version", "信用事件", userId),
-                        requireInstant(row.get(EVENT_CREATED_AT), "created_at", "信用事件", userId)));
+                .fetch(this::mapEvent);
+    }
+
+    @Override
+    public java.util.List<Event> findRecentEvents(long tenantId, PublicId userId, int limit) {
+        Objects.requireNonNull(userId, "userId");
+        return dsl.select(EVENT_ID, EVENT_TENANT, EVENT_USER, EVENT_DELTA, EVENT_REASON,
+                        EVENT_SOURCE_TYPE, EVENT_SOURCE_REF, EVENT_DEDUPE, EVENT_RULE_VERSION, EVENT_CREATED_AT)
+                .from(EVENTS)
+                .where(EVENT_TENANT.eq(tenantId))
+                .and(EVENT_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .orderBy(EVENT_CREATED_AT.desc(), EVENT_ID.desc())
+                .limit(limit)
+                .fetch(this::mapEvent);
+    }
+
+    private Event mapEvent(Record row) {
+        PublicId userId = requireColumn(id(row.get(EVENT_USER)), "user_id", "信用事件", row.get(EVENT_ID));
+        return new Event(
+                requireColumn(id(row.get(EVENT_ID)), "id", "信用事件", userId),
+                requireColumn(row.get(EVENT_TENANT), "tenant_id", "信用事件", userId),
+                userId,
+                requireColumn(row.get(EVENT_DELTA), "delta", "信用事件", userId),
+                requireColumn(row.get(EVENT_REASON), "reason_code", "信用事件", userId),
+                requireColumn(row.get(EVENT_SOURCE_TYPE), "source_type", "信用事件", userId),
+                requireColumn(row.get(EVENT_SOURCE_REF), "source_ref", "信用事件", userId),
+                requireColumn(row.get(EVENT_DEDUPE), "dedupe_key", "信用事件", userId),
+                requireColumn(row.get(EVENT_RULE_VERSION), "rule_version", "信用事件", userId),
+                requireInstant(row.get(EVENT_CREATED_AT), "created_at", "信用事件", userId));
     }
     @Override
-    public boolean record(Event event) {
+    public Optional<Score> findForUpdate(long tenantId, PublicId userId) {
+        Objects.requireNonNull(userId, "userId");
+        return dsl.select(SCORE_VALUE, SCORE_VERSION, SCORE_UPDATED_AT)
+                .from(SCORES)
+                .where(SCORE_TENANT.eq(tenantId))
+                .and(SCORE_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .limit(1)
+                .forUpdate()
+                .fetch(row -> new Score(userId,
+                        requireColumn(row.get(SCORE_VALUE), "score", "信用分", userId),
+                        requireColumn(row.get(SCORE_VERSION), "version", "信用分", userId),
+                        requireInstant(row.get(SCORE_UPDATED_AT), "updated_at", "信用分", userId)))
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public Optional<Event> begin(Event event) {
         Objects.requireNonNull(event, "event");
         try {
             dsl.insertInto(EVENTS)
@@ -133,14 +171,38 @@ public final class JooqSecondhandCreditRepository implements SecondhandCreditRep
                     .set(EVENT_RULE_VERSION, event.ruleVersion())
                     .set(EVENT_CREATED_AT, utc(event.occurredAt()))
                     .execute();
+            return Optional.of(event);
         } catch (RuntimeException ex) {
-            // 唯一键冲突 = 这条事实已经计过分（至少一次投递的重放），按"跳过"返回 false
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            return false;
+            // 当前读 + 行锁串行化同一事件的并发重放；第二个应用者必须看到首个事务的最终状态。
+            var rows = dsl.select(EVENT_ID, EVENT_TENANT, EVENT_USER, EVENT_DELTA, EVENT_REASON,
+                            EVENT_SOURCE_TYPE, EVENT_SOURCE_REF, EVENT_DEDUPE, EVENT_RULE_VERSION,
+                            EVENT_CREATED_AT, EVENT_APPLIED_AT)
+                    .from(EVENTS)
+                    .where(EVENT_TENANT.eq(event.tenantId()))
+                    .and(EVENT_DEDUPE.eq(event.dedupeKey()))
+                    .forUpdate()
+                    .fetch();
+            // 主键冲突不是重放：不能把未知唯一键错误吞成“已完成”。
+            if (rows.isEmpty()) {
+                throw ex;
+            }
+            Record stored = rows.getFirst();
+            return instant(stored.get(EVENT_APPLIED_AT)) == null
+                    ? Optional.of(mapEvent(stored)) : Optional.empty();
         }
-        return true;
+    }
+
+    @Override
+    public boolean markApplied(long tenantId, String dedupeKey, Instant at) {
+        return dsl.update(EVENTS)
+                .set(EVENT_APPLIED_AT, utc(at))
+                .where(EVENT_TENANT.eq(tenantId))
+                .and(EVENT_DEDUPE.eq(dedupeKey))
+                .and(EVENT_APPLIED_AT.isNull())
+                .execute() == 1;
     }
 
     @Override

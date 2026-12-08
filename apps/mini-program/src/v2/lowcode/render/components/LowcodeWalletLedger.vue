@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 
@@ -58,6 +59,8 @@ const props = withDefaults(
     cardRadius?: number
     cardPadding?: number
     cardBackground?: string
+    cardBorderWidth?: number
+    cardBorderColor?: string
   }>(),
   { items: () => [], account: null, showAccount: true, showBalance: true },
 )
@@ -130,15 +133,18 @@ function whenOf(item: Item): string {
 }
 
 function fontCss(value: number | string | undefined): string | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${rpxLength(value)} * var(--feige-font-scale, 1))` : undefined
   return value || undefined
 }
 
 const listStyle = computed<CSSProperties>(() => {
   const style: CSSProperties = {}
-  if (props.cardRadius !== undefined) style.borderRadius = `${props.cardRadius}rpx`
-  if (props.cardPadding !== undefined) style.padding = `${props.cardPadding}rpx`
+  if (props.cardRadius !== undefined) style.borderRadius = `${rpxLength(props.cardRadius)}`
+  if (props.cardPadding !== undefined) style.padding = `${rpxLength(props.cardPadding)}`
   if (props.cardBackground) style.background = props.cardBackground
+  if (props.cardBorderWidth !== undefined && props.cardBorderWidth > 0) {
+    style.border = `${rpxLength(props.cardBorderWidth)} solid ${props.cardBorderColor || 'var(--feige-border)'}`
+  }
   return style
 })
 const titleStyle = computed<CSSProperties>(() => ({
@@ -170,16 +176,16 @@ const emptyStyle = computed<CSSProperties>(() => ({
 .lowcode-wallet-ledger__account { display: flex; gap: 32rpx; padding: 20rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .lowcode-wallet-ledger__account-cell { display: flex; flex-direction: column; gap: 4rpx; }
 .lowcode-wallet-ledger__account-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.lowcode-wallet-ledger__account-value { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.lowcode-wallet-ledger__account-value { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); font-variant-numeric: tabular-nums; }
 .lowcode-wallet-ledger__items { display: flex; flex-direction: column; }
 .lowcode-wallet-ledger__row { display: flex; flex-direction: column; gap: 8rpx; padding: 18rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .lowcode-wallet-ledger__row:last-child { border-bottom: 0; }
 .lowcode-wallet-ledger__head, .lowcode-wallet-ledger__body { display: flex; align-items: baseline; justify-content: space-between; gap: 16rpx; }
 .lowcode-wallet-ledger__category { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
 .lowcode-wallet-ledger__when { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.lowcode-wallet-ledger__amount { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.lowcode-wallet-ledger__amount { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); font-variant-numeric: tabular-nums; }
 .lowcode-wallet-ledger__amount--in { color: var(--feige-success-text); }
 .lowcode-wallet-ledger__amount--out { color: var(--feige-danger-text); }
-.lowcode-wallet-ledger__balance { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+.lowcode-wallet-ledger__balance { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-variant-numeric: tabular-nums; }
 .lowcode-wallet-ledger__empty { padding: 32rpx; text-align: center; color: var(--feige-text-tertiary); }
 </style>

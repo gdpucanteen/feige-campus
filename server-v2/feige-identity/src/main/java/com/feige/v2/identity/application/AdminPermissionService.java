@@ -151,6 +151,18 @@ public class AdminPermissionService {
     }
 
     /** 便捷闸：调用方是否持有全部所需键（拦截器按注册表逐请求调用）。 */
+    public List<AdminRoleRepository.Candidate> eligibleDispatchers(long school, String query, PublicId after,
+            PublicId exact, int limit) {
+        return eligibleMembers(school, "errand.orders", query, after, exact, limit);
+    }
+
+    public List<AdminRoleRepository.Candidate> eligibleMembers(long school, String key, String query,
+            PublicId after, PublicId exact, int limit) {
+        var defaults = java.util.Arrays.stream(com.feige.v2.contracts.tenant.ActorRole.values())
+                .filter(role -> AdminPermissionCatalog.builtInKeys(role).contains(key)).map(Enum::name).toList();
+        return roles.eligibleMembers(school, key, defaults, query, after, exact, limit);
+    }
+
     public boolean hasAll(ActiveTenant actor, Set<String> requiredKeys) {
         return effectivePermissions(actor).keys().containsAll(requiredKeys);
     }

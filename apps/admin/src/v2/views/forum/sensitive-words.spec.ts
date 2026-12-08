@@ -103,13 +103,74 @@ describe('敏感词库页（V82）', () => {
     vm.addReason = '风控更新'
     await vm.submitAdd()
     await flushPromises()
-    // 短词 'A'（<2 字）被滤除，两词入参
+    // 短词 'A'（<2 字）被滤除，两词入参；长度不合规的词单独计数并在成功提示里回告
     expect(api.addSensitiveWords).toHaveBeenCalledWith(['违禁词乙', '违禁词丙'], '风控更新')
-    expect(ElMessage.success).toHaveBeenCalled()
+    expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('跳过长度不合规 1 个'))
 
     vm.addWordsText = ''
     await vm.submitAdd()
     expect(ElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('批量新增超契约 200 词上限：本地截断并明说，请求只带前 200 个', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      addWordsText: string
+      addReason: string
+      submitAdd: () => Promise<void>
+    }
+    const many = Array.from({ length: 205 }, (_, i) => `违规词${String(i).padStart(3, '0')}`)
+    vm.addWordsText = many.join('，')
+    vm.addReason = '风控更新'
+    await vm.submitAdd()
+    await flushPromises()
+    expect(ElMessage.warning).toHaveBeenCalledWith('一次最多添加 200 个词，已截断')
+    const sent = api.addSensitiveWords.mock.calls.at(-1)?.[0] as string[]
+    expect(sent).toHaveLength(200)
+    expect(sent[0]).toBe('违规词000')
+    expect(sent[199]).toBe('违规词199')
+    expect(ElMessage.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('行启停/删除在途时两颗行按钮都禁用（mutating 锁），完成后恢复', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      mutating: boolean
+      toggleEnabled: (r: WordRow) => Promise<void>
+      removeRow: (r: WordRow) => Promise<void>
+    }
+    expect(vm.mutating).toBe(false)
+
+    let resolveToggle: (value: WordRow) => void = () => undefined
+    api.setSensitiveWordState.mockImplementationOnce(
+      () => new Promise<WordRow>((resolve) => { resolveToggle = resolve }))
+    promptMock.mockResolvedValue({ value: '停用理由' })
+    const pendingToggle = vm.toggleEnabled(stubRow)
+    await flushPromises()
+    expect(vm.mutating).toBe(true)
+    // 本 spec 的挂载只 stub 了 ElTable/ElTableColumn（el-button 是未解析标签），
+    // disabled 属性直接落在 el-button 标签上；两颗行按钮（启停+删除）都必须带着它
+    expect(wrapper.findAll('[disabled]').length).toBe(2)
+    resolveToggle(row({ enabled: false, revision: 4 }))
+    await pendingToggle
+    await flushPromises()
+    expect(vm.mutating).toBe(false)
+
+    let resolveRemove: (value: undefined) => void = () => undefined
+    api.removeSensitiveWord.mockImplementationOnce(
+      () => new Promise<undefined>((resolve) => { resolveRemove = resolve }))
+    promptMock.mockResolvedValue({ value: '删除理由' })
+    const pendingRemove = vm.removeRow(stubRow)
+    await flushPromises()
+    expect(vm.mutating).toBe(true)
+    resolveRemove(undefined)
+    await pendingRemove
+    await flushPromises()
+    expect(vm.mutating).toBe(false)
     wrapper.unmount()
   })
 

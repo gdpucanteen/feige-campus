@@ -170,7 +170,7 @@ describe('骑手列表页（V2）', () => {
 
   // ------------------------------------------------------------------ P0-1 审批 / 停用
 
-  it('审批骑手：非待审态不发请求；缺审批单或理由过短也不发', async () => {
+  it('审批骑手：非待审态不发请求；审批单形状非法或理由过短也不发', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openApprove(rider({ state: 'ACTIVE' }))
     wrapper.vm.approveApprovalId = APPROVAL
@@ -178,14 +178,29 @@ describe('骑手列表页（V2）', () => {
     await wrapper.vm.confirmApprove()
     expect(mockAdminApi.approveErrandRider).not.toHaveBeenCalled()
 
+    // D2 后 approvalId 可选：缺位不再拦，直接按 undefined 透传（服务端同口径）
     wrapper.vm.openApprove(rider({ state: 'PENDING' }))
     wrapper.vm.approveApprovalId = ''
+    wrapper.vm.approveReason = '证件齐全，准予通过'
     await wrapper.vm.confirmApprove()
-    expect(mockAdminApi.approveErrandRider).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(mockAdminApi.approveErrandRider).toHaveBeenCalledWith(ID, {
+      approvalId: undefined,
+      reason: '证件齐全，准予通过',
+    })
 
+    // 填了但形状非法：服务端必 400，先拦下
+    wrapper.vm.openApprove(rider({ state: 'PENDING' }))
+    wrapper.vm.approveApprovalId = 'not-a-uuid'
+    wrapper.vm.approveReason = '证件齐全，准予通过'
+    await wrapper.vm.confirmApprove()
+    expect(mockAdminApi.approveErrandRider).toHaveBeenCalledTimes(1)
+
+    wrapper.vm.openApprove(rider({ state: 'PENDING' }))
+    wrapper.vm.approveApprovalId = APPROVAL
     wrapper.vm.approveReason = '短'
     await wrapper.vm.confirmApprove()
-    expect(mockAdminApi.approveErrandRider).not.toHaveBeenCalled()
+    expect(mockAdminApi.approveErrandRider).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.busy).toBe(false)
     wrapper.unmount()
   })
@@ -207,12 +222,17 @@ describe('骑手列表页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('停用：截止时刻必须晚于当前时刻；解除停用不带 suspendedUntil', async () => {
+  it('停用：截止时刻必须是 RFC3339 且晚于当前时刻；解除停用不带 suspendedUntil', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openSuspend(rider({ state: 'ACTIVE' }))
     wrapper.vm.suspendUntil = '2020-01-01T00:00:00Z'
     wrapper.vm.suspendApprovalId = APPROVAL
     wrapper.vm.suspendReason = '违规派单，停用十天'
+    await wrapper.vm.confirmSuspend()
+    expect(mockAdminApi.suspendErrandRider).not.toHaveBeenCalled()
+
+    // 契约是 DateTimeRfc3339：裸日期 `Date.parse` 收得住但服务端必 400，先按 RFC3339 拦
+    wrapper.vm.suspendUntil = '2099-10-20'
     await wrapper.vm.confirmSuspend()
     expect(mockAdminApi.suspendErrandRider).not.toHaveBeenCalled()
 
@@ -222,6 +242,19 @@ describe('骑手列表页（V2）', () => {
     expect(mockAdminApi.suspendErrandRider).toHaveBeenCalledWith(ID, {
       suspendedUntil: '2099-10-20T00:00:00Z',
       approvalId: APPROVAL,
+      reason: '违规派单，停用十天',
+    })
+
+    // D2 后 approvalId 可选：缺位按 undefined 透传
+    wrapper.vm.openSuspend(rider({ state: 'ACTIVE' }))
+    wrapper.vm.suspendUntil = '2099-10-20T00:00:00Z'
+    wrapper.vm.suspendApprovalId = ''
+    wrapper.vm.suspendReason = '违规派单，停用十天'
+    await wrapper.vm.confirmSuspend()
+    await flushPromises()
+    expect(mockAdminApi.suspendErrandRider).toHaveBeenLastCalledWith(ID, {
+      suspendedUntil: '2099-10-20T00:00:00Z',
+      approvalId: undefined,
       reason: '违规派单，停用十天',
     })
 
@@ -238,7 +271,7 @@ describe('骑手列表页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('驳回骑手：非待审态不发请求；缺审批单或理由过短也不发', async () => {
+  it('驳回骑手：非待审态不发请求；审批单形状非法或理由过短也不发', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openDeny(rider({ state: 'ACTIVE' }))
     wrapper.vm.denyApprovalId = APPROVAL
@@ -246,14 +279,29 @@ describe('骑手列表页（V2）', () => {
     await wrapper.vm.confirmDeny()
     expect(mockAdminApi.denyErrandRider).not.toHaveBeenCalled()
 
+    // D2 后 approvalId 可选：缺位按 undefined 透传
     wrapper.vm.openDeny(rider({ state: 'PENDING' }))
     wrapper.vm.denyApprovalId = ''
+    wrapper.vm.denyReason = '证件缺失，不予通过'
     await wrapper.vm.confirmDeny()
-    expect(mockAdminApi.denyErrandRider).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(mockAdminApi.denyErrandRider).toHaveBeenCalledWith(ID, {
+      approvalId: undefined,
+      reason: '证件缺失，不予通过',
+    })
 
+    // 填了但形状非法：先拦
+    wrapper.vm.openDeny(rider({ state: 'PENDING' }))
+    wrapper.vm.denyApprovalId = 'not-a-uuid'
+    wrapper.vm.denyReason = '证件缺失，不予通过'
+    await wrapper.vm.confirmDeny()
+    expect(mockAdminApi.denyErrandRider).toHaveBeenCalledTimes(1)
+
+    wrapper.vm.openDeny(rider({ state: 'PENDING' }))
+    wrapper.vm.denyApprovalId = APPROVAL
     wrapper.vm.denyReason = '短'
     await wrapper.vm.confirmDeny()
-    expect(mockAdminApi.denyErrandRider).not.toHaveBeenCalled()
+    expect(mockAdminApi.denyErrandRider).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.busy).toBe(false)
     wrapper.unmount()
   })
@@ -272,14 +320,12 @@ describe('骑手列表页（V2）', () => {
     })
     expect(mockAdminApi.listAdminRiders).toHaveBeenCalledTimes(2)
     expect(wrapper.vm.busy).toBe(false)
-    // 词表：DENIED 有中文标签（状态列与筛选下拉共用 stateText）
-    expect(wrapper.vm.RIDER_STATE_TEXT.DENIED).toBe('已驳回')
     wrapper.unmount()
   })
 
   // ------------------------------------------------------------------ P1-13 资质等级调整
 
-  it('调整资质：待审/已驳回档案不发请求；缺审批单或理由过短也不发', async () => {
+  it('调整资质：待审/已驳回档案不发请求；审批单形状非法或理由过短也不发', async () => {
     const wrapper = await mountPage()
     // 待审档案：服务端 409 提示先审批，本页先挡住这种必然失败的请求
     wrapper.vm.openQualify(rider({ state: 'PENDING' }))
@@ -288,19 +334,32 @@ describe('骑手列表页（V2）', () => {
     await wrapper.vm.confirmQualify()
     expect(mockAdminApi.setErrandRiderQualification).not.toHaveBeenCalled()
 
-    // 缺审批单：理由合法但 approvalId 为空——注意 openQualify 会把两个输入都清空，
-    // 所以这里必须显式补一个合法理由，否则命中的是理由前置、审批单前置仍是摆设
+    // D2 后 approvalId 可选：缺位按 undefined 透传——注意 openQualify 会把两个输入都清空，
+    // 所以这里必须显式补一个合法理由，否则命中的是理由前置
     wrapper.vm.openQualify(rider({ state: 'ACTIVE' }))
     wrapper.vm.qualifyReason = '通过实操考核，准予升级'
     wrapper.vm.qualifyApprovalId = ''
     await wrapper.vm.confirmQualify()
-    expect(mockAdminApi.setErrandRiderQualification).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(mockAdminApi.setErrandRiderQualification).toHaveBeenCalledWith(ID, {
+      level: 'BASIC',
+      approvalId: undefined,
+      reason: '通过实操考核，准予升级',
+    })
+
+    // 填了但形状非法：先拦
+    wrapper.vm.openQualify(rider({ state: 'ACTIVE' }))
+    wrapper.vm.qualifyReason = '通过实操考核，准予升级'
+    wrapper.vm.qualifyApprovalId = 'not-a-uuid'
+    await wrapper.vm.confirmQualify()
+    expect(mockAdminApi.setErrandRiderQualification).toHaveBeenCalledTimes(1)
 
     // 理由过短：审批单合法
+    wrapper.vm.openQualify(rider({ state: 'ACTIVE' }))
     wrapper.vm.qualifyApprovalId = APPROVAL
     wrapper.vm.qualifyReason = '短'
     await wrapper.vm.confirmQualify()
-    expect(mockAdminApi.setErrandRiderQualification).not.toHaveBeenCalled()
+    expect(mockAdminApi.setErrandRiderQualification).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.busy).toBe(false)
     wrapper.unmount()
   })
@@ -380,14 +439,29 @@ describe('骑手列表页（V2）', () => {
     await wrapper.vm.confirmServiceWindow()
     expect(mockAdminApi.setErrandRiderServiceWindow).not.toHaveBeenCalled()
 
-    // 缺审批单：时段合法但 approvalId 为空（openServiceWindow 会清空两个输入，故需显式补）
+    // D2 后 approvalId 可选：缺位按 undefined 透传（openServiceWindow 会清空两个输入，故需显式补）
     wrapper.vm.openServiceWindow(rider({ state: 'ACTIVE' }))
     wrapper.vm.serviceWindowFrom = 8 * 60
     wrapper.vm.serviceWindowTo = 22 * 60
     wrapper.vm.serviceWindowApprovalId = ''
     wrapper.vm.serviceWindowReason = '夜间备份骑手，开放长时段'
     await wrapper.vm.confirmServiceWindow()
-    expect(mockAdminApi.setErrandRiderServiceWindow).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(mockAdminApi.setErrandRiderServiceWindow).toHaveBeenCalledWith(ID, {
+      activeFromMinute: 8 * 60,
+      activeToMinute: 22 * 60,
+      approvalId: undefined,
+      reason: '夜间备份骑手，开放长时段',
+    })
+
+    // 填了但形状非法：先拦
+    wrapper.vm.openServiceWindow(rider({ state: 'ACTIVE' }))
+    wrapper.vm.serviceWindowFrom = 8 * 60
+    wrapper.vm.serviceWindowTo = 22 * 60
+    wrapper.vm.serviceWindowApprovalId = 'not-a-uuid'
+    wrapper.vm.serviceWindowReason = '夜间备份骑手，开放长时段'
+    await wrapper.vm.confirmServiceWindow()
+    expect(mockAdminApi.setErrandRiderServiceWindow).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.busy).toBe(false)
     wrapper.unmount()
   })
@@ -467,6 +541,14 @@ describe('骑手列表页（V2）', () => {
     expect(wrapper.vm.serviceZoneName).toBe('东区')
     wrapper.vm.serviceZoneName = 'x'.repeat(65)
     wrapper.vm.serviceZoneApprovalId = APPROVAL
+    wrapper.vm.serviceZoneReason = '骑手只负责东区取送'
+    await wrapper.vm.confirmServiceZone()
+    expect(mockAdminApi.setErrandRiderServiceZone).not.toHaveBeenCalled()
+
+    // D2 后 approvalId 可选但形状非法仍拦：服务端必 400，先拦下
+    wrapper.vm.openServiceZone(rider({ state: 'ACTIVE', allowedZone: '东区' }))
+    wrapper.vm.serviceZoneName = '东区'
+    wrapper.vm.serviceZoneApprovalId = 'not-a-uuid'
     wrapper.vm.serviceZoneReason = '骑手只负责东区取送'
     await wrapper.vm.confirmServiceZone()
     expect(mockAdminApi.setErrandRiderServiceZone).not.toHaveBeenCalled()

@@ -354,6 +354,10 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     orchestration: 'free', securityClass: 'content',
     propsSchema: propsSchemaOf({
       direction: desc(enumOf('vertical', 'horizontal', 'absolute'), '子节点排列方向；absolute = 自由坐标定位（3.2），子节点按 style.left/top 摆放'),
+      gap: desc(num(0, 64), '子节点间距（rpx）；行/列布局生效，absolute 忽略'),
+      align: desc(enumOf('start', 'center', 'end', 'stretch'), '交叉轴对齐；不选按默认拉伸/居中'),
+      justify: desc(enumOf('start', 'center', 'end', 'between', 'around'), '主轴分布；between/around 用于两端对齐或等间距'),
+      wrap: desc(bool, '横向排列时是否换行；配合 minHeight 做标签云'),
       minHeight: num(0, 2000),
       padding: str(0, 64, '内边距（CSS 长度，如 20rpx 或 16rpx 24rpx）'),
       margin: str(0, 64, '外边距（CSS 长度）'),
@@ -367,6 +371,27 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     supportsChildren: true,
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
     fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  /**
+   * 循环容器（2026-11-28 Phase 1 最小垂直切片）。
+   *
+   * 只吃已登记数据源绑定到 props.items 的数组，不接任意接口、不执行 JS。
+   * 子节点 props 里以 `$item.` 开头的字符串按当前条目路径取值（例如 `$item.title`）；
+   * 取不到时按 propsSchema 回退（文本必填空格 / 数字 0 / 布尔 false / 枚举首项 / 数组对象空值），再交给组件 propsSchema 校验。
+   */
+  {
+    componentType: 'repeat-container', componentVersion: '1.0.0', displayName: '循环容器', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      items: desc({ type: 'array', maxItems: 200, items: looseObj(32) }, '数据绑定注入的循环条目；不接任意接口，只认已登记数据源；运行时最多渲染 50 条'),
+      limit: desc(num(1, 50, '最多渲染条数（1-50）'), '防止一次铺出过多节点'),
+      emptyText: str(0, 30, '无数据时显示的文案'),
+    }, []),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
+    dataBindingSchema: { fieldMappingTargets: ['props.items'], states: DATA_STATES },
+    supportsChildren: true,
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'text', componentVersion: '1.0.0', displayName: '文本', category: 'basic',
@@ -460,7 +485,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }),
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'padding', 'left', 'top', 'width', 'borderStyle'), eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '输入框暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'switch-row', componentVersion: '1.0.0', displayName: '开关设置行', category: 'basic',
@@ -482,7 +507,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     eventSchema: [], capabilities: [...STATIC],
     dataBindingSchema: { fieldMappingTargets: ['props.value', 'props.disabled'], states: ['loading'] },
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '开关暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'radio-group', componentVersion: '1.0.0', displayName: '单选设置组', category: 'basic',
@@ -508,7 +533,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     eventSchema: [], capabilities: [...STATIC],
     dataBindingSchema: { fieldMappingTargets: ['props.value'], states: ['loading'] },
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '选项组暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'settings-appearance', componentVersion: '1.0.0', displayName: '设置·外观区块', category: 'basic',
@@ -532,7 +557,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'padding', 'left', 'top', 'width'),
     eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '外观设置暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'settings-notification', componentVersion: '1.0.0', displayName: '设置·通知区块', category: 'basic',
@@ -555,7 +580,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'padding', 'left', 'top', 'width'),
     eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '通知设置暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'settings-consent', componentVersion: '1.0.0', displayName: '设置·协议同意区块', category: 'basic',
@@ -579,7 +604,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'padding', 'left', 'top', 'width'),
     eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '协议设置暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'settings-account', componentVersion: '1.0.0', displayName: '设置·法律与账号区块', category: 'basic',
@@ -605,7 +630,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'padding', 'left', 'top', 'width'),
     eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '账号设置暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'form-button', componentVersion: '1.0.0', displayName: '表单按钮', category: 'basic',
@@ -623,7 +648,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['label']),
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'padding', 'left', 'top', 'width'), eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '按钮暂时不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'address-picker', componentVersion: '1.0.0', displayName: '地址选择器', category: 'basic',
@@ -637,6 +662,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
         { type: 'array', maxItems: 30, items: obj({ value: str(1, 32, '选项值'), label: str(1, 12, '选项文案') }, 4) },
         '可选项列表（下拉选择）',
       ),
+      disabled: desc(bool, '置灰禁选'),
       bgColor: str(0, 64, '输入区背景色'),
       textColor: str(0, 64, '文字颜色'),
       placeholderColor: str(0, 64, '占位文字颜色'),
@@ -648,7 +674,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, []),
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'padding', 'left', 'top', 'width'), eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '地址选择暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'badge', componentVersion: '1.0.0', displayName: '标签', category: 'basic',
@@ -659,7 +685,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['text']),
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'fontSize', 'borderRadius', 'left', 'top'), eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '标签暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'button', componentVersion: '1.0.0', displayName: '按钮', category: 'basic',
@@ -667,7 +693,10 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     propsSchema: propsSchemaOf({
       label: str(1, 20, '按钮文案'),
       size: desc(enumOf('small', 'medium', 'large'), '尺寸'),
-      tone: desc(enumOf('primary', 'secondary', 'ghost', 'danger'), '配色语义'),
+      tone: desc(enumOf('primary', 'secondary', 'ghost', 'danger', 'success'), '配色语义'),
+      iconKey: desc(enumOf('arrow-right', 'close', 'location', 'clock', 'fire', 'star'), '前置图标（受限字形表，留空不显示）'),
+      block: desc(bool, '通栏按钮：占满父容器宽度，用于页面主行动'),
+      confirmText: str(0, 40, '二次确认文案；填写后点击先弹确认框，取消不执行动作'),
       disabled: desc(bool, '置灰禁点'),
     }, ['label']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
@@ -695,7 +724,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['title']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '页面顶栏暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'page-footer', componentVersion: '1.0.0', displayName: '底部固定操作栏', category: 'basic',
@@ -705,7 +734,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
         { type: 'array', maxItems: 3, items: obj({
           label: str(1, 10, '按钮文案'),
           type: desc(enumOf('primary', 'secondary'), '按钮配色语义：primary = CTA 蓝胶囊，secondary = 灰色胶囊'),
-          icon: str(0, 32, '按钮图标 key'),
+          icon: str(0, 32, '按钮图标（字形/emoji，原样展示）'),
           actionId: str(0, 64, '按钮点击动作 ID'),
         }, 6) },
         '底部按钮列表（1-3 个）',
@@ -715,7 +744,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['buttons']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '页面底栏暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'quick-entry-grid', componentVersion: '1.0.0', displayName: '快捷入口九宫格', category: 'basic',
@@ -735,7 +764,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['entries']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '快捷入口暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'operation-slot', componentVersion: '1.0.0', displayName: '运营位插槽', category: 'basic',
@@ -749,7 +778,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['title']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '运营位暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'notice-bar', componentVersion: '1.0.0', displayName: '公告条', category: 'basic',
@@ -763,7 +792,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['text']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '公告条暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   // ===== 布局（可完全编排） =====
   {
@@ -1155,7 +1184,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     propsSchema: propsSchemaOf({ title: str(1, 30), description: str(0, 120) }, ['title']),
     styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '空状态提示暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'loading-state', componentVersion: '1.0.0', displayName: '加载态', category: 'data',
@@ -1163,7 +1192,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     propsSchema: propsSchemaOf({ text: str(0, 30) }),
     styleSchema: styleAllowing('height', 'margin', 'marginTop', 'marginBottom', 'color', 'left', 'top'), eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '加载状态暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'error-state', componentVersion: '1.0.0', displayName: '错误态', category: 'data',
@@ -1171,7 +1200,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     propsSchema: propsSchemaOf({ title: str(1, 30), retryable: bool }, ['title']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '错误状态暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'load-more', componentVersion: '1.0.0', displayName: '加载更多', category: 'data',
@@ -1180,7 +1209,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: styleAllowing('height', 'margin', 'marginTop', 'marginBottom', 'color', 'fontSize', 'left', 'top'), eventSchema: [{ event: 'tap' }],
     dataBindingSchema: { fieldMappingTargets: ['props.state'], states: ['loading'] },
     capabilities: [...INTERACTIVE], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '加载更多暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   // ===== 受控业务组件（只暴露注册动作与受限数据） =====
   {
@@ -1300,7 +1329,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['authorName']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 5,
+    fallback: { mode: 'placeholder', message: '帖子卡片暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 5,
   },
   {
     componentType: 'order-card', componentVersion: '1.0.0', displayName: '订单卡片', category: 'data',
@@ -1320,7 +1349,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['orderNo', 'status', 'productTitle', 'price']),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '订单卡片暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'user-card', componentVersion: '1.0.0', displayName: '用户卡片', category: 'data',
@@ -1347,7 +1376,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     dataBindingSchema: { fieldMappingTargets: ['props.name', 'props.avatar', 'props.bio', 'props.isVerified', 'props.disabled'], states: ['loading', 'empty', 'error'] },
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+    fallback: { mode: 'placeholder', message: '用户卡片暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
   },
   {
     componentType: 'topic-chip', componentVersion: '1.0.0', displayName: '话题标签', category: 'basic',
@@ -1363,7 +1392,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['name']),
     styleSchema: styleAllowing('margin', 'opacity', 'left', 'top'), eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '话题标签暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'stats-row', componentVersion: '1.0.0', displayName: '数据统计行', category: 'data',
@@ -1382,7 +1411,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
     dataBindingSchema: { fieldMappingTargets: ['props.stats'], states: ['loading', 'empty', 'error'] },
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+    fallback: { mode: 'placeholder', message: '统计信息暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
   },
   {
     componentType: 'price-tag', componentVersion: '1.0.0', displayName: '价格标签', category: 'basic',
@@ -1400,7 +1429,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     }, ['price']),
     styleSchema: styleAllowing('margin', 'marginTop', 'marginBottom', 'color', 'fontSize', 'left', 'top'), eventSchema: [], capabilities: [...STATIC],
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
-    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+    fallback: { mode: 'placeholder', message: '价格标签暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
   },
   {
     componentType: 'status-pill', componentVersion: '1.0.0', displayName: '状态胶囊', category: 'basic',

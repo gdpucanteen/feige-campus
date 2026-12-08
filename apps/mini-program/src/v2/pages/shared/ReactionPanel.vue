@@ -42,12 +42,13 @@ const emit = defineEmits<{ pick: [kind: ReactionKind]; close: [] }>()
 /* 遮罩淡入 200ms */
 .v2-reaction-panel__mask {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   background: rgba(0, 0, 0, 0.25);
   /* 必须高于 H5 底栏（--feige-z-nav, 1200）：此前同为 1200，底栏在 DOM 里更晚插入
      就会盖住遮罩，点底栏直接跳页而不是先关面板。 */
   z-index: var(--feige-z-floating);
-  opacity: 0;
+  /* 静态 1、动画只负责淡入：动画停摆时遮罩仍可见（否则会变成一层看不见却点得动的死区） */
+  opacity: 1;
   animation: v2-reaction-mask-in 200ms ease-out forwards;
 }
 @keyframes v2-reaction-mask-in {
@@ -88,12 +89,14 @@ const emit = defineEmits<{ pick: [kind: ReactionKind]; close: [] }>()
   background: transparent;
   border-radius: 50%;
   line-height: 1;
-  /* 自中心弹性弹出：scale 0.5→1，带回弹，每项间隔由内联 animationDelay(30ms) 控制 */
-  animation: v2-reaction-emoji-in 280ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  /* 自中心轻微弹出：scale 0.9→1。刻意不再从 scale(0.5)+opacity(0) 起、
+     也不用 backwards 填首帧——动画一旦被冻结/禁用，表情会整排"看不见但仍可点"。
+     现在最坏情况只是比终态小 10%，永远看得见。 */
+  animation: v2-reaction-emoji-in 280ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 @keyframes v2-reaction-emoji-in {
-  from { transform: scale(0.5); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
+  from { transform: scale(0.9); }
+  to { transform: scale(1); }
 }
 .v2-reaction-panel__emoji {
   font-size: calc(48rpx * var(--feige-font-scale, 1));

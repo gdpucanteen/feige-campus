@@ -134,6 +134,19 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     }
 
     @Override
+    public boolean hasLiveSecondhandPayment(long tenantId, PublicId orderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        if (tenantId <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("支付意图查询缺少租户归属");
+        }
+        return dsl.fetchExists(dsl.selectOne().from(PAYMENTS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(BIZ_TYPE.eq(PaymentBizType.SECONDHAND.name()))
+                .and(BUSINESS_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .and(STATE.in("CREATED", "AUTHORIZED", "PAID", "REFUNDED_PARTIAL")));
+    }
+
+    @Override
     public PublicId settlementAccountOf(long tenantId, PublicId userId) {
         Objects.requireNonNull(userId, "userId");
         return walletAccountOf(userId, Money.CNY, tenantId);

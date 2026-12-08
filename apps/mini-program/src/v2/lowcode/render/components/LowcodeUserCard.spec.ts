@@ -61,7 +61,7 @@ describe('LowcodeUserCard', () => {
     expect(defaults.find('.lowcode-user-card__button').text()).toBe('')
     expect(defaults.attributes('style')).toContain('background-color: var(--feige-surface)')
     expect(defaults.find('.lowcode-user-card__name').attributes('style')).toContain('color: var(--feige-text)')
-    expect(defaults.find('.lowcode-user-card__name').attributes('style')).toContain('font-size: calc(30rpx * var(--feige-font-scale, 1))')
+    expect(defaults.find('.lowcode-user-card__name').attributes('style')).toContain('font-size: calc(calc(30 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(defaults.find('.lowcode-user-card__avatar').attributes('style')).toContain('border-radius: 50%')
 
     const custom = mount(LowcodeUserCard, {
@@ -83,9 +83,9 @@ describe('LowcodeUserCard', () => {
     expect(custom.find('.lowcode-user-card__button').text()).toBe('已关注')
     expect(custom.attributes('style')).toContain('background-color: rgb(250, 250, 250)')
     expect(custom.find('.lowcode-user-card__name').attributes('style')).toContain('color: rgb(17, 17, 17)')
-    expect(custom.find('.lowcode-user-card__name').attributes('style')).toContain('font-size: calc(34rpx * var(--feige-font-scale, 1))')
+    expect(custom.find('.lowcode-user-card__name').attributes('style')).toContain('font-size: calc(calc(34 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(custom.find('.lowcode-user-card__bio').attributes('style')).toContain('color: rgb(102, 102, 102)')
-    expect(custom.find('.lowcode-user-card__bio').attributes('style')).toContain('font-size: calc(26rpx * var(--feige-font-scale, 1))')
+    expect(custom.find('.lowcode-user-card__bio').attributes('style')).toContain('font-size: calc(calc(26 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(custom.find('.lowcode-user-card__button').attributes('style')).toContain('background-color: rgb(255, 0, 0)')
     expect(custom.find('.lowcode-user-card__button').attributes('style')).toContain('color: rgb(255, 255, 255)')
   })

@@ -11,6 +11,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.SocialFixtures;
 import com.feige.v2.social.application.NotificationApplicationService.NotificationView;
 import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.domain.Report;
 import com.feige.v2.social.port.ReportOutcomeQueryPort;
 import java.util.List;
@@ -56,8 +57,12 @@ class ReportOutcomeNotificationTest {
 
     /** 举报人收件箱里的那条裁决通知。 */
     private NotificationView outcomeNotification() {
+        return outcomeNotification(world.ownerViewer());
+    }
+
+    private NotificationView outcomeNotification(com.feige.v2.contracts.access.ViewerAccess reporter) {
         List<NotificationView> items = world.notificationService
-                .pageOf(world.ownerViewer(), SocialFixtures.SCHOOL_A, false, null, 20).items();
+                .pageOf(reporter, SocialFixtures.SCHOOL_A, false, null, 20).items();
         return items.stream()
                 .filter(view -> view.action() == com.feige.v2.social.domain.Notification.NotificationAction.SYSTEM)
                 .findFirst()
@@ -111,6 +116,21 @@ class ReportOutcomeNotificationTest {
         assertThat(view.route())
                 .as("路由直达已有的举报结果页（/v2/pages/reports/index），不是被举报对象")
                 .isEqualTo("/v2/pages/reports/index");
+    }
+
+    @Test
+    void reporterKeepsTheirDecisionWhenOriginalCommentBecomesInaccessible() {
+        world.reportService.decide(adminOfSchoolA("pmx12key015"), reportId, Report.Status.UPHELD, "确认违规导流");
+        world.notificationService.setReferenceAccess(viewer -> notice -> {
+            throw ErrorCode.CONTENT_VISIBILITY_DENIED.of("评论已收紧");
+        });
+        var view = outcomeNotification();
+        assertThat(view.allowed()).isTrue();
+        assertThat(view.outcome()).isEqualTo(Report.Status.UPHELD);
+        assertThat(view.decisionReason()).isEqualTo("确认违规导流");
+        assertThat(view.route()).isEqualTo("/v2/pages/reports/index");
+        assertThat(view.targetId()).isNull();
+        assertThat(view.exposedActorId()).isNull();
     }
 
     @Test
@@ -202,6 +222,42 @@ class ReportOutcomeNotificationTest {
         assertThat(query.outcomesOf(SocialFixtures.SCHOOL_A, List.of(pending)))
                 .as("待处理的举报没有结论可下发")
                 .isEmpty();
+    }
+
+    @Test
+    @DisplayName("LISTING 商品举报裁决同样通知举报人（W2-I-P2-005 收口）：结论/理由/路由齐备")
+    void listingReportOutcomeNotifiesReporter() {
+        PublicId listingId = SocialFixtures.id("d1");
+        PublicId listingReportId = world.reportService.file(world.owner("lstkey001"), listingId,
+                ReactionTargetType.LISTING, Report.Reason.FRAUD, "疑似假货").report().reportId();
+        world.reportService.decide(adminOfSchoolA("lstkey002"), listingReportId, Report.Status.UPHELD, "确认假货");
+
+        NotificationView view = outcomeNotification();
+        assertThat(view.targetType()).as("商品举报结论通知带 LISTING 目标类型")
+                .isEqualTo(com.feige.v2.social.domain.Notification.NotificationTargetType.LISTING);
+        assertThat(view.outcome()).isEqualTo(Report.Status.UPHELD);
+        assertThat(view.decisionReason()).isEqualTo("确认假货");
+        assertThat(view.route()).isEqualTo("/v2/pages/reports/index");
+    }
+
+    @Test
+    @DisplayName("私信消息举报结论通知不含正文，且落举报结果页")
+    void directMessageReportOutcomeNotifiesReporterWithoutCopyingBody() {
+        PublicId messageId = PublicId.random();
+        world.reportableMessages.add(messageId);
+        var reporter = SocialFixtures.World.ctx(SocialFixtures.DM_RECEIVER,
+                com.feige.v2.contracts.tenant.ActorRole.STUDENT, SocialFixtures.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null, "dmout001key");
+        PublicId reportId = world.reportService.file(reporter, messageId, ReactionTargetType.DIRECT_MESSAGE,
+                Report.Reason.HARASSMENT, null).report().reportId();
+        world.reportService.decide(adminOfSchoolA("dmout002key"), reportId, Report.Status.UPHELD, "骚扰成立");
+
+        NotificationView view = outcomeNotification(world.newViewer(SocialFixtures.DM_RECEIVER,
+                com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null));
+        assertThat(view.targetType()).isEqualTo(Notification.NotificationTargetType.DIRECT_MESSAGE);
+        assertThat(view.targetId()).isEqualTo(messageId);
+        assertThat(view.route()).isEqualTo("/v2/pages/reports/index");
+        assertThat(view.decisionReason()).isEqualTo("骚扰成立");
     }
 
     @Test

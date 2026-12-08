@@ -19,10 +19,12 @@ function registeredMiniProgramPages(): Set<string> {
   for (const m of raw.matchAll(/'(\/?(?:v2\/)[^']*?\/index)'/g)) {
     pages.add(m[1].replace(/^\//, ''))
   }
+  // 分包（含 2026-12-01 起的"单页分包"一行写法 root + pages: ['index']）
   for (const block of raw.matchAll(/root: '([^']+)',\s*pages: \[([\s\S]*?)\]/g)) {
     const root = block[1].replace(/^\//, '')
-    for (const m of block[2].matchAll(/'([^']*?\/index)'/g)) {
-      pages.add(`${root}/${m[1]}`)
+    for (const m of block[2].matchAll(/'([^']+)'/g)) {
+      const rel = m[1].replace(/^\//, '')
+      pages.add(rel === 'index' || rel.endsWith('/index') ? `${root}/${rel}` : `${root}/${rel}/index`)
     }
   }
   return pages

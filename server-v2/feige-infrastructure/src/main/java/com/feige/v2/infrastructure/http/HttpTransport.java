@@ -18,7 +18,17 @@ public interface HttpTransport {
 
     /** 请求与响应都自带入向复制 + 出向克隆：报文正文与头部是可重放的调用事实。 */
     record Request(String method, String url, Map<String, String> headers, byte[] body,
-                   Duration connectTimeout, Duration readTimeout) {
+                   Duration connectTimeout, Duration readTimeout, int maxResponseBytes) {
+
+        public Request(String method, String url, Map<String, String> headers, byte[] body,
+                       Duration connectTimeout, Duration readTimeout) {
+            this(method, url, headers, body, connectTimeout, readTimeout, -1);
+        }
+
+        public Request withMaxResponseBytes(int limit) {
+            if (limit < 1) throw new IllegalArgumentException("response limit");
+            return new Request(method, url, headers, body, connectTimeout, readTimeout, limit);
+        }
 
         public Request {
             headers = headers == null ? Map.of() : Map.copyOf(headers);
@@ -28,6 +38,12 @@ public interface HttpTransport {
         @Override
         public byte[] body() {
             return body == null ? null : body.clone();
+        }
+    }
+
+    final class ResponseLimitExceeded extends IllegalStateException {
+        public ResponseLimitExceeded() {
+            super("HTTP response exceeds byte limit");
         }
     }
 

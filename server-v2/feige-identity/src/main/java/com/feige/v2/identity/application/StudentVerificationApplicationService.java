@@ -2,6 +2,11 @@ package com.feige.v2.identity.application;
 
 import java.io.InputStream;
 import java.time.Instant;
+import java.time.Duration;
+import com.feige.v2.identity.domain.StudentVerification.Material;
+import com.feige.v2.identity.domain.StudentVerification.Progress;
+import com.feige.v2.identity.port.StudentVerificationRepository.Slot;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -50,8 +55,8 @@ import com.feige.v2.kernel.time.TimeProvider;
  *   <li>认证归属学校永远取 {@link ActiveTenant#tenantId()}，不接受命令里的学校参数；</li>
  *   <li>任何状态迁移都过 {@link com.feige.v2.identity.domain.VerificationStatusTransitions} 并写审核审计，
  *       已过期/已撤销的记录不得被"补审"成 VERIFIED；</li>
- *   <li>状态或策略一旦变化就发 {@code STUDENT_VERIFICATION_CHANGED} + {@code ACCESS_POLICY_CHANGED}，
- *       缓存与索引失效由事件驱动——写路径顺手删缓存会在多实例下漏。</li>
+ *   <li>认证状态变化只发 {@code STUDENT_VERIFICATION_CHANGED}，学校策略变化只发
+ *       {@code ACCESS_POLICY_CHANGED}；缓存与索引失效由事件驱动，写路径顺手删缓存会在多实例下漏。</li>
  * </ol>
  */
 public class StudentVerificationApplicationService {
@@ -71,6 +76,10 @@ public class StudentVerificationApplicationService {
     private final AdminMfaService adminMfa;
     private final IdentityPolicy policy;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
+    private static final Duration PREVIEW_TTL = Duration.ofMinutes(3);
+    private static final Duration IN_FLIGHT_GRACE = Duration.ofMinutes(10);
+    public Instant now() { return time.now(); }
     /**
      * 本实例策略变更后的同步失效钩子：内容侧有按租户的访问策略快照缓存，
      * 事件消费者（同一 JVM 也要走 outbox）之前先把它清掉，避免"改完策略仍按旧策略放行"。
@@ -94,7 +103,8 @@ public class StudentVerificationApplicationService {
                                                  DomainEventFactory envelopes,
                                                  AdminMfaService adminMfa,
                                                  IdentityPolicy policy,
-                                                 TimeProvider time) {
+                                                 TimeProvider time, UnitOfWork unitOfWork) {
+        this.unitOfWork = Objects.requireNonNull(unitOfWork);
         this.verifications = Objects.requireNonNull(verifications, "verifications");
         this.accounts = Objects.requireNonNull(accounts, "accounts");
         this.schools = Objects.requireNonNull(schools, "schools");
@@ -121,59 +131,95 @@ public class StudentVerificationApplicationService {
         Instant now = time.now();
         long schoolId = actor.tenantId();
         Account account = requireAccount(actor.actorId());
-        SchoolAccessPolicy currentPolicy = requirePolicy(schoolId);
-        if (!currentPolicy.studentVerificationEnabled()) {
-            throw ErrorCode.STUDENT_VERIFICATION_DISABLED.of("学校 " + schoolId + " 未开启学生认证");
-        }
         requireStudentStatus(account);
         StudentNumberFingerprint fingerprint = fingerprint(cmd.studentNumber());
         // 幂等指纹带上 HMAC 索引：只比类型与来源的话，"换个学号重提"会被当成同一次请求而返回首次结果。
-        String requestFingerprint = cmd.fingerprint() + "|student=" + fingerprint.hmacIndex();
+        String requestFingerprint = canonicalHash(cmd.fingerprint() + "|student=" + fingerprint.hmacIndex());
 
         String scopedKey = ctx.hasIdempotencyKey()
-                ? ctx.scopedIdempotencyKey(actor.actorId(), "verification.apply") : null;
-        if (scopedKey != null) {
-            IdempotentRequestLog.RecordedResult recorded = idempotency.find(scopedKey).orElse(null);
-            if (recorded != null) {
-                if (!recorded.requestFingerprint().equals(requestFingerprint)) {
-                    throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键已被不同的认证请求体使用");
-                }
-                StudentVerification replayed = requireVerification(PublicId.parse(recorded.resultRef()));
-                return new ApplicationReceipt(replayed.verificationId(), replayed.effectiveStatus(now),
-                        replayed.reviewDeadlineAt(), null, null, true);
-            }
-        }
+                ? ctx.scopedIdempotencyKey(actor.actorId(), "verification.apply." + schoolId) : null;
+        ApplicationReceipt previous = replayApplication(scopedKey, requestFingerprint);
+        if (previous != null) return previous;
 
-        verifications.findOccupyingSlot(account.accountId(), schoolId, now).ifPresent(existing -> {
-            throw ErrorCode.STUDENT_VERIFICATION_DUPLICATE.of("账号在该校已有 " + existing.effectiveStatus(now) + " 的认证记录");
-        });
-        verifications.findOccupyingHmacIndex(fingerprint.hmacIndex(), schoolId, account.accountId(), now)
-                .ifPresent(conflict -> {
-                    // 只说明"被占用"，不回吐占用方的任何标识：否则可以拿学号反查账号。
-                    throw ErrorCode.STUDENT_NUMBER_CONFLICT.of("该学号已被其他账号在该校绑定");
-                });
+        requirePolicy(schoolId); // 为首次使用认证功能的学校建立默认关闭策略，后续判断使用锁内读值。
+        // stage 位于两个短事务之间。两次都先锁校策略、再复查回执，才可给出关闭或占位结论。
+        ApplicationReceipt beforeStage = unitOfWork.inTransaction(() ->
+                checkApplication(policies.lockForIntake(schoolId), account, fingerprint, scopedKey, requestFingerprint, now));
+        if (beforeStage != null) return beforeStage;
 
         VerificationEvidencePort.StagedEvidence staged = cmd.verificationType().requiresUploadedEvidence()
                 ? evidence.stage(account.accountId(), schoolId, cmd.verificationType(), now,
                         policy.evidenceUploadWindow())
                 : null;
-        StudentVerification verification = StudentVerification.submit(envelopes.nextId(), account.accountId(),
-                schoolId, cmd.verificationType(), cmd.verificationSource(), fingerprint,
-                staged == null ? null : staged.evidenceRef(), currentPolicy.policyVersion(), now, policy);
-        StudentVerification saved = verifications.insert(verification);
-        if (staged != null) {
-            // 落库即封存：之后对象不可覆盖，杜绝"过审后换图"。
-            evidence.seal(staged.evidenceRef(), account.accountId(), now);
+        return unitOfWork.inTransaction(() -> {
+            SchoolAccessPolicy currentPolicy = policies.lockForIntake(schoolId);
+            ApplicationReceipt concurrent = checkApplication(currentPolicy, account, fingerprint, scopedKey, requestFingerprint, now);
+            if (concurrent != null) return concurrent;
+            StudentVerification verification = StudentVerification.submit(envelopes.nextId(), account.accountId(),
+                    schoolId, cmd.verificationType(), cmd.verificationSource(), fingerprint,
+                    staged == null ? null : staged.evidenceRef(), currentPolicy.policyVersion(), now, policy);
+            releaseExpiredOccupants(account.accountId(), schoolId, fingerprint, now, currentPolicy, ctx);
+            StudentVerification saved = verifications.insert(verification);
+            if (staged != null) insertSlot(saved, staged);
+            if (scopedKey != null) idempotency.record(scopedKey, requestFingerprint, saved.verificationId().value(), now);
+            audit.allow(actor, "verification.apply", "student_verification", saved.verificationId().value(),
+                    cmd.verificationType().name(), now, ctx.traceId());
+            publishChange(VerificationStatus.UNVERIFIED, saved, currentPolicy, ctx.traceId());
+            return receipt(saved, staged == null ? null : staged.uploadUrl(),
+                    staged == null ? null : staged.uploadExpiresAt(), false);
+        });
+    }
+
+    private ApplicationReceipt checkApplication(SchoolAccessPolicy locked, Account account, StudentNumberFingerprint fingerprint,
+                                                String scopedKey, String requestFingerprint, Instant now) {
+        ApplicationReceipt replay = replayApplication(scopedKey, requestFingerprint);
+        if (replay != null) return replay;
+        requireOpenIntake(locked);
+        verifications.findOccupyingSlot(account.accountId(), locked.schoolId(), now).ifPresent(existing -> {
+            throw ErrorCode.STUDENT_VERIFICATION_DUPLICATE.of("账号在该校已有 " + existing.effectiveStatus(now) + " 的认证记录");
+        });
+        verifications.findOccupyingHmacIndex(fingerprint.hmacIndex(), locked.schoolId(), account.accountId(), now)
+                .ifPresent(conflict -> { throw ErrorCode.STUDENT_NUMBER_CONFLICT.of("该学号已被其他账号在该校绑定"); });
+        return null;
+    }
+
+    private ApplicationReceipt replayApplication(String scopedKey, String requestFingerprint) {
+        if (scopedKey == null) return null;
+        IdempotentRequestLog.RecordedResult recorded = idempotency.find(scopedKey).orElse(null);
+        if (recorded == null) return null;
+        if (!recorded.requestFingerprint().equals(requestFingerprint)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键已被不同的认证请求体使用");
         }
-        if (scopedKey != null) {
-            idempotency.record(scopedKey, requestFingerprint, saved.verificationId().value(), now);
+        return receipt(requireVerification(PublicId.parse(recorded.resultRef())), null, null, true);
+    }
+
+    private void requireOpenIntake(SchoolAccessPolicy current) {
+        if (!current.studentVerificationEnabled()) {
+            throw ErrorCode.STUDENT_VERIFICATION_DISABLED.of("学校暂停受理新认证申请");
         }
-        audit.allow(actor, "verification.apply", "student_verification", saved.verificationId().value(),
-                cmd.verificationType().name() + " / " + saved.maskedStudentNumber(), now, ctx.traceId());
-        publishChange(VerificationStatus.UNVERIFIED, saved, currentPolicy, ctx.traceId());
-        return new ApplicationReceipt(saved.verificationId(), saved.effectiveStatus(now), saved.reviewDeadlineAt(),
-                staged == null ? null : staged.uploadUrl(),
-                staged == null ? null : staged.uploadExpiresAt(), false);
+    }
+
+    private void releaseExpiredOccupants(PublicId account, long school, StudentNumberFingerprint number,
+                                         Instant now, SchoolAccessPolicy schoolPolicy, RequestContext ctx) {
+        for (var previous : verifications.expiredOccupants(school, account, number.hmacIndex(), now)) {
+            var expired = verifications.update(previous.expire(now), previous.version());
+            scheduleEvidencePurge(expired, now.plus(policy.accountDataRetention()), "到期");
+            publishChange(previous.status(), expired, schoolPolicy, ctx.traceId());
+            audit.recordSystem(EXPIRY_JOB_ACTOR, school, "verification.expire", "student_verification",
+                    expired.verificationId().value(), "认证已到期", now, ctx.traceId(), AuditTrailPort.Outcome.ALLOWED);
+        }
+    }
+
+    private void insertSlot(StudentVerification target, VerificationEvidencePort.StagedEvidence staged) {
+        PublicId evidenceId = envelopes.nextId();
+        verifications.insertSlot(new Slot(evidenceId, target.schoolId(), target.verificationId(),
+                target.material().latestVersion(), staged.evidenceRef(), "verification-sealed/" + evidenceId.value(),
+                "STAGED", staged.uploadExpiresAt(), staged.uploadExpiresAt().plus(IN_FLIGHT_GRACE)));
+    }
+
+    private ApplicationReceipt receipt(StudentVerification target, String url, Instant expires, boolean replayed) {
+        return new ApplicationReceipt(target.verificationId(), target.effectiveStatus(time.now()), target.reviewDeadlineAt(),
+                url, expires, replayed, target.version(), target.material().latestVersion(), target.material().progress());
     }
 
     /**
@@ -213,14 +259,19 @@ public class StudentVerificationApplicationService {
                     throw ErrorCode.STUDENT_NUMBER_CONFLICT.of("该学号已被其他账号在该校绑定");
                 });
 
-        StudentVerification pending = StudentVerification.submit(envelopes.nextId(), target.accountId(),
-                schoolId, VerificationType.OFFLINE_COUNTER, VerificationSource.MANUAL_REVIEW, fingerprint,
-                null, currentPolicy.policyVersion(), now, policy);
-        StudentVerification inserted = verifications.insert(pending);
-        Instant expiresAt = boundedExpiry(cmd.expiresAt(), now, policy);
-        StudentVerification approved = inserted.approve(admin.actorId(), cmd.reason(), now, policy, expiresAt);
-        return finish(inserted, approved, admin, currentPolicy, ctx, "verification.grant", cmd.reason(),
-                "有效期至 " + approved.expiresAt());
+        return unitOfWork.inTransaction(() -> {
+            SchoolAccessPolicy locked = policies.lockForIntake(schoolId);
+            requireOpenIntake(locked);
+            StudentVerification pending = StudentVerification.submit(envelopes.nextId(), target.accountId(),
+                    schoolId, VerificationType.OFFLINE_COUNTER, VerificationSource.MANUAL_REVIEW, fingerprint,
+                    null, locked.policyVersion(), now, policy);
+            releaseExpiredOccupants(target.accountId(), schoolId, fingerprint, now, locked, ctx);
+            StudentVerification inserted = verifications.insert(pending);
+            Instant expiresAt = boundedExpiry(cmd.expiresAt(), now, policy);
+            StudentVerification approved = inserted.approve(admin.actorId(), cmd.reason(), now, policy, expiresAt);
+            return finish(inserted, approved, admin, locked, ctx, "verification.grant", cmd.reason(),
+                    "有效期至 " + approved.expiresAt());
+        });
     }
 
     /**
@@ -230,28 +281,69 @@ public class StudentVerificationApplicationService {
      * 版本参数 {@code expectedVersion} 让"两个人同时点通过"里后提交者收到冲突而不是静默覆盖。
      */
     public StudentVerification review(ActiveTenant reviewer, RequestContext ctx, ReviewCommand cmd) {
+        return review(reviewer, ctx, cmd, ignored -> {});
+    }
+
+    public StudentVerification review(ActiveTenant reviewer, RequestContext ctx, ReviewCommand cmd,
+                                      java.util.function.Consumer<StudentVerification> recordOperation) {
         Objects.requireNonNull(cmd, "cmd");
         Instant now = time.now();
         DomainGuard.requireState(reviewer.role().canReviewVerification(), ErrorCode.ACCESS_DENIED,
                 "当前角色无审核权限");
-        adminMfa.requireSecondFactor(reviewer, ctx, HighRiskAction.STUDENT_VERIFICATION_REVIEW, cmd.otpCode());
-        StudentVerification target = requireVerification(cmd.verificationId());
-        requireReviewScope(reviewer, target, "审核");
-        SchoolAccessPolicy currentPolicy = requirePolicy(target.schoolId());
-        requireExpectedVersion(target.version(), cmd.expectedVersion());
-        StudentVerification decided = cmd.decision() == ReviewDecision.APPROVE
-                ? target.approve(reviewer.actorId(), cmd.reason(), now, policy,
-                        boundedExpiry(cmd.expiresAt(), now, policy))
-                : target.reject(reviewer.actorId(), cmd.reason(), now);
-        StudentVerification saved = finish(target, decided, reviewer, currentPolicy, ctx,
-                cmd.decision() == ReviewDecision.APPROVE ? "verification.approve" : "verification.reject",
-                cmd.reason(), cmd.decision() == ReviewDecision.APPROVE ? "有效期至 " + decided.expiresAt() : null);
-        if (cmd.decision() == ReviewDecision.REJECT) {
-            // 驳回材料按保留期排程清除；立即物理删除会断掉申诉与申诉期复核的证据链。
-            scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被驳回");
-        }
-        return saved;
+        var existing = requireVerification(cmd.verificationId());
+        requireReviewScope(reviewer, existing, "审核");
+        String key = ctx.hasIdempotencyKey() ? ctx.scopedIdempotencyKey(reviewer.actorId(),
+                "verification.review." + reviewer.tenantId()) : null;
+        String fingerprint = canonicalHash(cmd.verificationId().value() + "|" + cmd.expectedVersion() + "|"
+                + cmd.expectedEvidenceVersion() + "|" + cmd.decision() + "|" + cmd.reason() + "|" + cmd.expiresAt()
+                + "|" + cmd.reviewEvidenceToken());
+        ReviewResult result = unitOfWork.inTransaction(() -> {
+            if (key != null && !idempotency.tryReserve(key, fingerprint, now)) {
+                var replay = idempotency.find(key);
+                if (replay.isPresent()) {
+                    if (!fingerprint.equals(replay.get().requestFingerprint())) throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("审核请求已变化");
+                    return new ReviewResult(requireVerification(cmd.verificationId()).originalDecision(
+                            cmd.decision() == ReviewDecision.APPROVE, cmd.expectedVersion() + 1, replay.get().resultRef()), null);
+                }
+                throw ErrorCode.CONFLICT.of("审核命令正在提交");
+            }
+            try {
+                adminMfa.requireSecondFactor(reviewer, ctx, HighRiskAction.STUDENT_VERIFICATION_REVIEW, cmd.otpCode());
+            } catch (com.feige.v2.kernel.error.V2Exception denied) {
+                if (denied.errorCode() != ErrorCode.AUTH_MFA_REQUIRED && denied.errorCode() != ErrorCode.AUTH_MFA_INVALID) {
+                    throw denied;
+                }
+                // 在决定写入前提交失败预算与拒绝审计，并释放本次临时占位。提交之后再返回领域错误。
+                if (key != null) idempotency.abandon(key);
+                return new ReviewResult(null, denied);
+            }
+            StudentVerification target = requireVerification(cmd.verificationId());
+            requireReviewScope(reviewer, target, "审核");
+            SchoolAccessPolicy currentPolicy = requirePolicy(target.schoolId());
+            requireExpectedVersion(target.version(), cmd.expectedVersion());
+            if (cmd.decision() == ReviewDecision.APPROVE || cmd.expectedEvidenceVersion() != null || cmd.reviewEvidenceToken() != null) {
+                requirePreview(reviewer, target, cmd);
+            }
+            StudentVerification decided = cmd.decision() == ReviewDecision.APPROVE
+                    ? target.approve(reviewer.actorId(), cmd.reason(), now, policy,
+                            boundedExpiry(cmd.expiresAt(), now, policy))
+                    : target.reject(reviewer.actorId(), cmd.reason(), now, cmd.expectedEvidenceVersion());
+            StudentVerification saved = finish(target, decided, reviewer, currentPolicy, ctx,
+                    cmd.decision() == ReviewDecision.APPROVE ? "verification.approve" : "verification.reject",
+                    cmd.reason(), cmd.decision() == ReviewDecision.APPROVE ? "有效期至 " + decided.expiresAt() : null);
+            recordOperation.accept(saved);
+            if (key != null) idempotency.complete(key, fingerprint, saved.decisionMaterialSnapshot(), now);
+            if (cmd.decision() == ReviewDecision.REJECT) {
+                // 驳回材料按保留期排程清除；立即物理删除会断掉申诉与申诉期复核的证据链。
+                scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被驳回");
+            }
+            return new ReviewResult(saved, null);
+        });
+        if (result.denial() != null) throw result.denial();
+        return result.decision();
     }
+
+    private record ReviewResult(StudentVerification decision, com.feige.v2.kernel.error.V2Exception denial) {}
 
     /** 撤销已生效的认证：影响面比驳回更大（内容可能已按认证身份发布），因此单独的高风险动作。 */
     public StudentVerification revoke(ActiveTenant admin, RequestContext ctx, RevokeCommand cmd) {
@@ -263,6 +355,7 @@ public class StudentVerificationApplicationService {
         DomainGuard.requireState(admin.role().schoolAdministrator(), ErrorCode.ACCESS_DENIED,
                 "当前角色无撤销认证权限");
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.STUDENT_VERIFICATION_REVOKE, cmd.otpCode());
+        return unitOfWork.inTransaction(() -> {
         StudentVerification target = requireVerification(cmd.verificationId());
         requireReviewScope(admin, target, "撤销认证");
         SchoolAccessPolicy currentPolicy = requirePolicy(target.schoolId());
@@ -272,6 +365,7 @@ public class StudentVerificationApplicationService {
                 cmd.reason(), null);
         scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被撤销");
         return saved;
+        });
     }
 
     /**
@@ -288,9 +382,13 @@ public class StudentVerificationApplicationService {
         int skipped = 0;
         for (StudentVerification candidate : due) {
             try {
-                StudentVerification next = verifications.update(candidate.expire(now), candidate.version());
+                StudentVerification next = unitOfWork.inTransaction(() -> {
+                    var saved = verifications.update(candidate.expire(now), candidate.version());
+                    scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "到期");
+                    publishChange(candidate.status(), saved, requirePolicy(saved.schoolId()), ctx.traceId());
+                    return saved;
+                });
                 expired.add(next);
-                publishChange(candidate.status(), next, requirePolicy(next.schoolId()), ctx.traceId());
             } catch (com.feige.v2.kernel.error.V2Exception conflict) {
                 if (conflict.errorCode() != ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
                     throw conflict;
@@ -308,10 +406,15 @@ public class StudentVerificationApplicationService {
     /**
      * 变更学校访问策略：每次变更递增 {@code policyVersion} 并发事件。
      *
-     * <p>{@code studentVerificationEnabled=false} 只关总开关，不覆写已存的 {@code mode}
-     * （见 {@link SchoolAccessPolicy#effectiveMode()}）：临时停用不该丢掉运营选的原始策略。
+     * <p>{@code studentVerificationEnabled=false} 只暂停新申请受理，不覆写已存的 {@code mode}
+     * （见 {@link SchoolAccessPolicy#effectiveMode()}）：既有认证和帖子阅读规则各自继续生效。
      */
     public SchoolAccessPolicy changePolicy(ActiveTenant admin, RequestContext ctx, ChangePolicyCommand cmd) {
+        return changePolicy(admin,ctx,cmd, ignored -> {});
+    }
+
+    public SchoolAccessPolicy changePolicy(ActiveTenant admin, RequestContext ctx, ChangePolicyCommand cmd,
+            java.util.function.Consumer<SchoolAccessPolicy> recordOperation) {
         Objects.requireNonNull(cmd, "cmd");
         Instant now = time.now();
         // 改的是整所学校的准入策略，权限档与审核认证同档（契约 adminUpdateSchoolAccessPolicy）。
@@ -320,19 +423,24 @@ public class StudentVerificationApplicationService {
                 "当前角色无改准入策略权限");
         DomainGuard.requireText(cmd.reason(), ErrorCode.VALIDATION_FAILED, "策略变更原因");
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCESS_POLICY_CHANGE, cmd.otpCode());
-        requireViewScope(admin, cmd.schoolId(), "修改准入策略");
+        admin.requireSameTenant(cmd.schoolId());
         School school = requireSchool(cmd.schoolId());
         school.requireAcceptsWrites();
-        SchoolAccessPolicy before = requirePolicy(cmd.schoolId());
-        SchoolAccessPolicy after = policies.update(
-                before.change(admin.actorId(), cmd.mode(), cmd.studentVerificationEnabled(), cmd.reason(), now),
-                before.policyVersion());
-        policyChangeListener.accept(after.schoolId());
-        audit.allow(admin, "policy.change", "school_access_policy", String.valueOf(after.schoolId()),
-                before.effectiveMode() + " -> " + after.effectiveMode() + " v" + before.policyVersion() + "->v"
-                        + after.policyVersion() + "：" + cmd.reason(), now, ctx.traceId());
-        publishPolicyChange(after, admin.actorId(), ctx.traceId());
-        return after;
+        return unitOfWork.inTransaction(() -> {
+            SchoolAccessPolicy before = requirePolicy(cmd.schoolId());
+            requireExpectedVersion(before.policyVersion(), cmd.expectedVersion());
+            boolean intake = cmd.studentVerificationEnabled() == null ? before.studentVerificationEnabled()
+                    : cmd.studentVerificationEnabled();
+            SchoolAccessPolicy after = policies.update(
+                    before.change(admin.actorId(), cmd.mode(), intake, cmd.reason(), now), cmd.expectedVersion());
+            unitOfWork.afterCommit(() -> policyChangeListener.accept(after.schoolId()));
+            audit.allow(admin, "policy.change", "school_access_policy", String.valueOf(after.schoolId()),
+                    before.effectiveMode() + " -> " + after.effectiveMode() + " v" + before.policyVersion() + "->v"
+                            + after.policyVersion() + "：" + cmd.reason(), now, ctx.traceId());
+            publishPolicyChange(after, admin.actorId(), ctx.traceId());
+            recordOperation.accept(after);
+            return after;
+        });
     }
 
     /** 管理端审核队列（游标翻页）。 */
@@ -344,7 +452,7 @@ public class StudentVerificationApplicationService {
         long schoolId = query.schoolId() == null ? reviewer.tenantId() : query.schoolId();
         requireViewScope(reviewer, schoolId, "审核队列");
         CursorPage<StudentVerification> page = verifications.listForReview(schoolId, query.status(),
-                query.cursor(), query.limit());
+                query.cursor(), query.limit(), query.progress());
         audit.allow(reviewer, "verification.queue", "school", String.valueOf(schoolId),
                 "读取 " + query.status() + " 队列 " + page.size() + " 条（" + now + "）", now, ctx.traceId());
         return page;
@@ -399,66 +507,164 @@ public class StudentVerificationApplicationService {
         return verifications.findLatestForAccount(targetAccountId, targetSchoolId, time.now());
     }
 
-    /**
-     * 读取证明材料：ACL 判定在 domain，端口只负责签名 URL。
-     *
-     * <p>拒绝也落审计（含被拒读者的角色），这是发现"审核员互相翻别人材料"的唯一线索。
-     */
-    public Optional<VerificationEvidencePort.SignedEvidenceUrl> openEvidence(ActiveTenant reader, RequestContext ctx,
-                                                                             EvidenceQueryCommand cmd) {
+    public record Preview(String url, Instant expiresAt, long applicationVersion, long evidenceVersion, String reviewEvidenceToken) {
+        @Override public String toString() { return "Preview{evidenceVersion=" + evidenceVersion + "}"; }
+    }
+
+    public Optional<Preview> openEvidence(ActiveTenant reader, RequestContext ctx, EvidenceQueryCommand cmd) {
         Instant now = time.now();
         StudentVerification target = requireVerification(cmd.verificationId());
-        if (target.evidenceRef() == null) {
-            throw ErrorCode.RESOURCE_NOT_FOUND.of("该认证记录不含上传材料");
-        }
-        EvidenceDescriptor descriptor = new EvidenceDescriptor(target.evidenceRef(), target.accountId(),
-                target.schoolId(), target.effectiveStatus(now), true);
-        EvidenceReader evidenceReader = EvidenceReader.of(reader, cmd.purpose());
-        if (!EvidenceAccessRule.mayRead(evidenceReader, descriptor)) {
+        var descriptor = new EvidenceDescriptor("private", target.accountId(), target.schoolId(), target.effectiveStatus(now), true);
+        if (reader.tenantId() != target.schoolId() || !"ADMIN_REVIEW".equals(cmd.purpose())
+                || !EvidenceAccessRule.mayRead(EvidenceReader.of(reader, cmd.purpose()), descriptor)) {
             audit.deny(reader, "verification.evidence.read", "student_verification", target.verificationId().value(),
                     "证据 ACL 拒绝", now, ctx.traceId());
             return Optional.empty();
         }
+        requireReady(target, cmd.evidenceVersion());
+        Slot slot = currentSlot(target);
+        if (!"CONFIRMED".equals(slot.status())) throw ErrorCode.CONFLICT.of("材料已清理或尚未确认");
+        var signed = evidence.signForRead(slot.sealedKey(), now, PREVIEW_TTL);
         audit.allow(reader, "verification.evidence.read", "student_verification", target.verificationId().value(),
-                cmd.purpose(), now, ctx.traceId());
-        return Optional.of(evidence.signForRead(target.evidenceRef(), now, policy.accessTokenTtl()));
+                "ADMIN_REVIEW v" + slot.version(), now, ctx.traceId());
+        long until = signed.expiresAt().getEpochSecond();
+        return Optional.of(new Preview(signed.url(), signed.expiresAt(), target.version(), slot.version(),
+                until + "." + signature(reader, target, until)));
     }
 
-    /**
-     * 为 PENDING 认证重签材料上传位（契约 {@code POST /api/v2/verifications/{id}/evidence-upload-url}）。
-     *
-     * <p>修的缺口：{@code apply} 返回的一次性 {@code uploadUrl} 过期或用户离开页面后，PENDING 记录
-     * 就再也没有补传入口，审核队列里永远躺着一条无材料的工单。重签不改变认证状态、不换
-     * {@code evidenceRef}（审核侧读的仍是同一对象），旧 URL 到点自然失效。
-     *
-     * <p>守卫顺序：先归属后状态——非本人的记录（含别校）同答 404，不让认证记录的存在性
-     * 泄给枚举；只有本人且 {@link VerificationStatus#PENDING}（按 {@code effectiveStatus}，
-     * 已过审核时限的记录是 EXPIRED 不是 PENDING）才允许重签；该认证类型没有材料槽位时
-     * 显式 409（无槽可补，不是"成功但什么都没发生"）。对象存储未装配时端口按既定口径
-     * 抛 {@code CAPABILITY_NOT_CONFIGURED}（503 fail-closed）。重签动作本身落审计：
-     * URL 是 bearer 凭证，谁在何时重签过必须可追溯。
-     */
-    public ApplicationReceipt reissueEvidenceUpload(ActiveTenant actor, RequestContext ctx,
-                                                    PublicId verificationId) {
-        Objects.requireNonNull(actor, "actor");
-        Instant now = time.now();
-        StudentVerification target = requireVerification(verificationId);
+    private static String canonicalHash(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private String signature(ActiveTenant reviewer, StudentVerification target, long until) {
+        return hmacIndexer.index("verification/ADMIN_REVIEW|" + reviewer.tenantId() + "|" + reviewer.actorId().value()
+                + "|" + target.verificationId().value() + "|" + target.version() + "|" + target.material().latestVersion()
+                + "|" + until);
+    }
+
+    private static void requireReady(StudentVerification target, Long version) {
+        if (!target.material().ready() || version == null || version != target.material().latestVersion()) {
+            throw ErrorCode.CONFLICT.of("请查看最新已确认的材料版本");
+        }
+    }
+
+    private void requirePreview(ActiveTenant reviewer, StudentVerification target, ReviewCommand cmd) {
+        requireReady(target, cmd.expectedEvidenceVersion());
+        String token = cmd.reviewEvidenceToken();
+        if (reviewer.tenantId() != target.schoolId() || token == null || token.length() > 256) {
+            throw ErrorCode.ACCESS_DENIED.of("请重新查看材料");
+        }
+        int split = token.indexOf('.');
+        if (split < 1) throw ErrorCode.ACCESS_DENIED.of("预览回执无效");
+        long until;
+        try { until = Long.parseLong(token.substring(0, split)); }
+        catch (NumberFormatException malformed) { throw ErrorCode.ACCESS_DENIED.of("预览回执无效"); }
+        if (until <= time.now().getEpochSecond() || !java.security.MessageDigest.isEqual(
+                signature(reviewer, target, until).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                token.substring(split + 1).getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            throw ErrorCode.ACCESS_DENIED.of("预览回执已失效");
+        }
+    }
+
+    private Slot currentSlot(StudentVerification target) {
+        return verifications.slot(target.schoolId(), target.verificationId(), target.material().latestVersion())
+                .orElseThrow(() -> ErrorCode.CONFLICT.of("材料版本不存在"));
+    }
+
+    private StudentVerification ownedPending(ActiveTenant actor, PublicId id) {
+        StudentVerification target = requireVerification(id);
         if (!target.ownedBy(actor.actorId()) || target.schoolId() != actor.tenantId()) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("学生认证记录不存在");
         }
-        VerificationStatus effective = target.effectiveStatus(now);
-        if (effective != VerificationStatus.PENDING) {
-            throw ErrorCode.CONFLICT.of("认证记录当前状态为 " + effective + "，只有待审核（PENDING）的认证可以重签上传位");
+        if (target.effectiveStatus(time.now()) != VerificationStatus.PENDING || !target.verificationType().requiresUploadedEvidence()) {
+            throw ErrorCode.CONFLICT.of("当前申请不能上传材料");
         }
-        if (target.evidenceRef() == null) {
-            throw ErrorCode.CONFLICT.of("该认证类型不携带上传材料，没有可重签的上传位");
+        return target;
+    }
+
+    public ApplicationReceipt reissueEvidenceUpload(ActiveTenant actor, RequestContext ctx, PublicId id,
+                                                      long expectedVersion, Long resumeEvidenceVersion) {
+        Instant now = time.now();
+        StudentVerification target = ownedPending(actor, id);
+        String fingerprint = canonicalHash(id.value() + "|" + expectedVersion + "|" + resumeEvidenceVersion);
+        String key = ctx.hasIdempotencyKey() ? ctx.scopedIdempotencyKey(actor.actorId(), "verification.upload." + actor.tenantId()) : null;
+        if (key != null) {
+            var prior = idempotency.find(key);
+            if (prior.isPresent()) {
+                if (!fingerprint.equals(prior.get().requestFingerprint())) throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("上传意图已变化");
+                requireExpectedVersion(target.material().latestVersion(), Long.parseLong(prior.get().resultRef()));
+                return resumeSlot(actor, target, currentSlot(target));
+            }
         }
-        VerificationEvidencePort.SignedEvidenceUrl reissued = evidence.reissueUpload(target.evidenceRef(),
-                actor.actorId(), now, policy.evidenceUploadWindow());
-        audit.allow(actor, "verification.evidence.reissue-upload", "student_verification",
-                target.verificationId().value(), target.verificationType().name(), now, ctx.traceId());
-        return new ApplicationReceipt(target.verificationId(), effective, target.reviewDeadlineAt(),
-                reissued.url(), reissued.expiresAt(), false);
+        requireExpectedVersion(target.version(), expectedVersion);
+        if (resumeEvidenceVersion != null) {
+            requireExpectedVersion(target.material().latestVersion(), resumeEvidenceVersion);
+            Slot slot = currentSlot(target);
+            if (!("PURGED".equals(slot.status()) || "PURGING".equals(slot.status()))) {
+                return resumeSlot(actor, target, slot);
+            }
+            // 已认领清理的旧槽不能续签。与普通换版共用下方申请 CAS，避免覆盖另一设备的新版本。
+        }
+        var staged = evidence.stage(actor.actorId(), target.schoolId(), target.verificationType(), now, policy.evidenceUploadWindow());
+        return unitOfWork.inTransaction(() -> {
+            long nextNumber = target.material().latestVersion() + 1;
+            var next = verifications.update(target.withMaterial(new Material(Progress.UPLOADING, nextNumber,
+                    target.material().currentVersion(), null)), expectedVersion);
+            verifications.schedulePurge(target.schoolId(), id, now.plus(policy.accountDataRetention()));
+            insertSlot(next, staged);
+            if (key != null) idempotency.record(key, fingerprint, String.valueOf(nextNumber), now);
+            audit.allow(actor, "verification.evidence.replace", "student_verification", id.value(), "v" + nextNumber, now, ctx.traceId());
+            return receipt(next, staged.uploadUrl(), staged.uploadExpiresAt(), false);
+        });
+    }
+
+    private ApplicationReceipt resumeSlot(ActiveTenant actor, StudentVerification target, Slot slot) {
+        if (!"STAGED".equals(slot.status())) throw ErrorCode.CONFLICT.of("请新建上传版本");
+        var url = evidence.reissueUpload(slot.stagingKey(), actor.actorId(), time.now(), policy.evidenceUploadWindow());
+        verifications.renewSlot(slot, url.expiresAt(), url.expiresAt().plus(IN_FLIGHT_GRACE));
+        return receipt(target, url.url(), url.expiresAt(), false);
+    }
+
+    public StudentVerification confirmEvidence(ActiveTenant actor, RequestContext ctx, PublicId id, long evidenceVersion, long expectedVersion) {
+        StudentVerification before = ownedPending(actor, id);
+        requireExpectedVersion(before.material().latestVersion(), evidenceVersion);
+        if (before.material().ready()) return before;
+        requireExpectedVersion(before.version(), expectedVersion);
+        Slot slot = currentSlot(before);
+        if (!"STAGED".equals(slot.status())) throw ErrorCode.CONFLICT.of("材料槽已过期");
+        var frozen = evidence.freeze(slot.stagingKey(), slot.sealedKey(), time.now());
+        return unitOfWork.inTransaction(() -> {
+            StudentVerification target = ownedPending(actor, id);
+            requireExpectedVersion(target.material().latestVersion(), evidenceVersion);
+            if (target.material().ready()) return target;
+            requireExpectedVersion(target.version(), expectedVersion);
+            var saved = verifications.update(target.withMaterial(new Material(Progress.READY, evidenceVersion, evidenceVersion, null)), expectedVersion);
+            verifications.confirmSlot(slot, frozen);
+            audit.allow(actor, "verification.evidence.confirm", "student_verification", id.value(), "v" + evidenceVersion, time.now(), ctx.traceId());
+            return saved;
+        });
+    }
+
+    public int reclaimEvidence(int limit) {
+        int deleted = 0;
+        for (Slot slot : verifications.dueSlots(time.now(), limit)) {
+            if (!verifications.claimPurge(slot, time.now())) continue;
+            try {
+                evidence.purge(slot.stagingKey());
+                if (slot.sealedKey() != null) evidence.purge(slot.sealedKey());
+                verifications.completePurge(slot);
+                deleted++;
+            } catch (RuntimeException failed) {
+                verifications.retryPurge(slot, time.now().plusSeconds(300));
+                System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING, "认证材料清除失败，已安排重试");
+            }
+        }
+        return deleted;
     }
 
     /** 同源代理写入上限：证据照片远小于此；设上限只为挡住把整段请求内存吃满的异常请求。 */
@@ -466,11 +672,11 @@ public class StudentVerificationApplicationService {
 
     /** 同源代理写入的流式入口：按上限封顶后再进堆（CT-D2，与媒体代理上传同一防线）。 */
     public void storeProxiedEvidence(ActiveTenant actor, RequestContext ctx, PublicId verificationId,
-                                     InputStream payload) {
+                                     long evidenceVersion, InputStream payload) {
         Objects.requireNonNull(payload, "payload");
         // 封顶读内联在 identity（JDK 直实现）：identity→platform 是依赖环不可引；
         // 与 platform/media 的 readCapped 同语义（读满上限即抛），后续下沉 kernel 时统一。
-        storeProxiedEvidence(actor, ctx, verificationId,
+        storeProxiedEvidence(actor, ctx, verificationId, evidenceVersion,
                 readCappedEvidence(payload, MAX_PROXIED_EVIDENCE_BYTES));
     }
 
@@ -502,7 +708,7 @@ public class StudentVerificationApplicationService {
      * 地址的直传 PUT（补传覆盖同一 key）。动作落审计。
      */
     public void storeProxiedEvidence(ActiveTenant actor, RequestContext ctx, PublicId verificationId,
-                                     byte[] payload) {
+                                     long evidenceVersion, byte[] payload) {
         Objects.requireNonNull(actor, "actor");
         if (payload == null || payload.length == 0) {
             throw ErrorCode.VALIDATION_FAILED.of("材料内容为空");
@@ -523,9 +729,21 @@ public class StudentVerificationApplicationService {
         if (target.evidenceRef() == null) {
             throw ErrorCode.CONFLICT.of("该认证类型不携带上传材料，没有可写入的材料槽");
         }
-        evidence.putBytes(target.evidenceRef(), payload);
+        requireExpectedVersion(target.material().latestVersion(), evidenceVersion);
+        Slot slot = currentSlot(target);
+        if (!"STAGED".equals(slot.status()) || !time.now().isBefore(slot.uploadExpiresAt())) {
+            throw ErrorCode.CONFLICT.of("请重新获取上传位");
+        }
+        evidence.putBytes(slot.stagingKey(), payload);
         audit.allow(actor, "verification.evidence.proxy-upload", "student_verification",
                 target.verificationId().value(), target.verificationType().name(), now, ctx.traceId());
+    }
+
+    /** 咨询对方的当前本校认证，校级阅读规则由同一页的读者快照承接。 */
+    public boolean verifiedAtSchool(PublicId accountId, long schoolId) {
+        Instant now = time.now();
+        return verifications.findLatestForAccount(accountId, schoolId, now)
+                .map(latest -> latest.effectiveStatus(now).verified()).orElse(false);
     }
 
     /** 认证状态快照：内容/搜索上下文按此组装 {@code ViewerAccess}，不读认证记录本身。 */
@@ -589,6 +807,16 @@ public class StudentVerificationApplicationService {
         }
     }
 
+    SchoolAccessPolicy requireWritablePolicy(long schoolId) {
+        requireSchool(schoolId).requireAcceptsWrites();
+        return requirePolicy(schoolId);
+    }
+
+    void workflowPublished(long schoolId, PublicId actor, String traceId) {
+        publishPolicyChange(requirePolicy(schoolId), actor, traceId);
+        unitOfWork.afterCommit(() -> policyChangeListener.accept(schoolId));
+    }
+
     public SchoolAccessPolicy requirePolicy(long schoolId) {
         Instant now = time.now();
         return policies.findBySchoolId(schoolId).orElseGet(() -> {
@@ -636,7 +864,8 @@ public class StudentVerificationApplicationService {
 
     private void publishChange(VerificationStatus previous, StudentVerification after, SchoolAccessPolicy currentPolicy,
                                String traceId) {
-        StudentVerificationChanged payload = new StudentVerificationChanged(after.verificationId(), after.accountId(),
+        StudentVerificationChanged payload = new StudentVerificationChanged(after.verificationId().value(),
+                after.accountId().value(),
                 after.schoolId(), previous, after.status(), time.now(), currentPolicy.policyVersion());
         events.publish(envelopes.create(EventKind.STUDENT_VERIFICATION_CHANGED, after.verificationId().value(),
                 after.schoolId(), traceId, payload));
@@ -657,7 +886,7 @@ public class StudentVerificationApplicationService {
 
     private void scheduleEvidencePurge(StudentVerification saved, Instant purgeAt, String reason) {
         if (saved.evidenceRef() != null) {
-            evidence.schedulePurge(saved.evidenceRef(), purgeAt, reason);
+            verifications.schedulePurge(saved.schoolId(), saved.verificationId(), purgeAt);
         }
     }
 
@@ -736,7 +965,14 @@ public class StudentVerificationApplicationService {
                                  String reason,
                                  long expectedVersion,
                                  String otpCode,
-                                 Instant expiresAt) {
+                                 Instant expiresAt, Long expectedEvidenceVersion, String reviewEvidenceToken) {
+
+        public ReviewCommand(PublicId verificationId, ReviewDecision decision, String reason,
+                             long expectedVersion, String otpCode, Instant expiresAt) {
+            this(verificationId, decision, reason, expectedVersion, otpCode, expiresAt, null, null);
+        }
+
+        @Override public String toString() { return "ReviewCommand{" + decision + "}"; }
 
         /** 兼容旧调用：不带有效期时走学校默认有效期。 */
         public ReviewCommand(PublicId verificationId, ReviewDecision decision, String reason,
@@ -783,7 +1019,8 @@ public class StudentVerificationApplicationService {
 
     public record ChangePolicyCommand(long schoolId,
                                       SchoolAccessPolicyMode mode,
-                                      boolean studentVerificationEnabled,
+                                      Boolean studentVerificationEnabled,
+                                      long expectedVersion,
                                       String reason,
                                       String otpCode) {
 
@@ -792,7 +1029,10 @@ public class StudentVerificationApplicationService {
         }
     }
 
-    public record ReviewQueueQuery(VerificationStatus status, Long schoolId, PublicId cursor, int limit) {
+    public record ReviewQueueQuery(VerificationStatus status, Long schoolId, PublicId cursor, int limit, Progress progress) {
+        public ReviewQueueQuery(VerificationStatus status, Long schoolId, PublicId cursor, int limit) {
+            this(status, schoolId, cursor, limit, null);
+        }
 
         public ReviewQueueQuery {
             Objects.requireNonNull(status, "status");
@@ -800,7 +1040,8 @@ public class StudentVerificationApplicationService {
         }
     }
 
-    public record EvidenceQueryCommand(PublicId verificationId, String purpose) {
+    public record EvidenceQueryCommand(PublicId verificationId, String purpose, Long evidenceVersion) {
+        public EvidenceQueryCommand(PublicId id, String purpose) { this(id, purpose, null); }
 
         public EvidenceQueryCommand {
             Objects.requireNonNull(verificationId, "verificationId");
@@ -817,7 +1058,7 @@ public class StudentVerificationApplicationService {
                                      Instant reviewDeadlineAt,
                                      String uploadUrl,
                                      Instant uploadExpiresAt,
-                                     boolean replayed) {
+                                     boolean replayed, long version, long evidenceVersion, Progress evidenceProgress) {
 
         public ApplicationReceipt {
             Objects.requireNonNull(verificationId, "verificationId");

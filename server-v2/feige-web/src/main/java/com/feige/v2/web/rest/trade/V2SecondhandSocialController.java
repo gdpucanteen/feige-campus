@@ -6,10 +6,13 @@ import java.util.Objects;
 import com.feige.v2.commerce.application.BrowseHistoryApplicationService;
 import com.feige.v2.commerce.application.SecondhandCatalogApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandSettingsApplicationService;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.application.SellerFollowApplicationService;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -18,7 +21,6 @@ import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.port.ConversationListingLinkPort;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
-import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -48,6 +50,12 @@ public class V2SecondhandSocialController {
     private final DirectMessageApplicationService messages;
     private final ConversationListingLinkPort listingLinks;
     private final StudentVerificationApplicationService profiles;
+    private SecondhandSettingsApplicationService secondhandSettings;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSecondhandSettings(SecondhandSettingsApplicationService settings) {
+        this.secondhandSettings = Objects.requireNonNull(settings, "settings");
+    }
 
     public V2SecondhandSocialController(SellerFollowApplicationService follows,
                                         BrowseHistoryApplicationService history,
@@ -72,7 +80,8 @@ public class V2SecondhandSocialController {
     public FollowStateView follow(@PathVariable String id, HttpServletRequest request) {
         requireIdempotencyKey(request, "关注卖家");
         ActiveTenant actor = V2Requests.tenant(request);
-        return toView(follows.follow(actor, requireId(id)));
+        PublicId sellerId = requireId(id);
+        return toView(follows.follow(actor, sellerId));
     }
 
     /** 取消关注（幂等）。 */
@@ -115,12 +124,8 @@ public class V2SecondhandSocialController {
                                        @RequestParam(defaultValue = "20") int limit,
                                        HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        String trimmed = blankToNull(cursor);
-        if (trimmed != null && !PublicId.isValid(trimmed)) {
-            throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
-        }
         CursorPage<BrowseHistoryApplicationService.HistoryItem> page =
-                history.myHistory(actor, trimmed, clamp(limit));
+                history.myHistory(actor, blankToNull(cursor), clamp(limit));
         return new BrowseHistoryView(page.items().stream()
                 .map(item -> new BrowseItemView(item.listingId(), item.firstAt(), item.lastAt()))
                 .toList(), page.nextCursor(), page.hasMore());
@@ -132,6 +137,19 @@ public class V2SecondhandSocialController {
     public void clearHistory(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         history.clearAll(actor);
+    }
+
+    /**
+     * 删除单条浏览足迹（契约 {@code DELETE /users/browse-history/{listingId}}，204）。
+     *
+     * <p>幂等：行不存在同样 204；只动本人租户内的行（tenant+user+listing 三键删除，
+     * 不接受请求体/查询参数携带的任何租户或用户事实）。
+     */
+    @DeleteMapping("/users/browse-history/{listingId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeHistoryItem(@PathVariable String listingId, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        history.remove(actor, requireId(listingId));
     }
 
     // ------------------------------------------------------------------ P2-6 我想要（拉起卖家会话）
@@ -154,8 +172,7 @@ public class V2SecondhandSocialController {
         }
         SocialCommandContext ctx = socialContext(request);
         DirectMessageApplicationService.DmConversationView view =
-                messages.openView(ctx, listing.sellerId());
-        listingLinks.bind(actor.tenantId(), view.conversationId(), listingId);
+                messages.openListingView(ctx, listing.sellerId(), listingId);
         return new WantChatView(view.conversationId().value(), listing.sellerId().value());
     }
 
@@ -173,6 +190,25 @@ public class V2SecondhandSocialController {
     public CatalogView conditions() {
         return new CatalogView(catalog.publicConditions().stream()
                 .map(c -> new CatalogItemView(c.code(), c.name(), c.sortOrder())).toList());
+    }
+
+    /** School-scoped active disclosure templates for the listing publish/edit page. */
+    @GetMapping("/secondhand/category-disclosure-templates")
+    public CategoryDisclosureTemplatesView categoryDisclosureTemplates(HttpServletRequest request,
+                                                                        jakarta.servlet.http.HttpServletResponse response) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        response.setHeader("Cache-Control", "private, no-store");
+        var saved = secondhandSettings.find(actor.tenantId())
+                .map(SecondhandSettingsApplicationService.Saved::settings)
+                .orElseGet(SecondhandGlobalSettings::defaults);
+        if (saved.categoryDisclosureTemplates().categories().isEmpty()) {
+            return new CategoryDisclosureTemplatesView(List.of());
+        }
+        var names = catalog.adminCategories().stream().collect(java.util.stream.Collectors.toMap(
+                SecondhandCatalogApplicationService.CategoryAdminView::code, SecondhandCatalogApplicationService.CategoryAdminView::name));
+        return new CategoryDisclosureTemplatesView(saved.categoryDisclosureTemplates().categories().stream()
+                .filter(SecondhandGlobalSettings.CategoryDisclosureTemplate::enabled)
+                .map(template -> toDisclosureTemplateView(template, names.get(template.categoryCode()))).toList());
     }
 
     // ------------------------------------------------------------------ 契约形状
@@ -200,6 +236,27 @@ public class V2SecondhandSocialController {
 
     public record CatalogView(List<CatalogItemView> items) {
     }
+
+    private static CategoryDisclosureTemplateView toDisclosureTemplateView(
+            SecondhandGlobalSettings.CategoryDisclosureTemplate template, String name) {
+        return new CategoryDisclosureTemplateView(template.categoryCode(), name, template.version(),
+                template.fields().stream().map(field -> new DisclosureFieldView(field.code(), field.label(),
+                        field.type(), field.required(), field.hint(), field.maxLength(),
+                        field.options().stream().map(option -> new DisclosureOptionView(option.value(), option.label()))
+                                .toList(),
+                        field.requiresPhoto())).toList());
+    }
+
+    public record CategoryDisclosureTemplatesView(List<CategoryDisclosureTemplateView> categories) { }
+
+    public record CategoryDisclosureTemplateView(String categoryCode, String categoryName,
+                                                 int version, List<DisclosureFieldView> fields) { }
+
+    public record DisclosureFieldView(String code, String label,
+            SecondhandGlobalSettings.DisclosureFieldType type, boolean required, String hint, int maxLength,
+            List<DisclosureOptionView> options, boolean requiresPhoto) { }
+
+    public record DisclosureOptionView(String value, String label) { }
 
     // ------------------------------------------------------------------ 内部
 

@@ -7,18 +7,20 @@ import static org.jooq.impl.DSL.table;
 
 import java.util.Objects;
 import com.feige.v2.commerce.port.SecondhandSellerSummaryRepository;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.id.PublicId;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record1;
 import org.jooq.Record2;
+import org.jooq.Record3;
 import org.jooq.Table;
 
 /**
  * 卖家成交/评价概览（V65 批次）的 jOOQ 直读：两条 COUNT/AVG，各一行，无写路径。
  *
- * <p>事实源都是既有表：成交件数取 {@code secondhand_order}（卖家侧 COMPLETED 终态，
+ * <p>事实源都是既有表：成交件数取 {@code secondhand_order}（卖家侧 COMPLETED 终态，排除测试订单，退款与赠送按学校策略过滤，
  * 走 {@code idx_sh_order_seller (seller_id, id)} 前缀 + 租户谓词）；评分聚合取
  * {@code secondhand_transaction_rating}（{@code rated_side='BUYER'} = 买家评卖家，
  * 即卖家收到的评分，走 {@code idx_sh_rating_ratee (tenant_id, ratee_id, created_at)}）。
@@ -35,6 +37,12 @@ public final class JooqSecondhandSellerSummaryRepository implements SecondhandSe
             field(name("secondhand_order", "seller_id"), byte[].class);
     private static final Field<String> ORDER_STATE =
             field(name("secondhand_order", "order_state"), String.class);
+    private static final Field<String> ORDER_PAYMENT_STATE =
+            field(name("secondhand_order", "payment_state"), String.class);
+    private static final Field<Boolean> FREE_GIFT =
+            field(name("secondhand_order", "free_gift"), Boolean.class);
+    private static final Field<Boolean> REPORTING_TEST_ORDER =
+            field(name("secondhand_order", "reporting_test_order"), Boolean.class);
 
     private static final Field<Long> RATING_TENANT_ID =
             field(name("secondhand_transaction_rating", "tenant_id"), Long.class);
@@ -52,14 +60,59 @@ public final class JooqSecondhandSellerSummaryRepository implements SecondhandSe
     }
 
     @Override
-    public long countSold(long tenantId, PublicId sellerUserId) {
+    public long countSold(long tenantId, PublicId sellerUserId,
+                          SecondhandGlobalSettings.SellerCountPolicy policy) {
         Objects.requireNonNull(sellerUserId, "sellerUserId");
-        Long count = dsl.selectCount().from(ORDERS)
-                .where(ORDER_TENANT_ID.eq(tenantId))
+        Objects.requireNonNull(policy, "policy");
+        var scope = ORDER_TENANT_ID.eq(tenantId)
                 .and(ORDER_SELLER_ID.eq(UuidBytes.toBytes(sellerUserId.uuid())))
                 .and(ORDER_STATE.eq("COMPLETED"))
-                .fetchOne(0, long.class);
+                .and(REPORTING_TEST_ORDER.isFalse());
+        if (!policy.includeFullyRefunded()) {
+            scope = scope.and(ORDER_PAYMENT_STATE.ne("REFUNDED_FULL"));
+        }
+        if (!policy.includePartiallyRefunded()) {
+            scope = scope.and(ORDER_PAYMENT_STATE.ne("REFUNDED_PARTIAL"));
+        }
+        if (!policy.includeFreeGifts()) {
+            scope = scope.and(FREE_GIFT.isFalse());
+        }
+        Long count = dsl.selectCount().from(ORDERS).where(scope).fetchOne(0, long.class);
         return count == null ? 0L : count;
+    }
+
+    @Override
+    public SoldCountPreview previewSoldCount(long tenantId,
+                                             SecondhandGlobalSettings.SellerCountPolicy current,
+                                             SecondhandGlobalSettings.SellerCountPolicy proposed) {
+        Objects.requireNonNull(current, "current");
+        Objects.requireNonNull(proposed, "proposed");
+        long currentCount = 0;
+        long proposedCount = 0;
+        long affectedOrders = 0;
+        for (Record3<String, Boolean, Integer> group : dsl
+                .select(ORDER_PAYMENT_STATE, FREE_GIFT, org.jooq.impl.DSL.count())
+                .from(ORDERS)
+                .where(ORDER_TENANT_ID.eq(tenantId))
+                .and(ORDER_STATE.eq("COMPLETED"))
+                .and(REPORTING_TEST_ORDER.isFalse())
+                .groupBy(ORDER_PAYMENT_STATE, FREE_GIFT)
+                .fetch()) {
+            long count = group.value3();
+            boolean before = included(current, group.value1(), Boolean.TRUE.equals(group.value2()));
+            boolean after = included(proposed, group.value1(), Boolean.TRUE.equals(group.value2()));
+            if (before) currentCount += count;
+            if (after) proposedCount += count;
+            if (before != after) affectedOrders += count;
+        }
+        return new SoldCountPreview(currentCount, proposedCount, affectedOrders);
+    }
+
+    private static boolean included(SecondhandGlobalSettings.SellerCountPolicy policy,
+                                    String paymentState, boolean freeGift) {
+        return (policy.includeFreeGifts() || !freeGift)
+                && (policy.includeFullyRefunded() || !"REFUNDED_FULL".equals(paymentState))
+                && (policy.includePartiallyRefunded() || !"REFUNDED_PARTIAL".equals(paymentState));
     }
 
     @Override

@@ -56,7 +56,9 @@ import com.feige.v2.kernel.id.PublicId;
     }
 
     public enum NotificationTargetType {
-        CONTENT, COMMENT, USER, CONVERSATION
+        CONTENT, COMMENT, USER, CONVERSATION, DIRECT_MESSAGE,
+        /** 二手商品（V65 收藏已带 LISTING 目标；举报结果通知补位，W2-I-P2-005 收口） */
+        LISTING
     }
 
     public Notification {

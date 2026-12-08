@@ -1,5 +1,6 @@
 {
   "course": {
+    "@review": "needs-native-review",
     "import": "時間割をインポート",
     "remind": "授業リマインダー",
     "today": "今日",

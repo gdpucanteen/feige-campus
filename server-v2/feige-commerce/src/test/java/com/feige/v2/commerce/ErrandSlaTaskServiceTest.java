@@ -45,9 +45,15 @@ class ErrandSlaTaskServiceTest {
 
     private final ErrandSlaTaskRepository tasks = new ErrandSlaTaskRepository() {
         @Override
+        public java.util.List<SlaTaskRow> openForOrders(long tenantId, java.util.List<PublicId> orderIds) {
+            return taskStore.values().stream().filter(row -> row.tenantId() == tenantId
+                    && row.status() == SlaTaskStatus.OPEN && orderIds.contains(row.orderId())).toList();
+        }
+
+        @Override
         public boolean insert(SlaTaskRow row) {
             // (tenant, order, kind) 唯一裁决在 fake 里同样生效
-            if (taskStore.values().stream().anyMatch(existing -> existing.tenantId() == row.tenantId()
+            if (taskStore.values().stream().anyMatch(existing -> existing.status() == SlaTaskStatus.OPEN && existing.tenantId() == row.tenantId()
                     && existing.orderId().equals(row.orderId()) && existing.kind() == row.kind())) {
                 return false;
             }
@@ -66,6 +72,11 @@ class ErrandSlaTaskServiceTest {
         }
 
         @Override
+        public Optional<SlaTaskRow> findSummary(long tenantId, PublicId id) {
+            return find(tenantId, id).map(SlaTaskRow::withoutResult);
+        }
+
+        @Override
         public Optional<SlaTaskRow> find(long tenantId, PublicId id) {
             return Optional.ofNullable(taskStore.get(id.value())).filter(row -> row.tenantId() == tenantId);
         }
@@ -73,7 +84,28 @@ class ErrandSlaTaskServiceTest {
         @Override
         public Optional<SlaTaskRow> findByDedupe(long tenantId, PublicId orderId, ErrandSlaTaskKind kind) {
             return taskStore.values().stream().filter(row -> row.tenantId() == tenantId
-                    && row.orderId().equals(orderId) && row.kind() == kind).findFirst();
+                    && row.orderId().equals(orderId) && row.kind() == kind)
+                    .sorted(Comparator.comparing(row -> row.status() != SlaTaskStatus.OPEN)).findFirst();
+        }
+
+        @Override
+        public CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit, boolean includeResult) {
+            var rows = taskStore.values().stream()
+                    .filter(row -> row.tenantId() == anchor.tenantId() && row.orderId().equals(anchor.orderId())
+                            && row.kind() == anchor.kind())
+                    .filter(row -> before == null || row.id().value().compareTo(before.value()) < 0)
+                    .sorted(java.util.Comparator.comparing((SlaTaskRow row) -> row.id().value()).reversed())
+                    .limit((long) limit + 1).map(row -> includeResult ? row : row.withoutResult()).toList();
+            var items = rows.subList(0, Math.min(rows.size(), limit));
+            return CursorPage.of(items, rows.size() > limit ? items.getLast().id().value() : null);
+        }
+
+        @Override
+        public CursorPage<SlaTaskRow> page(long tenantId, SlaTaskStatus status, ErrandSlaLayer layer,
+                                           ErrandSlaTaskKind kind, String cursor, int limit, boolean includeResult) {
+            var result = page(tenantId, status, layer, kind, cursor, limit);
+            return includeResult ? result : new CursorPage<>(result.items().stream().map(SlaTaskRow::withoutResult).toList(),
+                    result.nextCursor(), result.hasMore());
         }
 
         @Override
@@ -139,6 +171,13 @@ class ErrandSlaTaskServiceTest {
         public Optional<AppealRow> findByOrder(long tenantId, PublicId orderId) {
             return appealStore.values().stream().filter(row -> row.tenantId() == tenantId
                     && row.orderId().equals(orderId)).findFirst();
+        }
+
+        @Override
+        public List<AppealSummary> summaries(long tenantId, AppealStatus status) {
+            return list(tenantId, status).stream().map(row -> new AppealSummary(row.id(), row.orderId(),
+                    row.appealedBy(), row.status(), row.resolvedBy(), row.resolvedAt(),
+                    row.createdAt(), row.updatedAt(), row.rowVersion())).toList();
         }
 
         @Override
@@ -253,6 +292,19 @@ class ErrandSlaTaskServiceTest {
         assertThatThrownBy(() -> service.close(TENANT, PublicId.random(), "关一个不存在的任务", ADMIN))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode().name()).isEqualTo("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    void newRoundPreservesClosedTaskAndReusesOnlyTheOpenRound() {
+        var kind = ErrandSlaTaskKind.RECEIPT_LOCKED;
+        var previous = service.openTask(TENANT, ORDER, kind, ErrandSlaLayer.WARN, T0, ADMIN, ADMIN).task();
+        var closed = service.close(TENANT, previous.id(), "contacted rider", ADMIN);
+        var next = service.openTask(TENANT, ORDER, kind, ErrandSlaLayer.WARN, T0, null, ADMIN);
+        assertThat(next.deduped()).isFalse();
+        assertThat(next.task().id()).isNotEqualTo(previous.id());
+        assertThat(tasks.find(TENANT, previous.id())).contains(closed);
+        assertThat(service.openTask(TENANT, ORDER, kind, ErrandSlaLayer.WARN, T0, null, ADMIN).task())
+                .isEqualTo(next.task());
     }
 
     @Test

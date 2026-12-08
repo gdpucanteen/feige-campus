@@ -70,7 +70,7 @@ public class V2GrowthController {
     @PostMapping("/me/sign-in")
     public SignInView signIn(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        GrowthApplicationService.SignInView view = growth.signIn(actor.actorId());
+        GrowthApplicationService.SignInView view = growth.signIn(actor);
         return new SignInView(view.signDate().toString(), view.streakDays(), view.pointsEarned(),
                 view.levelLabel());
     }

@@ -23,43 +23,21 @@ events:
     eventType: notification.issued
     eventVersion: 1
     aggregateType: notification
-    producer: platform
+    producer: social
     category: NOTIFY
     priority: NORMAL
     consumedBy: [notification-store, push-adapter, badge-cache]
     payload:
       type: object
-      required: [notificationId, recipientUserId, category, dedupeKey, issuedAt]
+      required: [recipientId, action, targetId, scopedIdempotencyKey]
       additionalProperties: false
       properties:
-        notificationId:
-          type: string
-          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        recipientUserId:
-          type: string
-          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        category: { type: string, enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER] }
-        actorIds:
-          type: array
-          minItems: 1
-          maxItems: 50
-          items:
-            type: string
-            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-          description: 触发本次通知的全部操作者；聚合窗口只合并 actor 集合，不跨操作者串事件
-        dedupeKey: { type: string, maxLength: 128, description: 与 eventId 一起构成落库唯一键，重复投递只有一条事实 }
-        targetType: { type: string, maxLength: 32 }
-        targetId:
-          type: ['string', 'null']
-          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-        title: { type: string, maxLength: 120 }
-        body: { type: string, maxLength: 500 }
-        accessRequired:
-          type: boolean
-          description: true 表示消费端展示前必须再走一次 ContentAccessPolicy 判定
-        policyVersion: { type: integer, format: int64, minimum: 0 }
-        deepLink: { type: string, maxLength: 200, pattern: '^/api/v2/.*$|^(/[a-zA-Z0-9_\-/])*$' }
-        issuedAt: { type: string, format: date-time }
+        recipientId: { type: string, format: uuid }
+        action: { type: string }
+        targetId: { type: string, format: uuid }
+        contentId: { type: [string, 'null'], format: uuid }
+        scopedIdempotencyKey: { type: string }
+        route: { type: [string, 'null'], maxLength: 255 }
   chat.messageRouted:
     eventType: chat.messageRouted
     eventVersion: 1

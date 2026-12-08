@@ -76,6 +76,15 @@
       </template>
       <p class="v2-security__note">{{ t('admin.v2.security.mfaNote') }}</p>
 
+      <el-alert
+        v-if="mfaStatus !== null"
+        class="v2-security__alert"
+        :type="mfaStatus.enrolled ? 'success' : 'info'"
+        :closable="false"
+        :title="mfaStatus.enrolled ? t('admin.v2.security.mfaBound') : t('admin.v2.security.mfaUnbound')"
+      />
+      <p v-else-if="mfaStatusError !== ''" class="v2-security__error">{{ mfaStatusError }}</p>
+
       <template v-if="mfaChallenge === null">
         <el-form label-width="128px" class="v2-security__form">
           <el-form-item :label="t('admin.v2.security.mfaPasswordLabel')">
@@ -318,6 +327,7 @@ import {
   changePassword,
   enrollMfa,
   enrollSecurityQuestions,
+  getMfaStatus,
   getSecurityQuestionStatus,
   listSessions,
   revokeSession,
@@ -325,6 +335,7 @@ import {
   type AuthSession,
   type ChangePasswordResult,
   type MfaEnrollChallenge,
+  type MfaStatusView,
   type MfaVerifyResult,
   type SecurityQuestionOption,
   type SecurityQuestionStatus,
@@ -398,6 +409,23 @@ const mfaPassword = ref('')
 const mfaVerifying = ref(false)
 const mfaError = ref('')
 
+// 绑定状态回显（GET /api/v2/auth/mfa/status，契约 authMfaStatus）：
+// 只提供"发起绑定"按钮而不回显绑定事实，已绑定的管理员会误以为自己还没绑过、
+// 在意安全的人也无从确认当前状态。拉取失败不许静默吞——静默等于把"未知"伪装成"未绑定"，
+// 与密保块同一口径：错误走 v2-security__error 上屏（describeActionFailure）。
+const mfaStatus = ref<MfaStatusView | null>(null)
+const mfaStatusError = ref('')
+
+async function loadMfaStatus(): Promise<void> {
+  try {
+    mfaStatus.value = await getMfaStatus()
+    mfaStatusError.value = ''
+  } catch (cause) {
+    mfaStatus.value = null
+    mfaStatusError.value = describeActionFailure(cause)
+  }
+}
+
 async function enrollMfaAction(): Promise<void> {
   if (mfaEnrolling.value) return
   if (mfaPassword.value.length < 8) {
@@ -439,6 +467,8 @@ async function verifyMfaAction(): Promise<void> {
       // 绑定成功：挑战使命完成，收起挑战面；恢复码（若下发）只展示这一次。
       mfaChallenge.value = null
       mfaCode.value = ''
+      // 绑定事实变了：重拉状态让"已绑定"回显立即成立
+      void loadMfaStatus()
     }
   } catch (cause) {
     mfaError.value = describeActionFailure(cause)
@@ -581,6 +611,7 @@ function onRevoke(session: AuthSession): void {
 defineExpose({
   currentPassword, newPassword, confirmPassword, changing,
   mfaChallenge, mfaResult, mfaCode, mfaEnrolling, mfaVerifying, mfaError,
+  mfaStatus, mfaStatusError, loadMfaStatus,
   sessions, MFA_CODE_PATTERN,
   sqStatus, sqEnrolledKeys, sqPicks, sqAnswers, sqBusy,
   changePasswordAction, enrollMfaAction, verifyMfaAction, onDiscardMfa, revoke,
@@ -589,6 +620,7 @@ defineExpose({
 
 onMounted(() => {
   void sessions.reload()
+  void loadMfaStatus()
   void loadSecurityQuestions()
 })
 </script>

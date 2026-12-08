@@ -33,7 +33,9 @@
 <script setup lang="ts">
 /**
  * Threads 式底部滑出面板（通用壳）：统一动画体系。
- * 打开：遮罩淡入 200ms + 面板自底部 translateY(100%)→0，300ms，cubic-bezier(0.32,0.72,0,1)（末段减速回弹）。
+ * 打开：遮罩淡入 200ms + 面板自底部上滑 24rpx→0，300ms，cubic-bezier(0.32,0.72,0,1)（末段减速回弹）。
+ *      位移只取 24rpx、且不设静态 transform:translateY(100%)——本仓库实测过动画被整体冻结在首帧的
+ *      环境，那种写法会让面板永远停在视口外（表现为"点了发布/更多，只有遮罩变暗、弹层不出来"）。
  * 关闭：面板反向滑出 200ms（稍快），遮罩同步淡出；点遮罩/✕ 关闭。
  * 所有移动端弹层的统一容器；内容用默认插槽自由组合；纯动作列表请用 FeigeActionSheet（内部即本壳）。
  *
@@ -141,7 +143,7 @@ function close(): void {
 /* 遮罩：rgba(0,0,0,0.5) 半透明黑（小程序无 backdrop-filter，直接用纯色），淡入淡出 200ms */
 .feige-sheet-mask {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   background: rgba(0, 0, 0, 0.5);
   /* 高于 H5 全局底栏（--feige-z-nav, 1200）：弹层打开时底栏一并压暗，不被浮在其上。
      层级统一走令牌，禁止再写裸数字。 */
@@ -149,7 +151,9 @@ function close(): void {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  opacity: 0;
+  /* 静态就给到 1：动画只负责"从 0 淡入"。若动画被禁用/冻结在首帧，
+     遮罩仍可见可点（否则会出现"整屏点不动但看不到任何东西"的死区）。 */
+  opacity: 1;
   animation: feige-mask-in 200ms ease-out forwards;
 }
 .feige-sheet-mask--closing {
@@ -167,22 +171,31 @@ function close(): void {
 /* 面板：顶部左右圆角 28rpx，底部 0；自底部滑入，末段减速（cubic-bezier 自带轻微回弹感） */
 .feige-sheet {
   width: 100%;
+  /* 遮罩是 row 方向的 flex 容器：width:100% 是 content-box 基准，padding 会额外加在左右，
+     面板因此比屏幕宽 48rpx（右侧圆角和右边距整段跑到屏幕外）。 */
+  box-sizing: border-box;
   background: var(--feige-bg);
   border-radius: var(--feige-radius-lg) var(--feige-radius-lg) 0 0;
   padding: 16rpx 24rpx calc(20rpx + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  transform: translateY(100%);
+  /* 入场位移刻意只做 24rpx（≈12px），且不再写静态 transform:translateY(100%)：
+     原来"静态整屏外 + 动画负责抬进来"的写法一旦动画被禁用/冻结在首帧，
+     面板就永远停在视口下方——用户看到遮罩变暗、面板却"弹不出来"，点什么都没反应
+     （发布页创作栏、emoji 面板踩过同一坑）。现在最坏情况只少 12px 下边距，内容仍可点。 */
   animation: feige-sheet-rise 300ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
-  /* raised：H5 全局底栏（#h5-bottomnav）覆盖面板底部，内含底部操作钮的面板需抬高避让 */
-  &--raised { padding-bottom: calc(20rpx + 130rpx + env(safe-area-inset-bottom)); }
+  /* raised：内含底部操作钮的面板，H5 上要给全局底栏让位。
+     底栏只在 tab 语义页存在（app.ts 非 tab 页把 --h5-bottomnav-h 写 0px），
+     所以这里不能用固定 130rpx——非 tab 页（发帖/详情/设置…）会白留 68px 空档。
+     var 未定义时回落到 env(safe-area-inset-bottom)：weapp 走这条，保住 Home 指示条间距。 */
+  &--raised { padding-bottom: calc(20rpx + var(--h5-bottomnav-h, env(safe-area-inset-bottom))); }
   &--closing {
     animation: feige-sheet-drop 200ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
   }
 }
 @keyframes feige-sheet-rise {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
+  from { transform: translateY(24rpx); opacity: 0.92; }
+  to { transform: translateY(0); opacity: 1; }
 }
 @keyframes feige-sheet-drop {
   from { transform: translateY(0); }

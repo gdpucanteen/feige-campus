@@ -27,23 +27,32 @@ public class V2AdminErrandRatingController {
     }
 
     private final ErrandRatingService ratings;
+    private final com.feige.v2.platform.operation.AdminAuditService audit;
 
-    public V2AdminErrandRatingController(ErrandRatingService ratings) {
+    public V2AdminErrandRatingController(ErrandRatingService ratings, com.feige.v2.platform.operation.AdminAuditService audit) {
         this.ratings = ratings;
+        this.audit = audit;
     }
 
     @GetMapping("/{id}/rating")
     public List<AdminErrandRatingView> orderRatings(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         PublicId orderId = requireId(id);
-        return ratings.adminView(admin.tenantId(), orderId).stream()
-                .map(V2AdminErrandRatingController::viewOf)
+        boolean includeText = com.feige.v2.web.security.AdminPermissionInterceptor.hasPermission(request,
+                com.feige.v2.identity.application.AdminPermissionCatalog.ERRAND_FULFILLMENT);
+        var rows = ratings.adminView(admin.tenantId(), orderId, includeText);
+        if (includeText && !rows.isEmpty()) {
+            audit.record(admin, com.feige.v2.platform.operation.AdminAuditService.SensitiveAction.ERRAND_SENSITIVE_ORDER_VIEW,
+                    "errand_order", orderId, "查看跑腿评价详情", null, null, "rating",
+                    V2AdminRequests.clientIp(request), com.feige.v2.web.error.TraceIdFilter.of(request));
+        }
+        return rows.stream().map(row -> viewOf(row, includeText))
                 .toList();
     }
 
-    private static AdminErrandRatingView viewOf(ErrandRating rating) {
+    private static AdminErrandRatingView viewOf(ErrandRating rating, boolean includeText) {
         return new AdminErrandRatingView(rating.raterRole().name(), rating.stars(), rating.tags(),
-                rating.comment(), rating.raterAccountId().uuid().toString(), rating.createdAt());
+                includeText ? rating.comment() : null, rating.raterAccountId().uuid().toString(), rating.createdAt());
     }
 
     private static PublicId requireId(String raw) {

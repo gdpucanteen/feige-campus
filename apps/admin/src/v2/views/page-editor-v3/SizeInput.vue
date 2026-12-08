@@ -51,14 +51,6 @@
               @update:model-value="onNumberInput"
             />
           </div>
-          <button
-            type="button"
-            class="si__link"
-            :class="{ 'is-linked': linked }"
-            :title="linked ? t('admin.v2.pageEditor.radiusLinked') : t('admin.v2.pageEditor.radiusUnlinked')"
-            :data-test="`radius-link-${linked ? 'on' : 'off'}`"
-            @click="linked = !linked"
-          >{{ linked ? '链' : '断' }}</button>
         </template>
       </div>
       <div class="si__chips">
@@ -105,14 +97,6 @@
               @update:model-value="onLengthValueInput"
             />
           </div>
-          <button
-            type="button"
-            class="si__link"
-            :class="{ 'is-linked': linked }"
-            :title="linked ? t('admin.v2.pageEditor.spacingLinked') : t('admin.v2.pageEditor.spacingUnlinked')"
-            :data-test="`spacing-link-${linked ? 'on' : 'off'}`"
-            @click="linked = !linked"
-          >{{ linked ? '链' : '断' }}</button>
         </template>
         <el-select
           :model-value="lengthUnit || 'px'"
@@ -153,10 +137,7 @@
  *    2026-10-28 起单向键（marginTop 等）传 side='t' 等 ⇒ 只渲该向一个输入，回包仍是同一个
  *    {value, unit} 形状，只是落到对应单向键上。
  */
-import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
-
-const { t } = useI18n()
+import { computed } from 'vue'
 
 type SizeInputModel = number | { value?: number, unit?: string } | undefined
 
@@ -180,6 +161,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: SizeInputModel] }>()
 
 const CORNERS = ['tl', 'tr', 'br', 'bl'] as const
 const SIDES = ['t', 'r', 'b', 'l'] as const
+/** 间距单位仅这三档在 style-spec 里合法；select 之外的回包（测试替身、手改文档）一律不落库。 */
+const LENGTH_UNITS = ['rpx', 'px', 'percent'] as const
 
 /** 单角预览：只高亮该角的圆角。 */
 const CORNER_CSS_KEY: Record<string, string> = {
@@ -192,8 +175,6 @@ const cornerPreviewStyle = computed<Record<string, string>>(() => {
   const key = props.corner ? CORNER_CSS_KEY[props.corner] : undefined
   return key ? { [key]: `${clampPreviewRadius(numericValue.value)}px` } : {}
 })
-
-const linked = ref(true)
 
 const DEFAULT_PRESETS: Record<typeof props.kind, number[]> = {
   number: [12, 14, 16, 18, 20, 24],
@@ -221,8 +202,21 @@ function clampPreviewRadius(value: number | undefined): number {
   return Math.max(0, Math.min(24, value))
 }
 
+/**
+ * 数字回包兜底钳制：Element Plus 自己会钳，但回包可能来自测试替身、程序化 set 或
+ * 输入过程中的瞬时值；不管来源，落库前都按 min/max 收一次，避免把 -3 / 9999 写进
+ * style（发布校验会判 STYLE_INVALID，而用户只看到"保存失败"）。
+ */
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
 function onNumberInput(value: number | null | undefined): void {
-  emit('update:modelValue', value === null || value === undefined ? undefined : value)
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    emit('update:modelValue', undefined)
+    return
+  }
+  emit('update:modelValue', clampNumber(value, props.min, props.max))
 }
 
 function emitNumber(value: number): void {
@@ -230,7 +224,11 @@ function emitNumber(value: number): void {
 }
 
 function onLengthValueInput(value: number | null | undefined): void {
-  emit('update:modelValue', { ...lengthRecord.value, value: value ?? undefined })
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    emit('update:modelValue', { ...lengthRecord.value, value: undefined })
+    return
+  }
+  emit('update:modelValue', { ...lengthRecord.value, value: clampNumber(value, 0, 2000) })
 }
 
 function emitLengthValue(value: number): void {
@@ -238,7 +236,12 @@ function emitLengthValue(value: number): void {
 }
 
 function onUnitInput(unit: string): void {
-  emit('update:modelValue', { ...lengthRecord.value, unit: unit || undefined })
+  if (unit === '') {
+    emit('update:modelValue', { ...lengthRecord.value, unit: undefined })
+    return
+  }
+  if (!(LENGTH_UNITS as readonly string[]).includes(unit)) return
+  emit('update:modelValue', { ...lengthRecord.value, unit })
 }
 </script>
 
@@ -279,19 +282,5 @@ function onUnitInput(unit: string): void {
   gap: 4px;
 }
 .si__sides { grid-template-columns: repeat(4, auto); }
-.si__link {
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border: 1px solid var(--feige-border-color);
-  border-radius: 4px;
-  background: var(--feige-surface-2);
-  cursor: pointer;
-  font-size: 12px;
-}
-.si__link.is-linked {
-  background: var(--feige-surface);
-  border-color: var(--feige-primary-lighter, #dce8ff);
-}
 .si__unit { width: 92px; }
 </style>

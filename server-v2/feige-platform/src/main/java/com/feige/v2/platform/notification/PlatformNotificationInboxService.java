@@ -15,9 +15,9 @@ import com.feige.v2.platform.port.NotificationFactGateway;
  * <p>与社交通知读取路径分开：社交行动有独立的渲染与策略脱敏链路，本服务只读
  * {@link NotificationFactGateway#pageInbox} 返回的平台事实。分类是读取时派生，不新增存储列：
  * <ul>
- *   <li>TRADE：{@code TRADE_ORDER}、{@code ERRAND_*}</li>
+ *   <li>TRADE：{@code TRADE_ORDER}、{@code ERRAND_*}、Commerce 模板键 {@code errand.*}</li>
  *   <li>VERIFICATION：{@code RIDER_CERT}、包含 {@code VERIFICATION} 的 kind</li>
- *   <li>REMINDER：{@code REMINDER*} 或 kind 以 REMINDER 开头</li>
+ *   <li>REMINDER：{@code REMINDER*}、商品在售提醒 {@code secondhand.sale.*}</li>
  *   <li>SYSTEM：其余平台事实（公告、安全告警等）</li>
  * </ul>
  *
@@ -90,17 +90,22 @@ public final class PlatformNotificationInboxService {
         return facts.markAllInboxRead(recipientId, tenantId, time.now());
     }
 
+    public int markAllRead(PublicId recipientId, long tenantId, String category) {
+        if (!isPlatformCategory(category)) return 0;
+        return facts.markAllInboxRead(recipientId, tenantId, time.now(), category);
+    }
+
     public static String categoryOf(String kind) {
         if (kind == null || kind.isBlank()) {
             return CATEGORY_SYSTEM;
         }
-        if ("TRADE_ORDER".equals(kind) || kind.startsWith("ERRAND_")) {
+        if ("TRADE_ORDER".equals(kind) || kind.startsWith("ERRAND_") || kind.startsWith("errand.")) {
             return CATEGORY_TRADE;
         }
         if ("RIDER_CERT".equals(kind) || kind.contains("VERIFICATION")) {
             return CATEGORY_VERIFICATION;
         }
-        if (kind.startsWith("REMINDER")) {
+        if (kind.startsWith("REMINDER") || kind.startsWith("secondhand.sale.")) {
             return CATEGORY_REMINDER;
         }
         return CATEGORY_SYSTEM;

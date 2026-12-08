@@ -41,11 +41,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2UserDirectoryController {
 
     private final SocialActorQueryPort actors;
+    private final com.feige.v2.social.application.UserBlockApplicationService blocks;
+    private final com.feige.v2.contracts.access.ActionDecisionPort actions;
     private final ReportApplicationService reports;
     private final com.feige.v2.identity.application.StudentVerificationApplicationService profiles;
 
     public V2UserDirectoryController(SocialActorQueryPort actors, ReportApplicationService reports,
-                                     com.feige.v2.identity.application.StudentVerificationApplicationService profiles) {
+                                     com.feige.v2.identity.application.StudentVerificationApplicationService profiles,
+                                     com.feige.v2.contracts.access.ActionDecisionPort actions,
+                                     com.feige.v2.social.application.UserBlockApplicationService blocks) {
+        this.blocks = blocks;
+        this.actions = actions;
         this.actors = actors;
         this.reports = reports;
         this.profiles = profiles;
@@ -58,6 +64,7 @@ public class V2UserDirectoryController {
                                           HttpServletRequest request) {
         var actor = V2Requests.tenant(request);
         String prefix = query == null ? "" : query.strip();
+        actions.require(actor, null, null, com.feige.v2.contracts.access.BusinessAction.DIRECTORY_SEARCH);
         if (prefix.isEmpty() || prefix.length() > 64) {
             throw ErrorCode.VALIDATION_FAILED.of("搜索前缀长度必须在 1~64 之间");
         }
@@ -105,6 +112,10 @@ public class V2UserDirectoryController {
     public PublicUserProfileView profile(@PathVariable String id, HttpServletRequest request) {
         var actor = V2Requests.tenant(request);
         PublicId targetId = requireUserId(id);
+        actions.require(actor, targetId, null, com.feige.v2.contracts.access.BusinessAction.PROFILE_PUBLIC_READ);
+        if (blocks.blockedBetween(actor.tenantId(), actor.actorId(), targetId)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在");
+        }
         AuthorSnapshot snapshot = actors.findActor(targetId)
                 .filter(target -> target.homeSchoolId() != null
                         && target.homeSchoolId().longValue() == actor.tenantId())

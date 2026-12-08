@@ -26,6 +26,8 @@ const EXPECTATIONS: ContractExpectation[] = [
   { label: 'createPageDraft', path: '/api/v2/admin/pages/drafts', methods: ['post'] },
   { label: 'pageDraft(pageId)', path: '/api/v2/admin/pages/{pageId}/drafts', methods: ['get', 'put'] },
   { label: 'pageRevisions(pageId)', path: '/api/v2/admin/pages/{pageId}/revisions', methods: ['get'] },
+  { label: 'pageReleases(pageId)', path: '/api/v2/admin/pages/{pageId}/releases', methods: ['get'] },
+  { label: 'pageReleasesOverview', path: '/api/v2/admin/pages/releases', methods: ['get'] },
   { label: 'pageRevision(pageId,revision)', path: '/api/v2/admin/pages/{pageId}/revisions/{revision}', methods: ['get'] },
   { label: 'releasePage(→ POST pages)', path: '/api/v2/admin/pages', methods: ['post'] },
 ]
@@ -59,6 +61,7 @@ describe('admin 低代码 API 调用点与 openapi 契约一致', () => {
     const templates = [
       ['pageDraft', ADMIN_PATHS.pageDraft('{pageId}')],
       ['pageRevisions', ADMIN_PATHS.pageRevisions('{pageId}')],
+      ['pageReleases', ADMIN_PATHS.pageReleases('{pageId}')],
       ['pageRevision', ADMIN_PATHS.pageRevision('{pageId}', '{revision}' as unknown as number)],
     ] as const
     for (const [label, path] of templates) {

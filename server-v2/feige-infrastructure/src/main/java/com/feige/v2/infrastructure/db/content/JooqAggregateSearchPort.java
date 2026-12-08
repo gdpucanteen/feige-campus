@@ -13,7 +13,9 @@ import java.util.List;
 import java.util.UUID;
 
 import com.feige.v2.content.port.AggregateSearchPort;
+import com.feige.v2.infrastructure.db.AccountSearchVisibility;
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.db.commerce.SecondhandSearchPredicate;
 import com.feige.v2.kernel.id.PublicId;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -46,11 +48,14 @@ public final class JooqAggregateSearchPort implements AggregateSearchPort {
     private static final Field<Long> LISTING_TENANT =
             field(name("secondhand_listing", "tenant_id"), Long.class);
     private static final Field<String> LISTING_TITLE = field(name("secondhand_listing", "title"), String.class);
+    private static final Field<String> LISTING_CATEGORY = field(name("secondhand_listing", "category"), String.class);
     private static final Field<Long> LISTING_PRICE_MINOR =
             field(name("secondhand_listing", "price_minor"), Long.class);
     private static final Field<String> LISTING_CURRENCY =
             field(name("secondhand_listing", "currency"), String.class);
     private static final Field<String> LISTING_STATE = field(name("secondhand_listing", "state"), String.class);
+    private static final Field<Boolean> LISTING_ANONYMOUS =
+            field(name("secondhand_listing", "anonymous"), Boolean.class);
     private static final Field<LocalDateTime> LISTING_DELETED_AT =
             field(name("secondhand_listing", "deleted_at"), LocalDateTime.class);
 
@@ -73,11 +78,12 @@ public final class JooqAggregateSearchPort implements AggregateSearchPort {
     }
 
     @Override
-    public List<UserHit> searchUsers(long tenantId, String keyword, UUID cursor, int limit) {
+    public List<UserHit> searchUsers(long tenantId, UUID readerId, String keyword, UUID cursor, int limit) {
         var select = dsl.select(ACCOUNT_ID, ACCOUNT_DISPLAY_NAME).from(ACCOUNT)
                 .where(ACCOUNT_HOME_SCHOOL.eq(tenantId)
                         .and(ACCOUNT_STATUS.eq("ACTIVE"))
                         .and(ACCOUNT_DELETED_AT.isNull())
+                        .and(AccountSearchVisibility.searchable(tenantId, readerId, ACCOUNT_ID))
                         .and(ACCOUNT_DISPLAY_NAME.likeIgnoreCase(like(keyword), '!')));
         if (cursor != null) {
             select = select.and(ACCOUNT_ID.gt(UuidBytes.toBytes(cursor)));
@@ -91,9 +97,10 @@ public final class JooqAggregateSearchPort implements AggregateSearchPort {
     public List<GoodsHit> searchGoods(long tenantId, String keyword, UUID cursor, int limit) {
         var select = dsl.select(LISTING_ID, LISTING_TITLE, LISTING_PRICE_MINOR, LISTING_CURRENCY).from(LISTING)
                 .where(LISTING_TENANT.eq(tenantId)
-                        .and(LISTING_STATE.eq("LISTED"))
+                        .and(LISTING_STATE.eq(com.feige.v2.commerce.domain.trade.SecondhandListing.State.ON_SALE.name()))
+                        .and(LISTING_ANONYMOUS.isFalse())
                         .and(LISTING_DELETED_AT.isNull())
-                        .and(LISTING_TITLE.likeIgnoreCase(like(keyword), '!')));
+                        .and(SecondhandSearchPredicate.matches(dsl, tenantId, keyword, LISTING_TITLE, LISTING_CATEGORY)));
         if (cursor != null) {
             select = select.and(LISTING_ID.gt(UuidBytes.toBytes(cursor)));
         }

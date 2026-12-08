@@ -13,6 +13,9 @@ import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.BusinessAction;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.content.application.ContentCacheKeyFactory.ViewerClass;
 import com.feige.v2.content.config.ContentPolicyConfiguration;
 import com.feige.v2.content.domain.AccessPurpose;
@@ -127,6 +130,41 @@ public final class ContentApplicationService {
     // 可选（V69 机审）：null 或 available()=false = 微信内容安全未配置，发布主链路显式降级进人工队列。
     private volatile com.feige.v2.content.port.ContentSecurityScanPort securityScan;
     private volatile com.feige.v2.content.port.BoardAccessPort boardAccess;
+    public record ScheduledAuthor(ActiveTenant actor, VerificationStatus verification, Long verificationSchool) {}
+    private java.util.function.BiFunction<PublicId, Long, ScheduledAuthor> scheduledAuthor;
+    private com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort decisions) {
+        this.actionDecisions = Objects.requireNonNull(decisions);
+    }
+
+    private void requirePostActions(CommandContext ctx, PublicId id, ContentType type, boolean anonymous,
+                                    List<MediaRef> media, java.time.Instant schedule) {
+        if (actionDecisions == null || type.adminOnly()) return;
+        var actions = new ArrayList<BusinessAction>();
+        actions.add(switch (type) {
+            case QUESTION -> BusinessAction.FORUM_POST_HELP;
+            case VENT -> BusinessAction.FORUM_POST_VENT;
+            case LOST_AND_FOUND -> BusinessAction.FORUM_POST_LOST_FOUND;
+            case POLL -> BusinessAction.FORUM_POST_POLL;
+            case PARTY -> BusinessAction.FORUM_POST_PARTY;
+            case REPOST -> BusinessAction.FORUM_POST_REPOST;
+            default -> BusinessAction.FORUM_POST_NORMAL;
+        });
+        if (anonymous) actions.add(BusinessAction.FORUM_POST_ANONYMOUS);
+        if (!media.isEmpty()) actions.add(BusinessAction.FORUM_POST_ATTACHMENT);
+        if (schedule != null) actions.add(BusinessAction.FORUM_POST_SCHEDULE);
+        actionDecisions.require(ctx.tenant(), id, null, actions);
+    }
+
+    private void requireStoredPostActions(CommandContext ctx, Content content, List<MediaRef> media) {
+        requirePostActions(ctx, content.id(), content.type(), content.visibility().anonymous(),
+                media == null ? content.mediaRefs() : media, content.scheduledAt());
+    }
+
+    public void setScheduledAuthor(java.util.function.BiFunction<PublicId, Long, ScheduledAuthor> lookup) {
+        scheduledAuthor = Objects.requireNonNull(lookup);
+    }
 
     /** 机审端口：装配期由 bootstrap 在微信凭据齐备时注入。 */
     public void setSecurityScanPort(com.feige.v2.content.port.ContentSecurityScanPort port) {
@@ -208,6 +246,8 @@ public final class ContentApplicationService {
      * 响应是投票后的完整投票态（含计数与本人当前票），客户端无需再拉一次详情。
      */
     public ContentPollState votePoll(CommandContext ctx, PublicId contentId, PublicId optionId) {
+        if (actionDecisions != null) actionDecisions.require(ctx.tenant(), contentId, null,
+                BusinessAction.FORUM_DETAIL, BusinessAction.FORUM_POLL_VOTE);
         return unitOfWork.inTransaction(() -> {
             Content content = load(contentId);
             ctx.tenant().requireSameTenant(content.tenantId());
@@ -244,12 +284,18 @@ public final class ContentApplicationService {
      * 报名态而非 409）；报名成功打组织者通知（PARTY_JOIN，ALREADY_JOINED 重放不打扰）。
      */
     public ContentPartyState joinParty(CommandContext ctx, PublicId contentId) {
+        if (actionDecisions != null) actionDecisions.require(ctx.tenant(), contentId, null,
+                BusinessAction.FORUM_DETAIL, BusinessAction.FORUM_PARTY_JOIN);
         String scope = ctx.scopedIdempotencyKey("party.join");
         return unitOfWork.inTransaction(() -> {
             com.feige.v2.content.port.IdempotentCommandRepository.State startState = idempotency.start(scope,
                     ctx.actorId(), "party.join");
+            if (startState == com.feige.v2.content.port.IdempotentCommandRepository.State.REPLAY) {
+                // B3-P3-001 收口（A5）：重放早退——已完成的占有不再重跑 join 业务（此前重复走
+                // 报名行探测、计数读回与幂等 complete）。existingResult 读空（理论不可达）时响亮失败。
+                return replayPartyState(ctx, contentId, scope);
+            }
             idempotency.requireProceed(startState);
-            boolean replay = startState == com.feige.v2.content.port.IdempotentCommandRepository.State.REPLAY;
             try {
                 Content content = load(contentId);
                 ctx.tenant().requireSameTenant(content.tenantId());
@@ -266,13 +312,15 @@ public final class ContentApplicationService {
                 if (parties == null) {
                     throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("组局能力未装配");
                 }
-                switch (parties.join(content.tenantId(), contentId, ctx.actorId(), time.now())) {
+                com.feige.v2.content.port.PartyRepository.JoinOutcome joinOutcome =
+                        parties.join(content.tenantId(), contentId, ctx.actorId(), time.now());
+                switch (joinOutcome) {
                     case JOINED, REJOINED, ALREADY_JOINED -> { /* 报名态以下方读回为准 */ }
                     case FULL -> throw ErrorCode.CONFLICT.of("组局已满员");
                     case DEADLINE_PASSED -> throw ErrorCode.VALIDATION_FAILED.of("报名已截止");
                     case CLOSED -> throw ErrorCode.CONFLICT.of("组织者已关闭报名");
                 }
-                if (!replay) {
+                if (joinOutcome != com.feige.v2.content.port.PartyRepository.JoinOutcome.ALREADY_JOINED) {
                     notifyOrganizer(content, ctx.actorId(), true);
                 }
                 ContentPartyState state = outlets.partyStateOf(viewer, content);
@@ -286,6 +334,24 @@ public final class ContentApplicationService {
                 throw ex;
             }
         });
+    }
+
+    /** B3-P3-001（A5）：组局写用例的幂等重放早退——按已存结果返回当前报名态，绝不重跑业务。 */
+    private ContentPartyState replayPartyState(CommandContext ctx, PublicId contentId, String scope) {
+        if (idempotency.existingResult(scope).isEmpty()) {
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("幂等键已由先前请求完成，重放读取失败");
+        }
+        Content content = load(contentId);
+        ctx.tenant().requireSameTenant(content.tenantId());
+        if (content.type() != ContentType.PARTY) {
+            throw ErrorCode.VALIDATION_FAILED.of("该内容不是组局");
+        }
+        // 用 relaxed 读回：quitParty 的重放不要求帖子仍 PUBLISHED（P0-4 口径，与首次执行一致）。
+        ContentPartyState state = partyStateRelaxed(content, ctx.actorId());
+        if (state == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("重放读取组局态失败");
+        }
+        return state;
     }
 
     /**
@@ -303,8 +369,11 @@ public final class ContentApplicationService {
         return unitOfWork.inTransaction(() -> {
             com.feige.v2.content.port.IdempotentCommandRepository.State startState = idempotency.start(scope,
                     ctx.actorId(), "party.quit");
+            if (startState == com.feige.v2.content.port.IdempotentCommandRepository.State.REPLAY) {
+                // A5：重放早退（与 joinParty 同口径，B3-P3-001 收口）。
+                return replayPartyState(ctx, contentId, scope);
+            }
             idempotency.requireProceed(startState);
-            boolean replay = startState == com.feige.v2.content.port.IdempotentCommandRepository.State.REPLAY;
             try {
                 Content content = load(contentId);
                 ctx.tenant().requireSameTenant(content.tenantId());
@@ -320,9 +389,7 @@ public final class ContentApplicationService {
                     case QUIT, ALREADY_QUIT -> { /* 报名态以下方读回为准 */ }
                     case NOT_A_MEMBER -> throw ErrorCode.VALIDATION_FAILED.of("尚未报名该组局");
                 }
-                if (!replay) {
-                    notifyOrganizer(content, ctx.actorId(), false);
-                }
+                notifyOrganizer(content, ctx.actorId(), false);
                 ContentPartyState state = partyStateRelaxed(content, ctx.actorId());
                 if (state == null) {
                     throw ErrorCode.INTERNAL_ERROR.of("退出写入后无法读回组局态");
@@ -496,6 +563,9 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 发布
 
     public ContentOperationResult publish(CommandContext ctx, ContentCommands.Publish cmd) {
+        if (!cmd.type().isDraftWorkspace()) {
+            requirePostActions(ctx, null, cmd.type(), cmd.anonymous(), cmd.media(), cmd.scheduledAt());
+        }
         requirePostingEnabled();
         requireAnonymousPostingEnabled(Boolean.TRUE.equals(cmd.anonymous()));
         // 机审在事务外完成（一次微信 RTT 不应拉长库事务）；结果随首次落库一次性写入。
@@ -799,6 +869,8 @@ public final class ContentApplicationService {
 
     /** 转发：先过源内容的策略，再固化转发者自己的可见性快照。 */
     public ContentOperationResult repost(CommandContext ctx, ContentCommands.Repost cmd) {
+        if (actionDecisions != null) actionDecisions.require(ctx.tenant(), cmd.sourceContentId(), null, BusinessAction.FORUM_DETAIL);
+        requirePostActions(ctx, cmd.sourceContentId(), ContentType.REPOST, cmd.anonymous(), cmd.media(), null);
         requirePostingEnabled();
         requireAnonymousPostingEnabled(cmd.anonymous());
         com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
@@ -860,33 +932,64 @@ public final class ContentApplicationService {
         }
     }
 
-    /** 草稿提交审核（P2-9）：提交进队列即补扫描（事务外，与发布同形状），结论随迁移落库。 */
+    /** 草稿提交审核：同键重放不再扫描/迁移/发事件；机审事实仍在事务外取得。 */
     public ContentOperationResult submitForReview(CommandContext ctx, PublicId contentId) {
         Content current = load(contentId);
+        ctx.tenant().requireSameTenant(current.tenantId());
+        requireAllowed(access.canInteract(ctx.viewerAccess(currentPolicy(current.tenantId()).policyVersion()),
+                current, ContentInteractionAction.EDIT), "只有作者可提交审核");
+        String scope = ctx.scopedIdempotencyKey("content.submit:" + contentId.value());
+        ContentOperationResult replay = replayOf(scope, ctx, true);
+        if (replay != null) return replay;
+        requireDraftForSubmit(current);
         com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan =
                 scanForSubmit(ctx, current.persistedTitleForStorage(), current.persistedBodyForStorage());
         List<String> pendingEvictions = new ArrayList<>();
-        ContentOperationResult result = unitOfWork.inTransaction(() -> submitForReviewInTx(ctx, contentId, scan, pendingEvictions));
+        ContentOperationResult result = unitOfWork.inTransaction(() -> submitForReviewInTx(
+                ctx, contentId, current.revision(), scan, pendingEvictions));
         evictAfterCommit(pendingEvictions);
         return result;
     }
 
+    private static void requireDraftForSubmit(Content content) {
+        if (content.status() != ContentStatus.DRAFT) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("仅草稿可重新提交审核");
+        }
+    }
+
     private ContentOperationResult submitForReviewInTx(CommandContext ctx, PublicId contentId,
+                                                       long scannedRevision,
                                                        com.feige.v2.content.port.ContentSecurityScanPort.ScanResult scan,
                                                        List<String> pendingEvictions) {
-        Content content = load(contentId);
-        ctx.tenant().requireSameTenant(content.tenantId());
-        ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
-        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可提交审核");
-        ContentStatus before = content.status();
-        long expectedLock = content.lockVersion();
-        content.submitForReview(time, settings.get().reviewSla());
-        // P2-9：机审裁决随迁移落库（PASS 自动发布、RISKY/ERROR 留队列带机器标签），
-        // UNDER_REVIEW 守卫在 applyMachineOutcome 内，与发布路径完全同口径。
-        applyMachineOutcome(content, scan);
-        contents.update(content, expectedLock);
-        syncAfterWrite(ctx, content, before, "作者提交审核", false, pendingEvictions);
-        return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+        String action = "content.submit:" + contentId.value();
+        String scope = ctx.scopedIdempotencyKey(action);
+        ContentOperationResult replay = replayOf(scope, ctx, true);
+        if (replay != null) return replay;
+        IdempotentCommandRepository.State started = idempotency.start(scope, ctx.actorId(), action);
+        if (started == IdempotentCommandRepository.State.REPLAY) return replayOnRace(scope, ctx, true);
+        idempotency.requireProceed(started);
+        try {
+            Content content = load(contentId);
+            ctx.tenant().requireSameTenant(content.tenantId());
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可提交审核");
+            requireDraftForSubmit(content);
+            requireStoredPostActions(ctx, content, null);
+            if (content.revision() != scannedRevision) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("内容已更新，请核对后重新提交审核");
+            }
+            ContentStatus before = content.status();
+            long expectedLock = content.lockVersion();
+            content.submitForReview(time, settings.get().reviewSla());
+            applyMachineOutcome(content, scan);
+            contents.update(content, expectedLock);
+            idempotency.complete(scope, content.id().value());
+            syncAfterWrite(ctx, content, before, "作者提交审核", false, pendingEvictions);
+            return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scope);
+            throw ex;
+        }
     }
 
     // ------------------------------------------------------------------ 编辑 / 删除
@@ -966,6 +1069,7 @@ public final class ContentApplicationService {
             ctx.tenant().requireSameTenant(content.tenantId());
             ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
             requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可编辑");
+            if (content.status() != ContentStatus.DRAFT) requireStoredPostActions(ctx, content, cmd.media());
             if (expectedRevision != null && content.revision() != expectedRevision) {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("内容已更新，请刷新后重新编辑");
             }
@@ -1247,17 +1351,41 @@ public final class ContentApplicationService {
         }
         ContentStatus before = content.status();
         long expectedLock = content.lockVersion();
-        if (content.publishIfDue(time.now()) == null) {
+        if (!content.scheduledPublishDue(time.now()) || !Objects.equals(content.publishAt(), task.publishAt())) {
             return java.util.Optional.empty();
         }
+        CommandContext ctx;
+        try {
+            var author = scheduledAuthor == null ? scheduledAuthorFromPort(content)
+                    : scheduledAuthor.apply(content.authorId(), content.tenantId());
+            ctx = new CommandContext(author.actor(), author.verification(), author.verificationSchool(),
+                    com.feige.v2.contracts.idempotency.IdempotencyKey.of("scheduled-publish-" + content.id().value()), traceId);
+            activeAuthor(ctx);
+            requirePostingEnabled();
+            requireAnonymousPostingEnabled(content.visibility().anonymous());
+            requireActiveBoard(ctx, content.boardId());
+            requireVerifiedVisibility(ctx, content.visibility().visibility());
+            requireStoredPostActions(ctx, content, null);
+        } catch (V2Exception denied) {
+            if (denied.httpStatus() >= 500 || denied.errorCode().retryable()) throw denied;
+            content.returnScheduledPostToDraft(ReviewRecord.rejected(SCHEDULED_PUBLISH_SYSTEM_ACTOR,
+                    time.now(), denied.detail(), ReviewRecord.EvidenceType.ACCESS_POLICY,
+                    currentPolicy(content.tenantId()).policyVersion()), time);
+            contents.update(content, expectedLock);
+            pendingEvictions.addAll(contentEvictionKeys(content));
+            emitStateChanged(content, before, content.status(), SCHEDULED_PUBLISH_SYSTEM_ACTOR, traceId, "定时发布资格复核未通过");
+            return java.util.Optional.empty();
+        }
+        content.publishIfDue(time.now());
         contents.update(content, expectedLock);
-        // 系统上下文：verification/school/幂等键为非空占位（CommandContext 构造要求），不参与任何可见性判定
-        syncAfterWrite(new CommandContext(com.feige.v2.contracts.tenant.ActiveTenant.of(task.tenantId(),
-                        SCHEDULED_PUBLISH_SYSTEM_ACTOR), com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
-                task.tenantId(), com.feige.v2.contracts.idempotency.IdempotencyKey.of(
-                        "scheduled-publish-" + task.contentId().value()), traceId), content, before,
-                "定时发布到期", false, pendingEvictions);
+        syncAfterWrite(ctx, content, before, "定时发布到期", false, pendingEvictions);
         return java.util.Optional.of(content);
+    }
+
+    private ScheduledAuthor scheduledAuthorFromPort(Content content) {
+        var author = authors.findAuthor(content.authorId()).orElseThrow(() -> ErrorCode.ACCOUNT_DISABLED.of("作者账号已不可用"));
+        return new ScheduledAuthor(ActiveTenant.of(content.tenantId(), content.authorId()), author.verification(),
+                author.verification().verified() ? author.homeSchoolId() : null);
     }
 
     // ------------------------------------------------------------------ 列表（出口 2 的用例入口）
@@ -1276,6 +1404,15 @@ public final class ContentApplicationService {
     public CursorPage<Content> adminAuthorTimeline(long tenantId, PublicId authorId, String cursor, int limit) {
         return contents.list(ContentListQuery.authorHome(tenantId,
                 Objects.requireNonNull(authorId, "authorId"), cursor, limit));
+    }
+
+    /** 本人全文专用出口：可信租户与账号同时匹配；不可用资源统一404，避免枚举存在性。 */
+    public ContentRecord myContent(long tenantId, PublicId authorId, PublicId contentId) {
+        Objects.requireNonNull(authorId, "authorId");
+        return contents.findRecordById(Objects.requireNonNull(contentId, "contentId"))
+                .filter(record -> record.tenantId() == tenantId && record.authorId().equals(authorId))
+                .filter(record -> record.status() != ContentStatus.DELETED)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在"));
     }
 
     /**

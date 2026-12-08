@@ -10,6 +10,7 @@ import {
   pendingReports,
   reportApiFailure,
   reportJsError,
+  reportRenderError,
   DEBOUNCE_MS,
   MAX_PENDING,
   type ErrorReportPayload,
@@ -92,5 +93,23 @@ describe('error-reporter（V120 客户端错误上报）', () => {
     await flushPendingReports()
     // 两次事件都入队（upload 成功则清空），不抛即通过
     expect(upload).toHaveBeenCalled()
+  })
+
+  it('reportRenderError 带 pageKey/releaseId 进入 RENDER_ERROR 通道', async () => {
+    reportRenderError('home', 'rel_home_1', { kind: 'unknown-type', message: '暂不支持的组件' })
+    await vi.waitFor(() => expect(upload).toHaveBeenCalled())
+    expect(upload.mock.calls[0][0]).toMatchObject({
+      errorType: 'RENDER_ERROR',
+      errorMessage: '[lowcode:home@rel_home_1] [unknown-type] 暂不支持的组件',
+    })
+  })
+
+  it('reportRenderError 对空 releaseId 用 no-release，不产生 @ 空串', async () => {
+    reportRenderError('feed-slot', '', { kind: 'unknown-type', message: '组件缺失' })
+    await vi.waitFor(() => expect(upload).toHaveBeenCalled())
+    expect(upload.mock.calls[0][0]).toMatchObject({
+      errorType: 'RENDER_ERROR',
+      errorMessage: '[lowcode:feed-slot@no-release] [unknown-type] 组件缺失',
+    })
   })
 })

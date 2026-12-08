@@ -88,6 +88,7 @@ class CampusAccountProvisioningIT {
         long schoolId = created.schoolId();
         assertThat(count("school", "id = " + schoolId)).as("学校必须真的落库").isEqualTo(1);
         assertThat(revenueRows(schoolId)).as("建校即开收入户").isEqualTo(1);
+        assertThat(subsidyRows(schoolId)).as("建校即开零余额补贴负债池").isEqualTo(1);
         String seededId = jdbc.queryForObject("SELECT HEX(id) FROM ledger_account"
                 + " WHERE tenant_id = ? AND kind = 'PLATFORM_REVENUE'", String.class, schoolId);
         assertThat(seededId).as("id 必须与 V97 同一确定性派生（00000000-0000-7000-8000-<租户 id 低 48 位>）")
@@ -123,6 +124,13 @@ class CampusAccountProvisioningIT {
     private static int revenueRows(long tenantId) {
         Integer rows = jdbc.queryForObject("SELECT COUNT(*) FROM ledger_account"
                 + " WHERE tenant_id = ? AND kind = 'PLATFORM_REVENUE'", Integer.class, tenantId);
+        return rows == null ? 0 : rows;
+    }
+
+    private static int subsidyRows(long tenantId) {
+        Integer rows = jdbc.queryForObject("SELECT COUNT(*) FROM ledger_account"
+                + " WHERE tenant_id = ? AND kind = 'PLATFORM_SUBSIDY' AND account_nature = 'LIABILITY'"
+                + " AND balance_minor = 0 AND frozen_minor = 0", Integer.class, tenantId);
         return rows == null ? 0 : rows;
     }
 

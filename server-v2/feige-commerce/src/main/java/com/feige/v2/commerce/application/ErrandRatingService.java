@@ -32,6 +32,12 @@ import com.feige.v2.commerce.port.SensitiveWordScanPort;
  */
 public class ErrandRatingService {
 
+    private com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+
     /** 评价窗口：完结后 7 天（与自动完结/售后期衔接；拍板项 PM-7，调整走常量+配置中心后续批次）。 */
     public static final Duration RATING_WINDOW = Duration.ofDays(7);
 
@@ -88,6 +94,8 @@ public class ErrandRatingService {
             role = RaterRole.RIDER;
             ratee = facts.requesterId();
         }
+        if (actionDecisions != null) actionDecisions.require(actor, orderId, ratee,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_RATING_CREATE);
         ErrandRating rating = new ErrandRating(PublicId.random(), actor.tenantId(), orderId,
                 actor.actorId(), ratee, role, stars, tags, comment, now);
         boolean inserted = unitOfWork.inTransaction(() -> ratings.insert(rating));
@@ -118,6 +126,10 @@ public class ErrandRatingService {
     /** 管理端读：双方评价恒可见（裁决与客诉依据），不受互不可见限制。 */
     public List<ErrandRating> adminView(long tenantId, PublicId orderId) {
         return ratings.findForOrder(tenantId, orderId);
+    }
+
+    public List<ErrandRating> adminView(long tenantId, PublicId orderId, boolean includeComment) {
+        return ratings.adminView(tenantId, orderId, includeComment);
     }
 
     /** 骑手/发单人聚合分（万分比）：抢单广场展示与后续排序的数据源。 */

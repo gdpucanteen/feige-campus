@@ -47,6 +47,12 @@ describe('layout/menu 与路由表的一致性', () => {
     expect(v2.redirect).toBe('/v2/overview')
   })
 
+  it('跑腿履约设置与二手重量价目入口分别由各自配置权限守护', () => {
+    const leaves = allMenuLeaves()
+    expect(leaves.find((leaf) => leaf.path === '/v2/errand-settings')?.permission).toBe('errand.settings')
+    expect(leaves.find((leaf) => leaf.path === '/v2/secondhand-settings')?.permission).toBe('secondhand.settings')
+  })
+
   it('groupKeyOf 返回路径所属分组，组外路径返回 undefined', () => {
     expect(groupKeyOf('/v2/contents')).toBe('forum')
     expect(groupKeyOf('/v2/settings/payment')).toBe('settings')

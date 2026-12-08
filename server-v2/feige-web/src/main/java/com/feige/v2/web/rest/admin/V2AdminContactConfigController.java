@@ -6,6 +6,8 @@ import java.util.Objects;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.PlatformContactConfigService;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.web.error.TraceIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -37,11 +39,17 @@ public class V2AdminContactConfigController {
 
     private final PlatformContactConfigService contactConfig;
     private final AdminAuditService adminAudit;
+    private final MediaApplicationService media;
+    private final UnitOfWork unitOfWork;
 
     public V2AdminContactConfigController(PlatformContactConfigService contactConfig,
-                                          AdminAuditService adminAudit) {
+                                          AdminAuditService adminAudit,
+                                          MediaApplicationService media,
+                                          UnitOfWork unitOfWork) {
         this.contactConfig = Objects.requireNonNull(contactConfig, "contactConfig");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
+        this.media = Objects.requireNonNull(media, "media");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     @GetMapping("/contact-config")
@@ -56,9 +64,14 @@ public class V2AdminContactConfigController {
                                          HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         // 领域构造器即校验（非法 mediaId / 公告超长 400），这里不做第二套规则。
-        contactConfig.update(new PlatformContactConfigService.ContactConfig(
-                body.serviceQrMediaId(), body.announcement()), body.expectedVersion(),
-                admin.actorId().value());
+        unitOfWork.inTransaction(() -> {
+            if (body.serviceQrMediaId() != null) {
+                media.requireAdminApprovedMedia(admin, com.feige.v2.kernel.id.PublicId.parse(body.serviceQrMediaId()));
+            }
+            contactConfig.update(new PlatformContactConfigService.ContactConfig(
+                    body.serviceQrMediaId(), body.announcement()), body.expectedVersion(), admin.actorId().value());
+            return null;
+        });
         // 审计顺序与协议文档同一口径：领域动作成功 → 写 operation_audit → 出回执。
         // targetId 不传（单行哨兵主键不是对外 PublicId）；明细进 afterSummary。
         adminAudit.record(admin, AdminAuditService.SensitiveAction.CONTACT_CONFIG_UPDATE,

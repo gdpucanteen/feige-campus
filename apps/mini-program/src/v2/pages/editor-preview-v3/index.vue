@@ -1,7 +1,7 @@
 <template>
   <main
     class="lowcode-preview-v3"
-    :class="{ 'is-embedded': isEmbedded }"
+    :class="{ 'is-embedded': isEmbedded, 'is-chrome-less': !editorChrome }"
     :data-editor-theme="theme"
     :style="pageStyle"
     aria-live="polite"
@@ -70,7 +70,7 @@ import {
 import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
 import { regionStyle } from '../../lowcode/render/region-style'
 import { resolveLowcodeAsset } from '../../services/api/lowcode'
-import { resolveThemeTokens } from '../../lowcode/render/theme'
+import { resolveThemeTokens, themeCssVariables } from '../../lowcode/render/theme'
 import type { LowcodeThemeTokens } from '../../lowcode/render/tokens'
 import type { LowcodePageSchemaV3 } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { useMiniI18n } from '../../i18n'
@@ -82,6 +82,8 @@ const { t } = useMiniI18n()
 usePageTitle('mini.page.editorPreview')
 
 const isH5 = typeof window !== 'undefined' && typeof document !== 'undefined'
+/** ?chrome=0 关闭编辑器叠加层（选中框/拖拽/缩放手柄），用于只看发布态本身的视觉基线。 */
+const editorChrome = new URLSearchParams(isH5 ? window.location.search : '').get('chrome') !== '0'
 const channel = isH5 ? createLowcodePreviewChannel() : null
 const schema = ref<LowcodePageSchemaV3 | null>(null)
 const pageKey = ref('')
@@ -125,23 +127,35 @@ function readEmbeddedFlag(): boolean {
   return readQuery('embed') === '1'
 }
 
-const themeTokens = computed<LowcodeThemeTokens>(() => resolveThemeTokens(schema.value?.themeRef))
-const pageStyle = computed(() => ({
+/**
+ * 页面主题表。`themeRef` 为「跟随小程序皮肤」或未指定时为 undefined——此时画布不注入
+ * 任何主题变量，落到下面的编辑器浅/深兜底，等于"用户没换肤"时的观感。
+ */
+const themeTokens = computed<LowcodeThemeTokens | undefined>(() => resolveThemeTokens(schema.value?.themeRef))
+const pageStyle = computed(() => {
   // 优先级：全局设计 token 显式覆盖 > 运营手填的页面背景 > 页面主题 themeRef > 编辑器明暗兜底。
   // 页面主题排在编辑器明暗之前，是因为画布要回答"发布后长什么样"；运营在深色编辑器里
   // 编辑一个浅色主题页面时，画布必须仍是浅色——否则所见非所得。
-  '--preview-page-bg': typeof globalTokens.value.pageBackground === 'string'
+  const pageBackground = typeof globalTokens.value.pageBackground === 'string'
     ? globalTokens.value.pageBackground
     : schema.value?.pageMeta?.pageBackground
-      ?? themeTokens.value.background
-      ?? (theme.value === 'dark' ? '#09090b' : '#f5f6fa'),
-  '--preview-font': typeof globalTokens.value.fontFamily === 'string'
-    ? globalTokens.value.fontFamily
-    : 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  // 正文色与背景同源：暗色主题下未显式设色的节点若仍按编辑器明暗取色，会黑底黑字。
-  // 内联 color 优先于 CSS 的 [data-editor-theme='dark'] 规则，保证页面主题说了算。
-  color: themeTokens.value.text ?? (theme.value === 'dark' ? '#f5f5f7' : '#1d2433'),
-}))
+      ?? themeTokens.value?.background
+      ?? (theme.value === 'dark' ? '#09090b' : '#f5f6fa')
+  return {
+    // 主题变量必须先落到预览根：只改背景/正文色的话，卡片、输入仍读全局浅色变量，
+    // 深色画布会出现“页面底色变了、卡面还是白的”。
+    ...themeCssVariables(themeTokens.value),
+    '--preview-page-bg': pageBackground,
+    // 变量里的 --feige-bg 跟最终页面底色同源，避免全局 token 覆盖后页面与卡片底色分叉。
+    '--feige-bg': pageBackground,
+    '--preview-font': typeof globalTokens.value.fontFamily === 'string'
+      ? globalTokens.value.fontFamily
+      : 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    // 正文色与背景同源：暗色主题下未显式设色的节点若仍按编辑器明暗取色，会黑底黑字。
+    // 内联 color 优先于 CSS 的 [data-editor-theme='dark'] 规则，保证页面主题说了算。
+    color: themeTokens.value?.text ?? (theme.value === 'dark' ? '#f5f5f7' : '#1d2433'),
+  }
+})
 
 // 深色预览时同步页面根/body 的颜色方案与背景：否则组件外边缘（body、滚动过滚区）
 // 仍是浅色硬编码，深色画布四周露浅色边。卸载时恢复 body 原状——预览页是独立宿主，
@@ -175,9 +189,9 @@ function acceptSelection(value: unknown): void {
 }
 
 /** 画布点击：把节点回传给绑定会话的编辑器（弹窗打开时才有会话 sourceId）。 */
-function onNodeTap(regionId: string, nodeId: string): void {
+function onNodeTap(regionId: string, nodeId: string, additive = false): void {
   if (!ownSourceId) return
-  const message = createLowcodePreviewTapMessage({ sourceId: ownSourceId, nodeId, regionId })
+  const message = createLowcodePreviewTapMessage({ sourceId: ownSourceId, nodeId, regionId, additive })
   channel?.postMessage(message)
   if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
 }
@@ -216,9 +230,9 @@ function emitInsert(targetParentId: string, beforeNodeId: string | null): void {
   if (isH5 && window.opener) window.opener.postMessage(message, window.location.origin)
 }
 
-function onShellTap(regionId: string, payload: { nodeId: string; parentNodeId: string | null }): void {
+function onShellTap(regionId: string, payload: { nodeId: string; parentNodeId: string | null; additive?: boolean }): void {
   selectedNodeId.value = payload.nodeId
-  onNodeTap(regionId, payload.nodeId)
+  onNodeTap(regionId, payload.nodeId, payload.additive === true)
 }
 
 function onShellDragStart(payload: { nodeId: string }): void {
@@ -329,22 +343,43 @@ onBeforeUnmount(() => {
 :root { color-scheme: light; background: #f5f6fa; }
 html, body, #app { min-height: 100%; margin: 0; }
 body { background: var(--preview-page-bg, #f5f6fa); font-family: var(--preview-font, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); }
-.lowcode-preview-v3 { min-height: 100vh; color: #1d2433; background: var(--preview-page-bg, #f5f6fa); transition: background-color 180ms ease, color 180ms ease; }
+.lowcode-preview-v3 {
+  /* H5 构建把组件里的 rpx 编译成 rem（20px 根字号下 1rpx=0.5px，固定不随视口变），
+     而历史上这里用 100vw/750 会让行内 rpx 在 768/1024 宽下比组件 CSS 大 2~2.7 倍。
+     实测 settings-v1 1024 宽开关滑块因此越界 9px；统一按 0.5px 换算才是同一把尺子。 */
+  --feige-rpx: 0.5px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  color: #1d2433;
+  background: var(--preview-page-bg, #f5f6fa);
+  transition: background-color 180ms ease, color 180ms ease;
+}
 .lowcode-preview-v3[data-editor-theme='dark'] { color: #f5f5f7; }
 .preview-header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 24px; color: inherit; background: color-mix(in srgb, var(--preview-page-bg, #f5f6fa) 86%, transparent); border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); backdrop-filter: blur(18px); }
 .preview-eyebrow { color: var(--feige-primary); font-size: 10px; font-weight: 800; letter-spacing: .14em; } /* a11y:fixed: 编辑器预览固定 px */
 .preview-header strong { font-size: 15px; } /* a11y:fixed: 编辑器预览固定 px */
 .preview-status { margin-left: auto; color: color-mix(in srgb, currentColor 55%, transparent); font-size: 11px; } /* a11y:fixed: 编辑器预览固定 px */
-.preview-content { width: min(100%, 920px); margin: 0 auto; padding: 24px 20px 72px; }
+.preview-content { box-sizing: border-box; width: min(100%, 920px); margin: 0 auto; padding: 24px 20px 72px; }
 .preview-region { width: 100%; }
 .preview-node-shell { border-radius: 6px; }
+/* ?chrome=0 仅保留发布态渲染：去掉缩放手柄/移动手柄，避免右缘 8px 蓝块进入视觉基线。 */
+.is-chrome-less .preview-node-resize, .is-chrome-less .preview-node-move { display: none !important; }
 .preview-node-shell.is-editor-selected { outline: 2px dashed var(--feige-primary-light); outline-offset: 3px; }
 @media (hover: hover) { .preview-node-shell { cursor: pointer; } .preview-node-shell:hover { outline: 2px dashed color-mix(in srgb, var(--feige-primary-light) 45%, transparent); outline-offset: 3px; } }
-.is-embedded .preview-content { width: 100%; max-width: none; padding: 14px 10px 48px; }
-.preview-empty { display: grid; min-height: 100vh; place-content: center; justify-items: center; gap: 10px; padding: 32px; text-align: center; }
+.is-embedded .preview-content { width: min(100%, 480px); max-width: 480px; margin: 0 auto; padding: 14px 10px 48px; }
+.preview-empty { display: grid; min-height: 100vh; min-height: 100dvh; place-content: center; justify-items: center; gap: 10px; padding: 32px; text-align: center; }
 .preview-empty__mark { display: grid; width: 96px; height: 96px; place-items: center; border-radius: 28px; color: var(--feige-text-tertiary); font-size: 40px; font-weight: 800; background: var(--feige-surface-muted); } /* a11y:fixed: 编辑器预览固定 px */
 .preview-empty h1 { max-width: 520px; margin: 10px 0 0; font-size: 18px; font-weight: 700; } /* a11y:fixed: 编辑器预览固定 px */
 .preview-empty p { max-width: 520px; margin: 0; color: var(--feige-text-tertiary); font-size: 13px; line-height: 1.6; } /* a11y:fixed: 编辑器预览固定 px */
 .preview-toast { position: fixed; right: 18px; bottom: 18px; z-index: 30; padding: 10px 14px; border: 1px solid var(--feige-hairline); border-radius: 12px; color: var(--feige-text); background: var(--feige-surface-muted); box-shadow: var(--feige-shadow-hover); font-size: 12px; } /* a11y:fixed: 编辑器预览固定 px */
 @media (max-width: 640px) { .preview-header { padding: 0 16px; } .preview-status { display: none; } .preview-content { padding: 16px 12px 48px; } }
+/* G6：系统请求减少动效时，预览内所有过渡/动画立即结束，保留状态变化但不做位移与缩放。 */
+@media (prefers-reduced-motion: reduce) {
+  .lowcode-preview-v3 *, .lowcode-preview-v3 *::before, .lowcode-preview-v3 *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 </style>

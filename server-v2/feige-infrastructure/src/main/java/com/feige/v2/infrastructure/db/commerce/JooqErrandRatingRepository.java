@@ -97,7 +97,13 @@ public final class JooqErrandRatingRepository implements ErrandRatingRepository 
 
     @Override
     public List<ErrandRating> findForOrder(long tenantId, PublicId orderId) {
-        return dsl.select(ID, TENANT_ID, ORDER_ID, RATER, RATEE, RATER_ROLE, STARS, TAGS, COMMENT, CREATED_AT)
+        return adminView(tenantId, orderId, true);
+    }
+
+    @Override
+    public List<ErrandRating> adminView(long tenantId, PublicId orderId, boolean includeComment) {
+        Field<String> comment = includeComment ? COMMENT : org.jooq.impl.DSL.inline((String) null).as(COMMENT.getName());
+        return dsl.select(ID, TENANT_ID, ORDER_ID, RATER, RATEE, RATER_ROLE, STARS, TAGS, comment, CREATED_AT)
                 .from(RATING)
                 .where(TENANT_ID.eq(tenantId))
                 .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))

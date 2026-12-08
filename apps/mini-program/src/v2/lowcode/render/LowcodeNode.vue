@@ -1,6 +1,6 @@
 <template>
   <view
-    v-if="view.status === 'ok'"
+    v-if="view.status === 'ok' && (editorShell || !orphanItemCondition)"
     class="lowcode-node"
     :class="editorShellClasses"
     :style="rootStyle"
@@ -10,7 +10,7 @@
     :draggable="(editorShell && !parentAbsolute) || undefined"
     @tap="onRootTap"
     @longpress="onRootLongPress"
-    @click.stop="editorShell ? emitShellTap() : undefined"
+    @click.stop="editorShell ? emitShellTap($event) : undefined"
     @dragstart.stop="editorShell && !parentAbsolute ? emitShellDragStart($event) : undefined"
     @dragover.stop.prevent="editorShell && !parentAbsolute ? emitShellDragOver($event) : undefined"
     @drop.stop.prevent="editorShell && !parentAbsolute ? emitShellDrop($event) : undefined"
@@ -55,6 +55,9 @@
       :label="strProp('label')"
       :size="strProp('size') || 'medium'"
       :tone="strProp('tone') || 'primary'"
+      :loading="buttonBusy"
+      :icon-key="strProp('iconKey')"
+      :block="boolProp('block')"
       :disabled="boolProp('disabled')"
       :font-size="styleNumProp('fontSize')"
       :font-weight="styleStrProp('fontWeight')"
@@ -94,6 +97,7 @@
     <lowcode-form-button
       v-else-if="type === 'form-button'"
       :label="strProp('label')"
+      :loading="buttonBusy"
       :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
       :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
       :radius="numProp('radius') ?? styleNumProp('borderRadius')"
@@ -208,6 +212,7 @@
       :placeholder="strProp('placeholder')"
       :value="strProp('value')"
       :options="addressPickerOptions"
+      :disabled="boolProp('disabled')"
       :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
       :text-color="nodeStyleColor(strProp('textColor') || styleStrProp('color'))"
       :placeholder-color="strProp('placeholderColor')"
@@ -219,9 +224,45 @@
       :text-align="strProp('textAlign') || styleStrProp('textAlign')"
       @change="(value, label) => onFormFieldChange(String(label || value))"
     />
+    <view v-else-if="type === 'repeat-container'" class="lowcode-repeat">
+      <view v-if="repeatDepthTooDeep" class="lowcode-repeat__empty">
+        <text>{{ t('mini.lowcode.componentUnavailable') }}</text>
+      </view>
+      <template v-else>
+        <view v-if="repeatItems.length === 0 && !editorShell" class="lowcode-repeat__empty">
+          <text>{{ strProp('emptyText') || t('mini.lowcode.emptyData') }}</text>
+        </view>
+        <view
+          v-for="(group, ii) in repeatGroups"
+          :key="`${nodeId}-${ii}`"
+          class="lowcode-repeat__item"
+        >
+          <LowcodeNode
+            v-for="(child, ci) in group"
+            :key="`${nodeId}-${ii}-${String(child.id)}`"
+            :node="child"
+            :theme="theme"
+            :resolve-asset="resolveAsset"
+            :editor-shell="editorShell"
+            :parent-node-id="nodeId"
+            :parent-absolute="false"
+            :next-sibling-id="group[ci + 1] ? String(group[ci + 1].id) : null"
+            :selected-id="selectedId"
+            :repeat-depth="childRepeatDepth"
+            @action="(payload) => emit('action', payload)"
+            @render-issue="(payload) => emit('render-issue', payload)"
+            @form-field="(payload) => emit('form-field', payload)"
+          />
+        </view>
+      </template>
+    </view>
     <lowcode-container
       v-else-if="type === 'container'"
       :direction="strProp('direction') || 'vertical'"
+      :gap="numProp('gap')"
+      :align="strProp('align')"
+      :justify="strProp('justify')"
+      :wrap="boolProp('wrap')"
       :padding="strProp('padding')"
       :margin="strProp('margin')"
       :bg-color="strProp('bgColor')"
@@ -242,10 +283,12 @@
         :parent-absolute="containerAbsolute"
         :next-sibling-id="containerChildren[ci + 1] ? String(containerChildren[ci + 1].id) : null"
         :selected-id="selectedId"
+        :repeat-depth="childRepeatDepth"
         @action="(payload) => emit('action', payload)"
         @render-issue="(payload) => emit('render-issue', payload)"
         @form-field="(payload) => emit('form-field', payload)"
         @load-more="(payload) => emit('load-more', payload)"
+        @navigate="(payload) => emit('navigate', payload)"
         @shell-tap="(payload) => emit('shell-tap', payload)"
         @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
         @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -290,10 +333,12 @@
           :parent-absolute="false"
           :next-sibling-id="containerChildren[ci + 1] ? String(containerChildren[ci + 1].id) : null"
           :selected-id="selectedId"
+          :repeat-depth="childRepeatDepth"
           @action="(payload) => emit('action', payload)"
           @render-issue="(payload) => emit('render-issue', payload)"
           @form-field="(payload) => emit('form-field', payload)"
         @load-more="(payload) => emit('load-more', payload)"
+        @navigate="(payload) => emit('navigate', payload)"
           @shell-tap="(payload) => emit('shell-tap', payload)"
           @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
           @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -313,10 +358,12 @@
           :parent-absolute="false"
           :next-sibling-id="containerChildren[ci + 1] ? String(containerChildren[ci + 1].id) : null"
           :selected-id="selectedId"
+          :repeat-depth="childRepeatDepth"
           @action="(payload) => emit('action', payload)"
           @render-issue="(payload) => emit('render-issue', payload)"
           @form-field="(payload) => emit('form-field', payload)"
         @load-more="(payload) => emit('load-more', payload)"
+        @navigate="(payload) => emit('navigate', payload)"
           @shell-tap="(payload) => emit('shell-tap', payload)"
           @shell-dragstart="(payload) => emit('shell-dragstart', payload)"
           @shell-dragover="(payload) => emit('shell-dragover', payload)"
@@ -374,6 +421,7 @@
       :icon-size="numProp('iconSize') ?? styleNumProp('fontSize')"
       :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
       @tap="onShellZoneTap"
+      @entry-tap="onQuickEntryTap"
     />
     <lowcode-operation-slot
       v-else-if="type === 'operation-slot'"
@@ -389,8 +437,12 @@
       :text="strProp('text')"
       :icon="strProp('icon')"
       :scrollable="boolProp('scrollable')"
-      :bg-color="strProp('bgColor')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
       :text-color="strProp('textColor')"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      :surface-style="innerSurfaceStyle"
       @tap="onShellZoneTap"
     />
     <lowcode-data-list
@@ -399,8 +451,7 @@
       :show-divider="boolProp('showDivider')"
       :items="dataListItems"
       :clickable="Boolean(buttonActionId)"
-      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
-      :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
+      :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))" :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
       :title-weight="nodeStyleWeight(numProp('titleWeight') ?? styleNumProp('fontWeight'))"
       :description-size="nodeStyleFontSize(numProp('descriptionSize'))"
       :description-color="nodeStyleColor(strProp('descriptionColor'))"
@@ -409,9 +460,11 @@
       :price-weight="nodeStyleWeight(numProp('priceWeight') ?? styleNumProp('fontWeight'))"
       :status-size="nodeStyleFontSize(numProp('statusSize'))"
       :status-color="nodeStyleColor(strProp('statusColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
+      :card-border-width="styleNumProp('borderWidth')"
+      :card-border-color="nodeStyleColor(styleStrProp('borderColor'))"
       :empty-text="strProp('emptyText')"
       @item-tap="onItemTap"
     />
@@ -432,9 +485,11 @@
       :category-color="nodeStyleColor(strProp('categoryColor'))"
       :amount-size="nodeStyleFontSize(numProp('amountSize') ?? styleNumProp('fontSize'))"
       :amount-color="nodeStyleColor(strProp('amountColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
+      :card-border-width="styleNumProp('borderWidth')"
+      :card-border-color="nodeStyleColor(styleStrProp('borderColor'))"
     />
     <lowcode-feedback-thread
       v-else-if="type === 'feedback-thread-list'"
@@ -448,9 +503,9 @@
       :meta-size="nodeStyleFontSize(numProp('metaSize'))"
       :content-size="nodeStyleFontSize(numProp('contentSize'))"
       :content-color="nodeStyleColor(strProp('contentColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
       :reply-background="nodeStyleColor(strProp('replyBackground'))"
     />
     <lowcode-invite-tier
@@ -470,9 +525,9 @@
       :meta-size="nodeStyleFontSize(numProp('metaSize'))"
       :content-size="nodeStyleFontSize(numProp('contentSize'))"
       :code-size="nodeStyleFontSize(numProp('codeSize') ?? styleNumProp('fontSize'))"
-      :card-radius="numProp('cardRadius')"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
     />
     <lowcode-help-faq
       v-else-if="type === 'help-faq-list'"
@@ -504,10 +559,10 @@
       :question-color="nodeStyleColor(strProp('questionColor'))"
       :answer-size="nodeStyleFontSize(numProp('answerSize'))"
       :answer-color="nodeStyleColor(strProp('answerColor'))"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
-      :card-border-width="numProp('cardBorderWidth')"
-      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
+      :card-border-width="numProp('cardBorderWidth') ?? styleNumProp('borderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor') || styleStrProp('borderColor'))"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
       @action="onComponentAction"
     />
@@ -530,10 +585,10 @@
       :show-parties="boolPropOn('showParties')"
       :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
       :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
-      :card-border-width="numProp('cardBorderWidth')"
-      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
+      :card-border-width="numProp('cardBorderWidth') ?? styleNumProp('borderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor') || styleStrProp('borderColor'))"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
       :state-size="nodeStyleFontSize(numProp('stateSize'))"
       :state-color="nodeStyleColor(strProp('stateColor'))"
@@ -570,10 +625,10 @@
       :subject-size="nodeStyleFontSize(numProp('subjectSize'))"
       :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
       :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
-      :card-border-width="numProp('cardBorderWidth')"
-      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
+      :card-border-width="numProp('cardBorderWidth') ?? styleNumProp('borderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor') || styleStrProp('borderColor'))"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
       :state-size="nodeStyleFontSize(numProp('stateSize'))"
       :state-color="nodeStyleColor(strProp('stateColor'))"
@@ -616,10 +671,10 @@
       :show-times="boolPropOn('showTimes')"
       :title-size="nodeStyleFontSize(numProp('titleSize') ?? styleNumProp('fontSize'))"
       :title-color="nodeStyleColor(strProp('titleColor') || styleStrProp('color'))"
-      :card-background="nodeStyleColor(strProp('cardBackground'))"
-      :card-border-width="numProp('cardBorderWidth')"
-      :card-border-color="nodeStyleColor(strProp('cardBorderColor'))"
-      :card-radius="numProp('cardRadius')"
+      :card-background="nodeStyleColor(strProp('cardBackground') || styleStrProp('backgroundColor'))"
+      :card-border-width="numProp('cardBorderWidth') ?? styleNumProp('borderWidth')"
+      :card-border-color="nodeStyleColor(strProp('cardBorderColor') || styleStrProp('borderColor'))"
+      :card-radius="numProp('cardRadius') ?? styleNumProp('borderRadius')"
       :card-padding="numProp('cardPadding')"
       :meta-size="nodeStyleFontSize(numProp('metaSize'))"
       :meta-color="nodeStyleColor(strProp('metaColor'))"
@@ -629,6 +684,11 @@
       v-else-if="type === 'data-card'"
       :padded="boolProp('padded')"
       :data="dataCardData"
+      :bg-color="nodeStyleColor(styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      :surface-style="innerSurfaceStyle"
     />
     <view v-else-if="type === 'empty-state'" class="lowcode-state lowcode-state--empty">
       <text class="lowcode-state__title" :style="stateTitleStyle">{{ strProp('title') }}</text>
@@ -712,7 +772,11 @@
       :content-line-height="numProp('contentLineHeight') ?? styleNumProp('lineHeight')"
       :content-color="nodeStyleColor(strProp('contentColor') || styleStrProp('color'))"
       :image-radius="numProp('imageRadius')"
-      :bg-color="strProp('bgColor')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      :surface-style="innerSurfaceStyle"
       :padding="numProp('padding')"
       @tap="onShellZoneTap"
     />
@@ -727,7 +791,11 @@
       :status-radius="numProp('statusRadius')"
       :price-color="nodeStyleColor(strProp('priceColor') || styleStrProp('color'))"
       :price-size="numProp('priceSize') ?? styleNumProp('fontSize')"
-      :bg-color="strProp('bgColor')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      :surface-style="innerSurfaceStyle"
       :padding="numProp('padding')"
       @tap="onShellZoneTap"
     />
@@ -748,7 +816,11 @@
       :bio-size="numProp('bioSize')"
       :button-bg-color="strProp('buttonBgColor')"
       :button-text-color="strProp('buttonTextColor')"
-      :bg-color="strProp('bgColor')"
+      :bg-color="nodeStyleColor(strProp('bgColor') || styleStrProp('backgroundColor'))"
+      :border-color="nodeStyleColor(styleStrProp('borderColor'))"
+      :border-width="styleNumProp('borderWidth')"
+      :radius="styleNumProp('borderRadius')"
+      :surface-style="innerSurfaceStyle"
       :padding="numProp('padding')"
       @tap="onShellZoneTap"
       @follow-tap="onShellZoneTap"
@@ -816,9 +888,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, type CSSProperties } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch, type CSSProperties, type Ref } from 'vue'
 import type { components } from '@api-schema'
-import { computeNodeView } from './node-view'
+import { INNER_CARD_EXTRA_STYLE_KEYS, INNER_CARD_SURFACE_COMPONENT_TYPES } from './style-surface'
+import { scopeNodeForItem } from './item-scope'
+import { computeNodeView, propSchemaForNode } from './node-view'
+import { rpxLength } from './normalize-style'
+import { provideLowcodePreviewMode } from './preview-mode'
 import { resolveTokenValue } from './tokens'
 import type { LowcodeThemeTokens } from './tokens'
 import LowcodeText from './components/LowcodeText.vue'
@@ -867,6 +943,7 @@ import LowcodeSettingsConsent from './components/LowcodeSettingsConsent.vue'
 import LowcodeSettingsAccount from './components/LowcodeSettingsAccount.vue'
 import LowcodeAddressPicker, { type AddressOption } from './components/LowcodeAddressPicker.vue'
 import { useMiniI18n } from '../../i18n'
+import { LOWCODE_PENDING_ACTIONS_KEY } from './pending-actions'
 
 const { t } = useMiniI18n()
 
@@ -888,12 +965,14 @@ const props = defineProps<{
   nextSiblingId?: string | null
   /** 壳层模式下当前编辑器选中的节点 id（高亮）。 */
   selectedId?: string | null
+  /** 当前节点已处于第几层循环容器内（顶层循环为 1）；运行时对存量脏文档兜底。 */
+  repeatDepth?: number
 }>()
 
 const emit = defineEmits<{
-  (e: 'action', payload: { nodeId: string; actionId: string; event: 'tap' | 'long-press'; item?: Record<string, unknown> }): void
+  (e: 'action', payload: { nodeId: string; actionId: string; event: 'tap' | 'long-press'; item?: Record<string, unknown>; confirmText?: string }): void
   (e: 'render-issue', payload: { nodeId: string; kind: string; message: string }): void
-  (e: 'shell-tap', payload: { nodeId: string; parentNodeId: string | null }): void
+  (e: 'shell-tap', payload: { nodeId: string; parentNodeId: string | null; additive?: boolean }): void
   (e: 'shell-dragstart', payload: { nodeId: string }): void
   (e: 'shell-dragover', payload: { nodeId: string; parentNodeId: string | null; targetParentId: string; beforeNodeId: string | null }): void
   (e: 'shell-drop', payload: { nodeId: string; parentNodeId: string | null; targetParentId: string; beforeNodeId: string | null }): void
@@ -901,13 +980,57 @@ const emit = defineEmits<{
   (e: 'shell-absolute-move', payload: { nodeId: string; left: string | null; top: string | null }): void
   (e: 'form-field', payload: { nodeId: string; key: string; value: string }): void
   (e: 'load-more', payload: { nodeId: string; sourceId: string }): void
+  (e: 'navigate', payload: { nodeId: string; url: string }): void
 }>()
 
 const type = computed(() => String(props.node.componentType))
 const nodeId = computed(() => String(props.node.id))
+// 编辑器画布子树不取业务数据：没有小程序登录态，取数只会渲染 401 红字。
+provideLowcodePreviewMode(() => props.editorShell === true)
 const view = computed(() => computeNodeView(props.node, props.theme))
+/** 存量脏文档兜底：`$item.` 条件出现在循环外时无法求值，运行时直接不渲染。 */
+const orphanItemCondition = computed(() => {
+  if ((props.repeatDepth ?? 0) > 0) return false
+  const condition = props.node.visibleWhen
+  return !!condition && typeof condition === 'object'
+    && String((condition as { fieldPath?: unknown }).fieldPath ?? '').startsWith('$item.')
+})
 /** 容器/布局族共用的子节点列表（schema 未带 nodes 视为空）。 */
 const containerChildren = computed(() => ((props.node.nodes ?? []) as LowcodeComponentNode[]))
+function countSubtree(nodes: readonly LowcodeComponentNode[]): number {
+  let total = 0
+  for (const node of nodes) {
+    total += 1 + countSubtree(((node.nodes ?? []) as LowcodeComponentNode[]))
+  }
+  return total
+}
+/** 循环容器：只收对象行；条数硬上限 50，且展开后不得把单容器铺过 300 节点（运行时兜底）。 */
+const repeatItems = computed<Record<string, unknown>[]>(() => {
+  const raw = arrayProp('items')
+  if (!Array.isArray(raw)) return []
+  const limitRaw = numProp('limit')
+  const requested = limitRaw !== undefined && Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, Math.floor(limitRaw))) : 20
+  const subtreeSize = countSubtree(containerChildren.value)
+  const budgeted = Math.max(1, Math.floor(300 / Math.max(1, subtreeSize)))
+  const limit = Math.min(requested, budgeted)
+  return raw
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object' && !Array.isArray(entry)))
+    .slice(0, limit)
+})
+/** 每个条目复制一份子节点模板，并把 `$item.` props 解析成该条目的值；编辑器里没数据也要露出模板供拖拽。 */
+const repeatGroups = computed<LowcodeComponentNode[][]>(() => {
+  // 编辑器无数据时仍露出模板供拖拽；一旦条目有数据，编辑器画布也必须按真实条目求值，
+  // 否则 `$item.` 在“预览”里永远原样显示，作者看不到循环后的页面。
+  if (props.editorShell && repeatItems.value.length === 0) return [containerChildren.value]
+  return repeatItems.value.map((item) => (
+    containerChildren.value
+      .map((child) => scopeNodeForItem(child, item, propSchemaForNode))
+      .filter((child): child is LowcodeComponentNode => child !== null)
+  ))
+})
+const repeatDepthTooDeep = computed(() => type.value === 'repeat-container' && (props.repeatDepth ?? 0) >= 2)
+/** 循环子节点深度 +1；容器子孙沿用当前深度，避免容器把嵌套层数“洗掉”。 */
+const childRepeatDepth = computed(() => (props.repeatDepth ?? 0) + (type.value === 'repeat-container' ? 1 : 0))
 const containerAbsolute = computed(() => strProp('direction') === 'absolute')
 
 // ---------- 布局族真实渲染（3.1 起布局组件承载子节点）：stack/row/grid/card + tabs/collapse 面板体 ----------
@@ -925,7 +1048,7 @@ const ROW_JUSTIFY_TO_CSS: Record<string, string> = { start: 'flex-start', center
 const childrenLayoutStyle = computed(() => {
   const style: Record<string, string> = {}
   const gap = numProp('gap')
-  if (gap !== undefined) style.gap = `${gap}rpx`
+  if (gap !== undefined) style.gap = rpxLength(gap)
   if (childrenLayout.value === 'stack') {
     const align = strProp('align')
     if (align) style['align-items'] = STACK_ALIGN_TO_CSS[align] ?? align
@@ -969,8 +1092,31 @@ const showMoveHandle = computed(() =>
   props.editorShell === true && props.parentAbsolute === true && (absoluteCapabilities.value.left || absoluteCapabilities.value.top))
 const moveDraft = ref<{ left: string; top: string } | null>(null)
 const rootStyle = computed(() => {
-  if (moveDraft.value) return { ...view.value.style, ...moveDraft.value }
-  return resizeDraft.value ? { ...view.value.style, ...resizeDraft.value } : view.value.style
+  const base = moveDraft.value
+    ? { ...view.value.style, ...moveDraft.value }
+    : resizeDraft.value ? { ...view.value.style, ...resizeDraft.value } : { ...view.value.style }
+  if (!INNER_CARD_SURFACE_COMPONENT_TYPES.has(type.value)) return base
+  const inner: Record<string, string> = { ...(base as Record<string, string>) }
+  delete inner.background
+  delete inner.border
+  delete inner['border-radius']
+  for (const key of INNER_CARD_EXTRA_STYLE_KEYS) delete inner[key]
+  return inner
+})
+
+/** 逐边边框/逐角圆角/阴影：统一 props 表达不了，原样下沉到内层卡面。 */
+const innerSurfaceStyle = computed<Record<string, string>>(() => {
+  const source = view.value.style as Record<string, unknown>
+  const extra: Record<string, string> = {}
+  for (const key of INNER_CARD_EXTRA_STYLE_KEYS) {
+    const value = source[key]
+    if (typeof value === 'string' && value) extra[key] = value
+  }
+  // normalize 只把 borderStyle 折进 border 简写，没有单独输出 border-style；
+  // 内层卡面用 props 拼 border，必须把线型单独带下去。
+  const borderStyle = styleStrProp('borderStyle')
+  if (borderStyle) extra['border-style'] = borderStyle
+  return extra
 })
 
 interface ResizeSession { startX: number; startY: number; baseWidth: number; baseHeight: number }
@@ -978,6 +1124,26 @@ let resizeSession: ResizeSession | null = null
 
 interface MoveSession { startX: number; startY: number; baseLeft: number; baseTop: number }
 let moveSession: MoveSession | null = null
+
+/**
+ * 拖拽/缩放会话的 document 监听摘除器（I-6）。
+ * 正常路径由 mouseup 里的 onUp 摘除；但组件在拖拽中途被卸载（编辑器关停、撤销重渲染、
+ * 节点被删）时 mouseup 永远不会到达，监听器会攥住已卸载组件的闭包。这里登记当前会话的
+ * 摘除动作，卸载钩子兜底清掉；同一时刻只允许一个指针会话，开新会话前先摘旧的。
+ */
+let activePointerCleanup: (() => void) | null = null
+
+function endPointerSession(): void {
+  activePointerCleanup?.()
+  activePointerCleanup = null
+}
+
+function beginPointerSession(cleanup: () => void): void {
+  endPointerSession()
+  activePointerCleanup = cleanup
+}
+
+onBeforeUnmount(endPointerSession)
 
 function declaredOffset(style: Record<string, unknown>, key: 'left' | 'top'): number {
   const raw = style[key]
@@ -1021,8 +1187,7 @@ function beginAbsoluteMove(event: MouseEvent, preventDefault: boolean): void {
     moveDraft.value = { left, top }
   }
   const onUp = (): void => {
-    document.removeEventListener('mousemove', onMove)
-    document.removeEventListener('mouseup', onUp)
+    endPointerSession()
     const draft = moveDraft.value
     moveSession = null
     moveDraft.value = null
@@ -1033,6 +1198,10 @@ function beginAbsoluteMove(event: MouseEvent, preventDefault: boolean): void {
       top: absoluteCapabilities.value.top && draft.top ? draft.top : null,
     })
   }
+  beginPointerSession(() => {
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup', onUp)
+  })
   document.addEventListener('mousemove', onMove)
   document.addEventListener('mouseup', onUp)
   if (preventDefault) event.preventDefault()
@@ -1064,8 +1233,7 @@ function onResizeStart(event: MouseEvent): void {
     resizeDraft.value = { width, height }
   }
   const onUp = (): void => {
-    document.removeEventListener('mousemove', onMove)
-    document.removeEventListener('mouseup', onUp)
+    endPointerSession()
     const draft = resizeDraft.value
     resizeSession = null
     resizeDraft.value = null
@@ -1076,6 +1244,10 @@ function onResizeStart(event: MouseEvent): void {
       height: resizeCapabilities.value.height && draft.height ? draft.height : null,
     })
   }
+  beginPointerSession(() => {
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup', onUp)
+  })
   document.addEventListener('mousemove', onMove)
   document.addEventListener('mouseup', onUp)
   event.preventDefault()
@@ -1091,8 +1263,13 @@ const editorShellClasses = computed(() => {
 })
 const dropIntoActive = ref(false)
 
-function emitShellTap(): void {
-  emit('shell-tap', { nodeId: nodeId.value, parentNodeId: props.parentNodeId ?? null })
+function emitShellTap(event?: MouseEvent): void {
+  const additive = Boolean(event && (event.ctrlKey || event.metaKey || event.shiftKey))
+  emit('shell-tap', {
+    nodeId: nodeId.value,
+    parentNodeId: props.parentNodeId ?? null,
+    ...(additive ? { additive: true } : {}),
+  })
 }
 
 function emitShellDragStart(event: DragEvent): void {
@@ -1128,6 +1305,10 @@ const buttonActionId = computed(() => {
   const events = (props.node.events ?? []) as readonly { event: string; actionId: string }[]
   return events.find((event) => event.event === 'tap')?.actionId
 })
+
+/** 页面级进行中动作集合由 Shell provide；节点不在 Shell 下（如编辑器画布）时为 null。 */
+const pendingActions = inject<Ref<ReadonlySet<string>> | null>(LOWCODE_PENDING_ACTIONS_KEY, null)
+const buttonBusy = computed(() => Boolean(buttonActionId.value && pendingActions?.value.has(buttonActionId.value)))
 
 const FALLBACK_KEY_BY_STATUS: Record<string, string> = {
   'unknown-type': 'mini.lowcode.unsupportedType',
@@ -1357,11 +1538,11 @@ const statsRowData = computed<{ value: string; label: string }[]>(() =>
 
 // ---------- 布局壳/状态组件节点级样式（编辑器写在 node.style 的字号/颜色/字重，行内覆盖 class 固定值） ----------
 type InlineTextStyle = CSSProperties
-/** 字号统一 calc(Nrpx * var(--feige-font-scale,1))，与 normalize-style 同口径（全局字体缩放必须跟随）。 */
+/** 字号统一走 rpxLength（N × 100vw/750 × 全局字号倍数），端上/H5 预览同口径。 */
 function nodeStyleFontSize(raw: unknown, fallbackRpx?: number): string | undefined {
   const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? parseFloat(raw) : NaN
-  if (Number.isFinite(num) && num > 0) return `calc(${num}rpx * var(--feige-font-scale, 1))`
-  if (fallbackRpx !== undefined) return `calc(${fallbackRpx}rpx * var(--feige-font-scale, 1))`
+  if (Number.isFinite(num) && num > 0) return rpxLength(num, true)
+  if (fallbackRpx !== undefined) return rpxLength(fallbackRpx, true)
   return undefined
 }
 /** 颜色走主题 token 解析（token:xxx → 实际色值），与 normalize-style 同源；解析失败丢弃。 */
@@ -1404,13 +1585,35 @@ function fire(actionId: string | undefined, event: 'tap' | 'long-press', item?: 
   if (!view.value.manifest?.eventSchema.some((entry) => entry.event === event)) return
   emit('action', item === undefined ? { nodeId: nodeId.value, actionId, event } : { nodeId: nodeId.value, actionId, event, item })
 }
-function onRootTap(): void { fire(view.value.rootTapActionId, 'tap') }
+function onRootTap(): void {
+  // 表单按钮的点击由 root 统一派发；动作未完成时 root 必须拦住，否则 spinner 只是装饰，
+  // 用户连点仍会重复触发（executor 虽 throttle，但会先消耗一次表单值）。
+  if (type.value === 'form-button' && buttonBusy.value) return
+  fire(view.value.rootTapActionId, 'tap')
+}
 function onRootLongPress(): void { fire(view.value.rootLongPressActionId, 'long-press') }
-function onButtonPress(actionId: string): void { fire(actionId, 'tap') }
+function onButtonPress(actionId: string): void {
+  // 二次确认由宿主壳执行（渲染层不直接调 Taro，jsdom 用例才能脱离宿主跑）。
+  // 只把确认文案带上去；空文案 = 走原来的直执行路径，行为不变。
+  const confirmText = strProp('confirmText').trim()
+  if (confirmText === '') {
+    fire(actionId, 'tap')
+    return
+  }
+  emit('action', { nodeId: nodeId.value, actionId, event: 'tap', confirmText })
+}
 /** 数据列表整行点击：把该行原始数据一并上抛，供动作的 item 参数解析。 */
 function onItemTap(item: Record<string, unknown>): void { fire(view.value.rootTapActionId, 'tap', item) }
 /** 页面壳族交互区（返回/右侧区/轮播/入口/运营位/公告条）点击：统一走 node 级 tap action。 */
 function onShellZoneTap(): void { fire(view.value.rootTapActionId, 'tap') }
+/**
+ * 快捷宫格每格独立跳转：link 已在组件内经 safeMiniProgramLink 收窄成站内绝对路径。
+ * 向上抛 navigate 由页面宿主执行 Taro 跳转，避免渲染组件直接 import Taro 把纯 jsdom 用例拖崩。
+ * 不再触发 node 级 tap，避免"既跳转又跑整块动作"的双击。
+ */
+function onQuickEntryTap(entry: { link: string }): void {
+  emit('navigate', { nodeId: nodeId.value, url: entry.link })
+}
 
 /**
  * 加载更多：先上抛 sourceId 让页面按游标取下一页，再照常触发节点 tap 动作（埋点不丢）。
@@ -1478,4 +1681,13 @@ function reportAssetFailed(message: string): void {
 .lowcode-state__description, .lowcode-order-status__item { color: var(--feige-text-secondary); }
 .lowcode-state--error { color: var(--feige-danger-text); }
 
+.lowcode-repeat__item { width: 100%; }
+.lowcode-repeat__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120rpx;
+  color: var(--feige-text-weak);
+  font-size: calc(26rpx * var(--feige-font-scale, 1));
+}
 </style>

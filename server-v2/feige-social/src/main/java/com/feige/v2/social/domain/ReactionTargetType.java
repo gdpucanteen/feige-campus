@@ -9,5 +9,7 @@ public enum ReactionTargetType {
     LISTING,
     /** 课程（契约 FavoriteItem.targetType 已含 COURSE，收藏服务引用它；可见性随课程域落地收口）。 */
     COURSE,
-    USER
+    USER,
+    /** 举报具体私信消息；targetId 是 direct_message.id，不是会话或用户 ID。 */
+    DIRECT_MESSAGE
 }

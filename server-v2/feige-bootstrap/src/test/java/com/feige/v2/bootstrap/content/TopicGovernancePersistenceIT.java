@@ -90,6 +90,39 @@ class TopicGovernancePersistenceIT {
     // ------------------------------------------------------------------ 话题治理
 
     @Test
+    @DisplayName("21 个启用话题跨页不漏项，游标取已返回末项并隔离学校和停用行")
+    void activeTopicPaginationDoesNotSkipTheNextRow() {
+        for (int index = 0; index < 21; index++) {
+            topics.createIfActiveAbsent(TENANT_A, "校园话题-" + index);
+        }
+        topics.createIfActiveAbsent(TENANT_B, "另一校话题");
+        topics.createIfActiveAbsent(TENANT_A, "已停用话题");
+        PublicId archived = topics.findActiveByName(TENANT_A, "已停用话题").orElseThrow().id();
+        topics.archiveActive(TENANT_A, archived);
+
+        var first = topics.listActive(TENANT_A, null, 20);
+        assertThat(first.items()).hasSize(20);
+        assertThat(first.hasMore()).isTrue();
+        assertThat(first.nextCursor()).isEqualTo(first.items().getLast().id().value());
+
+        var second = topics.listActive(TENANT_A, first.nextCursor(), 20);
+        assertThat(second.items()).hasSize(1);
+        assertThat(second.hasMore()).isFalse();
+        assertThat(second.nextCursor()).isNull();
+        var all = new java.util.ArrayList<>(first.items());
+        all.addAll(second.items());
+        assertThat(all).extracting(TopicQueryPort.TopicSummary::id).doesNotHaveDuplicates();
+        assertThat(all).extracting(TopicQueryPort.TopicSummary::name)
+                .containsExactlyInAnyOrderElementsOf(java.util.stream.IntStream.range(0, 21)
+                        .mapToObj(index -> "校园话题-" + index).toList());
+
+        var exactPage = topics.listActive(TENANT_A, null, 21);
+        assertThat(exactPage.items()).hasSize(21);
+        assertThat(exactPage.hasMore()).isFalse();
+        assertThat(exactPage.nextCursor()).isNull();
+    }
+
+    @Test
     @DisplayName("改名：成功改名可读回；撞同名 ACTIVE 唯一键翻成领域 CONFLICT；跨租户/不存在为 empty")
     void renameActiveRoundTrip() {
         topics.createIfActiveAbsent(TENANT_A, "占名");

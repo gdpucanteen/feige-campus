@@ -108,6 +108,43 @@ public final class JooqSecondhandErrandPricingRepository implements SecondhandEr
     }
 
     @Override
+    public boolean upsertVersioned(long tenantId, Stored stored, long expectedVersion) {
+        Objects.requireNonNull(stored, "stored");
+        return dsl.transactionResult(configuration -> {
+            DSLContext tx = configuration.dsl();
+            int updated;
+            if (expectedVersion == 0) {
+                try {
+                    tx.insertInto(SETTINGS).set(S_TENANT, tenantId).set(S_ENABLED, stored.pricing().enabled())
+                            .set(S_DEFAULT_BEARER, stored.pricing().defaultFeeBearer().name()).set(S_REVISION, 1)
+                            .set(S_UPDATED_AT, utc(stored.updatedAt()))
+                            .set(S_UPDATED_BY, UuidBytes.toBytes(stored.updatedBy().uuid())).execute();
+                    updated = 1;
+                } catch (RuntimeException ex) {
+                    if (!CommerceValues.isDuplicateKey(ex)) { throw ex; }
+                    return false;
+                }
+            } else {
+                updated = tx.update(SETTINGS).set(S_ENABLED, stored.pricing().enabled())
+                        .set(S_DEFAULT_BEARER, stored.pricing().defaultFeeBearer().name())
+                        .set(S_REVISION, Math.toIntExact(expectedVersion) + 1)
+                        .set(S_UPDATED_AT, utc(stored.updatedAt()))
+                        .set(S_UPDATED_BY, UuidBytes.toBytes(stored.updatedBy().uuid()))
+                        .where(S_TENANT.eq(tenantId)).and(S_REVISION.eq(Math.toIntExact(expectedVersion))).execute();
+                if (updated == 0) { return false; }
+            }
+            tx.deleteFrom(TIERS).where(T_TENANT.eq(tenantId)).execute();
+            for (WeightPriceTier tier : stored.pricing().tiers()) {
+                tx.insertInto(TIERS).set(T_TENANT, tenantId).set(T_NO, tier.tierNo())
+                        .set(T_MAX_WEIGHT, tier.maxWeightGrams()).set(T_FEE, tier.fee().minor())
+                        .set(T_UPDATED_AT, utc(stored.updatedAt()))
+                        .set(T_UPDATED_BY, UuidBytes.toBytes(stored.updatedBy().uuid())).execute();
+            }
+            return true;
+        });
+    }
+
+    @Override
     public void upsert(long tenantId, Stored stored) {
         Objects.requireNonNull(stored, "stored");
         if (tenantId <= 0) {

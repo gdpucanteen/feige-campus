@@ -16,7 +16,7 @@ const { taro } = vi.hoisted(() => ({
 }))
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 
-import { getPayment, getRefund, getWallet, getWithdrawal, ledgerPager, listLedger, listPayments, listWithdrawals, MONEY_PATHS, refundPayment, topUp, createWithdrawal, withdrawalsPager } from './money'
+import { getLatestRefund, getPayment, getRefund, getWallet, getWithdrawal, ledgerPager, listLedger, listPayments, listWithdrawals, MONEY_PATHS, refundPayment, topUp, createWithdrawal, withdrawalsPager } from './money'
 
 /**
  * 测试夹具值：仅用于断言透传的假令牌形状，不含任何真实凭据。
@@ -55,6 +55,7 @@ describe('money 模块接线', () => {
   it.each([
     ['getWallet', () => getWallet(), MONEY_PATHS.wallet],
     ['getPayment', () => getPayment('pay-1'), MONEY_PATHS.payment('pay-1')],
+    ['getLatestRefund', () => getLatestRefund('pay-1'), MONEY_PATHS.latestRefund('pay-1')],
     ['getRefund', () => getRefund('ref-1'), MONEY_PATHS.refundDetail('ref-1')],
     ['getWithdrawal', () => getWithdrawal('wd-1'), MONEY_PATHS.withdrawal('wd-1')],
   ])('%s：GET 契约路径并携带 Bearer', async (_name, call, path) => {
@@ -64,6 +65,11 @@ describe('money 模块接线', () => {
     expect(request.method).toBe('GET')
     expect(request.url).toBe(`http://localhost:8092${path}`)
     expect(request.header.Authorization).toBe(`Bearer ${ACCESS_FIXTURE}`)
+  })
+
+  it('getLatestRefund：服务端 204 归一为 null，不伪造退款对象', async () => {
+    taro.request.mockImplementation(() => Promise.resolve({ statusCode: 204, data: '', header: {} }))
+    await expect(getLatestRefund('pay-1')).resolves.toBeNull()
   })
 
   it.each([

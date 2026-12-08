@@ -261,6 +261,21 @@ export function styleFieldDescriptors(manifest: LowcodeComponentManifest): Lowco
 }
 
 /**
+ * 组件自带内层表面的类型清单：这些组件的外层由 LowcodeNode 统一套样式，
+ * 但组件自身又画了一层卡片/气泡底色，运营设了 background/border 只会落在被盖住的外框上。
+ * 面板据此给一句提示，而不是让"设置了看不见"被当成编辑器坏了。
+ * 清单来自 2026-11-28 审查附录 A 的样式消费矩阵（只列已核对为内层自带 surface 的类型）。
+ */
+export const INNER_SURFACE_COMPONENT_TYPES: readonly string[] = [
+  'data-card', 'data-list', 'post-card', 'order-card', 'user-card', 'notice-bar',
+]
+
+/** 该组件的背景/边框设置是否可能被自带表面遮住（用于样式面板提示）。 */
+export function hasInnerSurface(componentType?: string | null): boolean {
+  return !!componentType && INNER_SURFACE_COMPONENT_TYPES.includes(componentType)
+}
+
+/**
  * 协议里有、但这个组件不开放的样式键。
  * 面板把它们渲染成禁用行：运营看到"padding 存在但对本组件不吃"，
  * 而不是控件凭空少了几条、读成编辑器坏了（面板标题已声明"组件白名单内"）。

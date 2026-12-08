@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>发跑腿 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 0 12px; }
+  .nav__t { font-size: var(--t-h2); font-weight: 800; flex: 1; }
+  .nav__go { height: 32px; padding: 0 14px; border-radius: var(--r-pill); background: var(--brand); color: var(--ink); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; }
+
+  .types { display: flex; gap: 8px; margin-bottom: 12px; }
+  .type {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 10px 0 8px; border-radius: var(--r-md); background: #fff; font-size: 10.5px; font-weight: 600; color: var(--ink-2);
+    box-shadow: var(--sh-1);
+  }
+  .type .ic { width: 20px; height: 20px; color: #8a6400; }
+  .type.on { background: var(--ink); color: var(--brand); }
+  .type.on .ic { color: var(--brand); }
+
+  .block { padding: 14px; margin-bottom: 10px; }
+  .label { font-size: 11px; font-weight: 700; color: var(--ink-2); margin-bottom: 9px; display: flex; align-items: center; gap: 6px; }
+  .label em { font-style: normal; font-size: 10px; color: var(--ink-3); font-weight: 400; }
+
+  .addr { display: flex; align-items: center; gap: 10px; padding: 11px 0; }
+  .addr + .addr { border-top: 1px dashed var(--line); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+  .dot--pick { background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  .dot--drop { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .addr__t { font-size: 13px; font-weight: 600; }
+  .addr__d { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; }
+  .addr__edit { font-size: 11px; color: #6b4b00; background: var(--brand-mist); padding: 4px 9px; border-radius: var(--r-pill); font-weight: 700; }
+
+  .input { height: 42px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-soft); padding: 0 12px; display: flex; align-items: center; font-size: 13px; color: var(--ink-4); }
+
+  .fee { display: flex; align-items: center; gap: 10px; }
+  .fee__btn { width: 36px; height: 36px; border-radius: 12px; background: var(--brand-mist); color: #6b4b00; display: grid; place-items: center; font-size: 18px; font-weight: 800; }
+  .fee__v { flex: 1; height: 46px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-soft); display: flex; align-items: center; justify-content: center; gap: 2px; }
+  .fee__v span { font-size: 16px; font-weight: 800; color: var(--price); }
+  .fee__v b { font-size: 24px; font-weight: 800; color: var(--price); letter-spacing: -.5px; }
+  .fee__hint { font-size: 10px; color: var(--ink-3); margin-top: 8px; }
+
+  .chipsline { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip-s { height: 32px; padding: 0 13px; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--line-soft); font-size: 12px; color: var(--ink-2); display: inline-flex; align-items: center; }
+  .chip-s.on { background: var(--ink); border-color: var(--ink); color: var(--brand); font-weight: 700; }
+
+  .actionbar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 84px; padding: 12px 16px 22px;
+    display: flex; align-items: center; gap: 12px; background: #fff;
+    border-top: 1px solid var(--line-soft); box-shadow: 0 -6px 20px rgba(176, 128, 0, .08);
+  }
+  .actionbar .btn { height: 46px; }
+  .sum { font-size: 10px; color: var(--ink-3); }
+  .sum b { display: block; font-size: 18px; color: var(--price); font-weight: 800; margin-top: 1px; }
+  .note { font-size: 10px; color: var(--ink-3); text-align: right; padding-top: 8px; }
+  .scroll { padding-bottom: 96px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page scroll">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__t">发跑腿</div>
+      <span class="nav__go">发布</span>
+    </div>
+
+    <div class="types">
+      <div class="type on">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>
+        取快递
+      </div>
+      <div class="type">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M4 12h16l-1.6 7.2a2 2 0 0 1-2 1.6H7.6a2 2 0 0 1-2-1.6z"/><path d="M7 12V7a5 5 0 0 1 10 0v5"/></svg>
+        带饭
+      </div>
+      <div class="type">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg>
+        送文件
+      </div>
+      <div class="type">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+        代排队
+      </div>
+    </div>
+
+    <div class="card block">
+      <div class="label">取送地址</div>
+      <div class="addr">
+        <span class="dot dot--pick"></span>
+        <div class="grow">
+          <div class="addr__t">菜鸟驿站 3 号柜</div>
+          <div class="addr__d">东门 · 取件码 8-2-4471</div>
+        </div>
+        <span class="addr__edit">改</span>
+      </div>
+      <div class="addr">
+        <span class="dot dot--drop"></span>
+        <div class="grow">
+          <div class="addr__t">3 号宿舍楼 402</div>
+          <div class="addr__d">联系人 林一 · 138****6621</div>
+        </div>
+        <span class="addr__edit">改</span>
+      </div>
+    </div>
+
+    <div class="card block">
+      <div class="label">物品信息 <em>写清楚，接单更快</em></div>
+      <div class="input">一个小纸箱，约 3 公斤，不重</div>
+    </div>
+
+    <div class="card block">
+      <div class="label">赏金 <em>同校平均 ¥4.2</em></div>
+      <div class="fee">
+        <div class="fee__btn">−</div>
+        <div class="fee__v"><span>¥</span><b>4.5</b></div>
+        <div class="fee__btn">+</div>
+      </div>
+      <div class="fee__hint">赏金越高接单越快；送达确认后才会打给骑手。</div>
+    </div>
+
+    <div class="card block">
+      <div class="label">期望送达</div>
+      <div class="chipsline">
+        <span class="chip-s on">尽快</span>
+        <span class="chip-s">30 分钟内</span>
+        <span class="chip-s">1 小时内</span>
+        <span class="chip-s">自定义</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="sum">合计<b>¥4.5</b></div>
+    <div class="btn btn--primary grow">发布跑腿需求</div>
+  </div>
+</div>
+</body>
+</html>

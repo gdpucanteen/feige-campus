@@ -19,6 +19,8 @@ const mockAdminApi = {
   listPages: vi.fn(),
   releasePage: vi.fn(),
   listPageRevisions: vi.fn(),
+  listPageReleases: vi.fn(),
+  listRecentPageReleases: vi.fn(),
   getPageDraft: vi.fn(),
   createPageDraft: vi.fn(),
 }
@@ -81,6 +83,8 @@ beforeEach(() => {
     { revision: 8, createdAt: '2026-10-08T02:00:00Z', createdBy: '0197aaa0-0000-7000-8000-000000000001' },
     { revision: 5, createdAt: '2026-10-01T02:00:00Z', createdBy: '0197aaa0-0000-7000-8000-000000000001' },
   ])
+  mockAdminApi.listPageReleases.mockResolvedValue([])
+  mockAdminApi.listRecentPageReleases.mockResolvedValue([])
 })
 
 it('renders one enabled offline action per page row', async () => {
@@ -119,18 +123,46 @@ describe('页面模板发布页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('未填的 reason 不出现为空串（契约可选字段不该被发成 ""）', async () => {
+  it('未填的 reason 不出现为空串（契约可选字段不该被发成 ""；PUBLISH 仍允许留空）', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'ROLLBACK')
-    wrapper.vm.targetVersion = '5'
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'PUBLISH')
+    wrapper.vm.targetVersion = '9'
     await wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.releasePage).toHaveBeenCalledWith({
       pageId: PAGE_ID,
-      action: 'ROLLBACK',
-      targetVersion: 5,
+      action: 'PUBLISH',
+      targetVersion: 9,
       expectedVersion: 7,
     })
+    wrapper.unmount()
+  })
+
+  it('OFFLINE/ROLLBACK 无说明被拦（≥2 字才放行）；补上说明后放行', async () => {
+    const wrapper = await mountPage()
+
+    // OFFLINE 空说明：拦住
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'OFFLINE')
+    wrapper.vm.reason = ''
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.releasePage).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalled()
+
+    // ROLLBACK 一字说明：同样拦住
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'ROLLBACK')
+    wrapper.vm.targetVersion = '5'
+    wrapper.vm.reason = '回'
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.releasePage).not.toHaveBeenCalled()
+
+    // OFFLINE 补上说明：放行
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'OFFLINE')
+    wrapper.vm.reason = '内容违规下线'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'OFFLINE', expectedVersion: 7,
+    }))
     wrapper.unmount()
   })
 
@@ -227,10 +259,10 @@ describe('页面模板发布页（V2）', () => {
   })
 
   it('应用状态机：当前应用的卡片绿标 + applied，其余方案卡片置灰（应用 A 后 B 灰、切回后 A 灰）', async () => {
-    // 同一页面两个方案并存：A 已应用（PUBLISHED）、B 未应用（PENDING）——B 卡片必须置灰
+    // 同一页面两个方案并存：A 已应用（PUBLISHED）、B 未应用（DRAFT 草稿）——B 卡片必须置灰
     mockAdminApi.listPages.mockResolvedValue(pageBody([
       row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00a1', name: '论坛首页·方案A', state: 'PUBLISHED', publishedRevision: 7 }),
-      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00a2', name: '论坛首页·方案B', state: 'PENDING', publishedRevision: 0 }),
+      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff00a2', name: '论坛首页·方案B', state: 'DRAFT', publishedRevision: 0 }),
     ]))
     const wrapper = await mountPage()
     const cards = wrapper.findAll('.v2-pages__card')
@@ -273,6 +305,7 @@ describe('页面模板发布页（V2）', () => {
     expect(wrapper.vm.targetVersion, '回滚不能默认回填——必须显式指定目标版本，防误操作').toBe('')
     // 管理员填目标修订号（切回旧方案 A 所在修订）后提交
     wrapper.vm.targetVersion = '5'
+    wrapper.vm.reason = '切回旧方案'
     wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({
@@ -294,6 +327,7 @@ describe('页面模板发布页（V2）', () => {
     // 点选 r5 → targetVersion 回填为 5
     wrapper.vm.pickRollbackRevision(5)
     expect(wrapper.vm.targetVersion).toBe('5')
+    wrapper.vm.reason = '回滚到 r5'
     wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({
@@ -305,6 +339,47 @@ describe('页面模板发布页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('发布看板：最近 50 条按状态聚合，成功率只算终态（成功/失败/回滚）', async () => {
+    mockAdminApi.listRecentPageReleases.mockResolvedValue([
+      { id: 'r1', pageId: PAGE_ID, revision: 1, state: 'PUBLISHED' },
+      { id: 'r2', pageId: PAGE_ID, revision: 2, state: 'FAILED', failureReason: '渲染超时' },
+      { id: 'r3', pageId: PAGE_ID, revision: 3, state: 'PENDING' },
+      { id: 'r4', pageId: PAGE_ID, revision: 4, state: 'ROLLED_BACK' },
+    ])
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(mockAdminApi.listRecentPageReleases).toHaveBeenCalledWith(50)
+    expect(wrapper.vm.releaseOverview).toMatchObject({
+      total: 4,
+      published: 1,
+      failed: 1,
+      pending: 1,
+      rolledBack: 1,
+      successRate: 33,
+    })
+    wrapper.unmount()
+  })
+
+  it('发布记录：打开抽屉按 pageId 拉 50 条，失败原因原样展示（不在前端猜）', async () => {
+    mockAdminApi.listPageReleases.mockResolvedValue([
+      {
+        id: '0197aaa0-0000-7000-8000-000000000009',
+        pageId: PAGE_ID,
+        revision: 4,
+        state: 'FAILED',
+        publishedAt: '2026-10-08T03:00:00Z',
+        failureReason: '渲染超时：产物未在窗口内产出',
+      },
+    ])
+    const wrapper = await mountPage()
+    await wrapper.vm.openHistory(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+    expect(mockAdminApi.listPageReleases).toHaveBeenCalledWith(PAGE_ID, 50)
+    expect(wrapper.vm.historyRows[0].state).toBe('FAILED')
+    expect(wrapper.vm.historyVisible).toBe(true)
+    wrapper.unmount()
+  })
+
   it('回滚修订列表拉取失败不阻塞：手输修订号仍是兜底路径', async () => {
     mockAdminApi.listPageRevisions.mockRejectedValue(new Error('network down'))
     const wrapper = await mountPage()
@@ -313,6 +388,7 @@ describe('页面模板发布页（V2）', () => {
     expect(wrapper.vm.rollbackRevisionsError).toBe(true)
     // 手动填目标版本仍可提交
     wrapper.vm.targetVersion = '5'
+    wrapper.vm.reason = '修订线拉取失败，手动回滚'
     await wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.releasePage).toHaveBeenCalledWith(expect.objectContaining({ action: 'ROLLBACK', targetVersion: 5 }))
@@ -382,6 +458,55 @@ describe('页面模板发布页（V2）', () => {
       path: '/v2/editor-v3',
       query: { pageId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0003' },
     })
+    wrapper.unmount()
+  })
+
+  it('复制为新方案：在飞互斥（cloning 置位期间重复触发 early-return，结束后复位）', async () => {
+    mockAdminApi.getPageDraft.mockResolvedValue({
+      pageId: PAGE_ID,
+      revision: 8,
+      state: 'DRAFT',
+      schema: '{"schemaVersion":"3.0","pageKey":"home-square"}',
+      version: 7,
+    })
+    let resolveCreate: (() => void) | undefined
+    mockAdminApi.createPageDraft.mockImplementationOnce(
+      () => new Promise(resolve => { resolveCreate = () => resolve({ pageId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0009', revision: 1, state: 'DRAFT' }) }))
+    const wrapper = await mountPage()
+    const target = { ...row(), pageKey: 'home-square', key: 'home-square' }
+    const first = wrapper.vm.cloneVariant(target)
+    await flushPromises()
+    expect(wrapper.vm.cloning).toBe(true)
+    // 在飞期间重复点击：createPageDraft 不会被第二次调用
+    const second = wrapper.vm.cloneVariant(target)
+    await flushPromises()
+    expect(mockAdminApi.createPageDraft).toHaveBeenCalledTimes(1)
+    resolveCreate?.()
+    await Promise.all([first, second])
+    await flushPromises()
+    expect(wrapper.vm.cloning).toBe(false)
+    expect(mockAdminApi.createPageDraft).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('概况计数：还有未加载页时给出"仅覆盖已加载 n 条"限定；翻完页后限定退场', async () => {
+    // 第一页 hasMore=true
+    mockAdminApi.listPages.mockResolvedValue({
+      items: [row(), row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'DRAFT' })],
+      nextCursor: 'cur-1',
+      hasMore: true,
+    })
+    const wrapper = await mountPage()
+    const qualifier = wrapper.find('[data-test="pages-summary-loaded-only"]')
+    expect(qualifier.exists()).toBe(true)
+    expect(qualifier.text()).toContain('2') // 已加载 2 条
+
+    // 翻完最后一页：hasMore=false，限定退场
+    mockAdminApi.listPages.mockResolvedValue(pageBody([row()]))
+    await wrapper.vm.list.loadMore()
+    await flushPromises()
+    expect(wrapper.vm.list.hasMore.value).toBe(false)
+    expect(wrapper.find('[data-test="pages-summary-loaded-only"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

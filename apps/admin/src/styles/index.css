@@ -20,6 +20,10 @@
   --feige-surface-sunken: #e9f1fc;
   --feige-surface-hover: #e8f1ff;
 
+  /* 骨架屏：浅色下是中性灰，暗色下必须换深蓝灰——否则骨架条在深底上是一排刺眼白块 */
+  --feige-skeleton-base: #e5e7eb;
+  --feige-skeleton-highlight: #f3f4f6;
+
   /* 品牌色 — 克制海雾蓝；暗色模式见 §15 */
   --feige-primary: #3b6fe0;
   --feige-primary-light: #6a93ea;
@@ -1647,6 +1651,8 @@ html.dark {
   --feige-surface-2: #172840;
   --feige-surface-sunken: #0e192b;
   --feige-surface-hover: #1b3050;
+  --feige-skeleton-base: #22364f;
+  --feige-skeleton-highlight: #2c4463;
 
   --feige-sidebar-bg: #0e1b2e;
   --feige-sidebar-text: #c9d8ee;
@@ -2147,6 +2153,23 @@ html.dark .el-button.is-link.is-disabled {
   .el-table {
     max-width: 100%;
   }
+
+  /* 列表页筛选栏没有统一组件，类名以 `__filters` / `__filter-row` 结尾的族最多。
+     窄窗口里允许换行；固定 px 宽度的 select/input 改为可伸缩，避免把右侧重置/查询
+     按钮挤出可视区（列宽仍由 EP 横向滚动兜底，不强行压缩列内容）。 */
+  [class*="__filters"],
+  [class*="__filter-row"] {
+    flex-wrap: wrap;
+  }
+
+  [class*="__filters"] .el-select,
+  [class*="__filters"] .el-input,
+  [class*="__filter-row"] .el-select,
+  [class*="__filter-row"] .el-input {
+    flex: 1 1 160px;
+    min-width: 140px;
+    width: auto !important;
+  }
 }
 
 @media (max-width: 640px) {
@@ -2165,4 +2188,48 @@ html.dark .el-button.is-link.is-disabled {
     padding-left: var(--feige-space-4);
     padding-right: var(--feige-space-4);
   }
+
+  /* 640 以下表格单元格左右 14px 内距占比过高，先压到 8px；列本身仍走横向滚动。 */
+  .el-table .cell {
+    padding: 0 8px;
+  }
+}
+
+/* ======================================================================
+   plain 按钮 hover 柔化（2026-11-28）
+   EP 默认把 plain 按钮 hover 整块填成实色：禁言(warning)扫过变黄块、
+   拉黑(danger)扫过变红块，鼠标沿按钮排扫过时像连环误触发。改为浅色底
+   （EP 主题令牌自动适配暗色）+ 保留类型色描边与文字，仅轻微强调；
+   点击(active)仍回实色，反馈力度不打折。
+   ====================================================================== */
+.el-button--primary.is-plain:not(:active):hover,
+.el-button--success.is-plain:not(:active):hover,
+.el-button--warning.is-plain:not(:active):hover,
+.el-button--danger.is-plain:not(:active):hover,
+.el-button--info.is-plain:not(:active):hover {
+  background: var(--el-color-primary-light-9);
+  border-color: currentcolor;
+}
+.el-button--success.is-plain:not(:active):hover { color: var(--el-color-success); border-color: var(--el-color-success-light-5); }
+.el-button--warning.is-plain:not(:active):hover { color: var(--el-color-warning); border-color: var(--el-color-warning-light-5); }
+.el-button--danger.is-plain:not(:active):hover { color: var(--el-color-danger); border-color: var(--el-color-danger-light-5); }
+.el-button--info.is-plain:not(:active):hover { color: var(--el-color-info); border-color: var(--el-color-info-light-5); }
+.el-button--primary.is-plain:not(:active):hover { color: var(--el-color-primary); border-color: var(--el-color-primary-light-5); }
+
+/* ======================================================================
+   弹窗出入场动画禁用（2026-11-28 根治"取消后抖动闪一下"）
+   EP 的 dialog-fade 系列由 CSS animation 驱动。帧采样实测：关窗动画跑完后，
+   叠加的焦点交接/内容重挂会让入场动画短暂重跑（opacity 0.00 → 1.00 约 100ms
+   回闪，弹窗宽度同步抖动）——这就是"取消之后弹窗抖一下"的本体。运营台求稳
+   不求花：出入场一律瞬时切换。作用面=全部弹窗族（对话框/遮罩/消息盒），
+   同类问题（任何弹窗 × 任何触发路径 × 任何页面）一并根除。
+   ====================================================================== */
+.el-overlay,
+.el-overlay-dialog,
+.el-dialog,
+.el-message-box {
+  /* duration 置零而不是 animation:none：EP 的关闭卸载挂在 animationend 上，
+     把动画整个禁掉会让弹窗永远关不掉（实测）。保留动画名、只压时长，
+     animationend 照发，出入场视觉瞬时完成。 */
+  animation-duration: 0.01s !important;
 }

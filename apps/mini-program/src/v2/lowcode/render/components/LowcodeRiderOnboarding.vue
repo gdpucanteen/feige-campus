@@ -82,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 import { RIDER_DOCUMENT_KEYS, RIDER_STATE_KEYS, riderLabelOf } from '../../../shared/rider-onboarding'
@@ -153,6 +154,12 @@ const emit = defineEmits<{ (event: 'action', payload: Record<string, unknown>): 
 
 const textOf = (value: unknown): string => (typeof value === 'string' || typeof value === 'number' ? String(value) : '')
 
+/** 后端驳回原因可能带 `RIDER_INACTIVE：` 这类内部枚举前缀；界面只留人话，枚举仍留在遥测。 */
+const REASON_CODE_PREFIX = /^[A-Z][A-Z0-9_]{2,}\s*[：:]\s*/
+function readableReason(value: unknown): string {
+  return textOf(value).replace(REASON_CODE_PREFIX, '').trim()
+}
+
 function localized(key: unknown, direct: unknown): string {
   const slug = textOf(key)
   if (slug) {
@@ -207,8 +214,8 @@ const eligibleText = computed(() => t('mini.riderOnboarding.eligible'))
 const notEligibleText = computed(() => t('mini.riderOnboarding.notEligible'))
 const noEvaluationText = computed(() => t('mini.riderOnboarding.noEvaluation'))
 
-const deniedReasonText = computed(() => textOf(props.deniedReason))
-const reasonTexts = computed(() => props.reasons.map((reason) => textOf(reason)).filter(Boolean))
+const deniedReasonText = computed(() => readableReason(props.deniedReason))
+const reasonTexts = computed(() => props.reasons.map((reason) => readableReason(reason)).filter(Boolean))
 const requiredText = computed(() => docText(props.requiredDocuments))
 const submittedText = computed(() => docText(props.submittedDocuments))
 const evaluatedText = computed(() => timeText(props.evaluatedAt))
@@ -285,7 +292,7 @@ function open(): void {
 
 function fontCss(value: number | string | undefined): string | undefined {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+    return Number.isFinite(value) && value > 0 ? `calc(${rpxLength(value)} * var(--feige-font-scale, 1))` : undefined
   }
   return value || undefined
 }
@@ -297,10 +304,10 @@ const titleStyle = computed<CSSProperties>(() => ({
 const cardStyle = computed<CSSProperties>(() => ({
   ...(props.cardBackground ? { background: props.cardBackground } : {}),
   ...(props.cardBorderWidth !== undefined
-    ? { border: `${props.cardBorderWidth}rpx solid ${props.cardBorderColor || 'var(--feige-divider-color)'}` }
+    ? { border: `${rpxLength(props.cardBorderWidth)} solid ${props.cardBorderColor || 'var(--feige-divider-color)'}` }
     : {}),
-  ...(props.cardRadius !== undefined ? { borderRadius: `${props.cardRadius}rpx` } : {}),
-  ...(props.cardPadding !== undefined ? { padding: `${props.cardPadding}rpx` } : {}),
+  ...(props.cardRadius !== undefined ? { borderRadius: `${rpxLength(props.cardRadius)}` } : {}),
+  ...(props.cardPadding !== undefined ? { padding: `${rpxLength(props.cardPadding)}` } : {}),
 }))
 const metaStyle = computed<CSSProperties>(() => ({
   ...(fontCss(props.metaSize) ? { fontSize: fontCss(props.metaSize) } : {}),

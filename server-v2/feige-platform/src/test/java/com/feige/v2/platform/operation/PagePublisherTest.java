@@ -85,6 +85,25 @@ class PagePublisherTest {
     }
 
     @Test
+    void requiresAReadableArticleForExplicitAgreementLinksAtPublishTime() {
+        String schema = VALID_V3_PAGE.replace("\"actions\":[]", """
+                "actions":[{"id":"rules","actionType":"navigate","config":{
+                    "target":"internal-page","pageKey":"agreement",
+                    "params":{"docKey":{"type":"literal","value":"TRADING_RULES"}}}}]
+                """);
+        PageModel.Revision revision = submit(schema);
+        long version = pages.template(templateId).orElseThrow().version();
+        assertThatThrownBy(() -> publisher.publish(tenant, templateId, revision.revision(), version))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("TRADING_RULES");
+        assertThat(pages.template(templateId).orElseThrow().publishedRevision()).isNull();
+        var linkedPublisher = new PagePublisher(pages, events, clock,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough(), "TRADING_RULES"::equals);
+        assertThat(linkedPublisher.publish(tenant, templateId, revision.revision(), version).state())
+                .isEqualTo(PageModel.Release.PUBLISHED);
+    }
+
+    @Test
     @DisplayName("运行时读取：按 pageKey 取回当前 PUBLISHED 版本")
     void runtimePageResolvesPublishedRelease() {
         PageModel.Release release = publishAndFinalize(VALID_V3_PAGE);
@@ -457,6 +476,11 @@ class PagePublisherTest {
     /** 页面仓储替身：revision 只追加，release 状态迁移用 CAS-on-state。 */
     private static final class FakePages implements PageTemplateRepository {
 
+        @Override
+        public List<PageModel.PublishedSchema> publishedSchemas(long tenantId, String afterSlug, int limit) {
+            throw new UnsupportedOperationException("Published schema scanning is covered by the MySQL adapter test");
+        }
+
         final Map<PublicId, PageModel.Template> templates = new LinkedHashMap<>();
         final Map<String, PageModel.Revision> revisions = new LinkedHashMap<>();
         final Map<PublicId, PageModel.Release> releases = new LinkedHashMap<>();
@@ -509,6 +533,12 @@ class PagePublisherTest {
                 }
             }
             return archived;
+        }
+
+        @Override
+        public int purgeRevisions(int keepLatestPerTemplate, java.time.Instant olderThan) {
+            // 替身只守发布/回滚的状态迁移；历史回收的 SQL 语义由仓储层 IT 覆盖，这里不做删除。
+            return 0;
         }
 
         @Override
@@ -599,6 +629,12 @@ class PagePublisherTest {
         @Override
         public List<PageModel.Release> releaseHistory(PublicId templateId, int limit) {
             return releases.values().stream().filter(row -> row.templateId().equals(templateId))
+                    .limit(limit).toList();
+        }
+
+        @Override
+        public List<PageModel.Release> releaseHistoryForTenant(long tenantId, int limit) {
+            return releases.values().stream().filter(row -> row.tenantId() == tenantId)
                     .limit(limit).toList();
         }
 

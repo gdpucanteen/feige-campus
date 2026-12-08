@@ -7,6 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { computed } from 'vue'
+import { LOWCODE_PREVIEW_MODE } from '../preview-mode'
 
 const mocks = vi.hoisted(() => ({
   showToast: vi.fn(() => Promise.resolve()),
@@ -44,6 +46,15 @@ async function mountCard() {
   return wrapper
 }
 
+async function mountPreviewCard() {
+  const mod = await import('./LowcodeSettingsConsent.vue')
+  const wrapper = mount(mod.default, {
+    global: { provide: { [LOWCODE_PREVIEW_MODE]: computed(() => true) } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.listMyConsents.mockResolvedValue([])
@@ -54,6 +65,14 @@ describe('LowcodeSettingsConsent', () => {
   it('未同意任何协议：两条都给操作按钮，历史为空给空态', async () => {
     const wrapper = await mountCard()
     expect(wrapper.findAll('.lowcode-settings-card__action')).toHaveLength(2)
+    expect(wrapper.text()).toContain('暂无')
+  })
+
+  it('编辑器预览态：不请求账号协议事实，呈现契约允许的空态', async () => {
+    const wrapper = await mountPreviewCard()
+    expect(mocks.listMyConsents).not.toHaveBeenCalled()
+    expect(mocks.listConsentsRequired).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.lowcode-settings-card__error')).toHaveLength(0)
     expect(wrapper.text()).toContain('暂无')
   })
 
@@ -97,14 +116,17 @@ describe('LowcodeSettingsConsent', () => {
     expect(wrapper.findAll('.lowcode-settings-card__action')).toHaveLength(2)
   })
 
-  it('历史记录：渲染 docKey·版本 与 yyyy-MM-dd HH:mm；非法时间原样直出', async () => {
+  it('历史记录：join 当前清单取文档名·版本，未匹配旧记录回落 docKey；时间 yyyy-MM-dd HH:mm，非法原样直出', async () => {
     mocks.listMyConsents.mockResolvedValue([
       { docKey: 'USER_AGREEMENT', version: 'v3', consentedAt: '2026-11-01T02:03:00' },
       { docKey: 'PRIVACY_POLICY', version: 'v2', consentedAt: 'not-a-date' },
+      { docKey: 'OLD_DOC', version: 'v1', consentedAt: '2026-10-01T01:02:00' },
     ])
     mocks.listConsentsRequired.mockResolvedValue(REQUIRED)
     const wrapper = await mountCard()
-    expect(wrapper.text()).toContain('USER_AGREEMENT · v3')
+    expect(wrapper.text()).toContain('用户协议 · v3')
+    expect(wrapper.text()).toContain('隐私政策 · v2')
+    expect(wrapper.text()).toContain('OLD_DOC · v1')
     expect(wrapper.text()).toContain('2026-11-01 02:03')
     expect(wrapper.text()).toContain('not-a-date')
   })

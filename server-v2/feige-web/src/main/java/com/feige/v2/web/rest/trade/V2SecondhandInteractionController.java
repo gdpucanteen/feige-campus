@@ -84,7 +84,9 @@ public class V2SecondhandInteractionController {
     @PostMapping("/secondhand/listings/{id}/want")
     public WantStateView wantListing(@PathVariable String id, HttpServletRequest request) {
         requireIdempotencyKey(request, "想要二手商品");
-        return toView(wants.want(V2Requests.tenant(request), requireId(id)));
+        ActiveTenant actor = V2Requests.tenant(request);
+        PublicId listingId = requireId(id);
+        return toView(wants.want(actor, listingId));
     }
 
     /** 取消"想要"（契约 {@code DELETE}）：幂等，未想要时同样 200 返回当前状态。 */
@@ -104,11 +106,12 @@ public class V2SecondhandInteractionController {
                                         @RequestParam(defaultValue = "20") int limit,
                                         HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
+        PublicId listingId = requireId(id);
         String trimmedCursor = blankToNull(cursor);
         if (trimmedCursor != null && !PublicId.isValid(trimmedCursor)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
-        CursorPage<SecondhandListingComment> page = comments.list(actor, requireId(id), trimmedCursor, limit);
+        CursorPage<SecondhandListingComment> page = comments.list(actor, listingId, trimmedCursor, limit);
         // P2（2026-11-07）：展示名批量取（一条 IN 查询）——此前每行一次身份查询，一页 20 条
         // 放大 20 次点查（审查 S6）。
         java.util.List<PublicId> authorIds = page.items().stream()
@@ -121,6 +124,27 @@ public class V2SecondhandInteractionController {
                 .map(row -> toCommentView(row, actor, handles.getOrDefault(row.authorId(), null)))
                 .toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /** 作者自助查看本人仍发布的历史匿名留言；真实作者身份只在可信 actor 视角返回。 */
+    @GetMapping("/secondhand/me/legacy-anonymous-comments")
+    public CommentListView listMyLegacyAnonymousComments(@RequestParam(required = false) String cursor,
+                                                          @RequestParam(defaultValue = "20") int limit,
+                                                          HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        String trimmedCursor = blankToNull(cursor);
+        if (trimmedCursor != null && !PublicId.isValid(trimmedCursor)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+        }
+        CursorPage<SecondhandListingComment> page = comments.myLegacyAnonymousComments(actor, trimmedCursor, limit);
+        List<PublicId> authorIds = page.items().stream().map(SecondhandListingComment::authorId).distinct().toList();
+        java.util.Map<PublicId, String> handles = new java.util.HashMap<>();
+        for (AuthorSnapshot snapshot : authors.findAuthors(authorIds)) {
+            handles.put(snapshot.authorId(), snapshot.handle());
+        }
+        return new CommentListView(page.items().stream()
+                .map(row -> toCommentView(row, actor, handles.getOrDefault(row.authorId(), null)))
+                .toList(), page.nextCursor(), page.hasMore());
     }
 
     /**
@@ -137,7 +161,8 @@ public class V2SecondhandInteractionController {
         // 弱网重试同键两次会落下两条公开留言（契约对 Idempotency-Key 的承诺是"重放返回首次结果"）
         com.feige.v2.contracts.idempotency.IdempotencyKey key =
                 requireIdempotencyKey(request, "发表商品留言");
-        SecondhandListingComment posted = comments.post(actor, requireId(id), body.body(),
+        PublicId listingId = requireId(id);
+        SecondhandListingComment posted = comments.post(actor, listingId, body.body(),
                 Boolean.TRUE.equals(body.anonymous()), key);
         return toCommentView(posted, actor, liveHandleOf(posted.authorId()));
     }
@@ -153,13 +178,14 @@ public class V2SecondhandInteractionController {
 
     // ------------------------------------------------------------------ 卖家概览与用户橱窗
 
-    /** 卖家成交与评价概览（契约 {@code GET /secondhand/sellers/{id}/summary}）。 */
+    /** 卖家完成卖单概览（契约 {@code GET /secondhand/sellers/{id}/summary}）。 */
     @GetMapping("/secondhand/sellers/{id}/summary")
     public SellerSummaryView sellerSummary(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        PublicId sellerId = requireId(id);
         SecondhandSellerSummaryApplicationService.SellerSummary summary =
-                sellerSummaries.summaryOf(V2Requests.tenant(request), requireId(id));
-        return new SellerSummaryView(summary.sellerUserId().value(), summary.soldCount(),
-                summary.ratingAverage(), summary.ratingCount());
+                sellerSummaries.summaryOf(actor, sellerId);
+        return new SellerSummaryView(summary.sellerUserId().value(), summary.soldCount());
     }
 
     /**
@@ -231,7 +257,7 @@ public class V2SecondhandInteractionController {
     }
 
     /** 契约 {@code SecondhandSellerSummary}。 */
-    public record SellerSummaryView(String sellerUserId, long soldCount, Integer ratingAverage, long ratingCount) {
+    public record SellerSummaryView(String sellerUserId, long soldCount) {
     }
 
     // ------------------------------------------------------------------ 映射

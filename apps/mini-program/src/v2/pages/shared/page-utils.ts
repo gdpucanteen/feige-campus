@@ -86,7 +86,15 @@ const AUTH_FAMILY: ReadonlySet<string> = new Set([
  * 「跨校 courseId 一律 403，不存在 404」。把"不是你的学校"说成"稍后重试"，
  * 等于让用户对着一个永远不会变的结果反复点。
  */
-export type PageErrorKind = 'auth' | 'error' | 'forbidden' | 'gone' | 'missing' | 'verify'
+export type PageErrorKind = 'auth' | 'error' | 'forbidden' | 'gone' | 'missing' | 'verify' | 'schoolHelp' | 'verificationProgress' | 'schoolSanctions'
+
+/**
+ * 服务端“路由没命中”的通用 404 文案，不是领域事实。
+ * 这类 message 不能直接展示给用户；领域自己的“用户不存在 / 会话不存在”不在此列。
+ * 中文服务端原文从语言包取，避免页面 .ts 里再出现脚本级中文字面量（i18n 闸门）；
+ * 不能在模块顶层调用 t——部分页面 spec 用最小 i18n mock 只提供自己用到的导出。
+ */
+const GENERIC_NOT_FOUND_MESSAGES = new Set(['not found', 'resource not found'])
 
 /**
  * 「资源已不存在」家族：404 与 410 都是**永久**终态——再按一次重试必然再失败一次。
@@ -112,6 +120,13 @@ export function isResourceGone(error: unknown): boolean {
  */
 export function describePageError(error: unknown, fallback = t('mini.shared.requestFailed')): { text: string; kind: PageErrorKind } {
   if (error instanceof V2ApiError) {
+    if (error.code === 'SCHOOL_ACTION_DENIED' || error.code === 'CONTACT_UNAVAILABLE') {
+      let kind: PageErrorKind = 'schoolHelp'
+      if (error.code === 'SCHOOL_ACTION_DENIED' && error.details.recovery === 'VERIFY') kind = 'verify'
+      if (error.code === 'SCHOOL_ACTION_DENIED' && error.details.recovery === 'VERIFICATION_PROGRESS') kind = 'verificationProgress'
+      if (error.code === 'SCHOOL_ACTION_DENIED' && error.details.recovery === 'SCHOOL_SANCTIONS') kind = 'schoolSanctions'
+      return { text: errorTextOf(error, fallback), kind }
+    }
     const isAuth = error.httpStatus === 401 || AUTH_FAMILY.has(error.code)
     if (isAuth) {
       // TENANT_CONTEXT_MISSING 是"根本没带令牌"的内部口径，原文太术语化；
@@ -124,7 +139,13 @@ export function describePageError(error: unknown, fallback = t('mini.shared.requ
     }
     if (isResourceGone(error)) {
       const serverText = error.envelope && error.message ? error.message : ''
-      return { text: serverText || t('mini.shared.resourceGone'), kind: 'gone' }
+      // 网关/未注册路径的兜底文案是给开发者看的（“接口不存在”），不是给用户看的。
+      // 404 一旦落进普通页面，展示它会让用户以为客户端坏了；这里只把这类通用兜底
+      // 换成本地终态文案，领域自己的“会话不存在 / 用户不存在”等服务端文案仍然透出。
+      const normalized = serverText.trim().toLowerCase()
+      const generic = GENERIC_NOT_FOUND_MESSAGES.has(normalized)
+        || normalized === t('mini.shared.serverRouteNotFound').toLowerCase()
+      return { text: generic ? t('mini.shared.goneDetail') : (serverText || t('mini.shared.resourceGone')), kind: 'gone' }
     }
     // 学生认证家族优先于通用 403：同为 403，但这一族用户自己能解除，要给"去认证"。
     // 文案固定取家族统一句（studentVerifyGuideText），不透出服务端 message——
@@ -168,11 +189,41 @@ export function errorTextOf(error: unknown, fallback = t('mini.shared.requestFai
  */
 export function remedyLabelOf(error: unknown): string | null {
   if (!(error instanceof V2ApiError)) return null
+  const remedy = schoolActionRemedy(error)
+  if (remedy) return remedy.label
   // 两族都按**码**判、互不重叠（学生认证 403 / 会话失效 401），判序不承载语义（已实测：
   // 对调两行结果完全一致）。分开写只为让"哪类原因配哪句引导"可读；别改成按状态码硬切——
   // 同是 403 的 USER_BLOCKED / ACCOUNT_DISABLED / ACCESS_DENIED 是没有出口的。
   if (STUDENT_VERIFY_FAMILY.has(error.code)) return studentVerifyActionText()
   if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return signInActionText()
+  return null
+}
+
+export function schoolActionRemedy(error: unknown): { label: string; url: string } | null {
+  if (!(error instanceof V2ApiError)) return null
+  return schoolActionRemedyFor(error.code, error.details.recovery)
+}
+
+export function schoolActionRemedyFor(code: string, recovery: unknown): { label: string; url: string } | null {
+  if (code !== 'SCHOOL_ACTION_DENIED' && code !== 'CONTACT_UNAVAILABLE') return null
+  if (code === 'SCHOOL_ACTION_DENIED' && recovery === 'VERIFY') {
+    return { label: studentVerifyActionText(), url: '/v2/pages-trade/verification/index' }
+  }
+  if (code === 'SCHOOL_ACTION_DENIED' && recovery === 'VERIFICATION_PROGRESS') {
+    return { label: t('mini.verification.historyTitle'), url: '/v2/pages-trade/verification/index' }
+  }
+  if (code === 'SCHOOL_ACTION_DENIED' && recovery === 'SCHOOL_SANCTIONS') {
+    return { label: t('mini.sanctions.open'), url: '/v2/pages/sanctions/index' }
+  }
+  return { label: t('mini.profile.help'), url: '/v2/pages/help/index' }
+}
+
+export function remedyUrlOf(error: unknown): string | null {
+  const remedy = schoolActionRemedy(error)
+  if (remedy) return remedy.url
+  if (!(error instanceof V2ApiError)) return null
+  if (STUDENT_VERIFY_FAMILY.has(error.code)) return '/v2/pages-trade/verification/index'
+  if (error.httpStatus === 401 || AUTH_FAMILY.has(error.code)) return '/v2/pages/auth/index'
   return null
 }
 

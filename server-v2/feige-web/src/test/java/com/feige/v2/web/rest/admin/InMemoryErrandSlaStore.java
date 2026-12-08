@@ -25,8 +25,14 @@ final class InMemoryErrandSlaStore implements ErrandSlaTaskRepository {
     private final Map<String, SlaTaskRow> store = new LinkedHashMap<>();
 
     @Override
+    public java.util.List<SlaTaskRow> openForOrders(long tenantId, java.util.List<PublicId> orderIds) {
+        return store.values().stream().filter(row -> row.tenantId() == tenantId
+                && row.status() == SlaTaskStatus.OPEN && orderIds.contains(row.orderId())).toList();
+    }
+
+    @Override
     public boolean insert(SlaTaskRow row) {
-        if (store.values().stream().anyMatch(existing -> existing.tenantId() == row.tenantId()
+        if (store.values().stream().anyMatch(existing -> existing.status() == SlaTaskStatus.OPEN && existing.tenantId() == row.tenantId()
                 && existing.orderId().equals(row.orderId()) && existing.kind() == row.kind())) {
             return false;
         }
@@ -45,6 +51,11 @@ final class InMemoryErrandSlaStore implements ErrandSlaTaskRepository {
     }
 
     @Override
+    public Optional<SlaTaskRow> findSummary(long tenantId, PublicId id) {
+        return find(tenantId, id).map(SlaTaskRow::withoutResult);
+    }
+
+    @Override
     public Optional<SlaTaskRow> find(long tenantId, PublicId id) {
         return Optional.ofNullable(store.get(id.value())).filter(row -> row.tenantId() == tenantId);
     }
@@ -52,7 +63,27 @@ final class InMemoryErrandSlaStore implements ErrandSlaTaskRepository {
     @Override
     public Optional<SlaTaskRow> findByDedupe(long tenantId, PublicId orderId, ErrandSlaTaskKind kind) {
         return store.values().stream().filter(row -> row.tenantId() == tenantId
-                && row.orderId().equals(orderId) && row.kind() == kind).findFirst();
+                && row.orderId().equals(orderId) && row.kind() == kind).sorted(Comparator.comparing(row -> row.status() != SlaTaskStatus.OPEN)).findFirst();
+    }
+
+    @Override
+    public CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit, boolean includeResult) {
+        var rows = store.values().stream()
+                .filter(row -> row.tenantId() == anchor.tenantId() && row.orderId().equals(anchor.orderId())
+                        && row.kind() == anchor.kind())
+                .filter(row -> before == null || row.id().value().compareTo(before.value()) < 0)
+                .sorted(java.util.Comparator.comparing((SlaTaskRow row) -> row.id().value()).reversed())
+                .limit((long) limit + 1).map(row -> includeResult ? row : row.withoutResult()).toList();
+        var items = rows.subList(0, Math.min(rows.size(), limit));
+        return CursorPage.of(items, rows.size() > limit ? items.getLast().id().value() : null);
+    }
+
+    @Override
+    public CursorPage<SlaTaskRow> page(long tenantId, SlaTaskStatus status, ErrandSlaLayer layer,
+                                       ErrandSlaTaskKind kind, String cursor, int limit, boolean includeResult) {
+        var result = page(tenantId, status, layer, kind, cursor, limit);
+        return includeResult ? result : new CursorPage<>(result.items().stream().map(SlaTaskRow::withoutResult).toList(),
+                result.nextCursor(), result.hasMore());
     }
 
     @Override

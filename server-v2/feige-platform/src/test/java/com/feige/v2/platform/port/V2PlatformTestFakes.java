@@ -906,6 +906,29 @@ public final class V2PlatformTestFakes {
                     filter, limit);
         }
 
+        /** 校级按目标查：只读本租户的行；与平台管理员可见性分开。 */
+        @Override
+        public CursorPage<OperationAuditEntry> listByTarget(long tenantId, String targetType, PublicId targetId,
+                                                            PublicId cursor, int limit, AuditFilter filter) {
+            return page(entries.stream()
+                    .filter(entry -> Objects.equals(entry.tenantId(), tenantId))
+                    .filter(entry -> entry.targetType().equals(targetType))
+                    .filter(entry -> entry.targetId().equals(targetId)),
+                    filter, limit);
+        }
+
+        /** 平台管理员按目标查：本人租户行 ∪ 平台级行，并收窄到目标；与 listByTarget 的租户口径分开。 */
+        @Override
+        public CursorPage<OperationAuditEntry> listByTargetVisibleToPlatformAdmin(long actorTenantId, String targetType,
+                                                                                  PublicId targetId, PublicId cursor,
+                                                                                  int limit, AuditFilter filter) {
+            return page(entries.stream()
+                    .filter(entry -> entry.platformLevel() || Objects.equals(entry.tenantId(), actorTenantId))
+                    .filter(entry -> entry.targetType().equals(targetType))
+                    .filter(entry -> entry.targetId().equals(targetId)),
+                    filter, limit);
+        }
+
         /** 全局单行配置历史：与 jOOQ 实现同语义——按动作码取行、不按租户/操作者收窄。 */
         @Override
         public CursorPage<OperationAuditEntry> listByActionAcrossTenants(String action, String targetType,
@@ -1168,6 +1191,11 @@ public final class V2PlatformTestFakes {
         public final List<AdminStatRow> overview = new ArrayList<>();
 
         @Override
+        public OpsSnapshot opsSnapshot(TenantScoped scope, Instant dayStart) {
+            return new OpsSnapshot(0, null, 0, 0);
+        }
+
+        @Override
         public java.util.Set<String> subjectTypes() {
             return java.util.Set.copyOf(new java.util.LinkedHashSet<>(
                     table.stream().map(AdminRow::subjectType).toList()));
@@ -1175,12 +1203,23 @@ public final class V2PlatformTestFakes {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override
         public AdminReadGateway.FunnelStats funnel(TenantScoped scope, Instant from, Instant to) {
             return new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public SecondhandEfficiency secondhandEfficiency(TenantScoped scope, Instant from, Instant asOf,
+                                                         SecondhandEfficiencyFilter filter) {
+            return new SecondhandEfficiency(0, 0, 0, 0, null, 0);
+        }
+
+        @Override
+        public List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope, Instant from, Instant asOf) {
+            return List.of();
         }
 
         @Override

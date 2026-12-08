@@ -248,6 +248,10 @@ abstract class ErrandServiceSupport {
 
 
     /** 已取货后终止的骑手补偿：50% 应得收入、下限 2 元、上限本单全款（{@link CommercePolicy}）。 */
+    Money riderPenaltyOf(ErrandOrder order) {
+        return policy.riderBreachPenalty(order.fee(), order.policy().riderDefaultBps());
+    }
+
     Money riderCompensationOf(ErrandOrder order) {
         return policy.riderCompensation(order.fee(), riderEarningOf(order));
     }
@@ -295,7 +299,7 @@ abstract class ErrandServiceSupport {
      */
     SettlementSubmission submitRiderCompensation(ErrandOrder order, Money amount, String traceId) {
         PublicId riderAccount = riderSettlementAccount(order);
-        SettlementCommand command = new SettlementCommand(order.orderId().value() + ":RIDER_COMPENSATION",
+        SettlementCommand command = new SettlementCommand(order.riderCompensationEventId(),
                 SettlementCommand.SettlementKind.RIDER_EARNING, order.orderId(), "ERRAND_ORDER",
                 order.tenantId(), null, riderAccount, amount, time.now(), traceId);
         SettlementCommandPort.Outcome outcome = settlements.submit(command);
@@ -319,7 +323,7 @@ abstract class ErrandServiceSupport {
                                           String traceId) {
         ErrandOrder order = load(tenantId, orderId);
         // 比例取本单下单时冻结的快照（V147）：骑手接单时认的是那一版规则，事后改配置不追溯。
-        Money penalty = policy.riderBreachPenalty(order.fee(), order.policy().riderDefaultBps());
+        Money penalty = riderPenaltyOf(order);
         ErrandOrder expired = order.declareRiderDefault(penalty,
                 order.abortsIntoRefund() ? identifiers.nextPublicId() : null, supervision, order.orderState(),
                 order.version());
@@ -409,10 +413,15 @@ abstract class ErrandServiceSupport {
      * 拒绝后订单保持 {@code SETTLEMENT_REQUESTED}，由超时任务持续重投，等待人工复核。
      */
     void revalidateRiderBeforeSettlement(ErrandOrder order) {
+        revalidateRiderBeforeSettlement(order,false);
+    }
+
+    void revalidateRiderBeforeSettlement(ErrandOrder order, boolean locking) {
         Instant serviceAt = order.completedAt() == null ? time.now() : order.completedAt();
-        RiderEligibility revalidated = riderEligibility.evaluate(new RiderEligibilityPort.Request(
+        var request = new RiderEligibilityPort.Request(
                 order.riderId(), order.orderId(), order.campusId(), order.tenantId(), order.requiredRiderTier(),
-                order.distanceMeters(), order.serviceWindowStart(), order.serviceWindowEnd(), serviceAt, 0));
+                order.distanceMeters(), order.serviceWindowStart(), order.serviceWindowEnd(), serviceAt, 0);
+        RiderEligibility revalidated = locking ? riderEligibility.evaluateForSettlement(request) : riderEligibility.evaluate(request);
         Invariant.check(!revalidated.blocksEarningSettlement(), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
                 "骑手结算资质复核不通过：" + revalidated.describe());
     }

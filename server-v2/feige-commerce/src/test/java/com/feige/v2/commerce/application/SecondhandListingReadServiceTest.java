@@ -56,9 +56,20 @@ class SecondhandListingReadServiceTest {
     private long sequence;
 
     private SecondhandOrder seedOrder(long tenantId, PublicId sellerId, PublicId buyerId, Instant createdAt) {
+        return seedOrder(tenantId, sellerId, buyerId, createdAt, Money.ofCnyMinor(1_000L));
+    }
+
+    private SecondhandOrder seedOrder(long tenantId, PublicId sellerId, PublicId buyerId, Instant createdAt,
+                                      Money price) {
+        return seedOrder(tenantId, sellerId, buyerId, createdAt, price,
+                price.isZero() ? createdAt.plus(Duration.ofHours(48)) : null);
+    }
+
+    private SecondhandOrder seedOrder(long tenantId, PublicId sellerId, PublicId buyerId, Instant createdAt,
+                                      Money price, Instant giftClaimDeadlineAt) {
         SecondhandOrder order = SecondhandOrder.open(new SecondhandOrder.NewOrder(
                 PublicId.random(), tenantId, "NO-" + (++sequence), PublicId.random(), sellerId, buyerId,
-                "二手教材", Money.ofCnyMinor(1_000L), createdAt, null, null));
+                "二手教材", price, createdAt, null, null, giftClaimDeadlineAt));
         orders.put(order);
         return order;
     }
@@ -112,6 +123,11 @@ class SecondhandListingReadServiceTest {
         assertThatThrownBy(() -> reads.findForActor(student(OTHER_TENANT, buyer), order.orderId()))
                 .isInstanceOfSatisfying(V2Exception.class,
                         ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThatThrownBy(() -> reads.findForActor(student(TENANT, buyer), PublicId.random()))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        assertThat(orders.unscopedReads()).as("订单详情不得先按全局主键读取").isZero();
+        assertThat(orders.tenantScopedReads()).isEqualTo(6);
     }
 
     // ------------------------------------------------------------------ 超时扫描（只读）
@@ -137,6 +153,33 @@ class SecondhandListingReadServiceTest {
         assertThat(tasks.get(0).kind()).isEqualTo(TradeApplicationService.TimeoutKind.PAYMENT_TIMEOUT);
         assertThat(tasks.get(0).deadline()).isEqualTo(T0.plus(policy.timeouts().paymentWindow()));
         assertThat(orders.all()).as("扫描是纯读：订单事实原样保留").containsExactly(order);
+    }
+
+    @Test
+    @DisplayName("免费赠送使用独立领取时限扫描，且不会进入普通付款超时")
+    void freeGiftUsesSeparateClaimTimeout() {
+        SecondhandOrder gift = seedOrder(TENANT, PublicId.random(), PublicId.random(), T0, Money.ZERO_CNY,
+                T0.plus(Duration.ofHours(2)));
+        SecondhandOrder paid = seedOrder(TENANT, PublicId.random(), PublicId.random(), T0);
+        reads.setTradeNodeSettings(nodeSettings(java.util.Map.of(TENANT,
+                SecondhandTradeNodeSettings.of(7, 48, 2))));
+        orders.giftClaimHours(TENANT, 2);
+
+        time.advance(Duration.ofHours(1).plusMinutes(59));
+        assertThat(reads.dueTimeouts(TradeApplicationService.TimeoutKind.FREE_GIFT_CLAIM_TIMEOUT,
+                new TradeApplicationService.ScanQuery(null, 50)).items()).isEmpty();
+
+        time.advance(Duration.ofMinutes(1));
+        List<TradeApplicationService.TimeoutTask> giftTasks = reads.dueTimeouts(
+                TradeApplicationService.TimeoutKind.FREE_GIFT_CLAIM_TIMEOUT,
+                new TradeApplicationService.ScanQuery(null, 50)).items();
+        assertThat(giftTasks).hasSize(1);
+        assertThat(giftTasks.get(0).orderId()).isEqualTo(gift.orderId());
+        assertThat(giftTasks.get(0).deadline()).isEqualTo(T0.plus(Duration.ofHours(2)));
+        assertThat(reads.dueTimeouts(TradeApplicationService.TimeoutKind.PAYMENT_TIMEOUT,
+                new TradeApplicationService.ScanQuery(null, 50)).items())
+                .extracting(TradeApplicationService.TimeoutTask::orderId).containsExactly(paid.orderId());
+        assertThat(orders.all()).containsExactly(gift, paid);
     }
 
     // ------------------------------------------------------------------ 动态时限（后台热设置）
@@ -262,6 +305,23 @@ class SecondhandListingReadServiceTest {
         reads.setTradeDeadlines(deadlines(null, null));
         assertThat(reads.paymentDeadline(reserved)).isEmpty();
         assertThat(reads.shipmentDeadline(paid)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("全额补贴订单不显示付款倒计时，也不进入付款超时扫描")
+    void fullySubsidizedOrderDoesNotUsePaymentDeadlineOrTimeout() {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        SecondhandOrder order = SecondhandOrder.open(new SecondhandOrder.NewOrder(
+                PublicId.random(), TENANT, "NO-SUBSIDY-ZERO", PublicId.random(), seller, buyer,
+                "全额补贴商品", Money.ZERO_CNY, T0, null, null, false, null))
+                .reserve(TradeOrderState.CREATED, 1L, T0);
+        orders.put(order);
+
+        assertThat(reads.paymentDeadline(order)).isEmpty();
+        time.advance(Duration.ofHours(1));
+        assertThat(reads.dueTimeouts(TradeApplicationService.TimeoutKind.PAYMENT_TIMEOUT,
+                new TradeApplicationService.ScanQuery(null, 50)).items()).isEmpty();
     }
 
     @Test

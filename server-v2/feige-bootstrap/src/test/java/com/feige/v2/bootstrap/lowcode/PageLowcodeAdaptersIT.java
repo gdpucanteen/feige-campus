@@ -23,10 +23,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.feige.v2.infrastructure.db.platform.JooqMediaObjectRepository;
 import com.feige.v2.infrastructure.db.platform.JooqPageTemplateRepository;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.media.MediaObject;
 import com.feige.v2.platform.operation.PageModel;
+import com.feige.v2.platform.operation.PagePublisher;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.platform.port.MediaObjectRepository;
 import com.feige.v2.platform.port.PageTemplateRepository;
@@ -111,6 +115,54 @@ class PageLowcodeAdaptersIT {
         return new MediaObject(id, tenantId, PublicId.random(), "tenant/" + id.value() + ".png", "image/png",
                 1024L, "a".repeat(64), "image/png", state, quarantined, null,
                 Instant.now().truncatedTo(ChronoUnit.MICROS), deletedAt, false, 1L);
+    }
+
+    @Test
+    void agreementImpactReadsOnlyOnlineRevisionsInTheActiveSchoolAcrossSparsePages() {
+        long school = 8991L;
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        PublicId actor = PublicId.random();
+        String articleLink = """
+                {"schemaVersion":"3.0","pageKey":"home","actions":[
+                  {"id":"open-rules","actionType":"navigate","config":{"target":"internal-page","pageKey":"agreement",
+                    "params":{"docKey":{"type":"literal","value":"TRADING_RULES"}}}},
+                  {"id":"open-directory","actionType":"navigate","config":{"target":"internal-page","pageKey":"agreement"}}
+                ]}
+                """;
+        for (int index = 1; index <= 20; index++) {
+            addImpactScheme(school, "scan-%02d".formatted(index), REVISION_SCHEMA, actor, now, false);
+        }
+        PublicId matching = addImpactScheme(school, "scan-21", articleLink, actor, now, false);
+        addImpactScheme(school, "scan-22", articleLink, actor, now, true);
+        addImpactScheme(8992L, "scan-23", articleLink, actor, now, false);
+        assertThat(pages.appendRevision(new PageModel.Revision(PublicId.random(), school, matching, 2,
+                REVISION_SCHEMA, sha256Hex(REVISION_SCHEMA), actor, now))).isTrue();
+
+        var operator = new ActiveTenant(actor, school, school, ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of(0L));
+        var publisher = new PagePublisher(pages, org.mockito.Mockito.mock(com.feige.v2.platform.port.DomainEventPublisher.class),
+                TimeProvider.fixed(now));
+        var first = publisher.agreementReferences(operator, "TRADING_RULES", null);
+        assertThat(first.items()).isEmpty();
+        assertThat(first.hasMore()).isTrue();
+        assertThat(first.nextCursor()).isEqualTo("scan-20");
+        var second = publisher.agreementReferences(operator, "TRADING_RULES", first.nextCursor());
+        assertThat(second.hasMore()).isFalse();
+        assertThat(second.items()).singleElement().satisfies(reference -> {
+            assertThat(reference.pageId()).isEqualTo(matching.value());
+            assertThat(reference.revision()).isEqualTo(1);
+            assertThat(reference.actionIds()).containsExactly("open-rules");
+        });
+    }
+
+    private static PublicId addImpactScheme(long school, String slug, String schema, PublicId actor, Instant now,
+                                           boolean archived) {
+        PublicId id = PublicId.random();
+        var template = PageModel.Template.create(id, school, slug, slug, now)
+                .withHeadRevision(1, now).withPublishedRevision(1, now);
+        assertThat(pages.insertTemplate(archived ? template.archived(now) : template)).isTrue();
+        assertThat(pages.appendRevision(new PageModel.Revision(PublicId.random(), school, id, 1,
+                schema, sha256Hex(schema), actor, now))).isTrue();
+        return id;
     }
 
     @Test

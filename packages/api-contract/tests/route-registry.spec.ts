@@ -8,9 +8,15 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  decorationPolicyOf,
+  decorationSurfaceOf,
   findPageRoute,
   isAllowedExternalUrl,
+  isRenderablePageKey,
   LOWCODE_PAGE_ROUTES,
+  lowcodeDecorationMatrix,
+  noDecorationSurfaceKeys,
+  renderablePageRoutes,
   validateSchemaRoutes,
 } from '../src/lowcode/route-registry'
 import { instantiateTemplate } from '../src/lowcode/templates'
@@ -65,10 +71,10 @@ function codesOf(actions: unknown): string[] {
 }
 
 describe('路由注册表', () => {
-  it('登记路由覆盖低代码页与全部受控原生入口（2026-11-12 补登钱包提现/记录入口后共 62 条）', () => {
+  it('登记路由覆盖低代码页与全部受控原生入口（含规则中心和二手专题）', () => {
     expect(LOWCODE_PAGE_ROUTES.map((r) => r.pageKey)).toEqual([
-      'home', 'activity-detail', 'product-detail', 'auth', 'campus', 'publish', 'chat', 'secondhand-order',
-      'secondhand-list', 'forum-home', 'errand-publish', 'feed',
+      'home', 'activity-detail', 'product-detail', 'auth', 'agreement', 'campus', 'publish', 'chat', 'secondhand-order',
+      'secondhand-list', 'secondhand-campaign', 'forum-home', 'errand-publish', 'feed',
       'feed-lowcode', 'publish-lowcode', 'content-detail-lowcode', 'dm-list-lowcode', 'chat-lowcode',
       'search-lowcode', 'search-all-lowcode',
       'notifications-lowcode', 'settings-lowcode', 'favorites-lowcode', 'address-book-lowcode', 'topics-lowcode', 'topic-feed-lowcode',
@@ -83,15 +89,24 @@ describe('路由注册表', () => {
       'publish-shell', 'chat-shell', 'content-detail-shell', 'dm-list-shell', 'user-profile-shell', 'search-shell',
       // 2026-11-10 P2 原生页顶部运营位壳
       'wallet-shell', 'invite-shell', 'feedback-shell', 'help-shell',
-      'errand-order-shell', 'secondhand-order-shell', 'rider-onboarding-shell',
+      'errand-order-shell', 'secondhand-order-shell', 'rider-onboarding-shell', 'rider-invites-shell',
+      // 2026-11-28 第二批：原生页顶部运营位（业务芯保持原生）
+      'favorites-slot', 'notifications-slot', 'membership-slot', 'topics-slot',
+      'topic-feed-slot', 'listing-publish-slot', 'errand-publish-slot',
+      'feed-slot',
+      // 2026-11-29 第三批：内容型页面底部第二运营位
+      'feed-bottom-slot', 'topics-bottom-slot', 'topic-feed-bottom-slot',
+      'favorites-bottom-slot', 'notifications-bottom-slot', 'membership-bottom-slot',
+      'content-detail-bottom-slot', 'user-profile-bottom-slot', 'search-bottom-slot',
+      'chat-bottom-slot', 'feedback-bottom-slot', 'errand-order-bottom-slot',
     ])
     expect(findPageRoute('activity-detail')?.allowedParams).toEqual(['activityId', 'from'])
     // 登录页消费 ?invite=（深链二维码/分享卡片）
     expect(findPageRoute('auth')?.allowedParams).toEqual(['invite'])
     // 原生发布页消费五个真实参数（楼中楼根、回复预填、类型预选）
     expect(findPageRoute('publish')?.allowedParams).toEqual(['threadRootId', 'replyTo', 'replyToHandle', 'replyToExcerpt', 'kind'])
-    // 原生聊天页消费 ?id=（已有会话）/ ?targetUserId=（新建）/ 二手商品上下文
-    expect(findPageRoute('chat')?.allowedParams).toEqual(['id', 'targetUserId', 'listingId', 'listingTitle'])
+    // 原生聊天页消费 ?id=（已有会话）/ ?targetUserId=（新建）/ ?orderId=（订单沟通）/ 二手商品上下文
+    expect(findPageRoute('chat')?.allowedParams).toEqual(['id', 'targetUserId', 'listingId', 'listingTitle', 'orderId'])
     expect(findPageRoute('home')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('activity-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('product-detail')?.miniProgram).toBe('/v2/pages/lowcode/index')
@@ -102,12 +117,13 @@ describe('路由注册表', () => {
     // 原生发布页 listing-publish 登记为受控入口
     expect(findPageRoute('secondhand-list')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('secondhand-list')?.allowedParams).toEqual(['keyword', 'category', 'page'])
+    expect(findPageRoute('secondhand-campaign')?.allowedParams).toEqual(['campaignKey'])
     expect(findPageRoute('profile')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('activity-list')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('article')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('listing-publish')?.miniProgram).toBe('/v2/pages-trade/listing-publish/index')
     // 编辑已有商品时页面读 ?listingId=；白名单为空会把编辑入口挡在门外
-    expect(findPageRoute('listing-publish')?.allowedParams).toEqual(['listingId'])
+    expect(findPageRoute('listing-publish')?.allowedParams).toEqual(['listingId', 'mode'])
     // 2026-10-24 极致打磨：模板可导航的全量受控原生入口（钱包/地址簿/收藏/会员/通知/搜索/安全/设置/话题/内容/用户主页/跑腿订单/反馈）
     expect(findPageRoute('wallet')?.miniProgram).toBe('/v2/pages-trade/wallet/index')
     expect(findPageRoute('wallet')?.requiresAuth).toBe(true)
@@ -130,23 +146,25 @@ describe('路由注册表', () => {
     // 原生话题页读 ?id= 与 ?name=；旧白名单 topicId/page 页面从未消费
     expect(findPageRoute('topic-feed')?.allowedParams).toEqual(['id', 'name'])
     expect(findPageRoute('content-detail')?.miniProgram).toBe('/v2/pages/content-detail/index')
-    // 原生详情页读 ?id=（不是 articleId）
-    expect(findPageRoute('content-detail')?.allowedParams).toEqual(['id'])
+    // 原生详情页读 ?id=、评论锚点 ?commentId=（通知直达具体楼层）、?focus=actors（赞/表态通知拉名单）、
+    // ?rootCommentId=（楼层通知落到根楼时保留根锚点，页面 L2545 真实消费）
+    expect(findPageRoute('content-detail')?.allowedParams).toEqual(['id', 'commentId', 'focus', 'rootCommentId'])
     expect(findPageRoute('user-profile')?.miniProgram).toBe('/v2/pages/user-profile/index')
     // 原生主页只读 ?userId=；from 从未被消费
-    expect(findPageRoute('user-profile')?.allowedParams).toEqual(['userId'])
+    expect(findPageRoute('user-profile')?.allowedParams).toEqual(['userId', 'source'])
     expect(findPageRoute('errand-order')?.miniProgram).toBe('/v2/pages-trade/errand-order/index')
-    // 原生详情真的读 ?id=、角色切真的读 ?role=、tab 直达接单广场；旧白名单 orderNo 从未被消费
-    expect(findPageRoute('errand-order')?.allowedParams).toEqual(['id', 'role', 'tab'])
+    // 原生详情读 ?id=、tab 直达接单广场；列表角色由页面内切换
+    expect(findPageRoute('errand-order')?.allowedParams).toEqual(['id', 'tab'])
     expect(findPageRoute('errand-publish-native')?.miniProgram).toBe('/v2/pages-trade/errand-publish/index')
-    // 二手订单→跑腿代取：来源订单/商品 ID + 表单预填六键，均由页面 prefill(key) 真实消费
+    // 二手订单→跑腿代取：来源订单 ID + 表单预填六键，均由页面 prefill(key) 真实消费；
+    // listingId 页面从未读取，已从白名单删除（留着就是放行不消费的假能力）。
     expect(findPageRoute('errand-publish-native')?.allowedParams).toEqual([
-      'sourceOrderId', 'listingId', 'pickupPoint', 'deliverToPoint',
+      'sourceOrderId', 'pickupPoint', 'deliverToPoint',
       'itemType', 'itemDescription', 'itemValueYuanText', 'tipYuanText',
     ])
     expect(findPageRoute('feedback')?.miniProgram).toBe('/v2/pages/feedback/index')
     // 原生反馈页真的消费这两个预填参数；白名单为空会让“就这个问题提问”在动作执行器里被拦下
-    expect(findPageRoute('feedback')?.allowedParams).toEqual(['category', 'body'])
+    expect(findPageRoute('feedback')?.allowedParams).toEqual(['category', 'body', 'sourceType', 'sourceId'])
     expect(findPageRoute('wallet-lowcode')?.miniProgram).toBe('/v2/pages/lowcode/index')
     expect(findPageRoute('invite-lowcode')?.requiresAuth).toBe(true)
     expect(findPageRoute('feedback-lowcode')?.h5).toBe('/feedback-lowcode')
@@ -163,17 +181,41 @@ describe('路由注册表', () => {
     expect(findPageRoute('publish-shell')?.requiresAuth).toBe(true)
     // 发布/聊天/内容详情/主页的壳参数必须与原生页真实读取一致（2026-11-11 校准）
     expect(findPageRoute('publish-shell')?.allowedParams).toEqual(['threadRootId', 'replyTo', 'replyToHandle', 'replyToExcerpt', 'kind'])
-    expect(findPageRoute('chat-shell')?.allowedParams).toEqual(['id', 'targetUserId', 'listingId', 'listingTitle'])
+    expect(findPageRoute('chat-shell')?.allowedParams).toEqual(['id', 'targetUserId', 'listingId', 'listingTitle', 'orderId'])
+    // 壳页参数紧跟宿主页：详情壳同样要放 ?id= / ?commentId= / ?focus= / ?rootCommentId=（页内真读）
     expect(findPageRoute('content-detail-shell')?.miniProgram).toBe('/v2/pages/content-detail/index')
-    expect(findPageRoute('content-detail-shell')?.allowedParams).toEqual(['id'])
+    expect(findPageRoute('content-detail-shell')?.allowedParams).toEqual(['id', 'commentId', 'focus', 'rootCommentId'])
     expect(findPageRoute('dm-list-shell')?.miniProgram).toBe('/v2/pages/dm-list/index')
-    expect(findPageRoute('user-profile-shell')?.allowedParams).toEqual(['userId'])
+    expect(findPageRoute('user-profile-shell')?.allowedParams).toEqual(['userId', 'source'])
     expect(findPageRoute('search-shell')?.miniProgram).toBe('/v2/pages-trade/search/index')
     expect(findPageRoute('search-shell')?.allowedParams).toEqual(['scope'])
     // P2 壳页同样是导航目标：反馈/跑腿/二手的预填与直达参数不能被壳的空白名单挡掉
-    expect(findPageRoute('feedback-shell')?.allowedParams).toEqual(['category', 'body'])
-    expect(findPageRoute('errand-order-shell')?.allowedParams).toEqual(['id', 'role', 'tab'])
+    expect(findPageRoute('feedback-shell')?.allowedParams).toEqual(['category', 'body', 'sourceType', 'sourceId'])
+    expect(findPageRoute('errand-order-shell')?.allowedParams).toEqual(['id', 'tab'])
     expect(findPageRoute('secondhand-order-shell')?.allowedParams).toEqual(['listingId', 'id', 'tab'])
+  })
+
+  it('每个 pageKey 都有且只有一个装修策略，native-exempt 必须写理由', () => {
+    const matrix = lowcodeDecorationMatrix()
+    expect(matrix).toHaveLength(91)
+    const byKey = new Map(matrix.map((entry) => [entry.pageKey, entry]))
+    expect(byKey.size).toBe(91)
+    expect(matrix.filter((entry) => entry.policy === 'slot')).toHaveLength(20)
+    expect(matrix.filter((entry) => entry.policy === 'full')).toHaveLength(45)
+    expect(matrix.filter((entry) => entry.policy === 'native-exempt')).toHaveLength(26)
+    for (const entry of matrix) {
+      expect(entry.policy).toMatch(/^(full|slot|native-exempt)$/)
+      if (entry.policy === 'native-exempt') {
+        expect(entry.reason, `${entry.pageKey} 是 native-exempt 但没有理由`).toBeTruthy()
+        expect(entry.reason!.length).toBeGreaterThan(8)
+      }
+    }
+    expect(decorationPolicyOf('favorites-slot')).toEqual({ pageKey: 'favorites-slot', policy: 'slot' })
+    expect(decorationPolicyOf('feed-slot')).toEqual({ pageKey: 'feed-slot', policy: 'slot' })
+    expect(decorationPolicyOf('campus').policy).toBe('full')
+    expect(decorationPolicyOf('wallet').policy).toBe('native-exempt')
+    expect(decorationPolicyOf('wallet').reason).toContain('资金')
+    expect(() => decorationPolicyOf('not-a-page')).toThrow('未登记的 pageKey')
   })
 
   // 2026-10-10 主包瘦身把 7 个页面搬进 v2/pages-trade 分包，本注册表里的 campus 仍指旧路径：
@@ -258,6 +300,22 @@ describe('恶意导航用例（§6.4）', () => {
     ])).toEqual([])
   })
 
+  it('规则中心目录和指定协议使用同一公开页面，租户参数不得透传', () => {
+    const route = findPageRoute('agreement')
+    expect(route?.miniProgram).toBe('/v2/pages/agreement/index')
+    expect(route?.h5).toBe('/v2/pages/agreement/index')
+    expect(route?.requiresAuth).toBe(false)
+    expect(route?.allowedParams).toEqual(['docKey', 'category'])
+    expect(codesOf([
+      { id: 'rules', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'agreement' } },
+      { id: 'fees', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'agreement', params: { category: { type: 'literal', value: '收费与退款' } } } },
+      { id: 'doc', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'agreement', params: { docKey: { type: 'literal', value: 'TRADING_RULES' } } } },
+    ])).toEqual([])
+    expect(codesOf([
+      { id: 'bad', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'agreement', params: { schoolId: { type: 'literal', value: '1' } } } },
+    ])).toContain('NAV_PARAM_FORBIDDEN')
+  })
+
   it('原生业务动作：item/route 参数按目标页白名单放行，未登记 key 与白名单外参数被拒', () => {
     expect(codesOf([
       { id: 'n1', actionType: 'native-business-action', config: { nativeActionKey: 'activity:signup:open', params: { activityId: { type: 'route', value: 'activityId' } } } },
@@ -294,5 +352,71 @@ describe('模板路由安全', () => {
       'errand-publish-v1', 'secondhand-list-v1']) {
       expect(validateSchemaRoutes(instantiateTemplate(key)), key).toEqual([])
     }
+  })
+})
+
+describe('可渲染 pageKey（2026-11-28）', () => {
+  it('整页低代码宿主、已挂壳、已挂原生宿主都算可渲染', () => {
+    expect(isRenderablePageKey('home')).toBe(true)
+    expect(isRenderablePageKey('wallet-lowcode')).toBe(true)
+    expect(isRenderablePageKey('wallet-shell')).toBe(true)
+    expect(isRenderablePageKey('settings-lowcode')).toBe(true)
+    // 3.4 第二批运营位槽：端上确实挂了 LowcodeShell，编辑器必须可选
+    expect(isRenderablePageKey('favorites-slot')).toBe(true)
+    expect(isRenderablePageKey('notifications-slot')).toBe(true)
+    expect(isRenderablePageKey('membership-slot')).toBe(true)
+    expect(isRenderablePageKey('topics-slot')).toBe(true)
+    expect(isRenderablePageKey('topic-feed-slot')).toBe(true)
+    expect(isRenderablePageKey('listing-publish-slot')).toBe(true)
+    expect(isRenderablePageKey('errand-publish-slot')).toBe(true)
+    // campus 页自绘整页分支，不是 lowcode/index 宿主，但确实会渲染
+    expect(isRenderablePageKey('campus')).toBe(true)
+  })
+
+  it('原生-only 的 key 不算可渲染（发布后没有任何宿主消费）', () => {
+    for (const key of ['wallet', 'settings', 'search', 'auth', 'publish', 'content-detail', 'user-profile']) {
+      expect(isRenderablePageKey(key), key).toBe(false)
+    }
+  })
+
+  it('G3：≥64 个真实可挂载 pageKey，且每个 pageKey 都绑定一个已接线的宿主', () => {
+    const matrix = lowcodeDecorationMatrix()
+    const renderable = matrix.filter((entry) => isRenderablePageKey(entry.pageKey))
+    expect(renderable.length).toBeGreaterThanOrEqual(64)
+    // 26 条 native-exempt 原生路由中，16 条有独立 slot/shell 宿主，10 条只接受导航。
+    expect(renderable.map((entry) => entry.pageKey)).not.toContain('auth')
+    expect(renderable.map((entry) => entry.pageKey)).not.toContain('wallet')
+  })
+
+  it('G3 豁免口径：10 个原生阅读或账户页只接受导航，16 个内容原生页有槽位', () => {
+    expect(noDecorationSurfaceKeys()).toEqual([
+      'auth', 'agreement', 'secondhand-campaign', 'wallet', 'wallet-withdraw', 'wallet-withdrawals',
+      'wallet-payments', 'address-book', 'security', 'settings',
+    ])
+    for (const key of noDecorationSurfaceKeys()) {
+      expect(decorationSurfaceOf(key), key).toBeNull()
+      expect(isRenderablePageKey(key), key).toBe(false)
+    }
+    const nativeExempt = lowcodeDecorationMatrix().filter((entry) => entry.policy === 'native-exempt')
+    expect(nativeExempt).toHaveLength(26)
+    const withSurface = nativeExempt.filter((entry) => decorationSurfaceOf(entry.pageKey) !== null)
+    expect(withSurface).toHaveLength(16)
+    for (const entry of withSurface) {
+      const surface = decorationSurfaceOf(entry.pageKey)!
+      expect(findPageRoute(surface), `${entry.pageKey} → ${surface}`).not.toBeNull()
+      expect(isRenderablePageKey(surface), `${entry.pageKey} → ${surface}`).toBe(true)
+    }
+    expect(nativeExempt.filter((entry) => decorationSurfaceOf(entry.pageKey) === null)).toHaveLength(10)
+  })
+
+  it('编辑器下拉用的是可渲染子集，且不把整张注册表搬进去', () => {
+    const renderable = renderablePageRoutes()
+    expect(renderable.length).toBeGreaterThan(0)
+    expect(renderable.length).toBeLessThan(LOWCODE_PAGE_ROUTES.length)
+    expect(renderable.some((r) => r.pageKey === 'wallet')).toBe(false)
+    expect(renderable.some((r) => r.pageKey === 'home')).toBe(true)
+    // 不重复：下拉里同一 pageKey 出现两次会让 el-select 选中态错乱
+    const keys = renderable.map((r) => r.pageKey)
+    expect(new Set(keys).size).toBe(keys.length)
   })
 })

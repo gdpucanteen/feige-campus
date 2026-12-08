@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="750" height="300" viewBox="0 0 750 300" role="img" aria-label="校园活动">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f46e5"/>
+      <stop offset="0.55" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="750" height="300" fill="url(#bg)"/>
+  <circle cx="620" cy="66" r="58" fill="#fde68a" opacity="0.92"/>
+  <circle cx="620" cy="66" r="82" fill="#fde68a" opacity="0.16"/>
+  <path d="M0 236 L96 176 L188 236 L280 150 L392 236 L492 172 L586 236 L688 190 L750 236 L750 300 L0 300 Z" fill="#312e81" opacity="0.35"/>
+  <g fill="#ffffff" opacity="0.9">
+    <rect x="88" y="188" width="46" height="66" rx="4"/>
+    <rect x="146" y="164" width="54" height="90" rx="4"/>
+    <rect x="212" y="200" width="40" height="54" rx="4"/>
+    <path d="M146 164 L173 142 L200 164 Z"/>
+  </g>
+  <g fill="#ffffff" opacity="0.22">
+    <rect x="456" y="76" width="120" height="8" rx="4"/>
+    <rect x="456" y="96" width="86" height="8" rx="4"/>
+    <rect x="456" y="116" width="104" height="8" rx="4"/>
+  </g>
+  <g fill="#fbbf24">
+    <circle cx="68" cy="58" r="5"/>
+    <circle cx="118" cy="102" r="3"/>
+    <circle cx="352" cy="54" r="4"/>
+    <circle cx="410" cy="112" r="6"/>
+    <circle cx="530" cy="42" r="3"/>
+  </g>
+  <g fill="#ffffff" opacity="0.75">
+    <path d="M300 78 l6 14 15 2 -11 11 3 15 -13 -7 -13 7 3 -15 -11 -11 15 -2 Z"/>
+    <path d="M696 196 l4 10 11 1 -8 8 2 11 -9 -5 -9 5 2 -11 -8 -8 11 -1 Z" opacity="0.6"/>
+  </g>
+</svg>

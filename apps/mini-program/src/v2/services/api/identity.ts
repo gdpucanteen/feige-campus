@@ -18,6 +18,8 @@ export type StudentVerification = Schemas['StudentVerification']
 /** 重签后的一次性认证材料上传位（URL 短时效，过期后可再次重签）。 */
 export type VerificationEvidenceUploadUrl = Schemas['VerificationEvidenceUploadUrl']
 export type ProfilePrivacy = Schemas['ProfilePrivacy']
+export type MyPublicProfile = Schemas['MyPublicProfile']
+export type MyPublicProfileUpdateRequest = Schemas['MyPublicProfileUpdateRequest']
 export type AuthCaptchaIssue = Schemas['AuthCaptchaIssue']
 export type AuthPermissionsView = Schemas['AuthPermissionsView']
 
@@ -44,6 +46,7 @@ export const IDENTITY_PATHS = {
   switchSchool: '/api/v2/auth/schools/switch',
   wechatSession: '/api/v2/auth/wechat/session',
   me: '/api/v2/auth/me',
+  effectiveActions: '/api/v2/auth/me/effective-actions',
   /** 当前账号在本租户的有效权限点（V72 细粒度 RBAC 的客户端可见性数据源）。 */
   myPermissions: '/api/v2/auth/permissions',
   captcha: '/api/v2/auth/captcha',
@@ -60,7 +63,23 @@ export const IDENTITY_PATHS = {
   verificationEvidenceUploadUrl: (id: string) => `/api/v2/verifications/${id}/evidence-upload-url`,
   verificationEvidenceBytes: (id: string) => `/api/v2/verifications/${id}/evidence-bytes`,
   profilePrivacy: '/api/v2/profile-privacy',
+  myPublicProfile: '/api/v2/users/me/public-profile',
+  mySanctions: '/api/v2/me/sanctions',
+  sanctionAppeal: (sanctionId: string) => `/api/v2/me/sanctions/${sanctionId}/appeals`,
 } as const
+
+export type SelfSchoolUserSanction = Schemas['SelfSchoolUserSanction']
+
+export function listMySchoolSanctions(query: { cursor?: string; limit?: number } = {},
+  options?: RequestOptions): Promise<CursorPage<SelfSchoolUserSanction>> {
+  return apiClient.page<SelfSchoolUserSanction>(IDENTITY_PATHS.mySanctions, query, options)
+}
+
+export function appealMySchoolSanction(sanctionId: string,
+  body: Schemas['SchoolUserSanctionAppealRequest'], options?: RequestOptions): Promise<Schemas['SchoolUserSanctionReceipt']> {
+  return apiClient.post<Schemas['SchoolUserSanctionReceipt']>(IDENTITY_PATHS.sanctionAppeal(sanctionId), body,
+    { skipRetry: true, ...options })
+}
 
 /** 拉取图形验证码（GET /auth/captcha，匿名）：PNG data URL 可直接作为 image src。 */
 export function getCaptcha(options?: RequestOptions): Promise<AuthCaptchaIssue> {
@@ -199,6 +218,10 @@ export function me(options?: RequestOptions): Promise<CurrentUser> {
  * **这只是展示层过滤**——真正的强制在服务端 `AdminPermissionInterceptor`，客户端不得据此
  * 推断"服务端一定会放行"。
  */
+export function myEffectiveActions(options?: RequestOptions): Promise<Schemas['MyEffectiveActions']> {
+  return apiClient.get(IDENTITY_PATHS.effectiveActions, undefined, { ...options, skipCache: true })
+}
+
 export function myPermissions(options?: RequestOptions): Promise<AuthPermissionsView> {
   return apiClient.get<AuthPermissionsView>(IDENTITY_PATHS.myPermissions, undefined, options)
 }
@@ -207,8 +230,8 @@ export function submitVerification(body: Schemas['StudentVerificationSubmitReque
   return apiClient.post<StudentVerification>(IDENTITY_PATHS.verifications, body, options)
 }
 
-export function listMyVerifications(query: { cursor?: string; limit?: number; status?: Schemas['VerificationStatus'] } = {}): Promise<CursorPage<StudentVerification>> {
-  return apiClient.page<StudentVerification>(IDENTITY_PATHS.verifications, query)
+export function listMyVerifications(query: { cursor?: string; limit?: number; status?: Schemas['VerificationStatus'] } = {}, options?: RequestOptions): Promise<CursorPage<StudentVerification>> {
+  return apiClient.page<StudentVerification>(IDENTITY_PATHS.verifications, query, options)
 }
 
 export function myVerification(options?: RequestOptions): Promise<StudentVerification> {
@@ -253,10 +276,10 @@ export function passwordResetConfirm(input: PasswordResetConfirmInput,
  * GET /verifications/me 拿不到 uploadUrl，提交响应里那次机会一旦错过/过期，重签是唯一入口；
  * 对象存储未装配时服务端 503 CAPABILITY_NOT_CONFIGURED（fail-closed），调用方如实提示。
  */
-export function reissueVerificationEvidenceUploadUrl(verificationId: string, options?: RequestOptions): Promise<VerificationEvidenceUploadUrl> {
+export function reissueVerificationEvidenceUploadUrl(verificationId: string, intent: Schemas['VerificationUploadIntent'], options?: RequestOptions): Promise<VerificationEvidenceUploadUrl> {
   return apiClient.post<VerificationEvidenceUploadUrl>(
     IDENTITY_PATHS.verificationEvidenceUploadUrl(verificationId),
-    undefined,
+    intent,
     { skipRetry: true, ...options },
   )
 }
@@ -268,15 +291,19 @@ export function reissueVerificationEvidenceUploadUrl(verificationId: string, opt
  */
 export function uploadVerificationEvidenceBytes(
   verificationId: string,
+  evidenceVersion: number,
   bytes: ArrayBuffer,
-  mimeType: string,
   options?: RequestOptions,
 ): Promise<void> {
   return apiClient.postBytes<void>(IDENTITY_PATHS.verificationEvidenceBytes(verificationId), bytes, {
     longRunning: true,
-    headers: { 'Content-Type': mimeType },
+    headers: { 'Content-Type': 'application/octet-stream' },
     ...options,
-  })
+  }, { evidenceVersion })
+}
+
+export function confirmVerificationEvidence(id: string, evidenceVersion: number, expectedVersion: number, options?: RequestOptions): Promise<StudentVerification> {
+  return apiClient.post<StudentVerification>(`/api/v2/verifications/${id}/evidence/${evidenceVersion}/confirm`, { expectedVersion }, options)
 }
 
 export function getProfilePrivacy(options?: RequestOptions): Promise<ProfilePrivacy> {
@@ -285,4 +312,12 @@ export function getProfilePrivacy(options?: RequestOptions): Promise<ProfilePriv
 
 export function updateProfilePrivacy(body: Schemas['ProfilePrivacyUpdateRequest'], options?: RequestOptions): Promise<ProfilePrivacy> {
   return apiClient.put<ProfilePrivacy>(IDENTITY_PATHS.profilePrivacy, body, options)
+}
+
+export function getMyPublicProfile(options?: RequestOptions): Promise<MyPublicProfile> {
+  return apiClient.get<MyPublicProfile>(IDENTITY_PATHS.myPublicProfile, undefined, options)
+}
+
+export function updateMyPublicProfile(body: MyPublicProfileUpdateRequest, options?: RequestOptions): Promise<MyPublicProfile> {
+  return apiClient.put<MyPublicProfile>(IDENTITY_PATHS.myPublicProfile, body, options)
 }

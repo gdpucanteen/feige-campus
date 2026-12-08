@@ -4,9 +4,11 @@
  * 本校未开通 503 CAPABILITY_NOT_CONFIGURED 与登录过期 401 的如实呈现。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+
+enableAutoUnmount(afterEach)
 
 const { taro, trade } = vi.hoisted(() => ({
   taro: {
@@ -26,6 +28,7 @@ const { taro, trade } = vi.hoisted(() => ({
     getErrandQuote: vi.fn(),
     getErrandCampus: vi.fn(),
     getListing: vi.fn(),
+    getSecondhandOrder: vi.fn(),
     getSecondhandErrandFee: vi.fn(),
   },
 }))
@@ -33,7 +36,13 @@ const { taro, trade } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => trade)
 
-function apiError(code: string, message: string, httpStatus = 400): V2ApiError {
+const identity = vi.hoisted(() => ({ me: vi.fn(), viewer: { userId: 'student-a', tenantId: 'school-a' } }))
+const disk = vi.hoisted(() => new Map<string, string>())
+vi.mock('../../services/api/identity', async original => ({
+  ...await original<typeof import('../../services/api/identity')>(), me: identity.me,
+}))
+
+function apiError(code: string, message: string, httpStatus = 400, details: Record<string, unknown> = {}): V2ApiError {
   return new V2ApiError({
     code,
     number: 10_001,
@@ -41,9 +50,23 @@ function apiError(code: string, message: string, httpStatus = 400): V2ApiError {
     message,
     traceId: 'trace-epub-1',
     retryable: false,
-    details: {},
+    details,
     envelope: true,
   })
+}
+
+function quoteView(overrides: Record<string, unknown> = {}) {
+  return {
+    suggestedFeeMinor: 500,
+    minFeeMinor: 200,
+    maxFeeMinor: 10_000_000,
+    distanceKmBilled: 1,
+    formulaVersion: 'V1',
+    etaMinutes: 20,
+    currency: 'CNY',
+    itemValueCeilingMinor: 500_000,
+    ...overrides,
+  }
 }
 
 async function mountPage(): Promise<VueWrapper<unknown>> {
@@ -78,6 +101,15 @@ async function fillForm(wrapper: VueWrapper<unknown>, feeYuan = '12.5'): Promise
 describe('发布跑腿单页', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    disk.clear()
+    taro.getStorageSync.mockReset().mockImplementation(key => disk.get(key) ?? '')
+    taro.setStorageSync.mockReset().mockImplementation((key, value) => disk.set(key, value))
+    taro.removeStorageSync.mockReset().mockImplementation(key => disk.delete(key))
+    taro.useRouter.mockReturnValue({ params: {} })
+    trade.createErrandOrder.mockReset()
+    identity.viewer = { userId: 'student-a', tenantId: 'school-a' }
+    identity.me.mockImplementation(async () => identity.viewer)
+    trade.getErrandQuote.mockResolvedValue(quoteView())
     // 校区事实由服务端下发（M2-2）：默认返回本校校区名，用于页面展示
     trade.getErrandCampus.mockResolvedValue({
       campusId: '01900000-0000-7000-8000-000000000001',
@@ -96,6 +128,54 @@ describe('发布跑腿单页', () => {
 
     expect(wrapper.find('.v2-epub__error').text()).toContain('取货地点')
     expect(trade.createErrandOrder).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['SCHOOL_HELP', '/v2/pages/help/index'],
+    ['VERIFY', '/v2/pages-trade/verification/index'],
+    ['VERIFICATION_PROGRESS', '/v2/pages-trade/verification/index'],
+  ])('学校发单限制%s保留路线并提供恢复，不自动重发', async (recovery, url) => {
+    trade.createErrandOrder.mockRejectedValue(apiError('SCHOOL_ACTION_DENIED', '学校暂停跑腿发布', 403, {
+      action: 'errand.order.place', reasonCode: 'SCHOOL_POLICY', recovery, verificationStatus: 'UNVERIFIED',
+    }))
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('学校暂停跑腿发布')
+    await wrapper.find('.v2-epub__submit-remedy').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url })
+    expect((wrapper.findAll('input')[0]?.element as HTMLInputElement).value).toBe('一号宿舍楼驿站')
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    expect(taro.redirectTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('学校估价限制显示实际原因和恢复入口，不以静态价格代替授权报价', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    trade.getErrandQuote.mockRejectedValueOnce(apiError('SCHOOL_ACTION_DENIED', '学校暂停跑腿估价', 403, {
+      action: 'errand.quote', reasonCode: 'SCHOOL_POLICY', recovery: 'SCHOOL_HELP',
+    }))
+    ;(wrapper.vm as unknown as { distanceMeters: number }).distanceMeters = 2000
+    await flushPromises()
+    expect(wrapper.text()).toContain('学校暂停跑腿估价')
+    expect(wrapper.findAll('.v2-epub__hint').map(node => node.text())).not.toContain('运费估算失败，请稍后重试')
+    expect(wrapper.text().split('学校暂停跑腿估价').length - 1).toBe(1)
+    await wrapper.find('.v2-epub__quote-remedy').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url: '/v2/pages/help/index' })
+
+    trade.getErrandQuote.mockRejectedValueOnce(apiError('SCHOOL_ACTION_DENIED', '学校暂停跑腿估价', 403, {
+      action: 'errand.quote', reasonCode: 'SCHOOL_POLICY', recovery: 'SCHOOL_HELP',
+    }))
+    await (wrapper.vm as unknown as { submit: () => Promise<void> }).submit()
+    await flushPromises()
+    expect(trade.getErrandQuote).toHaveBeenCalledTimes(3)
+    expect(wrapper.findAll('.v2-epub__error').filter(node => node.text() === '学校暂停跑腿估价')).toHaveLength(1)
+    expect(wrapper.text().split('学校暂停跑腿估价').length - 1).toBe(1)
+    expect(wrapper.findAll('.v2-epub__remedy')).toHaveLength(1)
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('物品类型必填：路线和金额都填了但没选类型，本地拦截不发起请求', async () => {
@@ -194,8 +274,12 @@ describe('发布跑腿单页', () => {
   })
 
   it('距离档选择随单上报：切到 2 公里后 distanceMeters=2000', async () => {
+    // 报价按请求距离回 billed 公里数：2 公里档必须回 2，否则端侧按距离校验拒绝采用
+    trade.getErrandQuote.mockImplementation((meters: number) =>
+      quoteView({ distanceKmBilled: Math.max(1, Math.ceil(meters / 1000)) }))
     const wrapper = await mountPage()
     await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    trade.getErrandQuote.mockResolvedValue(quoteView({ distanceKmBilled: 2 }))
     // chips 顺序：物品类型(9) → 送达时限(4) → 预估距离(4)；2 公里 = 第 16 个
     const chips = wrapper.findAll('.v2-epub__chip')
     await chips[15]!.trigger('tap')
@@ -232,7 +316,10 @@ describe('发布跑腿单页', () => {
     expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
   })
 
-  it('超时重试复用同一幂等键；改了表单才换新键', async () => {
+  it('超时后保持原表单和幂等键，核对原结果前不再接受新单输入', async () => {
+    const rows = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => rows.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
     const wrapper = await mountPage()
     await fillForm(wrapper as unknown as VueWrapper<unknown>)
     trade.createErrandOrder.mockRejectedValue(new Error('network down'))
@@ -247,12 +334,153 @@ describe('发布跑腿单页', () => {
     const retryKey = (trade.createErrandOrder.mock.calls[1]?.[1] as { idempotencyKey?: string })?.idempotencyKey
     expect(retryKey, '同一表单快照的重试必须复用同一把键').toBe(firstKey)
 
-    await wrapper.findAll('input')[4]?.setValue('13')
-    await flushPromises()
+    expect(wrapper.findAll('input')).toHaveLength(0)
+    expect(wrapper.find('.v2-epub__recovery').text()).toContain('12.50')
     await wrapper.find('.v2-epub__submit').trigger('tap')
     await flushPromises()
     const changedKey = (trade.createErrandOrder.mock.calls[2]?.[1] as { idempotencyKey?: string })?.idempotencyKey
-    expect(changedKey, '表单已变，必须换新键').not.toBe(firstKey)
+    expect(changedKey).toBe(firstKey)
+    wrapper.unmount()
+  })
+
+  it('durable creation recovery replays the frozen request after restart and school quote failure', async () => {
+    const rows = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => rows.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
+    taro.removeStorageSync.mockImplementation(key => rows.delete(key))
+    taro.useRouter.mockReturnValue({ params: {} })
+    trade.createErrandOrder.mockRejectedValueOnce(new Error('response lost'))
+    const first = await mountPage()
+    await fillForm(first)
+    await first.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    const [body, options] = trade.createErrandOrder.mock.calls[0]!
+    first.unmount()
+    trade.getErrandQuote.mockRejectedValue(new Error('school quote unavailable'))
+    trade.createErrandOrder.mockResolvedValueOnce({ id: 'original-order', state: 'UNPAID' })
+    const restarted = await mountPage()
+    await restarted.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(2)
+    expect(trade.createErrandOrder.mock.calls[1]![0]).toEqual(body)
+    expect(trade.createErrandOrder.mock.calls[1]![1]).toMatchObject({ idempotencyKey: options.idempotencyKey, skipRetry: true })
+    restarted.unmount()
+  })
+
+  it('isolates private route drafts by the verified account and school', async () => {
+    const rows = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => rows.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
+    taro.useRouter.mockReturnValue({ params: {} })
+    const first = await mountPage()
+    await fillForm(first)
+    await new Promise(resolve => setTimeout(resolve, 600))
+    first.unmount()
+    identity.viewer = { userId: 'student-b', tenantId: 'school-a' }
+    const otherAccount = await mountPage()
+    expect((otherAccount.vm as unknown as ErrandPublishVm).pickUpPoint).toBe('')
+    otherAccount.unmount()
+    identity.viewer = { userId: 'student-a', tenantId: 'school-b' }
+    const otherSchool = await mountPage()
+    expect((otherSchool.vm as unknown as ErrandPublishVm).pickUpPoint).toBe('')
+    otherSchool.unmount()
+  })
+
+  it('refuses order creation when the original request cannot be durably saved', async () => {
+    taro.getStorageSync.mockReturnValue('')
+    taro.setStorageSync.mockImplementation(() => { throw new Error('storage full') })
+    taro.useRouter.mockReturnValue({ params: {} })
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('ignores a late create receipt after the composing identity has changed', async () => {
+    const rows = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => rows.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
+    taro.useRouter.mockReturnValue({ params: {} })
+    let finish!: (value: unknown) => void
+    trade.createErrandOrder.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    identity.viewer = { userId: 'student-b', tenantId: 'school-a' }
+    const { createTaroTokenStore } = await import('../../services/api/client')
+    createTaroTokenStore().clear()
+    finish({ id: 'old-identity-order', state: 'UNPAID' })
+    await flushPromises()
+    expect(taro.showToast).not.toHaveBeenCalledWith(expect.objectContaining({ icon: 'success' }))
+    expect((wrapper.vm as unknown as ErrandPublishVm).pickUpPoint).toBe('')
+    expect(taro.redirectTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('releases only a known first rejection; an earlier unknown result=%s keeps its original key', async uncertain => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    trade.createErrandOrder.mockRejectedValueOnce(uncertain ? new Error('response lost') : apiError('VALIDATION_FAILED', 'invalid'))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    const firstKey = trade.createErrandOrder.mock.calls[0]![1].idempotencyKey
+    trade.createErrandOrder.mockRejectedValueOnce(apiError('VALIDATION_FAILED', 'cannot create'))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    const retryKey = trade.createErrandOrder.mock.calls[1]![1].idempotencyKey
+    if (uncertain) {
+      expect(retryKey).toBe(firstKey)
+      expect(wrapper.find('.v2-epub__recovery').exists()).toBe(true)
+    } else {
+      expect(retryKey).not.toBe(firstKey)
+      expect(wrapper.find('.v2-epub__recovery').exists()).toBe(false)
+    }
+  })
+
+  it('reuses the saved success receipt if navigation fails and never posts a second order', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    trade.createErrandOrder.mockResolvedValue({ id: 'already-created', state: 'UNPAID' })
+    taro.redirectTo.mockRejectedValueOnce(new Error('navigation failed')).mockResolvedValueOnce(undefined)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(700)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    expect(taro.redirectTo).toHaveBeenCalledTimes(2)
+    expect(taro.redirectTo).toHaveBeenLastCalledWith({ url: '/v2/pages-trade/errand-order/index?id=already-created' })
+    expect([...disk.keys()].some(key => key.startsWith('v2:errand:publish:attempt:'))).toBe(false)
+  })
+
+  it('refuses submission until a failed identity check can establish the private compose scope', async () => {
+    identity.me.mockRejectedValueOnce(new Error('identity unavailable'))
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('正在确认登录信息')
+  })
+
+  it('ignores a previous account campus response arriving after the new account campus', async () => {
+    let finish!: (value: unknown) => void
+    trade.getErrandCampus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = await mountPage()
+    identity.viewer = { userId: 'student-b', tenantId: 'school-b' }
+    trade.getErrandCampus.mockResolvedValue({ name: 'new-school' })
+    const { createTaroTokenStore } = await import('../../services/api/client')
+    createTaroTokenStore().clear()
+    await flushPromises()
+    finish({ name: 'old-school' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('new-school')
+    expect(wrapper.text()).not.toContain('old-school')
   })
 
   it('本地草稿：输入自动保存，重进页面恢复；发布成功即清除', async () => {
@@ -265,13 +493,12 @@ describe('发布跑腿单页', () => {
     expect(taro.setStorageSync).toHaveBeenCalled()
     const savedKey = taro.setStorageSync.mock.calls[0]?.[0] as string
     const saved = JSON.parse(taro.setStorageSync.mock.calls.at(-1)?.[1] as string) as Record<string, unknown>
-    expect(savedKey).toBe('v2:errand:publish:draft')
+    expect(savedKey).toBe('v2:errand:publish:draft:["student-a","school-a",null]')
     expect(saved.pickUpPoint).toBe('一号宿舍楼驿站')
     expect(saved.itemType).toBe('CATERING')
     first.unmount()
 
     // 第二趟：重进页面恢复草稿（不再依赖外部 mock 返回——storage 读回刚存的内容）
-    taro.getStorageSync.mockReturnValue(JSON.stringify(saved))
     const second = await mountPage()
     const vm = second.vm as unknown as ErrandPublishVm
     expect(vm.pickUpPoint).toBe('一号宿舍楼驿站')
@@ -283,7 +510,7 @@ describe('发布跑腿单页', () => {
     trade.createErrandOrder.mockResolvedValue({ id: 'order-draft-1', state: 'UNPAID' })
     await second.find('.v2-epub__submit').trigger('tap')
     await flushPromises()
-    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2:errand:publish:draft')
+    expect(taro.removeStorageSync).toHaveBeenCalledWith(savedKey)
     second.unmount()
 
     taro.getStorageSync.mockReturnValue('')
@@ -412,14 +639,14 @@ describe('发布跑腿单页', () => {
   })
 
   it('草稿恢复：非法 itemType 丢弃、字段逐一恢复（词表白名单外不进入表单）', async () => {
-    taro.getStorageSync.mockReturnValue(JSON.stringify({
+    taro.getStorageSync.mockImplementation(key => key.startsWith('v2:errand:publish:draft:') ? JSON.stringify({
       pickUpPoint: '宿舍楼 A 栋',
       deliverToPoint: '图书馆',
       itemType: 'HACK_TYPE',
       itemDescription: '一袋奶茶',
       itemValueYuanText: '30',
       feeYuanText: '5',
-    }))
+    }) : '')
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandPublishVm & {
       itemType: string
@@ -458,6 +685,29 @@ describe('发布跑腿单页', () => {
     wrapper.unmount()
   })
 
+  it('本校价值声明上限为 0 时拒绝正数申报并允许留空', async () => {
+    trade.getErrandQuote.mockResolvedValueOnce({
+      suggestedFeeMinor: 300, minFeeMinor: 200, maxFeeMinor: 10000000,
+      distanceKmBilled: 1, formulaVersion: 'V1', etaMinutes: 20, currency: 'CNY', itemValueCeilingMinor: 0,
+    })
+    trade.createErrandOrder.mockResolvedValue({ id: 'order-value-zero-1', state: 'UNPAID' })
+    const wrapper = await mountPage()
+    await fillForm(wrapper as unknown as VueWrapper<unknown>)
+    const valueInput = wrapper.findAll('input')[3]
+    await valueInput?.setValue('1')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-epub__error').text()).toContain('本校未开放物品价值声明')
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+
+    await valueInput?.setValue('')
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    expect(trade.createErrandOrder.mock.calls[0]?.[0]).not.toHaveProperty('itemValueMinor')
+    wrapper.unmount()
+  })
+
   it('发布失败：VALIDATION_FAILED 透出服务端原话；未知错误给通用失败提示（不伪装成功）', async () => {
     const wrapper = await mountPage()
     await fillForm(wrapper as unknown as VueWrapper<unknown>)
@@ -492,11 +742,12 @@ describe('发布跑腿单页', () => {
   })
 
   it('建议价：服务端报价成功展示报价与 ETA；不可达时回退静态参考价（显式降级不阻塞）', async () => {
+    trade.getErrandQuote.mockRejectedValueOnce(new Error('quote unavailable'))
     const wrapper = await mountPage()
     await flushPromises()
     expect((wrapper.vm as unknown as { suggestedEtaText: string }).suggestedEtaText).toBe('')
 
-    trade.getErrandQuote.mockResolvedValue({ suggestedFeeMinor: 1250, etaMinutes: 30 })
+    trade.getErrandQuote.mockResolvedValue(quoteView({ suggestedFeeMinor: 1250, etaMinutes: 30 }))
     const wrapper2 = await mountPage()
     await flushPromises()
     const vm2 = wrapper2.vm as unknown as { suggestedFeeText: string; suggestedEtaText: string }
@@ -506,13 +757,61 @@ describe('发布跑腿单页', () => {
     wrapper.unmount()
   })
 
+  it('提交前重取最新报价并用动态上下限拦截，边界金额可发布', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper, '3.49')
+    trade.getErrandQuote.mockResolvedValueOnce(quoteView({ minFeeMinor: 350, maxFeeMinor: 950 }))
+
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    expect(trade.getErrandQuote).toHaveBeenCalledTimes(2)
+    expect(trade.getErrandQuote).toHaveBeenLastCalledWith(1000)
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    expect(wrapper.find('.v2-epub__error').text()).toContain('3.5')
+
+    await wrapper.findAll('input')[4]?.setValue('9.50')
+    trade.getErrandQuote.mockResolvedValueOnce(quoteView({ minFeeMinor: 350, maxFeeMinor: 950 }))
+    trade.createErrandOrder.mockResolvedValueOnce({ id: 'order-quote-boundary', state: 'UNPAID' })
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    expect((trade.createErrandOrder.mock.calls[0]?.[0] as Record<string, unknown>).feeAmountMinor).toBe(950)
+    wrapper.unmount()
+  })
+
+  it('最新报价不可达、币种或距离不匹配时 fail-closed，不创建普通跑腿单', async () => {
+    const wrapper = await mountPage()
+    await fillForm(wrapper)
+    trade.getErrandQuote.mockRejectedValueOnce(new Error('报价暂不可用'))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+
+    trade.getErrandQuote.mockResolvedValueOnce(quoteView({ currency: 'USD' }))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+
+    trade.getErrandQuote.mockResolvedValueOnce(quoteView({ distanceKmBilled: 2 }))
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+    expect(trade.createErrandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
 /**
  * 卖家「备好货 → 叫跑腿」（V172）：从二手订单进来时，价格由后台档位决定，
  * 卖家没有输入框；确认弹窗必须出现；取不到价就停在原地并说明原因。
  */
 describe('二手来源：智能估算运费与备货确认', () => {
-  async function mountFromOrder(sourceOrderId = 'ORDER-SH-1', listingId = 'LISTING-SH-1'): Promise<VueWrapper<unknown>> {
+  async function mountFromOrder(sourceOrderId = 'ORDER-SH-1', listingId = 'LISTING-SH-1',
+                                errandFeeMinor = 0): Promise<VueWrapper<unknown>> {
     taro.useRouter.mockReturnValue({ params: { sourceOrderId, listingId } })
+    trade.getSecondhandOrder.mockResolvedValue({
+      id: sourceOrderId, listingId, state: 'PAID', currency: 'CNY',
+      feeBreakdown: { errandFeeMinor },
+    })
     const mod = await import('./index.vue')
     const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
     await flushPromises()
@@ -546,14 +845,48 @@ describe('二手来源：智能估算运费与备货确认', () => {
     await wrapper.find('.v2-epub__submit').trigger('tap')
     await flushPromises()
 
-    // 确认弹窗先把"我先垫、结算扣"讲一遍；用户取消就什么都不发生
+    // 确认弹窗必须解释来源订单承担事实；提交金额仍由服务端重新裁定。
     expect(taro.showModal).toHaveBeenCalledTimes(1)
     const modal = taro.showModal.mock.calls[0]?.[0] as { content: string }
-    expect(modal.content).toContain('垫')
+    expect(modal.content).toContain('当前重量价目')
     expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
     const body = trade.createErrandOrder.mock.calls[0]?.[0] as Record<string, unknown>
     expect(body.feeAmountMinor).toBe(500)
     expect(body.source).toEqual({ kind: 'SECONDHAND_ORDER', id: 'ORDER-SH-1' })
+    wrapper.unmount()
+  })
+
+  it('买家已合票支付的运费使用订单冻结快照，不按后来修改的价目重算或再次收取', async () => {
+    trade.getSecondhandOrder.mockResolvedValue({
+      id: 'ORDER-SH-FROZEN', listingId: 'LISTING-SH-FROZEN', state: 'PAID', currency: 'CNY',
+      feeBreakdown: { errandFeeMinor: 500 },
+    })
+    trade.getListing.mockRejectedValue(new Error('商品已删除，但订单快照仍有效'))
+    trade.getSecondhandErrandFee.mockResolvedValue({
+      enabled: true, priceable: true, feeMinor: 900, tierMaxWeightGrams: 5000, requestedGrams: 2500,
+      defaultedWeight: false, overHeaviest: false, heaviestGrams: 5000, defaultFeeBearer: 'SELLER', currency: 'CNY',
+    })
+    taro.showModal.mockResolvedValue({ confirm: true, cancel: false })
+    trade.createErrandOrder.mockResolvedValue({ id: 'order-frozen-fee', state: 'PAID' })
+
+    const wrapper = await mountFromOrder('ORDER-SH-FROZEN', 'LISTING-SH-FROZEN', 500)
+    const vm = wrapper.vm as unknown as {
+      secondhandFeeText: string
+      secondhandFeeEstimate: { currency?: string }
+    }
+    expect(vm.secondhandFeeText).toContain('5')
+    expect(vm.secondhandFeeEstimate?.currency).toBe('CNY')
+    expect(trade.getListing).not.toHaveBeenCalled()
+    expect(trade.getSecondhandErrandFee).not.toHaveBeenCalled()
+
+    await fillRoute(wrapper)
+    await wrapper.find('.v2-epub__submit').trigger('tap')
+    await flushPromises()
+
+    const modal = taro.showModal.mock.calls[0]?.[0] as { content: string }
+    expect(modal.content).toContain('不会重复收取')
+    expect(trade.createErrandOrder).toHaveBeenCalledTimes(1)
+    expect((trade.createErrandOrder.mock.calls[0]?.[0] as Record<string, unknown>).feeAmountMinor).toBe(500)
     wrapper.unmount()
   })
 

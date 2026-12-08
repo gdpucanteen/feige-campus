@@ -39,7 +39,7 @@
         </view>
         <view class="v2-offers__actions">
           <button
-            v-if="tab === 'MINE' && offer.state === 'PENDING'"
+            v-if="tab === 'MINE' && (offer.state === 'PENDING' || (offer.state === 'ACCEPTED' && offer.exclusiveReservation))"
             class="v2-offers__btn v2-offers__btn--ghost"
             :disabled="busyId === offer.id"
             @tap="cancel(offer)"
@@ -56,6 +56,9 @@
                   @tap="openListing(offer)">{{ t('mini.offers.goOrder') }}</button>
         </view>
       </view>
+      <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="loadMoreError" class="feige-more feige-more--error" @tap="loadMore">{{ loadMoreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
     </view>
     <text class="v2-offers__note">{{ t('mini.offers.note') }}</text>
   </view>
@@ -85,7 +88,13 @@ type Tab = 'MINE' | 'RECEIVED'
 const tab = ref<Tab>('MINE')
 const rows = ref<SecondhandOffer[]>([])
 const phase = ref<'loading' | 'success' | 'error'>('loading')
+const nextCursor = ref<string | null>(null)
+const hasMore = ref(false)
+const loadingMore = ref(false)
+const loadMoreError = ref('')
 const busyId = ref('')
+/** 请求代际：switchTab/didShow/下拉刷新共用，慢响应不覆盖新页签数据。 */
+let loadGeneration = 0
 
 function priceText(minor: number): string {
   // P2 修复（2026-11-07）：浮点除法换算退出金额链路，统一走 page-utils 整数运算
@@ -123,17 +132,53 @@ function deadlineTextOf(offer: SecondhandOffer): string {
 }
 
 async function load(): Promise<void> {
+  // 代际守卫（P2 修复）：快速切 Tab 时后到的旧响应不得覆盖新 Tab 的数据——
+  // MINE→RECEIVED→MINE 连点，RECEIVED 的慢回包会把"我收到的"报价渲染进"我发出的"页签
+  // （按钮与截止文案的人称口径全错）。与同目录 followed-sellers/follows 同一模式。
+  const generation = ++loadGeneration
+  nextCursor.value = null
+  hasMore.value = false
+  loadingMore.value = false
+  loadMoreError.value = ''
   phase.value = 'loading'
   try {
     // P1 修复（2026-11-06）：50→100（服务端页上限），降低报价多时 PENDING 落在窗口外的概率
     const page = tab.value === 'MINE'
       ? await listMySecondhandOffers({ limit: 100 })
       : await listReceivedSecondhandOffers({ limit: 100 })
+    if (generation !== loadGeneration) return
     rows.value = page.items
+    nextCursor.value = page.nextCursor ?? null
+    hasMore.value = page.hasMore
     phase.value = 'success'
   } catch {
+    if (generation !== loadGeneration) return
     rows.value = []
     phase.value = 'error'
+  }
+}
+
+async function loadMore(): Promise<void> {
+  if (loadingMore.value || !hasMore.value || !nextCursor.value || phase.value !== 'success') return
+  const generation = loadGeneration
+  const cursor = nextCursor.value
+  const currentTab = tab.value
+  loadingMore.value = true
+  loadMoreError.value = ''
+  try {
+    const page = currentTab === 'MINE'
+      ? await listMySecondhandOffers({ limit: 100, cursor })
+      : await listReceivedSecondhandOffers({ limit: 100, cursor })
+    if (generation !== loadGeneration) return
+    rows.value.push(...page.items)
+    nextCursor.value = page.nextCursor ?? null
+    hasMore.value = page.hasMore
+  } catch (cause) {
+    if (generation !== loadGeneration) return
+    // 首屏数据仍然有效；保留 cursor 以便用户直接重试这一页。
+    loadMoreError.value = errorTextOf(cause, t('mini.offers.loadFailed'))
+  } finally {
+    if (generation === loadGeneration) loadingMore.value = false
   }
 }
 
@@ -152,6 +197,12 @@ function openListing(offer: SecondhandOffer): void {
 
 async function cancel(offer: SecondhandOffer): Promise<void> {
   if (busyId.value !== '') return
+  // 撤销不可逆（CANCELLED 终态）：二次确认，modal 异常按未确认处理
+  const confirmed = await Taro.showModal({
+    title: t('mini.secondhandV2.offerCancel'),
+    content: t('mini.secondhandV2.offerCancelConfirm'),
+  }).catch(() => ({ confirm: false, cancel: true }))
+  if (!confirmed.confirm) return
   busyId.value = offer.id
   try {
     const updated = await cancelSecondhandOffer(offer.id)
@@ -180,6 +231,12 @@ async function accept(offer: SecondhandOffer): Promise<void> {
 
 async function reject(offer: SecondhandOffer): Promise<void> {
   if (busyId.value !== '') return
+  // 拒绝不可逆（REJECTED 终态）：二次确认，modal 异常按未确认处理
+  const confirmed = await Taro.showModal({
+    title: t('mini.secondhandV2.offerReject'),
+    content: t('mini.secondhandV2.offerRejectConfirm'),
+  }).catch(() => ({ confirm: false, cancel: true }))
+  if (!confirmed.confirm) return
   busyId.value = offer.id
   try {
     const updated = await rejectSecondhandOffer(offer.id)
@@ -193,6 +250,7 @@ async function reject(offer: SecondhandOffer): Promise<void> {
 }
 
 onMounted(() => { void load() })
+Taro.useReachBottom(() => { void loadMore() })
 
 // P1 修复（2026-11-06）：跨页返回时静默重拉——此前只在挂载时拉一次，
 // 支付/取消报价后返回本页看到的还是旧状态。
@@ -203,13 +261,21 @@ Taro.useDidShow(() => {
   }
   void load()
 })
+
+// P1 修复：config 开了 enablePullDownRefresh 但从未注册处理器——下拉后原生菊花常驻不收
+// （无人调 stopPullDownRefresh），数据也永不因下拉而刷新。补上：刷新完成后收起菊花。
+Taro.usePullDownRefresh?.(() => {
+  void load().finally(() => {
+    void Taro.stopPullDownRefresh()
+  })
+})
 let didShowFirst = true
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style scoped>
-.v2-offers { min-height: 100vh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
+.v2-offers { min-height: 100vh; min-height: 100dvh; padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom)); background: var(--feige-bg); box-sizing: border-box; }
 .v2-offers__head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 20rpx; }
 .v2-offers__tabs { display: flex; gap: 20rpx; }
 .v2-offers__tab { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); padding: 6rpx 0; }
@@ -228,11 +294,13 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 .v2-offers__state--REJECTED, .v2-offers__state--CANCELLED, .v2-offers__state--EXPIRED { color: var(--feige-text-tertiary); }
 /* <text> 是行内元素：金额与留言本来是同一行的两段文字，渲染出来是「¥38.00能便宜点吗？」
    ——金额和留言被拼在一起（实拍 7.补.81）。逐条改成块级，留言自然落到下一行。 */
-.v2-offers__amount { display: block; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 700; }
+.v2-offers__amount { display: block; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 700; font-variant-numeric: tabular-nums; }
 .v2-offers__deadline { display: block; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-warning); }
 .v2-offers__message { display: block; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-offers__actions { display: flex; gap: 12rpx; justify-content: flex-end; }
-.v2-offers__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 56rpx; padding: 0 24rpx; border-radius: var(--feige-radius-full); text-align: center; }
+.v2-offers__btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 76rpx; padding: 0 32rpx; border-radius: var(--feige-radius-full); text-align: center; }
+/* 小程序原生 button 自带 ::after 半像素描边（rgba(0,0,0,.2) + scale(.5)），自定义圆角/底色上会多一圈灰环 */
+.v2-offers__btn::after { border: 0; }
 .v2-offers__btn--primary { color: var(--feige-primary-contrast); background: var(--feige-primary); }
 /* 撤销是"撤回"型动作：全宽浅灰底 + 灰字与禁用态同脸，改红字才看得出它可点 */
 .v2-offers__btn--ghost { color: var(--feige-danger-text); background: var(--feige-surface-muted); }

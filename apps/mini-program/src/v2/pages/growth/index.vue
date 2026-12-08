@@ -169,7 +169,9 @@ const REASON_LABELS: Record<string, string> = {
 }
 
 function reasonLabel(reason: string): string {
-  return t(REASON_LABELS[reason] ?? 'mini.growth.reason.ADMIN_ADJUST')
+  const key = REASON_LABELS[reason]
+  // 未登记原因原样展示，不兜底成"平台调整"等固定业务标签，避免未来扩枚举时误标
+  return key ? t(key) : reason
 }
 
 function formatTime(iso?: string): string {
@@ -266,6 +268,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 <style lang="scss">
 .v2-growth {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   &__body { padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 20rpx; }
   &__card { padding: 24rpx; display: flex; flex-direction: column; gap: 14rpx; }

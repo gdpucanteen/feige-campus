@@ -36,6 +36,15 @@ public interface ErrandEvidenceRepository {
      */
     int countAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage, PublicId riderId);
 
+    /** 计算当前骑手本阶段占用快照张数的记录（PENDING + ACCEPTED）；REJECTED/EXPIRED 可补拍。 */
+    default int countPendingOrAccepted(long tenantId, PublicId orderId, ErrandEvidenceStage stage, PublicId riderId) {
+        return (int) findByOrder(tenantId, orderId, stage).stream()
+                .filter(row -> row.uploadedBy().equals(riderId))
+                .filter(row -> row.status() == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.PENDING
+                        || row.status() == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.ACCEPTED)
+                .count();
+    }
+
     CursorPage<ErrandEvidence> scanByReviewStatus(long tenantId, ErrandEvidenceStage stage,
                                                   String reviewStatus, String cursor, int limit);
 

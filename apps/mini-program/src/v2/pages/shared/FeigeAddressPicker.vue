@@ -5,8 +5,8 @@
       <template v-if="mode === 'list'">
         <view class="v2-addr__search">
           <view class="feige-i feige-i-search-gray v2-addr__search-icon" />
-          <input
-            v-model="search"
+          <input v-model="search"
+            cursor-spacing="20"
             class="v2-addr__search-input"
             :placeholder="t('mini.addressBook.searchPlaceholder')"
             placeholder-class="v2-addr__ph"
@@ -63,8 +63,8 @@
         <view class="v2-addr-form">
           <view class="v2-addr-form__field">
             <text class="v2-addr-form__label">{{ t('mini.tpl.address') }}<i class="v2-addr-form__req">*</i></text>
-            <input
-              v-model="form.pointName"
+            <input v-model="form.pointName"
+              cursor-spacing="20"
               class="v2-addr-form__input"
               :placeholder="t('mini.tpl.e-g-building-8-building-1-parcel-locker')"
               placeholder-class="v2-addr__ph"
@@ -73,8 +73,8 @@
           </view>
           <view class="v2-addr-form__field">
             <text class="v2-addr-form__label">{{ t('mini.tpl.door-number') }}</text>
-            <input
-              v-model="form.doorDetail"
+            <input v-model="form.doorDetail"
+              cursor-spacing="20"
               class="v2-addr-form__input"
               :placeholder="t('mini.tpl.unit-floor-door-number-e-g-unit-2-room-1302')"
               placeholder-class="v2-addr__ph"
@@ -83,8 +83,8 @@
           </view>
           <view class="v2-addr-form__field">
             <text class="v2-addr-form__label">{{ t('mini.tpl.contact') }}</text>
-            <input
-              v-model="form.contactName"
+            <input v-model="form.contactName"
+              cursor-spacing="20"
               class="v2-addr-form__input"
               :placeholder="t('mini.tpl.contact-name-optional')"
               placeholder-class="v2-addr__ph"
@@ -93,8 +93,8 @@
           </view>
           <view class="v2-addr-form__field">
             <text class="v2-addr-form__label">{{ t('mini.tpl.phone') }}</text>
-            <input
-              v-model="form.phone"
+            <input v-model="form.phone"
+              cursor-spacing="20"
               class="v2-addr-form__input"
               type="number"
               :placeholder="editingId ? t('mini.tpl.leave-blank-to-keep-the-current-number-enter-a-n') : t('mini.tpl.phone-optional')"
@@ -135,6 +135,7 @@ import {
   type AddressBookEntry,
 } from '../../services/api/trade'
 import { errorTextOf } from '../../pages/shared/page-utils'
+import { V2ApiError } from '../../services/api/client'
 import FeigeBottomSheet from '../../pages/shared/FeigeBottomSheet.vue'
 import { useMiniI18n } from '../../i18n'
 
@@ -367,10 +368,10 @@ async function save(): Promise<void> {
 }
 
 function saveErrorTextOf(cause: unknown): string {
-  const text = errorTextOf(cause, t('mini.tpl.save-failed-try-again-later'))
-  if (text.includes('QUOTA_EXCEEDED')) return t('mini.tpl.address-book-holds-at-most-50-entries-delete-unu')
-  if (text.includes('CONFLICT')) return t('mini.tpl.address-changed-return-to-the-list-and-retry')
-  return text
+  const code = cause instanceof V2ApiError ? cause.code : ''
+  if (code === 'QUOTA_EXCEEDED') return t('mini.tpl.address-book-holds-at-most-50-entries-delete-unu')
+  if (code === 'CONFLICT') return t('mini.tpl.address-changed-return-to-the-list-and-retry')
+  return errorTextOf(cause, t('mini.tpl.save-failed-try-again-later'))
 }
 
 function uniShowToast(title: string): void {
@@ -540,14 +541,14 @@ function subOf(entry: AddressBookEntry): string {
     line-height: 88rpx;
     /* 主行动：CTA 蓝胶囊（与表单"保存并使用"同口径） */
     background: var(--feige-cta);
-    color: var(--feige-accent-contrast);
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 700;
     &::after { border: 0; }
     &:active { transform: scale(0.97); opacity: 0.92; }
-    &[disabled] { opacity: 0.35; color: var(--feige-accent-contrast); }
+    &[disabled] { opacity: 0.35; color: var(--feige-on-cta); }
   }
   &__manage {
     height: 72rpx;
@@ -622,7 +623,7 @@ function subOf(entry: AddressBookEntry): string {
     line-height: 88rpx;
     /* 论坛 composer 发布键同口径：CTA 蓝、零光晕；禁用灰底灰字而不是压透明度 */
     background: var(--feige-cta);
-    color: var(--feige-accent-contrast);
+    color: var(--feige-on-cta);
     border: 0;
     border-radius: var(--feige-radius-full);
     font-size: calc(28rpx * var(--feige-font-scale, 1));

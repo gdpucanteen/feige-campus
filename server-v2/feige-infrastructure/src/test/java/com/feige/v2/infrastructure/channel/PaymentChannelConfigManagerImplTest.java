@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.V2Exception;
@@ -75,15 +77,66 @@ class PaymentChannelConfigManagerImplTest {
 
     private static PaymentChannelConfigManagerImpl managerWith(byte[] vaultKey, MemoryStore store,
                                                                 RuntimeChannelRegistry registry) {
+        return managerWith(vaultKey, store, registry,
+                new PaymentChannelConfigManagerImpl.EnvPresence(true, "****xpid", "****chid",
+                        true, "****rgid", "****apid"));
+    }
+
+    private static PaymentChannelConfigManagerImpl managerWith(byte[] vaultKey, MemoryStore store,
+            RuntimeChannelRegistry registry, PaymentChannelConfigManagerImpl.EnvPresence presence) {
         return new PaymentChannelConfigManagerImpl(store,
                 new EncryptedChannelBundleCodec(new AesGcmCipher(vaultKey)), registry,
                 new PaymentChannelConfigManagerImpl.GatewayBuildParams(
                         "https://campus.example/notify/pay", null,
                         "https://api.mch.weixin.qq.com", Duration.ofSeconds(2), Duration.ofSeconds(5), 2,
                         "https://campus.example/callbacks/tianque/pay", "203.0.113.9"),
-                new PaymentChannelConfigManagerImpl.EnvPresence(true, "****xpid", "****chid",
-                        true, "****rgid", "****apid"),
+                presence,
                 TimeProvider.fixed(T0));
+    }
+
+    static java.util.stream.Stream<PaymentChannelConfigManagerImpl.EnvPresence> absentOrPartialEnv() {
+        return java.util.stream.Stream.of(
+                new PaymentChannelConfigManagerImpl.EnvPresence(false, null, null, false, null, null),
+                new PaymentChannelConfigManagerImpl.EnvPresence(false, "", "   ", false, "\t", ""),
+                new PaymentChannelConfigManagerImpl.EnvPresence(false, "review-app-1234", null,
+                        false, "", "review-tianque-5678"),
+                new PaymentChannelConfigManagerImpl.EnvPresence(false, null, "review-merchant-3456",
+                        false, "review-org-7890", "  "));
+    }
+
+    @ParameterizedTest
+    @MethodSource("absentOrPartialEnv")
+    @DisplayName("支付环境未配或部分标识缺失：状态正常返回null脱敏值，且不改变收款能力")
+    void statusAcceptsAbsentAndPartialEnvironment(PaymentChannelConfigManagerImpl.EnvPresence presence) {
+        MemoryStore store = new MemoryStore();
+        RuntimeChannelRegistry registry = new RuntimeChannelRegistry();
+        PaymentChannelConfigManagerImpl manager = managerWith(KEY_A, store, registry, presence);
+
+        var status = manager.status();
+
+        assertThat(status.rows()).hasSize(2);
+        var wechat = status.rows().get(0);
+        var tianque = status.rows().get(1);
+        assertThat(wechat.maskedFields()).containsOnlyKeys("appId", "merchantId");
+        assertThat(tianque.maskedFields()).containsOnlyKeys("orgId", "appid");
+        assertThat(wechat.maskedFields()).containsEntry("appId", expectedTail(presence.wechatAppIdTail()))
+                .containsEntry("merchantId", expectedTail(presence.wechatMchIdTail()));
+        assertThat(tianque.maskedFields()).containsEntry("orgId", expectedTail(presence.tianqueOrgIdTail()))
+                .containsEntry("appid", expectedTail(presence.tianqueAppidTail()));
+        assertThat(status.rows()).allSatisfy(row -> {
+            assertThat(row.enabled()).isFalse();
+            assertThat(row.dbConfigured()).isFalse();
+            assertThat(row.source()).isEqualTo(RuntimeChannelRegistry.Source.ENV);
+        });
+        assertThat(manager.isCollectable(PaymentChannel.WECHAT)).isFalse();
+        assertThat(manager.isCollectable(PaymentChannel.TIANQUE)).isFalse();
+        assertThat(registry.channelOf(PaymentChannel.WECHAT)).isEmpty();
+        assertThat(registry.channelOf(PaymentChannel.TIANQUE)).isEmpty();
+        assertThat(store.rows).isEmpty();
+    }
+
+    private static String expectedTail(String value) {
+        return value == null || value.isBlank() ? null : "****" + value.substring(value.length() - 4);
     }
 
     private static PaymentChannelConfigManagerImpl manager(MemoryStore store, RuntimeChannelRegistry registry) {

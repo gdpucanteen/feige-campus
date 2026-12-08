@@ -48,6 +48,7 @@ public final class Comment {
      * 列 {@code content_comment.reply_to_account_id} 从建表起就存在，此前恒写 NULL。
      */
     private final PublicId replyToAccountId;
+    private final PublicId replyToCommentId;
     private final Instant createdAt;
 
     private String body;
@@ -62,7 +63,7 @@ public final class Comment {
     private Comment(PublicId id, PublicId contentId, long tenantId, PublicId authorId, boolean anonymous,
                     PublicId pseudonymId, String anonAlias, String anonAvatarKey,
                     VerificationStatus authorVerification, PublicId parentId,
-                    PublicId rootId, PublicId replyToAccountId, String body, CommentStatus status,
+                    PublicId rootId, PublicId replyToAccountId, PublicId replyToCommentId, String body, CommentStatus status,
                     Instant createdAt, Instant updatedAt,
                     Instant deletedAt, int replyCount, long lockVersion, List<PublicId> mediaIds) {
         this.id = Objects.requireNonNull(id, "id");
@@ -72,6 +73,7 @@ public final class Comment {
         this.parentId = parentId;
         this.rootId = Objects.requireNonNull(rootId, "rootId");
         this.replyToAccountId = replyToAccountId;
+        this.replyToCommentId = replyToCommentId;
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
         if (tenantId < 0) {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "评论租户非法");
@@ -136,7 +138,7 @@ public final class Comment {
                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey) {
         return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
-                authorVerification, null, id, null, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0,
+                authorVerification, null, id, null, null, body, CommentStatus.VISIBLE, createdAt, createdAt, null, 0,
                 1L, mediaIds);
     }
 
@@ -177,12 +179,20 @@ public final class Comment {
                                 PublicId pseudonymId, VerificationStatus authorVerification, String body,
                                 Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey,
                                 PublicId replyToAccountId) {
+        return reply(parent, id, authorId, anonymous, pseudonymId, authorVerification, body, createdAt,
+                mediaIds, anonAlias, anonAvatarKey, replyToAccountId, null);
+    }
+
+    public static Comment reply(Comment parent, PublicId id, PublicId authorId, boolean anonymous,
+                                PublicId pseudonymId, VerificationStatus authorVerification, String body,
+                                Instant createdAt, List<PublicId> mediaIds, String anonAlias, String anonAvatarKey,
+                                PublicId replyToAccountId, PublicId replyToCommentId) {
         Objects.requireNonNull(parent, "parent");
         if (parent.parentId() != null) {
             throw ErrorCode.VALIDATION_FAILED.of("楼中楼只支持两层，请回复顶层评论");
         }
         return new Comment(id, parent.contentId, parent.tenantId, authorId, anonymous, pseudonymId, anonAlias,
-                anonAvatarKey, authorVerification, parent.id, parent.rootId, replyToAccountId, body,
+                anonAvatarKey, authorVerification, parent.id, parent.rootId, replyToAccountId, replyToCommentId, body,
                 CommentStatus.VISIBLE, createdAt,
                 createdAt, null, 0, 1L, mediaIds);
     }
@@ -228,9 +238,24 @@ public final class Comment {
                                   PublicId replyToAccountId, String body, CommentStatus status, Instant createdAt,
                                   Instant updatedAt, Instant deletedAt, int replyCount, long lockVersion,
                                   List<PublicId> mediaIds) {
+        return restore(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
+                authorVerification, parentId, rootId, replyToAccountId, null, body, status, createdAt,
+                updatedAt, deletedAt, replyCount, lockVersion, mediaIds);
+    }
+
+    public static Comment restore(PublicId id, PublicId contentId, long tenantId, PublicId authorId,
+                                  boolean anonymous, PublicId pseudonymId, String anonAlias, String anonAvatarKey,
+                                  VerificationStatus authorVerification, PublicId parentId, PublicId rootId,
+                                  PublicId replyToAccountId, PublicId replyToCommentId, String body, CommentStatus status, Instant createdAt,
+                                  Instant updatedAt, Instant deletedAt, int replyCount, long lockVersion,
+                                  List<PublicId> mediaIds) {
         return new Comment(id, contentId, tenantId, authorId, anonymous, pseudonymId, anonAlias, anonAvatarKey,
-                authorVerification, parentId, rootId, replyToAccountId, body, status, createdAt, updatedAt,
+                authorVerification, parentId, rootId, replyToAccountId, replyToCommentId, body, status, createdAt, updatedAt,
                 deletedAt, replyCount, lockVersion, mediaIds);
+    }
+
+    public PublicId replyToCommentId() {
+        return replyToCommentId;
     }
 
     /** 被@的回复作者（P0-3）；null = 直接回复顶层楼层。 */
@@ -326,6 +351,7 @@ public final class Comment {
             case VISIBLE -> body;
             case DELETED -> DELETED_PLACEHOLDER;
             case HIDDEN_BY_REPORT -> FOLDED_PLACEHOLDER;
+            case POLICY_HIDDEN -> DELETED_PLACEHOLDER;
         };
     }
 
@@ -413,6 +439,11 @@ public final class Comment {
     }
 
     public String persistedBodyForStorage() {
+        return body;
+    }
+
+    /** 本人私有管理列表读取正文；调用方必须先通过作者与租户范围查询授权。 */
+    public String authorManagedBody() {
         return body;
     }
 }

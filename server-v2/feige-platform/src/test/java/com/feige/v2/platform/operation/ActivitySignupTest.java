@@ -75,6 +75,37 @@ class ActivitySignupTest {
     }
 
     @Test
+    @DisplayName("学校策略拒绝活动报名时不建立报名或占座事实")
+    void actionDecisionDeniesSignupBeforeSeatClaim() {
+        PublicId activityId = givenActivity(1, T0.plusSeconds(86_400));
+        service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().unverified, 4L));
+
+        assertThatThrownBy(() -> service.signup(student(), activityId))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(signups.rows).isEmpty();
+        assertThat(activities.rows.get(activityId).signedUpCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("签到按报名人的学校动作策略判定，拒绝后保留已报名状态")
+    void actionDecisionDeniesCheckInForSignupOwner() {
+        PublicId activityId = givenActivity(1, T0.plusSeconds(86_400));
+        ActivitySignup signup = service.signup(student(), activityId).signup();
+        service.setActionDecisions(request -> {
+            assertThat(request.actor().actorId()).isEqualTo(signup.accountId());
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                    request.action().unverified, 4L);
+        });
+
+        assertThatThrownBy(() -> service.checkIn(admin, signup.id()))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(signups.rows.get(signup.id()).state()).isEqualTo(ActivitySignup.SIGNED_UP);
+    }
+
+    @Test
     @DisplayName("付费活动报名即锁座：PENDING_PAYMENT 占座、不支持候补，支付确认后转 SIGNED_UP")
     void paidActivitySignupLocksSeatUntilPayment() {
         PublicId activityId = givenPaidActivity(1, 2000L);

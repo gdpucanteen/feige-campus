@@ -9,6 +9,11 @@
             <el-option v-for="value in ORDER_BIZ_TYPE_DOMAIN" :key="value" :value="value"
                        :label="bizTypeText(value)" />
           </el-select>
+          <el-select v-model="freeGiftFilter" class="v2-orders__select" :placeholder="t('admin.v2.orders.giftFilterAll')">
+            <el-option :label="t('admin.v2.orders.giftFilterAll')" value="" />
+            <el-option :label="t('admin.v2.orders.giftFilterOnly')" value="true" />
+            <el-option :label="t('admin.v2.orders.giftFilterPaid')" value="false" />
+          </el-select>
           <el-select v-model="stateFilter" class="v2-orders__state" filterable :placeholder="t('admin.v2.common.allStates')">
             <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in ORDER_STATE_DOMAIN" :key="value" :value="value"
@@ -22,10 +27,6 @@
       </template>
 
       <p v-if="list.localNote.value" class="v2-orders__note">{{ list.localNote.value }}</p>
-      <p class="v2-orders__note">
-        {{ t('admin.v2.orders.forceNote') }}
-      </p>
-
       <div v-if="list.phase.value === 'loading' && list.loaded.value.length === 0" class="v2-orders__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error' && list.loaded.value.length === 0" class="v2-orders__phase v2-orders__phase--error">
         <p>{{ list.errorText.value }}</p>
@@ -46,7 +47,14 @@
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.orders.colBiz')" width="92">
-            <template #default="{ row }">{{ bizTypeText(asRow(row).bizType) }}</template>
+            <template #default="{ row }">
+              <div class="v2-orders__biz-cell">
+                <span>{{ bizTypeText(asRow(row).bizType) }}</span>
+                <el-tag v-if="asRow(row).freeGift === true" size="small" type="success">
+                  {{ t('admin.v2.orders.freeGift') }}
+                </el-tag>
+              </div>
+            </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colState')" width="108">
             <template #default="{ row }">
@@ -54,7 +62,9 @@
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.orders.colAmount')" width="100" align="right">
-            <template #default="{ row }">{{ formatMoneyMinor(asRow(row).amountMinor, asRow(row).currency) }}</template>
+            <template #default="{ row }">
+              {{ asRow(row).freeGift === true ? t('admin.v2.orders.freeGift') : formatMoneyMinor(asRow(row).amountMinor, asRow(row).currency) }}
+            </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.orders.colRefunded')" width="100" align="right">
             <template #default="{ row }">{{ refundedText(asRow(row)) }}</template>
@@ -66,9 +76,9 @@
                  固定三行而不是斜杠串，行高不随内容长短参差。 -->
             <template #default="{ row }">
               <div class="v2-orders__party">
-                <span><em>买</em>{{ shortId(asRow(row).buyerUserId) }}</span>
-                <span><em>卖</em>{{ shortId(asRow(row).sellerUserId) }}</span>
-                <span><em>骑</em>{{ shortId(asRow(row).riderUserId) }}</span>
+                <span><em>{{ t('admin.v2.orders.partyBuyer') }}</em>{{ shortId(asRow(row).buyerUserId) }}</span>
+                <span><em>{{ t('admin.v2.orders.partySeller') }}</em>{{ shortId(asRow(row).sellerUserId) }}</span>
+                <span><em>{{ t('admin.v2.orders.partyRider') }}</em>{{ shortId(asRow(row).riderUserId) }}</span>
               </div>
             </template>
           </el-table-column>
@@ -98,7 +108,7 @@
                   :disabled="list.busy.value"
                   @click="openDetail(asRow(row))"
                 >{{ t('admin.v2.orders.viewDetail') }}</el-button>
-                <el-dropdown trigger="click" :disabled="list.busy.value" @command="rowCommand(asRow(row))">
+                <el-dropdown trigger="click" :disabled="list.busy.value" @command="rowCommand(asRow(row))($event)">
                   <el-button size="small" plain>{{ t('admin.v2.common.moreActions') }}</el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
@@ -109,6 +119,9 @@
                       <!-- 风险误判申诉（V4 6.4）：一单一申诉，已有 409；理由进审计，不改写风险等级 -->
                       <el-dropdown-item command="APPEAL" :disabled="asRow(row).bizType !== 'ERRAND'" divided>
                         {{ t('admin.v2.orders.fileRiskAppeal') }}
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="asRow(row).bizType === 'ERRAND' && canReadErrandFinance" command="FINANCE">
+                        {{ t('admin.v2.orders.finance.view') }}
                       </el-dropdown-item>
                       <el-dropdown-item
                         v-for="action in actions"
@@ -140,7 +153,7 @@
         <el-table-column :label="t('admin.v2.exportDrawer.state')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
-              {{ row.state }}
+              {{ exportStateText(row.state) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -162,7 +175,9 @@
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item :label="t('admin.v2.orders.colOrderId')">{{ detail.id }}</el-descriptions-item>
           <el-descriptions-item label="orderNo">{{ detail.orderNo }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.orders.colBiz')">{{ detail.listingTitle || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.listingTitle')">{{ detail.listingTitle || '—' }}</el-descriptions-item>
+          <!-- AdminOrderDetail 不带 bizType：业务线取打开详情时的列表行值，别再拿商品标题冒充业务 -->
+          <el-descriptions-item :label="t('admin.v2.orders.colBiz')">{{ bizTypeText(detailBizType) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.common.colState')">
             {{ detail.orderState }} / {{ detail.paymentState }} / {{ detail.shippingState }} /
             {{ detail.escrowState }} / {{ detail.settlementState }}
@@ -177,7 +192,60 @@
           <el-descriptions-item label="seller">{{ detail.sellerId }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.common.colCreatedAt')">{{ formatRfc3339(detail.createdAt) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.orders.detailVersion')">{{ detail.version }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.reportingClassification')">
+            <template v-if="reportingClassification">
+              {{ reportingClassification.testOrder ? t('admin.v2.orders.reportingTest') : t('admin.v2.orders.reportingRegular') }}
+              <el-button v-if="reportingClassification.canChange" link type="primary" :disabled="reportingBusy"
+                         data-test="change-reporting-classification" @click="changeReportingClassification">
+                {{ reportingClassification.testOrder ? t('admin.v2.orders.reportingUndo') : t('admin.v2.orders.reportingMark') }}
+              </el-button>
+            </template>
+            <span v-else-if="reportingError" class="v2-orders__phase--error">{{ reportingError }}</span>
+            <span v-else>{{ t('admin.v2.common.loading') }}</span>
+          </el-descriptions-item>
         </el-descriptions>
+
+        <h4 class="v2-orders__detail-title">{{ t('admin.v2.secondhandDisputes.imageRetentionTitle') }}</h4>
+        <div v-if="imageRetention" data-test="order-image-retention">
+          <p>{{ t('admin.v2.secondhandDisputes.evidenceHoldScope') }}</p>
+          <p>{{ t('admin.v2.secondhandDisputes.imageRetentionUntil', {
+            at: imageRetention.releaseAfter ? formatRfc3339(imageRetention.releaseAfter) : t('admin.v2.secondhandDisputes.imageRetentionPermanent'),
+          }) }}</p>
+          <p v-if="imageRetention.imagesReleasedAt">
+            {{ t('admin.v2.secondhandDisputes.imageRetentionReleased', { at: formatRfc3339(imageRetention.imagesReleasedAt) }) }}
+          </p>
+          <el-tag v-for="hold in imageRetention.holds" :key="hold.type" type="warning">
+            {{ hold.type }} · {{ hold.reason }}
+          </el-tag>
+          <el-form label-width="140px">
+            <el-form-item :label="t('admin.v2.secondhandDisputes.imageRetentionType')">
+              <el-select v-model="imageHoldType">
+                <el-option value="DISPUTE" :label="t('admin.v2.secondhandDisputes.imageHoldDispute')" />
+                <el-option value="LEGAL" :label="t('admin.v2.secondhandDisputes.imageHoldLegal')" />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('admin.v2.secondhandDisputes.imageRetentionReason')">
+              <el-input v-model="imageHoldReason" maxlength="500" />
+            </el-form-item>
+          </el-form>
+          <el-button :disabled="imageHoldBusy || imageHoldReason.trim().length < 2 || !!imageRetention.imagesReleasedAt"
+                     @click="changeImageHold('HOLD')">
+            {{ t('admin.v2.secondhandDisputes.imageHoldAction') }}
+          </el-button>
+          <el-button :disabled="imageHoldBusy || imageHoldReason.trim().length < 2 || !imageRetention.holds.some(hold => hold.type === imageHoldType)"
+                     @click="changeImageHold('RELEASE')">
+            {{ t('admin.v2.secondhandDisputes.imageReleaseAction') }}
+          </el-button>
+          <el-table :data="imageRetention.history" size="small">
+            <el-table-column prop="action" :label="t('admin.v2.secondhandDisputes.imageAuditAction')" />
+            <el-table-column prop="reason" :label="t('admin.v2.secondhandDisputes.imageRetentionReason')" />
+            <el-table-column prop="createdAt" :label="t('admin.v2.secondhandDisputes.imageAuditTime')" />
+          </el-table>
+        </div>
+        <p v-else-if="imageRetentionError" class="v2-orders__phase--error">{{ imageRetentionError }}</p>
+        <el-button v-else :loading="imageRetentionBusy" @click="loadImageRetention">
+          {{ t('admin.v2.secondhandDisputes.imageRetentionLoad') }}
+        </el-button>
 
         <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailFee') }}</h4>
         <el-descriptions v-if="detail.fee" :column="2" border size="small">
@@ -188,6 +256,27 @@
           <el-descriptions-item :label="t('admin.v2.orders.detailPlatformRevenue')">{{ formatMoneyMinor(detail.fee.platformRevenueMinor, detail.fee.currency) }}</el-descriptions-item>
         </el-descriptions>
         <p v-else class="v2-orders__note">{{ t('admin.v2.orders.detailNoFee') }}</p>
+
+        <!-- 资金与履约：可退余额/在途退款/到账期/交付方式，均来自 AdminOrderDetail 的既有格，缺席显示 —— -->
+        <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailFunds') }}</h4>
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item :label="t('admin.v2.orders.detailRefundable')">
+            {{ detail.refundableMinor == null ? '—' : formatMoneyMinor(detail.refundableMinor, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailPendingRefund')">
+            {{ detail.pendingRefundAmountMinor == null ? '—' : formatMoneyMinor(detail.pendingRefundAmountMinor, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailPayoutHoldUntil')">
+            {{ detail.payoutHoldUntil ? formatRfc3339(detail.payoutHoldUntil) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.orders.detailDeliveryMode')">
+            {{ detail.deliveryMode ?? '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandProfile.colTrackingNo')">{{ detail.trackingNo || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandProfile.colPickupAddress')">{{ detail.pickupAddress || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.secondhandProfile.colArbitrationCaseId')">{{ detail.arbitrationCaseId || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.security.policy.colNote')">{{ detail.remark || '—' }}</el-descriptions-item>
+        </el-descriptions>
 
         <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailLinkedErrands') }}</h4>
         <p v-if="linkedErrandLoading" class="v2-orders__note">{{ t('admin.v2.common.loading') }}</p>
@@ -213,13 +302,38 @@
           </el-table-column>
         </el-table>
 
+        <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailArbitration') }}</h4>
+        <p v-if="!detail.arbitrations || detail.arbitrations.length === 0" class="v2-orders__note">
+          {{ t('admin.v2.orders.detailNoArbitration') }}
+        </p>
+        <!-- 案卷不多（契约上限 20），用卡片直出：表格在宽抽屉里反而看不清长案由 -->
+        <div v-else class="v2-orders__arbitrations">
+          <div v-for="item in detail.arbitrations" :key="item.caseId" class="v2-orders__arbitration">
+            <p class="v2-orders__note">
+              <strong>{{ shortId(item.caseId) }}</strong> · {{ item.state }} · {{ item.ruling ?? '—' }} ·
+              {{ t('admin.v2.orders.labelRefundAmount') }}
+              {{ item.refundAmountMinor == null ? '—' : formatMoneyMinor(item.refundAmountMinor, item.currency ?? detail.currency) }}
+            </p>
+            <p class="v2-orders__note">{{ t('admin.v2.orders.detailClaim') }}：{{ item.claim || '—' }}</p>
+            <p class="v2-orders__note">
+              {{ t('admin.v2.orders.detailEvidence') }}：{{ item.evidences.length }} ·
+              {{ formatRfc3339(item.filedAt) }}
+            </p>
+          </div>
+        </div>
+
         <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailTimeline') }}</h4>
         <el-table :data="detail.timeline" size="small" class="v2-orders__timeline">
-          <el-table-column prop="action" label="action" min-width="170" />
+          <el-table-column prop="action" label="action" min-width="170">
+            <template #default="{ row }">
+              {{ row.action === 'verify-handoff' ? t('admin.v2.orders.handoffVerified') : row.action }}
+            </template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.orders.detailStates')" min-width="230">
             <template #default="{ row }">
-              {{ row.orderStateFrom }} → {{ row.orderStateTo }} ·
-              {{ row.paymentStateFrom }} → {{ row.paymentStateTo }}
+              <template v-if="row.action === 'verify-handoff'">{{ row.orderStateTo }} · {{ row.paymentStateTo }}</template>
+              <template v-else>{{ row.orderStateFrom }} → {{ row.orderStateTo }} ·
+                {{ row.paymentStateFrom }} → {{ row.paymentStateTo }}</template>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.orders.detailOperator')" width="130">
@@ -233,7 +347,7 @@
       </template>
     </el-drawer>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px" :close-on-click-modal="false">
       <p class="v2-orders__dialog-fact">
         {{ t('admin.v2.orders.dialogOrder') }} {{ activeRow?.orderId }} · {{ bizTypeText(activeRow?.bizType ?? '') }} ·
         {{ orderStateText(activeRow?.state) }} · {{ t('admin.v2.orders.colAmount') }} {{ activeRow ? formatMoneyMinor(activeRow.amountMinor, activeRow.currency) : '—' }}
@@ -245,9 +359,20 @@
         :closable="false"
         :title="activeNotice"
       />
+      <el-alert v-if="pendingRecovery" type="warning" :closable="false" :title="t('admin.v2.errand.executionPendingRecovery')" />
+      <el-alert v-if="actionStorageError" type="error" :closable="false" :title="actionStorageError" />
+      <template v-if="activeRow?.bizType === 'ERRAND'">
+        <p v-if="previewLoading" class="v2-orders__note">{{ t('admin.v2.common.loading') }}</p>
+        <el-alert v-if="previewError" type="error" :closable="false" :title="previewError" />
+        <el-button v-if="previewError && !pendingRecovery" @click="refreshCurrentPreview">{{ t('admin.v2.common.retry') }}</el-button>
+        <el-alert v-if="errandPreview && !errandPreview.feasible" type="warning" :closable="false"
+                  :title="errandPreview.reason ?? t('admin.v2.orders.previewUnavailable')" />
+        <ApprovalImpact v-if="errandPreview" :commitment="errandPreview" :action-label="previewActionLabel"
+                        :title="t('admin.v2.common.preview')" />
+      </template>
       <el-form>
-        <el-form-item :label="t('admin.v2.orders.labelApprovalId')">
-          <el-select v-model="approvalId" filterable clearable allow-create default-first-option
+        <el-form-item v-if="activeRow?.bizType !== 'ERRAND' || errandPreview?.approvalRequired || (pendingRecovery && !!approvalId)" :label="t('admin.v2.orders.labelApprovalId')">
+          <el-select v-model="approvalId" :disabled="pendingRecovery" filterable clearable allow-create default-first-option
                      :loading="approvalLoading" class="v2-orders__approval-select"
                      :placeholder="t('admin.v2.orders.approvalPlaceholder')">
             <el-option v-for="option in approvalOptions" :key="option.id" :value="option.id"
@@ -258,12 +383,12 @@
             <a class="v2-orders__approval-link" href="/v2/approvals">{{ t('admin.v2.orders.approvalCreate') }}</a>
           </p>
         </el-form-item>
-        <el-form-item :label="t('admin.v2.orders.labelOtpCode')">
+        <el-form-item v-if="activeRow?.bizType !== 'ERRAND' || errandPreview?.mfaRequired || (pendingRecovery && !!approvalId)" :label="t('admin.v2.orders.labelOtpCode')">
           <!-- P1-05：订单资金强操作强制二次因子；验证码经 X-MFA-Code 头发送。 -->
-          <el-input v-model="otpCode" maxlength="16" :placeholder="t('admin.v2.orders.otpPlaceholder')" />
+          <el-input v-model="otpCode" type="password" autocomplete="off" maxlength="16" :placeholder="t('admin.v2.orders.otpPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('admin.v2.orders.labelReason')">
-          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
+          <el-input v-model="reason" :disabled="pendingRecovery" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
         </el-form-item>
         <!-- 仲裁案号：裁决/执行都要按它寻址（契约 caseId）。列表行不下发它，故手工填并当场校验非空 -->
         <el-form-item v-if="isArbitrationAction(activeAction)" :label="t('admin.v2.orders.labelCaseId')">
@@ -279,7 +404,7 @@
           v-if="activeAction === 'FORCE_REFUND' || (activeAction === 'RULE_ARBITRATION' && isRefundRuling(ruling))"
           :label="t('admin.v2.orders.labelAmountMinor')"
         >
-          <el-input v-model="amountMinor" :placeholder="t('admin.v2.orders.amountPlaceholder')" />
+          <el-input v-model="amountMinor" :disabled="pendingRecovery" :placeholder="t('admin.v2.orders.amountPlaceholder')" />
         </el-form-item>
       </el-form>
       <p class="v2-orders__dialog-note">
@@ -288,12 +413,19 @@
 
       <template #footer>
         <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
+        <el-button type="primary" :disabled="!canConfirm" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
 
+    <ErrandFinanceDrawer
+      v-if="financeOrderId"
+      v-model="financeVisible"
+      :order-id="financeOrderId"
+      :permitted="canReadErrandFinance"
+    />
+
     <!-- 沟通记录（IM 打磨 2026-10-24）：买卖双方私信会话正文；理由闸先于任何请求（查看即审计） -->
-    <el-dialog v-model="conversationVisible" :title="t('admin.v2.orders.conversationTitle')" width="720px" append-to-body>
+    <el-dialog v-model="conversationVisible" :title="t('admin.v2.orders.conversationTitle')" width="720px" append-to-body :close-on-click-modal="false">
       <div v-if="!conversationUnlocked" class="v2-orders__conv-gate">
         <p class="v2-orders__note">{{ t('admin.v2.orders.conversationGateNote') }}</p>
         <el-input v-model="conversationReason" type="textarea" :rows="2" maxlength="500"
@@ -303,13 +435,18 @@
                    @click="loadConversation">{{ t('admin.v2.orders.conversationUnlock') }}</el-button>
       </div>
       <template v-else>
+        <p class="v2-orders__note">{{ t('admin.v2.orders.conversationScopeNote') }}</p>
         <p v-if="conversationRow" class="v2-orders__dialog-fact">
           {{ t('admin.v2.orders.conversationParties', { buyer: shortId(conversationRow.buyerUserId), seller: shortId(conversationRow.sellerUserId) }) }}
         </p>
+        <el-button v-if="conversationCursor" size="small" :loading="conversationLoading"
+                   data-test="conversation-load-more" @click="loadOlderConversation">
+          {{ t('admin.v2.common.loadMore') }}
+        </el-button>
         <p v-if="conversationLoading" class="v2-orders__note">{{ t('admin.v2.common.loading') }}</p>
-        <p v-else-if="conversationError" class="v2-orders__phase--error v2-orders__conv-error">{{ conversationError }}</p>
-        <el-empty v-else-if="conversationMessages.length === 0" :description="t('admin.v2.orders.conversationEmpty')" />
-        <div v-else class="v2-orders__conv-messages">
+        <p v-if="conversationError" class="v2-orders__phase--error v2-orders__conv-error">{{ conversationError }}</p>
+        <el-empty v-if="!conversationLoading && conversationMessages.length === 0" :description="t('admin.v2.orders.conversationEmpty')" />
+        <div v-if="conversationMessages.length > 0" class="v2-orders__conv-messages">
           <div
             v-for="message in conversationMessages"
             :key="message.id"
@@ -332,7 +469,7 @@
     </el-dialog>
 
     <!-- 登记风险误判申诉（V4 6.4）：只记录申诉结论、不改写风险等级；一单一申诉 -->
-    <el-dialog v-model="appealVisible" :title="t('admin.v2.orders.fileRiskAppeal')" width="560px" append-to-body>
+    <el-dialog v-model="appealVisible" :title="t('admin.v2.orders.fileRiskAppeal')" width="560px" append-to-body :close-on-click-modal="false">
       <p class="v2-orders__dialog-fact">{{ t('admin.v2.orders.riskAppealTarget', { orderId: appealRow?.orderId ?? '' }) }}</p>
       <el-input v-model="appealReason" type="textarea" :rows="3" maxlength="500" show-word-limit
                 :placeholder="t('admin.v2.orders.riskAppealReasonPlaceholder')" />
@@ -362,10 +499,10 @@
  *    state 的值域是两台状态机的并集，所以选了"另一台机器"的状态就是空页——这不是筛不动，是真没有那种行。
  * 金额一律按 `*Minor` 整数处理：输入解析用 Number.isInteger 卡住，禁止浮点参与资金展示。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
-import { actOnOrder, getAdminOrderDetail, listAdminErrandOrders, listAdminOrders, listApprovals, listOrderConversation, fileErrandRiskAppeal, type AdminOrderConversationView, type AdminApproval, type AdminApprovalCreateRequest } from '../../api/admin'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { actOnOrder, getAdminErrandActionPreview, getAdminOrderDetail, getSecondhandReportingClassification, updateSecondhandReportingClassification, listAdminErrandOrders, listAdminOrders, listApprovals, listOrderConversation, fileErrandRiskAppeal, getSecondhandOrderImageRetention, holdSecondhandOrderImages, releaseSecondhandOrderImageHold, type SecondhandOrderImageRetentionView, type AdminOrderConversationView, type AdminApproval, type AdminApprovalCreateRequest } from '../../api/admin'
 import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
   ORDER_BIZ_TYPE_DOMAIN,
@@ -376,10 +513,16 @@ import {
   orderStateTag,
   orderStateText,
   errandSourceKindText,
+  exportStateText,
 } from '../shared/format'
 import { describeActionFailure, presentError } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { verificationSession } from '../../api/session'
+import { readErrandAttempt, readErrandOperation, beginErrandAttempt, sendErrandAttempt } from '../shared/errandExecution'
+import { ApprovalImpact } from '../approvals/impact'
 import { useExportJob } from '../shared/useExportJob'
+import { usePermissions } from '../../shared/permissions'
+import ErrandFinanceDrawer from './ErrandFinanceDrawer.vue'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -391,6 +534,10 @@ const actions: OrderAction[] = ['FORCE_REFUND', 'FORCE_RELEASE_ESCROW', 'FORCE_C
   'RULE_ARBITRATION', 'EXECUTE_ARBITRATION']
 
 const { t } = useI18n()
+const { has, loaded } = usePermissions()
+const canReadErrandFinance = computed(() => loaded.value && has('trade.orders'))
+const financeOrderId = ref('')
+const financeVisible = ref(false)
 
 /**
  * 七格动作的文案全量登记（契约 {@code AdminOrderActionRequest.action} 七值）。
@@ -417,17 +564,20 @@ type ArbitrationRuling = Schemas['ArbitrationRuling']
 const ARBITRATION_ACTIONS: readonly OrderAction[] = ['RULE_ARBITRATION', 'EXECUTE_ARBITRATION']
 
 /**
- * 契约 {@code ArbitrationRuling} 六值全量映射（与 {@code ArbitrationCase.Ruling} 逐字同序）：
- * 只有 REFUND_FULL / REFUND_PARTIAL 产生退款，其余四值携带 amountMinor 会被服务端 400 拒绝。
- * MEDIATED（调解结案）是 2026-11-14 新增：双方已和解、平台不强制退款、不动资金。
+ * 契约 {@code ArbitrationRuling} 六值全量映射，顺序与契约枚举逐字同序
+ * （CONTINUE_PERFORMANCE → REFUND_FULL → REFUND_PARTIAL → RELEASE_ESCROW →
+ * DISMISS_CLAIM → MEDIATED；2026-11-14 曾把 MEDIATED 插在 DISMISS_CLAIM 之前，
+ * 破坏了"同序"承诺，现按契约归位）。只有 REFUND_FULL / REFUND_PARTIAL 产生退款，
+ * 其余四值携带 amountMinor 会被服务端 400 拒绝。MEDIATED（调解结案）是 2026-11-14 新增：
+ * 双方已和解、平台不强制退款、不动资金。
  */
 const RULING_OPTIONS: readonly { value: ArbitrationRuling; label: string }[] = [
   { value: 'CONTINUE_PERFORMANCE', label: t('admin.v2.orders.rulingContinue') },
   { value: 'REFUND_FULL', label: t('admin.v2.orders.rulingRefundAll') },
   { value: 'REFUND_PARTIAL', label: t('admin.v2.orders.rulingRefundPart') },
   { value: 'RELEASE_ESCROW', label: t('admin.v2.orders.rulingReleaseAll') },
-  { value: 'MEDIATED', label: t('admin.v2.orders.rulingMediated') },
   { value: 'DISMISS_CLAIM', label: t('admin.v2.orders.rulingReject') },
+  { value: 'MEDIATED', label: t('admin.v2.orders.rulingMediated') },
 ]
 
 /** 产生退款的裁决结论：只有这两个可以且必须携带 amountMinor。 */
@@ -437,12 +587,14 @@ const REFUND_RULINGS: readonly ArbitrationRuling[] = ['REFUND_FULL', 'REFUND_PAR
 const INTEGER_MINOR = /^\d+$/
 
 const bizTypeFilter = ref<'' | BizType>('')
+const freeGiftFilter = ref<'' | 'true' | 'false'>('')
 const stateFilter = ref<'' | Schemas['AdminOrderState']>('')
 
 const list = useCursorList<OrderRow, { bizType?: BizType; state?: Schemas['AdminOrderState'] }>({
   fetchPage: (query) => listAdminOrders(query),
   filter: () => ({
     bizType: bizTypeFilter.value === '' ? undefined : bizTypeFilter.value,
+    ...(freeGiftFilter.value === '' ? {} : { freeGift: freeGiftFilter.value === 'true' }),
     state: stateFilter.value === '' ? undefined : stateFilter.value,
   }),
 })
@@ -460,6 +612,17 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
 const detail = ref<Schemas['AdminOrderDetail'] | null>(null)
+const imageRetention = ref<SecondhandOrderImageRetentionView | null>(null)
+const imageRetentionError = ref('')
+const imageRetentionBusy = ref(false)
+const imageHoldBusy = ref(false)
+const imageHoldType = ref<'DISPUTE' | 'LEGAL'>('DISPUTE')
+const imageHoldReason = ref('')
+const reportingClassification = ref<Schemas['AdminSecondhandOrderReportingClassification'] | null>(null)
+const reportingError = ref('')
+const reportingBusy = ref(false)
+/** 详情响应（AdminOrderDetail）不带 bizType：业务线从打开详情时的列表行带来。 */
+const detailBizType = ref<BizType | ''>('')
 
 /**
  * 关联跑腿单（V154 来源联动）：这笔二手交易叫过的跑腿单。
@@ -471,45 +634,151 @@ const detail = ref<Schemas['AdminOrderDetail'] | null>(null)
 const linkedErrands = ref<Schemas['AdminErrandOrderRow'][]>([])
 const linkedErrandLoading = ref(false)
 const linkedErrandError = ref('')
+/** 主体详情与关联跑腿共用代次：连续打开 A/B 时，A 的任何迟到响应都不能污染 B。 */
+let detailGeneration = 0
 
-async function loadLinkedErrands(secondhandOrderId: string): Promise<void> {
+async function loadReportingClassification(orderId: string, generation: number, session: string): Promise<void> {
+  const current = () => verificationSession() === session && generation === detailGeneration
+  try {
+    const next = await getSecondhandReportingClassification(orderId)
+    if (current()) {
+      reportingClassification.value = next
+      reportingError.value = ''
+    }
+  } catch (error) {
+    if (current()) reportingError.value = describeActionFailure(error)
+  }
+}
+
+async function changeReportingClassification(): Promise<void> {
+  const orderId = detail.value?.id
+  const current = reportingClassification.value
+  if (!orderId || !current?.canChange || reportingBusy.value) return
+  const generation = detailGeneration
+  const session = verificationSession()
+  const stillCurrent = () => verificationSession() === session && generation === detailGeneration && detailVisible.value
+  reportingBusy.value = true
+  try {
+    const testOrder = !current.testOrder
+    let reason: string
+    try {
+      const input = await ElMessageBox.prompt(t('admin.v2.orders.reportingReason'),
+        testOrder ? t('admin.v2.orders.reportingMark') : t('admin.v2.orders.reportingUndo'), {
+          inputValidator: value => value?.trim().length >= 4 && value.trim().length <= 200
+            ? true : t('admin.v2.orders.reportingReason'),
+        })
+      reason = input.value.trim()
+    } catch {
+      return
+    }
+    if (!stillCurrent()) return
+    const saved = await updateSecondhandReportingClassification(orderId, {
+      testOrder, expectedVersion: current.version, reason,
+    })
+    if (stillCurrent()) reportingClassification.value = saved
+  } catch (error) {
+    if (stillCurrent()) {
+      ElMessage.error(describeActionFailure(error))
+      await loadReportingClassification(orderId, generation, session)
+    }
+  } finally {
+    if (generation === detailGeneration) reportingBusy.value = false
+  }
+}
+
+async function loadLinkedErrands(secondhandOrderId: string, generation: number): Promise<void> {
+  if (generation !== detailGeneration) return
   linkedErrandLoading.value = true
   linkedErrandError.value = ''
   linkedErrands.value = []
   try {
     const page = await listAdminErrandOrders({ sourceOrderId: secondhandOrderId, limit: 20 })
+    if (generation !== detailGeneration) return
     linkedErrands.value = page.items
   } catch (cause) {
+    if (generation !== detailGeneration) return
     linkedErrandError.value = describeActionFailure(cause)
   } finally {
-    linkedErrandLoading.value = false
+    if (generation === detailGeneration) linkedErrandLoading.value = false
   }
 }
 
 async function openDetail(row: OrderRow): Promise<void> {
   if (row.bizType !== 'SECONDHAND') return
+  const generation = ++detailGeneration
+  const session = verificationSession()
+  detailBizType.value = row.bizType
   detailVisible.value = true
   detail.value = null
+  imageRetention.value = null
+  imageRetentionError.value = ''
+  reportingClassification.value = null
+  reportingError.value = ''
+  reportingBusy.value = false
   detailError.value = ''
   detailLoading.value = true
   linkedErrands.value = []
   linkedErrandError.value = ''
+  linkedErrandLoading.value = false
   try {
-    detail.value = await getAdminOrderDetail(row.orderId)
+    const next = await getAdminOrderDetail(row.orderId)
+    if (generation !== detailGeneration) return
+    detail.value = next
+    void loadImageRetention(row.orderId)
+    void loadReportingClassification(row.orderId, generation, session)
   } catch (cause) {
+    if (generation !== detailGeneration) return
     detailError.value = describeActionFailure(cause)
   } finally {
-    detailLoading.value = false
+    if (generation === detailGeneration) detailLoading.value = false
   }
+  if (generation !== detailGeneration) return
   // 详情主体先落地再查关联跑腿：来源反查失败不该连带把订单详情也打成失败态
-  await loadLinkedErrands(row.orderId)
+  await loadLinkedErrands(row.orderId, generation)
+}
+
+async function loadImageRetention(orderId = detail.value?.id): Promise<void> {
+  if (!orderId || imageRetentionBusy.value) return
+  imageRetentionBusy.value = true
+  imageRetentionError.value = ''
+  try {
+    imageRetention.value = await getSecondhandOrderImageRetention(orderId, { skipCache: true })
+  } catch (cause) {
+    imageRetentionError.value = describeActionFailure(cause)
+  } finally {
+    imageRetentionBusy.value = false
+  }
+}
+
+async function changeImageHold(action: 'HOLD' | 'RELEASE'): Promise<void> {
+  const orderId = detail.value?.id
+  const reason = imageHoldReason.value.trim()
+  if (!orderId || reason.length < 2 || imageHoldBusy.value) return
+  imageHoldBusy.value = true
+  try {
+    const request = { type: imageHoldType.value, reason }
+    imageRetention.value = action === 'HOLD'
+      ? await holdSecondhandOrderImages(orderId, request, { skipCache: true })
+      : await releaseSecondhandOrderImageHold(orderId, request, { skipCache: true })
+    imageHoldReason.value = ''
+  } catch (cause) {
+    imageRetentionError.value = describeActionFailure(cause)
+  } finally {
+    imageHoldBusy.value = false
+  }
 }
 
 /**
  * 两枚下拉都进 SQL 了 ⇒ 改条件必须重新打服务端：本地谓词时代可以"就地把已加载行再过一遍"，
  * 现在那样做只会让页面上的行与游标所属的条件不一致（下一页是在旧条件下排出来的）。
  */
-watch([bizTypeFilter, stateFilter], () => void list.reload())
+watch(bizTypeFilter, (value) => {
+  if (value !== 'SECONDHAND' && freeGiftFilter.value !== '') freeGiftFilter.value = ''
+})
+watch(freeGiftFilter, (value) => {
+  if (value !== '' && bizTypeFilter.value !== 'SECONDHAND') bizTypeFilter.value = 'SECONDHAND'
+})
+watch([bizTypeFilter, freeGiftFilter, stateFilter], () => void list.reload())
 
 function asRow(row: unknown): OrderRow {
   return row as OrderRow
@@ -583,13 +852,13 @@ function onExportCsv(): void {
     const r = asRow(row)
     return [
       r.orderId,
-      bizTypeText(r.bizType),
+      r.freeGift === true ? `${bizTypeText(r.bizType)} · ${t('admin.v2.orders.freeGift')}` : bizTypeText(r.bizType),
       orderStateText(r.state),
-      formatMoneyMinor(r.amountMinor, r.currency),
+      r.freeGift === true ? t('admin.v2.orders.freeGift') : formatMoneyMinor(r.amountMinor, r.currency),
       refundedText(r),
       `${shortId(r.buyerUserId)} / ${shortId(r.sellerUserId)} / ${shortId(r.riderUserId)}`,
       r.tenantId,
-      r.createdAt,
+      formatRfc3339(r.createdAt),
     ].map(csvCell).join(',')
   })
   const csv = '﻿' + header.map(csvCell).join(',') + '\n' + lines.join('\n')
@@ -607,6 +876,18 @@ function onExportCsv(): void {
 }
 
 const dialogVisible = ref(false)
+const pendingRecovery = ref(false)
+const actionStorageError = ref('')
+let actionGeneration = 0
+let actionSession = ''
+function closeActionContext(): void {
+  actionGeneration++
+  dialogVisible.value=false
+  otpCode.value=''
+}
+onDeactivated(closeActionContext)
+onUnmounted(closeActionContext)
+watch(dialogVisible,visible => { if(!visible) { actionGeneration++; otpCode.value='' } })
 const activeRow = ref<OrderRow | null>(null)
 const activeAction = ref<OrderAction | null>(null)
 const approvalId = ref('')
@@ -625,6 +906,55 @@ const ruling = ref<ArbitrationRuling | ''>('')
  */
 const approvalOptions = ref<AdminApproval[]>([])
 const approvalLoading = ref(false)
+const errandPreview = ref<Schemas['AdminErrandActionPreview'] | null>(null)
+const previewLoading = ref(false)
+const previewError = ref('')
+const canConfirm = computed(() => !list.busy.value && (activeRow.value?.bizType !== 'ERRAND'
+  || (verificationSession() === actionSession && (pendingRecovery.value
+    || (!previewLoading.value && !previewError.value && errandPreview.value?.feasible === true)))))
+let previewGeneration = 0
+let previewPromise: Promise<Schemas['AdminErrandActionPreview'] | null> | null = null
+const PREVIEW_ACTION_OF: Partial<Record<OrderAction, Schemas['AdminErrandPreviewAction']>> = {
+  FORCE_REFUND: 'FORCE_REFUND', FORCE_RELEASE_ESCROW: 'ESCROW_RELEASE',
+  FORCE_COMPLETE: 'ORDER_FORCE_COMPLETE', FORCE_CANCEL: 'ORDER_FORCE_CANCEL', CLOSE: 'ORDER_CLOSE',
+}
+
+function previewActionLabel(): string { return activeAction.value ? ACTION_LABEL[activeAction.value] : '' }
+
+function loadErrandPreview(row: OrderRow, action: OrderAction): Promise<Schemas['AdminErrandActionPreview'] | null> {
+  const generation = ++previewGeneration
+  const current = () => generation === previewGeneration && dialogVisible.value
+    && activeRow.value?.orderId === row.orderId && activeAction.value === action
+    && verificationSession() === actionSession
+  const previewAction = PREVIEW_ACTION_OF[action]
+  if (!previewAction) return Promise.resolve(null)
+  const amount = action === 'FORCE_REFUND' && INTEGER_MINOR.test(amountMinor.value.trim())
+    ? Number(amountMinor.value.trim()) : undefined
+  if (action === 'FORCE_REFUND' && (amount === undefined || !Number.isSafeInteger(amount))) {
+    errandPreview.value = null
+    previewError.value = t('admin.v2.orders.previewUnavailable')
+    return Promise.resolve(null)
+  }
+  previewLoading.value = true
+  previewError.value = ''
+  const result = getAdminErrandActionPreview(row.orderId, previewAction, amount,
+    amount === undefined ? undefined : row.currency).then((preview) => {
+    if (!current()) return null
+    errandPreview.value = preview
+    if (preview.approvalRequired) void loadApprovalOptions(row, action)
+    return preview
+  }).catch((cause: unknown) => {
+    if (current()) { errandPreview.value = null; previewError.value = describeActionFailure(cause) }
+    return null
+  }).finally(() => { if (current()) previewLoading.value = false })
+  previewPromise = result
+  return result
+}
+
+async function refreshCurrentPreview(): Promise<void> {
+  if (activeRow.value?.bizType !== 'ERRAND' || !activeAction.value) return
+  await loadErrandPreview(activeRow.value, activeAction.value)
+}
 /** 请求代次：快速关单再开另一单时，慢回的第一单候选不能覆盖第二单。 */
 let approvalOptionsGeneration = 0
 
@@ -689,6 +1019,10 @@ function openAction(row: OrderRow, action: OrderAction): void {
     ElMessage.warning(t('admin.v2.orders.actionNotAssembled', { blocked: blocked }))
     return
   }
+  actionGeneration++
+  actionSession=verificationSession()
+  pendingRecovery.value=false
+  actionStorageError.value=''
   activeRow.value = row
   activeAction.value = action
   approvalId.value = ''
@@ -698,9 +1032,46 @@ function openAction(row: OrderRow, action: OrderAction): void {
   caseId.value = ''
   ruling.value = ''
   approvalOptions.value = []
+  errandPreview.value = null
+  previewError.value = ''
+  previewLoading.value = false
+  previewGeneration++
   dialogVisible.value = true
-  void loadApprovalOptions(row, action)
+  if(row.bizType==='ERRAND') {
+    try {
+      const existingOperation=readErrandOperation(actionSession,row.orderId)
+      if(existingOperation && existingOperation!==action) {
+        actionStorageError.value=t('admin.v2.errand.executionPendingRecovery')
+        return
+      }
+      const prior=readErrandAttempt<Schemas['AdminOrderActionRequest']>(actionSession,row.orderId,action)
+      if(prior) {
+        pendingRecovery.value=true
+        approvalId.value=prior.body.approvalId ?? ''
+        reason.value=prior.body.reason
+        amountMinor.value=String(prior.body.amountMinor ?? row.amountMinor)
+      }
+    } catch { actionStorageError.value=t('admin.v2.errand.executionStorageFailure') }
+  }
+  if (row.bizType === 'ERRAND') void loadErrandPreview(row, action)
+  else void loadApprovalOptions(row, action)
 }
+
+watch(amountMinor, () => {
+  if (dialogVisible.value && activeRow.value?.bizType === 'ERRAND' && activeAction.value === 'FORCE_REFUND') {
+    errandPreview.value = null
+    void loadErrandPreview(activeRow.value, 'FORCE_REFUND')
+  }
+})
+
+/**
+ * 部分退款裁决切换时清空金额框（2026-11-15 修复）：打开弹窗时金额框预填订单全额，
+ * 操作员选了「部分退款」却没改金额就提交，会以 REFUND_PARTIAL 语义发出全额退款——
+ * 客户端校验只拦"超过订单额"，全额恰好放行。清空迫使显式输入，金额错漏再也藏不住。
+ */
+watch(ruling, (next) => {
+  if (next === 'REFUND_PARTIAL') amountMinor.value = ''
+})
 
 /** 行内「更多操作」菜单命令分发：沟通记录/风险申诉先走各自闸门，其余按订单动作处理。 */
 function rowCommand(row: OrderRow) {
@@ -712,6 +1083,13 @@ function rowCommand(row: OrderRow) {
     }
     if (cmd === 'APPEAL') {
       openAppeal(row)
+      return
+    }
+    if (cmd === 'FINANCE') {
+      if (row.bizType === 'ERRAND' && canReadErrandFinance.value) {
+        financeOrderId.value = row.orderId
+        financeVisible.value = true
+      }
       return
     }
     if (actions.includes(cmd as OrderAction)) openAction(row, cmd as OrderAction)
@@ -752,8 +1130,8 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
   const bizType: 'SECONDHAND' | 'ERRAND' = row.bizType === 'SECONDHAND' ? 'SECONDHAND' : 'ERRAND'
 
   const approval = approvalId.value.trim()
-  if (approval === '') {
-    return { ok: false as const, warning: t('admin.v2.orders.forceNeedApproval') }
+  if (approval === '' && !(bizType === 'ERRAND' && errandPreview.value?.approvalRequired === false)) {
+        return { ok: false as const, warning: t('admin.v2.orders.forceNeedApproval') }
   }
   const text = reason.value.trim()
   if (text.length < 2) return { ok: false as const, warning: t('admin.v2.orders.reasonTooShort') }
@@ -764,7 +1142,11 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
     bizType,
     action,
     reason: text,
-    approvalId: approval,
+    ...(approval ? { approvalId: approval } : {}),
+  }
+  if (bizType === 'ERRAND' && !approval && errandPreview.value?.approvalRequired === false) {
+    body.expectedVersion = errandPreview.value.orderVersion
+    body.impactRevision = errandPreview.value.impactRevision
   }
   if (action === 'FORCE_REFUND') {
     const amount = parseAmountMinor(amountMinor.value, row, t('admin.v2.orders.labelRefundAmount'))
@@ -814,34 +1196,74 @@ function prepare(): { ok: true; body: Schemas['AdminOrderActionRequest'] } | { o
 }
 
 async function confirm(): Promise<void> {
-  if (!activeRow.value || !activeAction.value || list.phase.value === 'submitting') return
-  const prepared = prepare()
-  if (!prepared.ok) {
-    ElMessage.warning(prepared.warning)
-    return
-  }
-  const otp = otpCode.value.trim()
-  if (otp === '') {
-    ElMessage.warning(t('admin.v2.orders.otpRequired'))
-    return
-  }
-  const result = await list.runAction(() => actOnOrder(prepared.body, otp))
-  if (!result.ok) {
-    // 409/并发冲突 = 别人先动了这条订单：**先如实重拉列表，再说"已刷新"**。本页此前只弹提示
-    // 不重拉，配上错误层那句"（列表已刷新…）"就是对管理员说谎（P1-5）：他以为看到的是最新数据，
-    // 对着旧行再提交继续 409。与 sla-tasks / risk-appeals / withdrawals / verification-review 同做法。
-    // 非冲突路径不重拉、也不说"已刷新"——**事实性断言只在真的做过之后才说**。
-    if (presentError(result.cause).kind === 'conflict') {
-      await list.reload()
-      ElMessage.error(t('admin.v2.orders.conflictReloaded'))
-    } else {
-      ElMessage.error(describeActionFailure(result.cause))
+  const row=activeRow.value
+  const action=activeAction.value
+  if (!row || !action || list.phase.value === 'submitting') return
+  const generation=actionGeneration
+  const session=actionSession
+  const current=() => dialogVisible.value && actionGeneration===generation
+    && activeRow.value?.orderId===row.orderId && activeAction.value===action
+    && verificationSession()===session
+  if(!current()) return
+  const assertCurrent=() => { if(!current()) throw new Error('Order execution context changed') }
+  let attempt: { key: string; body: Schemas['AdminOrderActionRequest'] } | null=null
+  let body: Schemas['AdminOrderActionRequest']
+  try {
+    if(row.bizType==='ERRAND') attempt=readErrandAttempt(session,row.orderId,action)
+    if (row.bizType === 'ERRAND' && !attempt) {
+      const shown = errandPreview.value ?? await previewPromise
+      if (!current() || !shown) return
+      const latest = await loadErrandPreview(row, action)
+      if (!current() || !latest) return
+      if (!latest.feasible || latest.orderVersion !== shown.orderVersion
+          || latest.impactRevision !== shown.impactRevision) {
+        ElMessage.warning(t('admin.v2.orders.previewChanged'))
+        return
+      }
     }
+    if(attempt) { body=attempt.body; pendingRecovery.value=true }
+    else {
+      const prepared=prepare()
+      if(!prepared.ok) { ElMessage.warning(prepared.warning); return }
+      body=prepared.body
+    }
+  } catch {
+    actionStorageError.value=t('admin.v2.errand.executionStorageFailure')
     return
   }
-  dialogVisible.value = false
-  activeRow.value = null
-  activeAction.value = null
+  const otp=otpCode.value.trim()
+  if(!attempt && otp==='' && (row.bizType !== 'ERRAND' || errandPreview.value?.mfaRequired)) {
+    ElMessage.warning(t('admin.v2.orders.otpRequired')); return
+  }
+  try {
+    if(row.bizType==='ERRAND' && !attempt) attempt=await beginErrandAttempt(session,row.orderId,action,body)
+  } catch {
+    actionStorageError.value=t('admin.v2.errand.executionStorageFailure')
+    return
+  }
+  if(!current()) return
+  const originalAttempt=attempt
+  if(row.bizType==='ERRAND') otpCode.value=''
+  const result=await list.runAction(() => row.bizType==='ERRAND'
+    ? sendErrandAttempt(session,row.orderId,action,originalAttempt!.key,
+      () => actOnOrder(originalAttempt!.body,otp || undefined,{idempotencyKey:originalAttempt!.key,assertCurrent}))
+    : actOnOrder(body,otp))
+  if(!current()) return
+  if(!result.ok) {
+    if(row.bizType==='ERRAND') {
+      try { pendingRecovery.value=readErrandAttempt(session,row.orderId,action)!==null }
+      catch { actionStorageError.value=t('admin.v2.errand.executionStorageFailure') }
+      ElMessage.error(describeActionFailure(result.cause))
+    } else if(presentError(result.cause).kind==='conflict') {
+      await list.reload()
+      if(current()) ElMessage.error(t('admin.v2.orders.conflictReloaded'))
+    } else { ElMessage.error(describeActionFailure(result.cause)) }
+    return
+  }
+  dialogVisible.value=false
+  activeRow.value=null
+  activeAction.value=null
+  otpCode.value=''
   ElMessage.success(receiptText(result.value))
   await list.reload()
 }
@@ -872,14 +1294,19 @@ const conversationUnlocked = ref(false)
 const conversationLoading = ref(false)
 const conversationError = ref('')
 const conversationMessages = ref<ConversationMessage[]>([])
+const conversationCursor = ref<string | null>(null)
+let conversationSeq = 0
 
 function openConversation(row: OrderRow): void {
   if (row.bizType !== 'SECONDHAND') return
+  ++conversationSeq
   conversationRow.value = row
   conversationReason.value = ''
   conversationUnlocked.value = false
+  conversationLoading.value = false
   conversationError.value = ''
   conversationMessages.value = []
+  conversationCursor.value = null
   conversationVisible.value = true
 }
 
@@ -889,16 +1316,41 @@ async function loadConversation(): Promise<void> {
   if (!row) return
   const reason = conversationReason.value.trim()
   if (reason.length < 2) return
+  const seq = ++conversationSeq
   conversationLoading.value = true
   conversationError.value = ''
   try {
     const view = await listOrderConversation(row.orderId, reason)
+    if (seq !== conversationSeq) return
     conversationMessages.value = view.messages ?? []
+    conversationCursor.value = view.hasMore ? view.nextCursor ?? null : null
     conversationUnlocked.value = true
   } catch (cause) {
+    if (seq !== conversationSeq) return
     conversationError.value = describeActionFailure(cause)
   } finally {
-    conversationLoading.value = false
+    if (seq === conversationSeq) conversationLoading.value = false
+  }
+}
+
+async function loadOlderConversation(): Promise<void> {
+  const row = conversationRow.value
+  const cursor = conversationCursor.value
+  if (!row || !cursor || conversationLoading.value) return
+  const seq = ++conversationSeq
+  conversationLoading.value = true
+  conversationError.value = ''
+  try {
+    const view = await listOrderConversation(row.orderId, conversationReason.value.trim(), { skipCache: true }, cursor)
+    if (seq !== conversationSeq) return
+    const seen = new Set(conversationMessages.value.map((message) => message.id))
+    conversationMessages.value = [...view.messages.filter((message) => !seen.has(message.id)), ...conversationMessages.value]
+    conversationCursor.value = view.hasMore ? view.nextCursor ?? null : null
+  } catch (cause) {
+    if (seq !== conversationSeq) return
+    conversationError.value = describeActionFailure(cause)
+  } finally {
+    if (seq === conversationSeq) conversationLoading.value = false
   }
 }
 
@@ -953,6 +1405,9 @@ defineExpose({
   dialogVisible,
   activeRow,
   activeAction,
+  errandPreview,
+  canConfirm,
+  refreshCurrentPreview,
   approvalId,
   reason,
   amountMinor,
@@ -976,6 +1431,15 @@ defineExpose({
   detailLoading,
   detailError,
   detail,
+  imageRetention,
+  imageRetentionError,
+  imageRetentionBusy,
+  imageHoldBusy,
+  imageHoldType,
+  imageHoldReason,
+  loadImageRetention,
+  changeImageHold,
+  detailBizType,
   linkedErrands,
   linkedErrandLoading,
   linkedErrandError,
@@ -987,8 +1451,10 @@ defineExpose({
   conversationLoading,
   conversationError,
   conversationMessages,
+  conversationCursor,
   openConversation,
   loadConversation,
+  loadOlderConversation,
   conversationSenderLabel,
   appealVisible,
   appealRow,

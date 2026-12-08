@@ -20,6 +20,8 @@ class SecondhandTradeNodeSettingsTest {
         assertThat(SecondhandTradeNodeSettings.DEFAULTS.evidenceHours()).isEqualTo(48);
         assertThat(SecondhandTradeNodeSettings.DEFAULTS.autoReleaseGrace()).isEqualTo(Duration.ofDays(7));
         assertThat(SecondhandTradeNodeSettings.DEFAULTS.evidenceWindow()).isEqualTo(Duration.ofHours(48));
+        assertThat(SecondhandTradeNodeSettings.DEFAULTS.giftClaimHours()).isEqualTo(48);
+        assertThat(SecondhandTradeNodeSettings.DEFAULTS.giftClaimWindow()).isEqualTo(Duration.ofHours(48));
     }
 
     @Test
@@ -32,14 +34,20 @@ class SecondhandTradeNodeSettingsTest {
         SecondhandTradeNodeSettings highest = SecondhandTradeNodeSettings.of(30, 168);
         assertThat(highest.autoReleaseGrace()).isEqualTo(Duration.ofDays(30));
         assertThat(highest.evidenceWindow()).isEqualTo(Duration.ofHours(168));
+
+        SecondhandTradeNodeSettings lowestGiftClaim = SecondhandTradeNodeSettings.of(1, 1, 1);
+        assertThat(lowestGiftClaim.giftClaimWindow()).isEqualTo(Duration.ofHours(1));
+        SecondhandTradeNodeSettings highestGiftClaim = SecondhandTradeNodeSettings.of(30, 168, 168);
+        assertThat(highestGiftClaim.giftClaimWindow()).isEqualTo(Duration.ofHours(168));
     }
 
     @Test
     @DisplayName("越界直接拒：兜底 0/31 天、举证 0/169 小时都是 VALIDATION_FAILED")
     void rejectsOutOfRange() {
-        for (int[] pair : new int[][] {{0, 48}, {31, 48}, {7, 0}, {7, 169}}) {
-            assertThatThrownBy(() -> SecondhandTradeNodeSettings.of(pair[0], pair[1]))
-                    .as("grace=%d evidence=%d", pair[0], pair[1])
+        for (int[] triple : new int[][] {{0, 48, 48}, {31, 48, 48}, {7, 0, 48}, {7, 169, 48},
+                {7, 48, 0}, {7, 48, 169}}) {
+            assertThatThrownBy(() -> SecondhandTradeNodeSettings.of(triple[0], triple[1], triple[2]))
+                    .as("grace=%d evidence=%d giftClaim=%d", triple[0], triple[1], triple[2])
                     .isInstanceOf(V2Exception.class)
                     .extracting(ex -> ((V2Exception) ex).errorCode())
                     .isEqualTo(ErrorCode.VALIDATION_FAILED);

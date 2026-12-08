@@ -43,6 +43,7 @@ class CommerceSettlementWorkerTest {
     private List<TradeApplicationService.RefundReceipt> secondhandRefunds;
     private List<TradeApplicationService.RefundRejection> secondhandRejections;
     private List<ErrandApplicationService.SettlementReceipt> errandReceipts;
+    private List<ErrandApplicationService.RefundRejection> errandRejections;
     private CommerceSettlementWorker worker;
 
     @BeforeEach
@@ -53,6 +54,7 @@ class CommerceSettlementWorkerTest {
         secondhandRefunds = new ArrayList<>();
         secondhandRejections = new ArrayList<>();
         errandReceipts = new ArrayList<>();
+        errandRejections = new ArrayList<>();
         worker = new CommerceSettlementWorker(queue, gateway,
                 new CommerceSettlementWorker.SecondhandSettlementReceipts() {
                     @Override
@@ -85,6 +87,12 @@ class CommerceSettlementWorkerTest {
                     public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
                         throw new UnsupportedOperationException("跑腿退款回执本用例不驱动");
                     }
+
+                    @Override
+                    public ErrandOrder refundRejected(ErrandApplicationService.RefundRejection rejection) {
+                        errandRejections.add(rejection);
+                        return null;
+                    }
                 }, "worker-test", 10);
     }
 
@@ -105,6 +113,24 @@ class CommerceSettlementWorkerTest {
         assertThat(receipt.orderId()).isEqualTo(command.aggregateId());
         assertThat(receipt.tenantId()).isEqualTo(TENANT);
         assertThat(errandReceipts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("佣金腿 APPLIED 也必须路由成功事实，否则两腿计划永远无法收敛")
+    void reportsPlatformFeeSuccessBackToOrder() {
+        SettlementCommand command = new SettlementCommand(
+                PublicId.random().value() + ":SECONDHAND_PLATFORM_FEE",
+                SettlementCommand.SettlementKind.SECONDHAND_PLATFORM_FEE, PublicId.random(),
+                "secondhand_order", TENANT, PublicId.random(), null, Money.ofCnyMinor(1_500L), T0, "trace-fee");
+        queue.enqueue(command);
+        gateway.answer(SettlementGateway.Status.APPLIED);
+
+        worker.dispatchPending();
+
+        assertThat(queue.state(command.businessEventId())).isEqualTo("APPLIED");
+        assertThat(secondhandReceipts).hasSize(1);
+        assertThat(secondhandReceipts.get(0).businessEventId()).isEqualTo(command.businessEventId());
+        assertThat(secondhandReceipts.get(0).success()).isTrue();
     }
 
     @Test
@@ -172,8 +198,8 @@ class CommerceSettlementWorkerTest {
     }
 
     @Test
-    @DisplayName("跑腿退款被拒：只标队列，不进二手欠款通道")
-    void rejectedErrandRefundDoesNotTouchSecondhandDebt() {
+    @DisplayName("跑腿退款被拒：标队列并路由跑腿拒绝回执，不进二手欠款通道")
+    void rejectedErrandRefundReachesErrandAuditWithoutTouchingSecondhandDebt() {
         PublicId orderId = PublicId.random();
         PublicId ticketId = PublicId.random();
         SettlementCommand command = new SettlementCommand(
@@ -187,6 +213,12 @@ class CommerceSettlementWorkerTest {
 
         assertThat(queue.state(command.businessEventId())).isEqualTo("REJECTED");
         assertThat(secondhandRejections).isEmpty();
+        assertThat(errandRejections).singleElement().satisfies(rejection -> {
+            assertThat(rejection.orderId()).isEqualTo(orderId);
+            assertThat(rejection.ticketId()).isEqualTo(ticketId);
+            assertThat(rejection.businessEventId()).isEqualTo(command.businessEventId());
+            assertThat(rejection.reason()).isEqualTo("settlement-REJECTED");
+        });
     }
 
     @Test
@@ -258,6 +290,11 @@ class CommerceSettlementWorkerTest {
                     public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
                         throw new UnsupportedOperationException("本用例不驱动");
                     }
+
+                    @Override
+                    public ErrandOrder refundRejected(ErrandApplicationService.RefundRejection rejection) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
                 }, "worker-test", 10);
         queue.failNextMark();
 
@@ -305,6 +342,11 @@ class CommerceSettlementWorkerTest {
 
                     @Override
                     public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+
+                    @Override
+                    public ErrandOrder refundRejected(ErrandApplicationService.RefundRejection rejection) {
                         throw new UnsupportedOperationException("本用例不驱动");
                     }
                 }, "worker-test", 10);

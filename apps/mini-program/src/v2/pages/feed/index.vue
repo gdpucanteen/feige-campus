@@ -12,7 +12,7 @@
     <!-- ── ① 顶部壳（可配区）：Threads 式极简顶栏——左侧标志字，右侧搜索；H5 底栏已有发布键，发布胶囊仅 weapp（原生 tabbar 尚无发布槽）。
          当前硬编码默认布局；壳区提取为独立 template 区块，后续整区替换为低代码 PageHeader 配置渲染。 -->
     <view class="v2-feed__shell-top">
-      <!-- 低代码接管：编辑侧为 feed-shell 发布了区块 → 用 PageHeader/BannerCarousel 等块渲染；否则走硬编码顶栏 -->
+      <!-- 低代码接管：编辑侧为 feed-slot 发布了区块 → 用 PageHeader/BannerCarousel 等块渲染；否则走硬编码顶栏 -->
       <view v-if="shellActive" class="v2-feed__shell-lowcode">
         <view
           v-for="region in shellRegions"
@@ -29,6 +29,7 @@
             @action="onShellAction"
             @render-issue="onShellRenderIssue"
             @form-field="onShellFormField"
+            @navigate="onShellNavigate"
           />
         </view>
       </view>
@@ -162,7 +163,7 @@
               <text class="v2-feed__poll-label">{{ option }}</text>
             </view>
           </view>
-          <!-- 组局卡（组局 v1）：列表轻量摘要——组局标签 + 时间/地点 + 报名 x/y（满员如实标注）；
+          <!-- 组局卡（组局 a1）：列表轻量摘要——组局标签 + 时间/地点 + 报名 x/y（满员如实标注）；
                报名动作只在详情页，卡片不打断信息流手势 -->
           <view v-if="item.kind === 'PARTY' && item.party" class="v2-feed__party" @tap.stop>
             <view class="v2-feed__party-head">
@@ -170,8 +171,12 @@
               <text v-if="cardOf(item).partyFull" class="v2-feed__party-state">{{ t('mini.tpl.full') }}</text>
               <text v-else class="v2-feed__party-count">{{ t('mini.tpl.signed-up') }} {{ item.party.signedUpCount }}/{{ item.party.capacity }}</text>
             </view>
-            <text class="v2-feed__party-when">🕒 {{ cardOf(item).partyWhen }}</text>
-            <text class="v2-feed__party-where">📍 {{ item.party.location }}</text>
+            <view class="v2-feed__party-when">
+              <view class="feige-i feige-i-clock-gray v2-feed__party-icon" /><text>{{ cardOf(item).partyWhen }}</text>
+            </view>
+            <view class="v2-feed__party-where">
+              <view class="feige-i feige-i-location-gray v2-feed__party-icon" /><text>{{ item.party.location }}</text>
+            </view>
           </view>
           <!-- 媒体（2026-10-09 实测 threads.com）：单图全宽按比例；多图为横向轮播（首图 88% 近全宽、
                下一张从右侧露边、首图带 1/N 计数胶囊）。媒体区双击点赞：单击 280ms 后跳详情，双击表态 + 心形爆裂。
@@ -196,7 +201,7 @@
             </scroll-view>
             <view v-if="burstIds.has(item.id)" class="v2-feed__burst"><view class="feige-i feige-i-heart-red v2-feed__burst-heart" /></view>
           </view>
-          <!-- 话题 chips（话题系统 v1）：列表出口回带解析后的话题名；tap 进话题流 -->
+          <!-- 话题 chips（话题系统 a1）：列表出口回带解析后的话题名；tap 进话题流 -->
           <view v-if="(item.topics?.length ?? 0) > 0" class="v2-feed__post-topics" @tap.stop>
             <text
               v-for="topic in item.topics"
@@ -340,8 +345,8 @@
 
     <!-- 转发附言面板（运行后端要求转发必带附言）：Threads 引用式转发口径 -->
     <FeigeBottomSheet :visible="repostSheetOpen" :title="t('mini.tpl.repost-to-my-profile')" @close="repostSheetOpen = false">
-      <textarea
-        v-model="repostComment"
+      <textarea v-model="repostComment" placeholder-class="feige-ph"
+        cursor-spacing="20"
         class="feige-textarea"
         :maxlength="2000"
         :placeholder="t('mini.tpl.add-a-note')"
@@ -379,8 +384,8 @@
         <text class="v2-feed__report-confirm-text">{{ t('mini.tpl.report') }}{{ reportReasonLabel }}{{ t('mini.tpl.for-this-content-the-platform-will-verify-after-') }}</text>
         <!-- 补充说明（契约 ReportCreateRequest.detail，可空；服务端按 500 码点判定超限 400）：
              前端按码点截断，不发明上限外的规则；留空即只按原因提交。 -->
-        <textarea
-          v-model="reportDetail"
+        <textarea v-model="reportDetail" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-feed__report-detail"
           :maxlength="REPORT_DETAIL_MAX_CODEPOINTS"
           :placeholder="t('mini.feed.reportDetailPlaceholder')"
@@ -429,13 +434,17 @@
         <view v-else class="v2-feed__share-poster-loading">{{ t('mini.tpl.generating-poster') }}</view>
       </view>
     </FeigeBottomSheet>
+    <!-- 底部第二运营位（feed-bottom-slot）：独立发布，未发布为空，不改变现有页面 -->
+    <LowcodeShell page-key="feed-bottom-slot" />
   </view>
 </template>
 
 <script setup lang="ts">
+import { forumDraftScope } from '../../stores/forum-draft-owner'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
+import { syncTabBar } from '../../shared/tabbar-sync'
 import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
 
 /**
@@ -445,7 +454,7 @@ import { mapWithConcurrency, uniqueInOrder } from '../../shared/concurrency'
  * 用于本页会话内的取消赞（removeReaction）。重新进入页面后"已赞"状态以服务端为准（当前无法查询）。
  * 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不提供用户主页跳转。
  */
-import { computed, defineAsyncComponent, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, reactive, ref, shallowRef } from 'vue'
 import Taro, { useDidShow, usePageScroll, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
 // qrcode（~35KB min）仅在分享海报时按需动态 import，不进 feed 主包 chunk。
@@ -481,16 +490,19 @@ import { showReasonModal } from '../shared/editable-modal'
 import { alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import OnboardingGuide from '../shared/OnboardingGuide.vue'
 import { dismissPublishBubble, publishBubbleVisible } from '../../shared/onboarding'
-// ── 顶部壳低代码化（pageKey=feed-shell）：编辑侧下发区块后接管①顶部壳；
+// ── 顶部壳低代码化（pageKey=feed-slot）：编辑侧下发区块后接管①顶部壳；
 // 未发布 / 拉取失败 / 校验未过 → regions 为空，完全沿用下面的硬编码顶栏，功能与样式零变化。
-// 低代码组件库（32 个块）只在编辑侧真发布了 feed-shell 时才需要：
+// 低代码组件库（32 个块）只在编辑侧真发布了 feed-slot 时才需要：
 // 用异步组件 + 动态 import，避免把整库打进首页入口（实测静态引入会把入口从 731KB 顶到 1.15MiB）。
 // v-if 为 false 时组件不渲染 → 该 chunk 根本不下载。
 const LowcodeNode = defineAsyncComponent(() => import('../../lowcode/render/LowcodeNode.vue'))
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { regionStyle } from '../../lowcode/render/region-style'
 import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../../lowcode/render/transports'
 import { resolveLowcodeAsset } from '../../services/api/lowcode'
+import { LOWCODE_PENDING_ACTIONS_KEY } from '../../lowcode/render/pending-actions'
 import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
+import { reportRenderError } from '../../shared/error-reporter'
 // 海报共享绘制原语（方向 A · 2026-10-28）：本页帖子海报与二手商品海报共用同一组
 // 常量/换行/QR 矩阵/保存流程；坐标与尺寸已由 index.weapp.spec.ts 锁定，不得改。
 import {
@@ -517,7 +529,8 @@ import {
   adminPinContent,
   adminRestoreContent,
   adminUnfoldContent,
-  MUTE_DURATION_LABELS,
+  MUTE_DURATION_LABEL_KEYS,
+  muteDurationLabel,
   type MuteDuration,
 } from '../../services/api/admin'
 
@@ -528,13 +541,16 @@ usePageTitle('mini.tpl.square')
 const sessionStore = useSessionStore()
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
-// ── ①顶部壳低代码（pageKey=feed-shell）──
+// ── ①顶部壳低代码（pageKey=feed-slot）──
 // 只有编辑侧真发布了该 pageKey 的区块才接管顶栏；任何异常都回落硬编码，首页不可能因此白屏。
-const lowcodeShell = useLowcodePage('feed-shell', {
+const lowcodeShell = useLowcodePage('feed-slot', {
   transport: taroRuntimeTransport(),
   dataTransport: taroDataSourceTransport(),
   platform: taroActionPlatform(),
+  onRenderIssue: (issue, context) => reportRenderError(context.pageKey, context.releaseId, issue),
 })
+// 直接渲染 LowcodeNode，不经过 LowcodeShell；同一 page 的进行中集合要在这里给节点。
+provide(LOWCODE_PENDING_ACTIONS_KEY, lowcodeShell.pendingActionIds)
 const shellRegions = lowcodeShell.regions
 const lowcodeTheme = lowcodeShell.theme
 const shellActive = computed(() => shellRegions.value.length > 0)
@@ -550,6 +566,9 @@ function onShellRenderIssue(issue: { kind: string; message: string }): void {
 }
 function onShellFormField(payload: { key: string; value: string }): void {
   lowcodeShell.setFormField(payload.key, payload.value)
+}
+function onShellNavigate(payload: { url: string }): void {
+  void Taro.navigateTo({ url: payload.url })
 }
 
 const TABS = [{ key: 'RECOMMEND', label: t('mini.tpl.for-you') }, { key: 'HOT', label: t('mini.tpl.hot') }, { key: 'FOLLOWING', label: t('mini.common.followingLabel') }, { key: 'SCHOOL', label: t('mini.tpl.campus') }] as const
@@ -981,11 +1000,13 @@ async function onAdminSheetPick(key: string): Promise<void> {
 // ---------- 禁言时长子菜单 ----------
 const muteSheetVisible = ref(false)
 const muteSheetTarget = ref<Content | null>(null)
-const muteSheetActions: SheetAction[] = (Object.keys(MUTE_DURATION_LABELS) as MuteDuration[]).map((duration) => ({
-  key: `mute-${duration}`,
-  label: MUTE_DURATION_LABELS[duration],
-  icon: 'feige-i-clock-orange',
-}))
+const muteSheetActions = computed<SheetAction[]>(() =>
+  (Object.keys(MUTE_DURATION_LABEL_KEYS) as MuteDuration[]).map((duration) => ({
+    key: `mute-${duration}`,
+    label: muteDurationLabel(t, duration),
+    icon: 'feige-i-clock-orange',
+  })),
+)
 
 /** 管理动作统一出口：成功 toast、失败把服务端原因（或 TODO 未接入原因）原样上屏。 */
 async function runAdminAction(action: Promise<unknown>, successText: string): Promise<void> {
@@ -1002,10 +1023,10 @@ function onMuteDurationPick(key: string): void {
   const target = muteSheetTarget.value
   const duration = key.replace('mute-', '') as MuteDuration
   muteSheetTarget.value = null
-  if (!target || !MUTE_DURATION_LABELS[duration]) return
+  if (!target || !MUTE_DURATION_LABEL_KEYS[duration]) return
   const authorId = target.author?.authorId
   if (!authorId) return
-  void runAdminAction(adminMuteUser(authorId, duration, adminReason(t, 'mute')), t('mini.tpl.muted-p1', { p1: (MUTE_DURATION_LABELS[duration]) }))
+  void runAdminAction(adminMuteUser(authorId, duration, adminReason(t, 'mute')), t('mini.tpl.muted-p1', { p1: muteDurationLabel(t, duration) }))
 }
 
 /**
@@ -1074,7 +1095,13 @@ async function onShareTap(item: Content): Promise<void> {
   pendingShareItem.value = item
   if (isWeapp) {
     // 面板 v-if 渲染 canvas 后再取节点绘制
-    Taro.nextTick(() => setTimeout(() => drawWeappPoster(item), 120))
+    Taro.nextTick(() => {
+      if (posterTimer !== null) clearTimeout(posterTimer)
+      posterTimer = setTimeout(() => {
+        posterTimer = null
+        drawWeappPoster(item)
+      }, 120)
+    })
     return
   }
   // 二维码内容=本帖详情的 H5 链接：扫码/识别即打开该帖（含评论）。
@@ -1400,7 +1427,7 @@ function repostQuoteAuthorLabel(item: Content): string {
   return display.isAnonymous ? display.name : `@${display.name}`
 }
 
-// ---------- 组局卡（组局 v1）：时间格式化与满员判定；契约列表摘要只带基础四格 ----------
+// ---------- 组局卡（组局 a1）：时间格式化与满员判定；契约列表摘要只带基础四格 ----------
 /** 组局时间的短格式：M/D HH:mm（当年内不重复年份，跨年带年——发布器按未来时间约束，通常同年）。 */
 function partyWhenOf(item: Content): string {
   const partyAt = item.party?.partyAt
@@ -1440,6 +1467,9 @@ const BURST_LINGER_MS = 450
 let lastMediaTapAt = 0
 let lastMediaTapId = ''
 let mediaNavTimer: ReturnType<typeof setTimeout> | null = null
+// 心形爆裂移除 / 海报绘制延迟句柄（AK-05）：登记便于卸载统一清理。
+let burstTimer: ReturnType<typeof setTimeout> | null = null
+let posterTimer: ReturnType<typeof setTimeout> | null = null
 
 function onMediaTap(item: Content): void {
   const now = Date.now()
@@ -1448,7 +1478,9 @@ function onMediaTap(item: Content): void {
     if (mediaNavTimer !== null) { clearTimeout(mediaNavTimer); mediaNavTimer = null }
     if (!likedOf(item)) void toggleLike(item)
     burstIds.value = new Set([...burstIds.value, item.id])
-    setTimeout(() => {
+    if (burstTimer !== null) clearTimeout(burstTimer)
+    burstTimer = setTimeout(() => {
+      burstTimer = null
       burstIds.value = new Set([...burstIds.value].filter((id) => id !== item.id))
     }, BURST_LINGER_MS)
     return
@@ -1462,7 +1494,7 @@ function onMediaTap(item: Content): void {
   }, MEDIA_NAV_DELAY_MS)
 }
 
-/** 话题 chip → 话题流页（话题系统 v1）：与详情页同一路由口径。 */
+/** 话题 chip → 话题流页（话题系统 a1）：与详情页同一路由口径。 */
 function openTopic(topicId: string, topicName: string): void {
   if (!topicId) return
   Taro.navigateTo({ url: `/v2/pages/topic-feed/index?id=${topicId}&name=${encodeURIComponent(topicName)}` })
@@ -1566,6 +1598,8 @@ function evictOldestCoverUrls(cache: Record<string, string>): Record<string, str
 
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
+  const session = forumDraftScope().session
+  const current = () => generation === coverGeneration && forumDraftScope().session === session
   // 先跨卡片去重：同一媒体挂在多条内容上时只取一次链。
   const missing = uniqueInOrder(
     list.flatMap((item) => (item.accessGranted === false ? [] : item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
@@ -1573,8 +1607,10 @@ async function resolveCovers(list: Content[]): Promise<void> {
   if (missing.length === 0) return
   // P2-7：一次批量请求换全部链接，取代"逐个 getMediaDownloadUrl"的取链风暴。
   try {
-    const batch = await getMediaDownloadUrls(missing)
-    if (generation !== coverGeneration) return
+    const batch = await getMediaDownloadUrls(missing, { onImage(id, url) {
+      if (current()) coverUrls.value = evictOldestCoverUrls({ ...coverUrls.value, [id]: url })
+    } })
+    if (!current()) return
     const next = { ...coverUrls.value }
     for (const [mediaId, entry] of Object.entries(batch.urls ?? {})) {
       next[mediaId] = entry.url
@@ -1585,11 +1621,13 @@ async function resolveCovers(list: Content[]): Promise<void> {
     }
     coverUrls.value = evictOldestCoverUrls(next)
   } catch {
+    if (!current()) return
     // 批量端点失败（老后端不认识该路由等）→ 退化到逐条取链，保持既有体验不回归。
     await mapWithConcurrency(missing, COVER_RESOLVE_CONCURRENCY, async (mediaId) => {
+      if (!current()) return mediaId
       try {
         const download = await getMediaDownloadUrl(mediaId)
-        if (generation === coverGeneration) coverUrls.value = evictOldestCoverUrls({ ...coverUrls.value, [mediaId]: download.url })
+        if (current()) coverUrls.value = evictOldestCoverUrls({ ...coverUrls.value, [mediaId]: download.url })
       } catch {
         // 单项失败就是"该格少一张图"，不打断其余项，也不改页面态。
       }
@@ -1763,7 +1801,7 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
     likeSubmittingIds.delete(item.id)
   }
 }
-function openSearch(): void { Taro.navigateTo({ url: '/v2/pages-trade/search/index' }) }
+function openSearch(): void { Taro.navigateTo({ url: '/v2/pages-trade/search/index?scope=all' }) }
 function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages-trade/notifications/index' }) }
 // 发布入口（2026-10-24 组局发布闭环恢复）：二选一动作面板——发帖 / 发布组局。
 // 此前因发布页不支持组局表单，kind=PARTY 跳转是死链而撤下；发布页补齐组局字段后恢复。
@@ -1784,7 +1822,7 @@ function onPublishPick(key: string): void {
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 // 切校入口已随 F1 顶部减法移至「我的 → 切换学校」（身份动作不属于信息流顶部）
-/** 话题广场入口（话题系统 v1）：让 topics 页从孤儿页变为可达。 */
+/** 话题广场入口（话题系统 a1）：让 topics 页从孤儿页变为可达。 */
 function openTopics(): void { Taro.navigateTo({ url: '/v2/pages/topics/index' }) }
 // 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮。
 // 分享卡片按帖携带：tap 时记下待分享帖，onShareAppMessage 读它构造标题与落地路径；
@@ -2124,10 +2162,9 @@ useDidShow(() => {
 })
 
 // 切回 tab 静默刷新：未读数/新内容不过夜。正在加载或出错态不打扰（错误态已有重试按钮）。
-// 自定义 tabBar 激活态同步（weapp）：tab 页 onShow 时把当前槽位写回原生 tabBar 组件
+// 自定义 tabBar 同步（weapp）：写当前槽位 + 重算色板（设置页换皮肤后回来不能停在旧色）
 useDidShow(() => {
-  const page = Taro.getCurrentInstance()?.page as unknown as { getTabBar?: () => { setData?: (d: Record<string, unknown>) => void } } | undefined
-  page?.getTabBar?.()?.setData?.({ active: 'home' })
+  syncTabBar('home')
 })
 // 通知未读红点（weapp 自定义 tabBar）：60 秒节流拉一次未读数，红点状态写回 tabBar 组件
 // （组件纯展示、不带请求逻辑——API base/令牌都在应用层，红点口径与 H5 一致：有未读即亮）
@@ -2181,6 +2218,15 @@ onMounted(() => {
   })()
   // 被拉黑用户进任意页面都弹窗（每会话一次，模块内去重）
   alertAccountRestrictionOnEnter()
+})
+
+// 卸载收口（AK-05）：H5 路由切走/页面回收后，撤销复位、媒体导航、爆裂移除、海报绘制四个到点回调不再触碰已卸载状态；
+// weapp tab 页常驻不卸载，此处为 H5 兜底，常驻场景下回调落到仍有效的响应式状态。
+onUnmounted(() => {
+  if (undoTimer) { clearTimeout(undoTimer); undoTimer = null }
+  if (mediaNavTimer !== null) { clearTimeout(mediaNavTimer); mediaNavTimer = null }
+  if (burstTimer !== null) { clearTimeout(burstTimer); burstTimer = null }
+  if (posterTimer !== null) { clearTimeout(posterTimer); posterTimer = null }
 })
 </script>
 
@@ -2251,7 +2297,7 @@ onMounted(() => {
 /* 撤销条：处置后悬浮在底部安全区上方，点一次即回滚（6s 自动消失） */
 .v2-feed__undo {
   position: fixed; left: 28rpx; right: 28rpx;
-  bottom: calc(env(safe-area-inset-bottom) + 32rpx);
+  bottom: calc(env(safe-area-inset-bottom) + 32rpx + var(--h5-bottomnav-h, 0px));
   z-index: 900;
   display: flex; align-items: center; justify-content: space-between; gap: 24rpx;
   padding: 22rpx 28rpx; border-radius: var(--feige-radius-md);
@@ -2330,25 +2376,17 @@ onMounted(() => {
 .v2-feed__select-tick { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1; color: var(--feige-on-cta); }
 /* 批量底部条：吸附在安全区上方，只在多选态出现 */
 .v2-feed__batch-bar {
-  position: fixed; left: 0; right: 0;
-  bottom: calc(env(safe-area-inset-bottom) + 20rpx);
+  position: fixed; left: 50%; right: auto; transform: translateX(-50%);
+  width: min(calc(100% - 48rpx), calc(var(--h5-app-w) - 48rpx));
+  bottom: calc(env(safe-area-inset-bottom) + 20rpx + var(--h5-bottomnav-h, 0px));
   z-index: 950;
   display: flex; align-items: center; gap: 20rpx;
-  padding: 20rpx 28rpx; margin: 0 24rpx;
+  padding: 20rpx 28rpx; margin: 0;
   border-radius: var(--feige-radius-md);
   background: var(--feige-text); color: var(--feige-bg);
   box-shadow: 0 12rpx 32rpx rgba(0, 0, 0, 0.18);
 }
-/* 宽屏：多选条原来按视口铺满（left:0/right:0），在 640 主栏里会横跨整屏压住左栏 */
-@media screen and (min-width: 900px) {
-  .v2-feed__batch-bar {
-    left: calc(var(--h5-col-left) + 12PX);
-    right: auto;
-    width: calc(640PX - 24PX);
-    box-sizing: border-box;
-    margin: 0;
-  }
-}
+/* 宽屏也只按 375 手机屏宽收口：固定条不能跨视口铺满 */
 .v2-feed__batch-count { flex: 1; font-size: calc(26rpx * var(--feige-font-scale, 1)); }
 .v2-feed__batch-exit { font-size: calc(26rpx * var(--feige-font-scale, 1)); opacity: 0.75; padding: 8rpx 12rpx; }
 .v2-feed__batch-go { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; padding: 8rpx 12rpx; }
@@ -2394,6 +2432,13 @@ onMounted(() => {
 .v2-feed__post-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
 .v2-feed__post-body {
   color: var(--feige-text); font-size: calc(32rpx * var(--feige-font-scale, 1)); line-height: 1.5;
+  /* 卡片正文是多段纯文本的截断预览：pre-wrap 保留空行分段（否则多段被折叠成一整块，
+     截断在第 4 行时看不出段落结构）；word-break 是 -webkit-line-clamp 的前置条件。 */
+  /* word-break 是 -webkit-line-clamp 的前置条件（2026-11-20 H5 实测）：缺它时，正文里的
+     长 URL / 长 token 不折行，整行宽度撑到上千 px 被 overflow:hidden 硬切在卡片右边缘，
+     连"…"都不出——看起来像文字被裁掉一截。加上之后长词按字符折行，clamp 才能正常落到第 4 行。*/
+  word-break: break-word;
+  white-space: pre-wrap;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
 .v2-feed__post-cover-wrap { position: relative; margin-top: 4rpx; }
@@ -2431,7 +2476,17 @@ onMounted(() => {
 /* ── 多图轮播（2026-10-09 实测 threads.com）：overflow-x 横滚，每张 ~56% 宽（210px@375）、
       3:4 圆角、下一张露边；首图右下 1/N 计数胶囊 ── */
 .v2-feed__carousel { position: relative; margin-top: 4rpx; }
-.v2-feed__carousel-scroll { width: 100%; white-space: nowrap; }
+.v2-feed__carousel-scroll {
+  /* H5 的 scroll-view 内核是 display:inline 且无横轴 overflow：三图卡片会把页面撑到 747px，
+     右侧直接被裁掉（实测 page scrollWidth 747 / 宽 360）。回到 block 并显式横滚。 */
+  display: block;
+  width: 100%;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
 .v2-feed__carousel-cell {
   position: relative;
   display: inline-block;
@@ -2446,7 +2501,7 @@ onMounted(() => {
   padding: 4rpx 16rpx;
   border-radius: var(--feige-radius-full);
   background: rgba(0, 0, 0, 0.55);
-  text { color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
+  text { color: var(--feige-on-media); font-size: calc(24rpx * var(--feige-font-scale, 1)); font-variant-numeric: tabular-nums; }
 }
 .v2-feed__repost-submit { margin-top: 20rpx; }
 /* ── 点赞弹跳动画（Threads 心形：点按按钮 scale 1→1.3→1，200ms，紧凑回弹）── */
@@ -2461,7 +2516,7 @@ onMounted(() => {
 .v2-feed__act-count--liked { color: var(--feige-danger-text); }
 /* ── 双击点赞心形爆裂（Threads/IG 手势反馈）── */
 .v2-feed__burst {
-  position: absolute; inset: 0;
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0;
   display: flex; align-items: center; justify-content: center;
   pointer-events: none;
   z-index: 2;
@@ -2530,7 +2585,7 @@ onMounted(() => {
   background: var(--feige-surface-muted);
 }
 .v2-feed__poll-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.4; }
-/* ── 组局卡（组局 v1）：浅底信息块——标签行（组局 + 报名进度/满员）+ 时间/地点行 ── */
+/* ── 组局卡（组局 a1）：浅底信息块——标签行（组局 + 报名进度/满员）+ 时间/地点行 ── */
 .v2-feed__party {
   display: flex; flex-direction: column; gap: 8rpx;
   margin-top: 6rpx; padding: 18rpx 22rpx;
@@ -2545,7 +2600,8 @@ onMounted(() => {
 }
 .v2-feed__party-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
 .v2-feed__party-state { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); font-weight: 600; }
-.v2-feed__party-when, .v2-feed__party-where { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-feed__party-when, .v2-feed__party-where { display: inline-flex; align-items: center; gap: 8rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-feed__party-icon { width: 24rpx; height: 24rpx; }
 /* 底部加载更多：更小更淡 */
 .v2-feed__list .feige-more { font-size: calc(24rpx * var(--feige-font-scale, 1)); padding: 20rpx 0; opacity: 0.75; }
 
@@ -2567,77 +2623,8 @@ onMounted(() => {
   50% { opacity: 0.5; }
 }
 
-/* 宽屏左 rail 已经有"肥哥"品牌位，主栏顶栏再放一个就是同一屏两个一样的 logo。
-   之前这条规则只在 ≥1240px 生效，900–1239px（iPad 横屏 1024）会同时出现两枚 → 抬到 ≥900。 */
-@media screen and (min-width: 900px) {
-  .v2-feed__logo { display: none; }
-}
-
-/* ── 宽屏 Threads 式右侧面板（窄屏隐藏）── */
-/* 2026-11-07 修复：原来 position:fixed + right:32px + width:320px 是钉在【视口右边】，
-   而主栏是 640px 居中（见 app.scss 的 .taro_page { max-width:640PX; margin:0 auto }）。
-   1280 宽时主栏占 320..960，aside 落在 948..1268 —— 压住主栏 12px，视觉上像一块脱队浮层。
-   现在改成锚在主栏右缘（left: calc(50% + 336px) = 主栏半宽 320 + 16 间距），
-   宽度吃掉剩余空间并封顶 320px；只有视口真的放得下（≥1240px）才显示。 */
+/* ── 右侧服务面板：桌面三栏已下线，任何宽度都不再显示（小程序形态没有右侧栏）── */
 .v2-feed__aside { display: none; }
-@media screen and (min-width: 1240px) {
-  .v2-feed__aside {
-    display: flex;
-    flex-direction: column;
-    gap: 24rpx;
-    position: fixed;
-    /* 1307px 实测：原来只 top:40px，侧栏卡片下方到视口底部是 body 的纯黑背景，
-       主栏却是通高白底 —— 右侧变成一块 433×820 的黑洞。改成通高白栏，与主栏同高。 */
-    top: 0;
-    bottom: 0;
-    padding-top: 40PX;
-    padding-bottom: 24PX;
-    box-sizing: border-box;
-    overflow-y: auto;
-    background: var(--feige-bg);
-    /* 与 app.scss 的宽屏"成组居中"对齐：主栏左 = 50% - 436PX、宽 640，
-       所以侧栏左 = 50% + 220PX（= 主栏右缘 + 16 间距），固定 320 宽。
-       这里必须用大写 PX：Taro 的 pxtransform 会把小写 px 换成 rem
-       （336px → 8.4rem，运行时 html 基准 37.5px 只剩 315px），差出来的几像素会压到主栏上。 */
-    left: calc(50% + 220PX);
-    right: auto;
-    width: 320PX;
-    max-width: 320PX;
-  }
-  /* 主栏顶栏已有通栏搜索入口，侧栏的搜索卡片是重复入口，宽屏下收起 */
-  .v2-feed__aside-search {
-    display: none;
-  }
-  /* 宽屏左 rail 已经有"肥哥"品牌位，主栏顶栏再放一个就是 100px 内两个一样的 logo（1307px 截图取证）。
-     隐藏行内品牌，搜索框顺势撑满，顶栏变成"只做搜索"的桌面形态。 */
-  .v2-feed__logo {
-    display: none;
-  }
-  .v2-feed__aside-search-icon { width: 32rpx; height: 32rpx; }
-  .v2-feed__aside-panel {
-    background: var(--feige-surface-muted);
-    border-radius: var(--feige-radius-lg);
-    padding: 28rpx;
-    display: flex; flex-direction: column; gap: 8rpx;
-  }
-  .v2-feed__aside-title {
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
-    padding: 8rpx 16rpx 16rpx;
-  }
-  .v2-feed__aside-item {
-    display: flex; align-items: center; gap: 18rpx;
-    padding: 18rpx 16rpx;
-    border-radius: var(--feige-radius-md);
-    &:active { background: var(--feige-border); }
-    text { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
-  }
-  .v2-feed__aside-ico {
-    width: 52rpx; height: 52rpx; border-radius: 50%;
-    background: var(--feige-bg);
-    display: flex; align-items: center; justify-content: center;
-  }
-  .v2-feed__aside-glyph { width: 28rpx; height: 28rpx; }
-}
 
 /* ── 举报向导确认步：补充说明输入（契约 detail，可空） ── */
 .v2-feed__report-detail {
@@ -2686,6 +2673,17 @@ onMounted(() => {
   border-radius: var(--feige-radius-md);
   border: 1PX solid var(--feige-border);
   margin-bottom: 16rpx;
+}
+/* weapp 海报画布：canvas type="2d" 的 CSS 盒默认 300×150，而绘制缓冲区是 600×840（POSTER_W/H），
+   不给尺寸就会把海报压成 2:1 —— H5 走 __share-poster-img（widthFix）看不出这个问题，
+   二手订单页的同名画布写了 600rpx×840rpx，这里对齐同一口径（2026-11-22 扫描到）。 */
+.v2-feed__share-poster-canvas {
+  width: 600rpx;
+  height: 840rpx;
+  border-radius: var(--feige-radius-md);
+  border: 1PX solid var(--feige-border);
+  margin-bottom: 16rpx;
+  background: var(--feige-surface-muted);
 }
 .v2-feed__share-poster-loading {
   padding: 120rpx 0;

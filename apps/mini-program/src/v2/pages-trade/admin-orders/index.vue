@@ -136,8 +136,8 @@
         >
           <text class="v2-ado__form-approval-text feige-num">{{ approvalOptionLabel(option) }}</text>
         </view>
-        <input
-          v-model="approvalId"
+        <input v-model="approvalId"
+          cursor-spacing="20"
           class="v2-ado__form-input feige-num"
           :placeholder="t('mini.adminOrders.form.approvalManual')"
           placeholder-class="v2-ado__form-input-ph"
@@ -145,8 +145,8 @@
 
         <text class="v2-ado__form-label">{{ t('mini.adminOrders.form.reasonLabel') }}</text>
         <view class="v2-ado__form-textarea-wrap">
-          <textarea
-            v-model="reason"
+          <textarea v-model="reason"
+            cursor-spacing="20"
             class="v2-ado__form-textarea"
             :maxlength="500"
             :placeholder="t('mini.adminOrders.form.reasonPlaceholder')"
@@ -156,8 +156,8 @@
 
         <template v-if="activeAction === 'FORCE_REFUND'">
           <text class="v2-ado__form-label">{{ t('mini.adminOrders.form.amountLabel') }}</text>
-          <input
-            v-model="amountInput"
+          <input v-model="amountInput"
+            cursor-spacing="20"
             class="v2-ado__form-input feige-num"
             type="number"
             :placeholder="t('mini.adminOrders.form.amountHint')"
@@ -1066,11 +1066,11 @@ defineExpose({
 </script>
 
 <style lang="scss">
-.v2-ado { min-height: 100vh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
+.v2-ado { min-height: 100vh; min-height: 100dvh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
 /* 顶栏改走公共 FeigeTopbar（页头样式见 pages/shared/FeigeTopbar.vue）；排序入口走 right 插槽 */
 .v2-ado__sort-entry {
   flex-shrink: 0; padding: 8rpx 16rpx; border-radius: var(--feige-radius-full);
-  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary);
   background: var(--feige-surface-muted);
 }
 
@@ -1078,14 +1078,14 @@ defineExpose({
 .v2-ado__denied-body { margin: 12rpx 40rpx 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
 .v2-ado__tabs { display: flex; align-items: center; gap: 12rpx; padding: 8rpx 0 4rpx; }
 .v2-ado__tab { flex: 1; height: 72rpx; line-height: 72rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); transition: background 120ms ease, color 120ms ease; }
-.v2-ado__tab--active { background: var(--feige-cta); color: var(--feige-accent-contrast, var(--feige-on-cta)); }
+.v2-ado__tab--active { background: var(--feige-cta); color: var(--feige-on-cta); }
 .v2-ado__filter { display: flex; align-items: center; gap: 4rpx; padding: 0 18rpx; height: 72rpx; border-radius: var(--feige-radius-full); background: var(--feige-surface-muted); font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-ado__filter-icon { width: 26rpx; height: 26rpx; transform: rotate(90deg); }
 /* 状态筛选面板：契约 AdminOrderState 16 值 + 全部，固定高度内滚动（weapp scroll-y 需要确定高度）。
    feige-sheet__item(--active) 样式来自 FeigeActionSheet 的全局样式块，这里只补选中态。 */
 .v2-ado__state-scroll { height: 56vh; }
 .feige-sheet__item--active { background: var(--feige-surface-muted); }
-.feige-sheet__item--active .feige-sheet__label { color: var(--feige-primary, #000000); }
+.feige-sheet__item--active .feige-sheet__label { color: var(--feige-primary); }
 
 .v2-ado__list { display: block; }
 /* 顶部占位：高度由实测累加，必须 flex:none/固定高度，不能被压缩，否则页面变短、卡片整体上移 */
@@ -1096,7 +1096,7 @@ defineExpose({
 .v2-ado__badge { flex-shrink: 0; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; padding: 4rpx 16rpx; border-radius: var(--feige-radius-full); }
 .v2-ado__badge--info { color: var(--feige-text-secondary); background: rgba(100, 116, 139, 0.14); }
 .v2-ado__badge--ok { color: var(--feige-success-text); background: var(--feige-success-bg); }
-.v2-ado__badge--warn { color: var(--feige-warning, #b45309); background: var(--feige-warning-bg); }
+.v2-ado__badge--warn { color: var(--feige-warning); background: var(--feige-warning-bg); }
 .v2-ado__badge--bad { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
 .v2-ado__amount { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-ado__refunded { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
@@ -1117,7 +1117,7 @@ defineExpose({
 .v2-ado__daily-move-text { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text); word-break: break-all; }
 .v2-ado__daily-actions { display: flex; flex-direction: column; gap: 14rpx; }
 .v2-ado__daily-action { height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-on-cta); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
-.v2-ado__daily-action--danger { background: var(--feige-danger); }
+.v2-ado__daily-action--danger { background: var(--feige-danger-solid); color: var(--feige-on-danger); }
 .v2-ado__daily-action--busy { opacity: 0.6; }
 .v2-ado__daily-hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 
@@ -1136,9 +1136,9 @@ defineExpose({
 .v2-ado__form-textarea { width: 100%; min-height: 104rpx; line-height: 1.6; font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
 .v2-ado__form-input-ph { color: var(--feige-text-placeholder); }
 .v2-ado__form-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger-text); line-height: 1.5; word-break: break-all; }
-.v2-ado__form-preview { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary, #666); line-height: 1.5; }
-.v2-ado__form-confirm { margin-top: 6rpx; height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-accent-contrast, var(--feige-on-cta)); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
-.v2-ado__form-confirm--danger { background: var(--feige-danger); }
+.v2-ado__form-preview { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+.v2-ado__form-confirm { margin-top: 6rpx; height: 84rpx; line-height: 84rpx; text-align: center; border-radius: var(--feige-radius-full); background: var(--feige-cta); color: var(--feige-on-cta); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+.v2-ado__form-confirm--danger { background: var(--feige-danger-solid); color: var(--feige-on-danger); }
 .v2-ado__form-confirm[disabled] { opacity: 0.6; }
 
 /* 定向邀约（V175）：邀约区 + 选人列表 */
@@ -1162,5 +1162,5 @@ defineExpose({
 .v2-ado__rider-main { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
 .v2-ado__rider-name { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; }
 .v2-ado__rider-meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-.v2-ado__rider-cta { flex: none; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-cta); }
+.v2-ado__rider-cta { flex: none; font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
 </style>

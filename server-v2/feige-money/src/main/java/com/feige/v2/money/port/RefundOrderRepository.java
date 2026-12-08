@@ -23,6 +23,12 @@ public interface RefundOrderRepository {
 
     List<RefundOrder> findByPaymentOrder(PublicId paymentOrderId);
 
+    /** 有界读取某付款人某支付单的最新退款；不存在返回空，归属谓词必须下推。 */
+    default Optional<RefundOrder> findLatestForPaymentOwner(long tenantId, PublicId userId,
+                                                            PublicId paymentOrderId) {
+        return Optional.empty();
+    }
+
     /**
      * 停在 PROCESSING 且久未更新的退款单：渠道查询任务预算耗尽后的收敛入口。
      * 默认空实现留给无扫描语义的内存替身。

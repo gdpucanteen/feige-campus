@@ -14,8 +14,10 @@ const { taro, campusApi } = vi.hoisted(() => ({
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
+    getStorageInfoSync: vi.fn(() => ({keys: [] as string[]})),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showModal: vi.fn(),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
     useRouter: vi.fn(() => ({ params: {} })),
@@ -36,7 +38,7 @@ const { taro, campusApi } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom, useRouter: taro.useRouter }))
 vi.mock('../../services/api/campus', () => campusApi)
 
-const paymentFlow = vi.hoisted(() => ({ runPaymentFlow: vi.fn() }))
+const paymentFlow = vi.hoisted(() => ({ runPaymentFlow: vi.fn(), signupPaymentScope: vi.fn(), preparePaidSignup: vi.fn(), recoverLatestPayment: vi.fn(), paymentOutcomeText: vi.fn() }))
 vi.mock('../../payments/payment-flow', () => paymentFlow)
 
 const lowcodeMocks = vi.hoisted(() => ({
@@ -146,6 +148,8 @@ beforeEach(() => {
   taro.getStorageSync.mockReturnValue('')
   taro.useRouter.mockReturnValue({ params: {} })
   campusApi.listMyActivitySignups.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+  paymentFlow.signupPaymentScope.mockResolvedValue({read:vi.fn(),bind:vi.fn(),prepare:paymentFlow.preparePaidSignup})
+  paymentFlow.preparePaidSignup.mockImplementation(activityId => ({ activityId, key: 'stable-signup-key', remember: vi.fn() }))
   paymentFlow.runPaymentFlow.mockResolvedValue({ outcome: 'paid', paymentId: 'pay-1' })
   // 低代码壳默认未接管（regions 空）→ 既有用例全部走硬编码 fallback，行为零变化
   lowcodeMocks.useLowcodePage.mockReturnValue({
@@ -269,7 +273,9 @@ describe('v2 校园公告 · 活动', () => {
         channel: 'WECHAT', status: 'PAYING', createdAt: '2026-09-30T09:00:00Z',
       },
     })
-    campusApi.getMyActivitySignup.mockResolvedValue(signup('s-paid', 'ac-paid', 'SIGNED_UP'))
+    campusApi.getMyActivitySignup.mockResolvedValue(signup('s-paid', 'ac-paid', 'SIGNED_UP')).mockRejectedValueOnce(new V2ApiError({
+      code: 'RESOURCE_NOT_FOUND', number: 404, httpStatus: 404, message: 'Missing', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       switchTab: (tab: 'activities') => Promise<void>
@@ -288,8 +294,8 @@ describe('v2 校园公告 · 活动', () => {
 
     await vm.signUp(vm.activities[0])
     await flushPromises()
-    expect(campusApi.signUpForActivity).toHaveBeenCalledWith('ac-paid')
-    expect(paymentFlow.runPaymentFlow).toHaveBeenCalledWith(expect.objectContaining({ bizKey: 'activity:s-paid' }))
+    expect(campusApi.signUpForActivity).toHaveBeenCalledWith('ac-paid', { idempotencyKey: 'stable-signup-key', skipRetry: true })
+    expect(paymentFlow.runPaymentFlow).toHaveBeenCalledWith(expect.objectContaining({ bizKey: 'activity:s-paid:pay-1' }))
     expect(vm.mySignups['ac-paid']?.state).toBe('SIGNED_UP')
     expect(taro.showToast).toHaveBeenCalledWith({ title: '支付成功，报名已确认', icon: 'none' })
     wrapper.unmount()
@@ -330,6 +336,21 @@ describe('v2 校园公告 · 活动', () => {
     await flushPromises()
     expect(vm.mySignups['ac-paid']?.state).toBe('CANCELLED')
     expect(taro.showToast).toHaveBeenCalledWith({ title: '已取消，退款受理中', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('报名首响遗失且列表尚无报名时，查本人报名回链继续原付款', async () => {
+    const item = activity('ac-lost', { ticketAmountMinor: 2000 })
+    const pending = { ...signup('s-original', 'ac-lost', 'PENDING_PAYMENT'), paymentOrderId: 'pay-original' }
+    campusApi.getMyActivitySignup.mockResolvedValueOnce(pending).mockResolvedValueOnce({ ...pending, state: 'SIGNED_UP' })
+    campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { signUp: (item: Record<string, unknown>) => Promise<void> }
+    await vm.signUp(item)
+    expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+    expect(paymentFlow.runPaymentFlow).toHaveBeenCalledTimes(1)
+    expect(paymentFlow.runPaymentFlow).toHaveBeenCalledWith(expect.objectContaining({ knownPaymentId: 'pay-original', bizKey: 'activity:s-original:pay-original' }))
+    expect(campusApi.getMyActivitySignup).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 
@@ -557,4 +578,269 @@ describe('v2 校园公告 · 活动', () => {
     expect(taro.showToast).toHaveBeenCalledWith({ title: '未在列表中找到该活动', icon: 'none' })
     wrapper.unmount()
   })
+})
+it('rechecks stale cancelled signup and never posts a second signup for its pending replacement', async () => {
+  const item = activity('ac-revived', { ticketAmountMinor: 2000 })
+  campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+  campusApi.listMyActivitySignups.mockResolvedValue({items:[signup('old', 'ac-revived', 'CANCELLED')]})
+  campusApi.getMyActivitySignup.mockResolvedValueOnce({...signup('revived', 'ac-revived', 'PENDING_PAYMENT'), paymentOrderId:'new-pay'})
+    .mockResolvedValueOnce(signup('revived', 'ac-revived','SIGNED_UP'))
+  const wrapper = await mountPage()
+  const vm = wrapper.vm as unknown as { signUp: (item: Record<string, unknown>) => Promise<void> }
+  await vm.signUp(item)
+  expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+  expect(paymentFlow.runPaymentFlow).toHaveBeenCalledWith(expect.objectContaining({knownPaymentId:'new-pay'}))
+  wrapper.unmount()
+})
+
+it('clears signup identity on retained page before another account uses the same activity', async () => {
+  const { createTaroTokenStore } = await import('../../services/api/client')
+  const item = activity('ac-shared', {ticketAmountMinor: 100})
+  campusApi.listMyActivitySignups.mockResolvedValue({items:[{...signup('a','ac-shared','PENDING_PAYMENT'), paymentOrderId:'a-pay'}]})
+  campusApi.announcementsPager.mockReturnValue(makePager([{items:[],hasMore:false}]))
+  const wrapper = await mountPage()
+  const vm = wrapper.vm as unknown as {mySignups:Record<string,unknown>;signUp:(item:Record<string,unknown>)=>Promise<void>}
+  expect(vm.mySignups['ac-shared']).toBeDefined()
+  createTaroTokenStore().clear()
+  expect(vm.mySignups['ac-shared']).toBeUndefined()
+  campusApi.getMyActivitySignup.mockRejectedValueOnce(new V2ApiError({code:'RESOURCE_NOT_FOUND',number:404,httpStatus:404,message:'Missing',traceId:'t',retryable:false,details:{},envelope:true}))
+  paymentFlow.preparePaidSignup.mockImplementationOnce(() => { throw new Error('storage full') })
+  await vm.signUp(item)
+  expect(paymentFlow.preparePaidSignup).toHaveBeenCalledTimes(1)
+  expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+  expect(paymentFlow.runPaymentFlow).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+vi.mock('../../services/api/identity', async original => ({
+  ...await original<typeof import('../../services/api/identity')>(),
+  me: async () => ({ userId: 'student', tenantId: 'school' }),
+}))
+
+it.each([404,503])('remount recovers the remembered signup alone, including a %i signup lookup', async status => {
+  const actual=await vi.importActual<typeof import('../../payments/payment-flow')>('../../payments/payment-flow')
+  const money=await import('../../services/api/money')
+  const pay=vi.spyOn(money,'getPayment').mockResolvedValue({id:'p3',status:'SUCCEEDED'} as never)
+  const rows=new Map<string,string>()
+  taro.getStorageSync.mockImplementation(key=>rows.get(key))
+  taro.setStorageSync.mockImplementation((key,value)=>rows.set(key,value))
+  taro.getStorageInfoSync.mockImplementation(()=>({keys:[...rows.keys()]}))
+  const first=await actual.preparePaidSignup('event')
+  first.remember('signup1','p3')
+  actual.resetPaymentFlowCache()
+  paymentFlow.signupPaymentScope.mockImplementation(actual.signupPaymentScope)
+  paymentFlow.recoverLatestPayment.mockImplementation(actual.recoverLatestPayment)
+  paymentFlow.runPaymentFlow.mockImplementation(actual.runPaymentFlow)
+  paymentFlow.paymentOutcomeText.mockImplementation(actual.paymentOutcomeText)
+  campusApi.announcementsPager.mockReturnValue(makePager([{items:[],hasMore:false}]))
+  const wrapper=await mountPage()
+  expect(pay).toHaveBeenCalledWith('p3',{skipCache:true})
+  campusApi.getMyActivitySignup.mockRejectedValueOnce(new V2ApiError({code:'RESOURCE_NOT_FOUND',number:status,httpStatus:status,message:'missing',traceId:'t',retryable:false,details:{},envelope:true}))
+  await (wrapper.vm as unknown as {signUp:(i:Record<string,unknown>)=>Promise<void>}).signUp(activity('event',{ticketAmountMinor:100}))
+  expect(pay).toHaveBeenCalledTimes(2)
+  expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+  wrapper.unmount()
+  pay.mockRestore()
+})
+it.each([[false,404],[false,503],[true,404],[true,503]])('retains discovered payment across restart, list=%s, subsequent signup GET=%s', async (fromList,status) => {
+  const actual=await vi.importActual<typeof import('../../payments/payment-flow')>('../../payments/payment-flow')
+  const money=await import('../../services/api/money')
+  const pay=vi.spyOn(money,'getPayment').mockResolvedValue({id:'p3',status:'SUCCEEDED'} as never)
+  const rows=new Map<string,string>()
+  taro.getStorageSync.mockImplementation(key=>rows.get(key))
+  taro.setStorageSync.mockImplementation((key,value)=>rows.set(key,value))
+  taro.getStorageInfoSync.mockImplementation(()=>({keys:[...rows.keys()]}))
+  paymentFlow.signupPaymentScope.mockImplementation(actual.signupPaymentScope)
+  paymentFlow.preparePaidSignup.mockImplementation(actual.preparePaidSignup)
+  paymentFlow.recoverLatestPayment.mockImplementation(actual.recoverLatestPayment)
+  paymentFlow.runPaymentFlow.mockImplementation(actual.runPaymentFlow)
+  campusApi.announcementsPager.mockReturnValue(makePager([{items:[],hasMore:false}]))
+  const pending={...signup('signup1','event','PENDING_PAYMENT'), paymentOrderId:'p3'}
+  const signed={...pending,state:'SIGNED_UP'}
+  const error=(code:number)=>new V2ApiError({code:'RESOURCE_NOT_FOUND',number:code,httpStatus:code,message:'missing',traceId:'t',retryable:false,details:{},envelope:true})
+  campusApi.listMyActivitySignups.mockResolvedValue({items:fromList ? [pending] : []})
+  const click=async (wrapper:VueWrapper<unknown>)=>(wrapper.vm as unknown as {signUp:(i:Record<string,unknown>)=>Promise<void>}).signUp(activity('event',{ticketAmountMinor:100}))
+  const first=await mountPage()
+  if (!fromList) {
+    campusApi.getMyActivitySignup.mockRejectedValueOnce(error(404))
+    campusApi.signUpForActivity.mockRejectedValueOnce(new Error('first response lost'))
+    await click(first)
+    campusApi.getMyActivitySignup.mockResolvedValueOnce(pending).mockResolvedValueOnce(signed)
+    await click(first)
+  }
+  first.unmount()
+  actual.resetPaymentFlowCache()
+  campusApi.listMyActivitySignups.mockResolvedValue({items:[]})
+  const second=await mountPage()
+  campusApi.getMyActivitySignup.mockRejectedValueOnce(error(status as number))
+  const reads=pay.mock.calls.length
+  await click(second)
+  expect(campusApi.signUpForActivity).toHaveBeenCalledTimes(fromList?0:1)
+  expect(pay.mock.calls.slice(reads)).toEqual([['p3',{skipCache:true}]])
+  second.unmount()
+  pay.mockRestore()
+})
+
+it.each([404, 503])('ignores a delayed old signup list and recovers the new payment after restart with GET %i', async status => {
+  const actual = await vi.importActual<typeof import('../../payments/payment-flow')>('../../payments/payment-flow')
+  const money = await import('../../services/api/money')
+  const pay = vi.spyOn(money, 'getPayment').mockImplementation(async id => ({ id, status: 'SUCCEEDED' }) as never)
+  const rows = new Map<string, string>()
+  taro.getStorageSync.mockImplementation(key => rows.get(key))
+  taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
+  taro.getStorageInfoSync.mockImplementation(() => ({ keys: [...rows.keys()] }))
+  paymentFlow.signupPaymentScope.mockImplementation(actual.signupPaymentScope)
+  paymentFlow.preparePaidSignup.mockImplementation(actual.preparePaidSignup)
+  paymentFlow.recoverLatestPayment.mockImplementation(actual.recoverLatestPayment)
+  paymentFlow.runPaymentFlow.mockImplementation(actual.runPaymentFlow)
+  campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+  const item = activity('event', { ticketAmountMinor: 100 })
+  const old = { ...signup('signup-old', 'event', 'CANCELLED'), paymentOrderId: 'p-old' }
+  const pending = { ...signup('signup-new', 'event', 'PENDING_PAYMENT'), paymentOrderId: 'p-new' }
+  const signed = { ...pending, state: 'SIGNED_UP' }
+  const initial = await actual.preparePaidSignup('event')
+  initial.remember('signup-old', 'p-old')
+  let finishList!: (value: unknown) => void
+  campusApi.listMyActivitySignups.mockImplementationOnce(() => new Promise(resolve => { finishList = resolve }))
+  const first = await mountPage()
+  campusApi.getMyActivitySignup.mockResolvedValueOnce(old).mockResolvedValueOnce(signed)
+  campusApi.signUpForActivity.mockResolvedValueOnce({ signup: pending, payment: { id: 'p-new' }, activity: item })
+  await (first.vm as unknown as { signUp: (item: Record<string, unknown>) => Promise<void> }).signUp(item)
+  finishList({ items: [old] })
+  await flushPromises()
+  expect((first.vm as unknown as { mySignups: Record<string, unknown> }).mySignups.event).toMatchObject(signed)
+  expect((await actual.signupPaymentScope()).read('event')).toMatchObject({ paymentId: 'p-new', signupId: 'signup-new' })
+  first.unmount()
+  actual.resetPaymentFlowCache()
+  campusApi.listMyActivitySignups.mockResolvedValue({ items: [] })
+  const second = await mountPage()
+  campusApi.getMyActivitySignup.mockRejectedValueOnce(new V2ApiError({
+    code: 'RESOURCE_NOT_FOUND', number: status, httpStatus: status, message: 'unavailable',
+    traceId: 't', retryable: false, details: {}, envelope: true,
+  }))
+  const reads = pay.mock.calls.length
+  await (second.vm as unknown as { signUp: (item: Record<string, unknown>) => Promise<void> }).signUp(item)
+  expect(pay.mock.calls.slice(reads)).toEqual([['p-new', { skipCache: true }]])
+  expect(campusApi.signUpForActivity).toHaveBeenCalledTimes(1)
+  second.unmount()
+  pay.mockRestore()
+})
+
+it.each([404, 503])('keeps the original POST receipt after a second page reads the previous payment while commit is pending, GET %i', async status => {
+  campusApi.getMyActivitySignup.mockReset()
+  const actual = await vi.importActual<typeof import('../../payments/payment-flow')>('../../payments/payment-flow')
+  const money = await import('../../services/api/money')
+  const pay = vi.spyOn(money, 'getPayment').mockImplementation(async id => ({ id, status: 'SUCCEEDED' }) as never)
+  const rows = new Map<string, string>()
+  taro.getStorageSync.mockImplementation(key => rows.get(key))
+  taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
+  taro.getStorageInfoSync.mockImplementation(() => ({ keys: [...rows.keys()] }))
+  paymentFlow.signupPaymentScope.mockImplementation(actual.signupPaymentScope)
+  paymentFlow.preparePaidSignup.mockImplementation(actual.preparePaidSignup)
+  paymentFlow.recoverLatestPayment.mockImplementation(actual.recoverLatestPayment)
+  paymentFlow.runPaymentFlow.mockImplementation(actual.runPaymentFlow)
+  campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+  const item = activity('event', { ticketAmountMinor: 100 })
+  const old = { ...signup('same-signup', 'event', 'CANCELLED'), paymentOrderId: 'p-old' }
+  const pending = { ...old, state: 'PENDING_PAYMENT', paymentOrderId: 'p-new' }
+  campusApi.listMyActivitySignups.mockResolvedValue({ items: [old] })
+  const first = await mountPage()
+  campusApi.getMyActivitySignup.mockResolvedValueOnce(old).mockResolvedValueOnce({ ...pending, state: 'SIGNED_UP' })
+  let finishPost!: (value: unknown) => void
+  campusApi.signUpForActivity.mockImplementationOnce(() => new Promise(resolve => { finishPost = resolve }))
+  const click = (page: VueWrapper<unknown>) => (page.vm as unknown as { signUp: (item: Record<string, unknown>) => Promise<void> }).signUp(item)
+  const submitting = click(first)
+  await vi.waitFor(() => expect(campusApi.signUpForActivity).toHaveBeenCalledTimes(1))
+  const otherPage = await mountPage()
+  finishPost({ signup: pending, payment: { id: 'p-new' }, activity: item })
+  await submitting
+  await flushPromises()
+  expect((await actual.signupPaymentScope()).read('event')).toMatchObject({ paymentId: 'p-new' })
+  expect(pay).toHaveBeenCalledWith('p-new', { skipCache: true })
+  first.unmount()
+  otherPage.unmount()
+  actual.resetPaymentFlowCache()
+  campusApi.listMyActivitySignups.mockResolvedValue({ items: [] })
+  const restarted = await mountPage()
+  campusApi.getMyActivitySignup.mockRejectedValueOnce(new V2ApiError({
+    code: 'RESOURCE_NOT_FOUND', number: status, httpStatus: status, message: 'unavailable',
+    traceId: 't', retryable: false, details: {}, envelope: true,
+  }))
+  const reads = pay.mock.calls.length
+  await click(restarted)
+  expect(pay.mock.calls.slice(reads)).toEqual([['p-new', { skipCache: true }]])
+  expect(campusApi.signUpForActivity).toHaveBeenCalledTimes(1)
+  restarted.unmount()
+  pay.mockRestore()
+})
+
+it.each([true, false])('retries an interrupted replacement with its saved key only after explicit confirmation=%s', async confirm => {
+  campusApi.getMyActivitySignup.mockReset()
+  const actual = await vi.importActual<typeof import('../../payments/payment-flow')>('../../payments/payment-flow')
+  const money = await import('../../services/api/money')
+  const pay = vi.spyOn(money, 'getPayment').mockResolvedValue({ id: 'p-new', status: 'SUCCEEDED' } as never)
+  const rows = new Map<string, string>()
+  taro.getStorageSync.mockImplementation(key => rows.get(key))
+  taro.setStorageSync.mockImplementation((key, value) => rows.set(key, value))
+  taro.getStorageInfoSync.mockImplementation(() => ({ keys: [...rows.keys()] }))
+  taro.showModal.mockResolvedValue({ confirm })
+  paymentFlow.signupPaymentScope.mockImplementation(actual.signupPaymentScope)
+  paymentFlow.preparePaidSignup.mockImplementation(actual.preparePaidSignup)
+  paymentFlow.recoverLatestPayment.mockImplementation(actual.recoverLatestPayment)
+  paymentFlow.runPaymentFlow.mockImplementation(actual.runPaymentFlow)
+  campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+  const scope = await actual.signupPaymentScope()
+  scope.prepare('event').remember('same-signup', 'p-old')
+  const original = scope.prepare('event', 'CANCELLED')
+  actual.resetPaymentFlowCache()
+  const old = { ...signup('same-signup', 'event', 'CANCELLED'), paymentOrderId: 'p-old' }
+  const pending = { ...old, state: 'PENDING_PAYMENT', paymentOrderId: 'p-new' }
+  campusApi.listMyActivitySignups.mockResolvedValue({ items: [old] })
+  campusApi.getMyActivitySignup.mockResolvedValueOnce(old).mockResolvedValueOnce({ ...pending, state: 'SIGNED_UP' })
+  campusApi.signUpForActivity.mockResolvedValue({ signup: pending, payment: { id: 'p-new' }, activity: activity('event') })
+  const wrapper = await mountPage()
+  await (wrapper.vm as unknown as { signUp: (item: Record<string, unknown>) => Promise<void> }).signUp(activity('event', { ticketAmountMinor: 100 }))
+  expect(taro.showModal).toHaveBeenCalledTimes(1)
+  if (confirm) {
+    expect(campusApi.signUpForActivity).toHaveBeenCalledExactlyOnceWith('event', { idempotencyKey: original.key, skipRetry: true })
+    expect(pay).toHaveBeenCalledWith('p-new', { skipCache: true })
+  } else {
+    expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+    expect((await actual.signupPaymentScope()).read('event')).toMatchObject({ key: original.key })
+  }
+  wrapper.unmount()
+  pay.mockRestore()
+})
+
+it.each([
+  ['refunded', '已全额退款'], ['partial-refunded', '部分退款'], ['closed', '已关闭'], ['cancelled', '支付已取消，可在锁座有效期内继续支付'],
+])('shows the real %s payment outcome without declaring a successful signup', async (outcome, message) => {
+  campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+  const wrapper = await mountPage()
+  await (wrapper.vm as unknown as { settlePayment: (item: Record<string, unknown>, outcome: string) => Promise<void> }).settlePayment(activity('event'), outcome)
+  expect(taro.showToast).toHaveBeenCalledWith({ title: message, icon: 'none' })
+  expect(campusApi.getMyActivitySignup).not.toHaveBeenCalled()
+  expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it.each([['paid', false], ['pending', true]])('keeps signup unconfirmed after %s when callbacks or signup reads remain unavailable', async (outcome, readFails) => {
+  campusApi.getMyActivitySignup.mockReset()
+  if (readFails) campusApi.getMyActivitySignup.mockRejectedValue(new Error('unavailable'))
+  else campusApi.getMyActivitySignup.mockResolvedValue(signup('same-signup', 'event', 'PENDING_PAYMENT'))
+  campusApi.announcementsPager.mockReturnValue(makePager([{ items: [], hasMore: false }]))
+  const wrapper = await mountPage()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const settling = (wrapper.vm as unknown as { settlePayment: (item: Record<string, unknown>, outcome: string) => Promise<void> }).settlePayment(activity('event'), outcome as string)
+    await vi.advanceTimersByTimeAsync(8000)
+    await settling
+    expect(campusApi.getMyActivitySignup).toHaveBeenCalledTimes(9)
+    expect(campusApi.signUpForActivity).not.toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenLastCalledWith({
+      title: outcome === 'paid' ? '支付成功，报名确认中' : '支付结果确认中，请稍后刷新', icon: 'none',
+    })
+  } finally {
+    vi.useRealTimers()
+    wrapper.unmount()
+  }
 })

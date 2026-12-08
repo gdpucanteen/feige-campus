@@ -82,6 +82,27 @@ class TicketScopedSettlementTest {
     }
 
     @Test
+    @DisplayName("同一 businessEventId 换金额必须显式冲突，不能静默重放旧结算")
+    void sameBusinessEventWithDifferentAmountConflicts() {
+        PublicId buyer = PublicId.random();
+        LedgerAccount buyerWallet = world.userWallet(TENANT, buyer);
+        world.paidTopUp(buyer, buyerWallet.accountId(), 20_000);
+        LedgerAccount sellerWallet = world.userWallet(TENANT, PublicId.random());
+        PublicId orderId = PublicId.random();
+        SettlementCommand original = refund(orderId, buyerWallet, sellerWallet, 1_000, "ticket-1");
+        world.settlements.settle(original, OPERATOR);
+
+        SettlementCommand changedAmount = new SettlementCommand(original.businessEventId(), original.kind(),
+                original.aggregateId(), original.aggregateType(), original.tenantId(), original.payerAccountId(),
+                original.payeeAccountId(), cny(999), original.requestedAt(), original.traceId());
+
+        assertThatThrownBy(() -> world.settlements.settle(changedAmount, OPERATOR))
+                .isInstanceOfSatisfying(V2Exception.class, ex ->
+                        assertThat(ex.errorCode()).isEqualTo(ErrorCode.IDEMPOTENT_KEY_REUSED));
+        assertThat(world.settlementStore.findByOrder(orderId)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("平台佣金：担保户（负债减少）→ 平台收入（收入增加），双式分录平衡")
     void platformFeeBooksEscrowToRevenue() {
         LedgerAccount escrow = world.escrow(TENANT);

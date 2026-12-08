@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>通知 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .topbar__title { font-size: var(--t-h1); font-weight: 800; flex: 1; }
+  .readall { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+  .filters { display: flex; gap: 8px; padding: 2px 0 12px; }
+  .n { display: flex; gap: 12px; padding: 13px 14px; margin-bottom: 8px; }
+  .n__ic { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; flex: 0 0 38px; }
+  .n__ic .ic { width: 20px; height: 20px; }
+  .n__ic--ok { background: var(--green-soft); color: var(--green); }
+  .n__ic--warn { background: #fff3e6; color: var(--price); }
+  .n__ic--brand { background: var(--brand-soft); color: #6b4b00; }
+  .n__t { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .n__t i { width: 6px; height: 6px; border-radius: 50%; background: var(--price); font-style: normal; }
+  .n__b { font-size: 12px; color: var(--ink-2); line-height: 1.55; margin-top: 4px; }
+  .n__f { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+  .n__time { font-size: 10.5px; color: var(--ink-3); }
+  .n__go { margin-left: auto; height: 26px; padding: 0 11px; border-radius: var(--r-pill); background: var(--brand-soft); color: #6b4b00; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; }
+  .n__thumb { width: 54px; height: 54px; border-radius: 12px; overflow: hidden; flex: 0 0 54px; }
+  .n__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scroll { padding-bottom: 100px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page scroll">
+    <div class="topbar">
+      <div class="topbar__title">通知</div>
+      <span class="readall">全部已读</span>
+    </div>
+
+    <div class="filters">
+      <span class="pill pill--on">全部</span>
+      <span class="pill">交易</span>
+      <span class="pill">跑腿</span>
+      <span class="pill">互动</span>
+      <span class="pill">系统</span>
+    </div>
+
+    <div class="card n">
+      <div class="n__ic n__ic--ok">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>
+      </div>
+      <div class="grow">
+        <div class="n__t">有人拍下了你的闲置 <i></i></div>
+        <div class="n__b">「考研英语真题全套」已被周舟拍下，请在 24 小时内确认发货。</div>
+        <div class="n__f"><span class="n__time">10 分钟前</span><span class="n__go">去发货</span></div>
+      </div>
+    </div>
+
+    <div class="card n">
+      <div class="n__ic n__ic--warn">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+      </div>
+      <div class="grow">
+        <div class="n__t">跑腿订单即将超时 <i></i></div>
+        <div class="n__b">「帮取快递 · 菜鸟驿站」还有 18 分钟到最晚送达时间。</div>
+        <div class="n__f"><span class="n__time">32 分钟前</span><span class="n__go">看进度</span></div>
+      </div>
+    </div>
+
+    <div class="card n">
+      <div class="n__thumb"><img src="img/books.jpg" alt="" /></div>
+      <div class="grow">
+        <div class="n__t">你的闲置已售出</div>
+        <div class="n__b">成交价 ¥32，平台已托管，确认收货后自动到账。</div>
+        <div class="n__f"><span class="n__time">今天 09:12</span><span class="n__go">查看订单</span></div>
+      </div>
+    </div>
+
+    <div class="card n">
+      <div class="n__ic n__ic--brand">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M20.8 5.6a5 5 0 0 0-7.1 0L12 7.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 21.5l8.8-8.8a5 5 0 0 0 0-7.1z"/></svg>
+      </div>
+      <div class="grow">
+        <div class="n__t">林一赞了你的帖子</div>
+        <div class="n__b">「在图书馆三楼捡到一张校园卡…」</div>
+        <div class="n__f"><span class="n__time">昨天 21:30</span></div>
+      </div>
+    </div>
+
+    <div class="card n">
+      <div class="n__ic n__ic--brand">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 3 4 7v5c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V7z"/></svg>
+      </div>
+      <div class="grow">
+        <div class="n__t">账号认证通过</div>
+        <div class="n__b">学生身份认证已通过，现在可以发布闲置与跑腿需求了。</div>
+        <div class="n__f"><span class="n__time">昨天 09:00</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+      <i class="tab__badge">3</i>
+    </div>
+    <div class="tab tab--create">
+      <div class="create">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+    <div class="tab tab--on">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

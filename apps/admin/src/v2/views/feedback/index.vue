@@ -125,6 +125,38 @@
             <span v-else class="v2-feedback__absent">{{ t('admin.v2.feedback.notReplied') }}</span>
           </el-descriptions-item>
         </el-descriptions>
+        <p v-if="followUpError" class="v2-feedback__phase--error">{{ followUpError }}</p>
+        <el-descriptions v-if="followUp?.source || followUp?.supplements.length" :column="1" border>
+          <el-descriptions-item v-if="followUp.source" :label="sourceLabel(followUp.source)">
+            {{ followUp.source.id }}
+          </el-descriptions-item>
+          <el-descriptions-item v-for="entry in followUp.supplements" :key="entry.id"
+                                :label="t('admin.v2.feedback.supplement')">
+            <p>{{ entry.body }}</p>
+            <small>{{ formatRfc3339(entry.createdAt) }}</small>
+          </el-descriptions-item>
+        </el-descriptions>
+        <el-divider>{{ t('admin.v2.feedback.dmEvidenceTitle') }}</el-divider>
+        <p class="v2-feedback__note">{{ t('admin.v2.feedback.dmEvidenceScope') }}</p>
+        <el-form label-position="top">
+          <el-form-item :label="t('admin.v2.feedback.dmReportId')">
+            <el-input v-model="dmReportId" :disabled="detailRow.state === 'CLOSED'" />
+          </el-form-item>
+          <el-form-item :label="t('admin.v2.feedback.dmReason')">
+            <el-input v-model="dmReason" type="textarea" :rows="2" maxlength="500" />
+          </el-form-item>
+        </el-form>
+        <div class="v2-feedback__evidence-actions">
+          <el-button :loading="evidenceBusy" :disabled="detailRow.state === 'CLOSED'"
+                     @click="linkEvidence">{{ t('admin.v2.feedback.dmLink') }}</el-button>
+          <el-button :loading="evidenceBusy" @click="readEvidence">{{ t('admin.v2.feedback.dmRead') }}</el-button>
+        </div>
+        <p v-if="evidenceError" class="v2-feedback__phase--error">{{ evidenceError }}</p>
+        <el-descriptions v-if="evidenceMessage" :column="1" border class="v2-feedback__evidence">
+          <el-descriptions-item :label="t('admin.v2.feedback.dmMessage')">{{ evidenceMessage.body || t('admin.v2.feedback.dmBodyUnavailable') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.feedback.dmSender')">{{ evidenceMessage.senderId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.feedback.dmAudit')">{{ evidenceMessage.auditLogId }}</el-descriptions-item>
+        </el-descriptions>
       </template>
       <template #footer>
         <el-button @click="detailVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
@@ -169,7 +201,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { listFeedback, getFeedbackDetail, replyFeedback } from '../../api/admin'
+import { listFeedback, getFeedbackDetail, getFeedbackFollowUp, replyFeedback, linkFeedbackDmEvidence, getFeedbackDmEvidence } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   FEEDBACK_STATE_DOMAIN,
@@ -223,7 +255,7 @@ function feedbackOutcomeTag(value: FeedbackOutcome | null | undefined): 'success
 }
 
 function closable(row: FeedbackRow): boolean {
-  // 未受理（OPEN）与已受理（HANDLING）都能直接结单：服务层对 OPEN 先补受理再落结论
+  // 未受理（OPEN）与已受理（HANDLING）都能直接结单。
   return row.state === 'OPEN' || row.state === 'HANDLING'
 }
 
@@ -237,18 +269,90 @@ const detailVisible = ref(false)
 const detailRow = ref<FeedbackRow | null>(null)
 const detailLoading = ref(false)
 const detailError = ref('')
+const followUpError = ref('')
+const followUp = ref<Schemas['FeedbackFollowUp'] | null>(null)
+let detailRequest = 0
+const dmReportId = ref('')
+const dmReason = ref('')
+const evidenceBusy = ref(false)
+const evidenceError = ref('')
+const evidenceMessage = ref<Schemas['FeedbackDmEvidence'] | null>(null)
 
 async function openDetail(row: FeedbackRow): Promise<void> {
+  const request = ++detailRequest
   detailVisible.value = true
   detailRow.value = null
   detailError.value = ''
+  followUp.value = null
+  followUpError.value = ''
+  dmReportId.value = ''
+  dmReason.value = ''
+  evidenceError.value = ''
+  evidenceMessage.value = null
   detailLoading.value = true
   try {
-    detailRow.value = await getFeedbackDetail(row.id)
+    const detail = await getFeedbackDetail(row.id)
+    if (request !== detailRequest) return
+    detailRow.value = detail
+    if (detail.submitterUserId) {
+      void loadFollowUp(row.id, request)
+    }
   } catch (cause) {
-    detailError.value = `${t('admin.v2.feedback.detailFailed')}：${describeLoadFailure(cause)}`
+    if (request === detailRequest) detailError.value = `${t('admin.v2.feedback.detailFailed')}：${describeLoadFailure(cause)}`
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
+  }
+}
+
+async function loadFollowUp(id: string, request: number): Promise<void> {
+  try {
+    const result = await getFeedbackFollowUp(id)
+    if (request === detailRequest && detailVisible.value) followUp.value = result
+  } catch (cause) {
+    if (request === detailRequest && detailVisible.value) followUpError.value = describeLoadFailure(cause)
+  }
+}
+
+function sourceLabel(source: Schemas['FeedbackSecondhandSource']): string {
+  return source.type === 'SECONDHAND_ORDER' ? t('admin.v2.feedback.relatedOrder') : t('admin.v2.feedback.relatedListing')
+}
+
+async function linkEvidence(): Promise<void> {
+  const ticket = detailRow.value
+  const reportId = dmReportId.value.trim()
+  const reason = dmReason.value.trim()
+  if (!ticket || !reportId || reason.length < 2) {
+    evidenceError.value = t('admin.v2.feedback.dmInputRequired')
+    return
+  }
+  evidenceBusy.value = true
+  evidenceError.value = ''
+  try {
+    await linkFeedbackDmEvidence(ticket.id, { reportId, reason })
+    ElMessage.success(t('admin.v2.feedback.dmLinked'))
+  } catch (cause) {
+    evidenceError.value = describeActionFailure(cause)
+  } finally {
+    evidenceBusy.value = false
+  }
+}
+
+async function readEvidence(): Promise<void> {
+  const ticket = detailRow.value
+  const reason = dmReason.value.trim()
+  if (!ticket || reason.length < 2) {
+    evidenceError.value = t('admin.v2.feedback.dmInputRequired')
+    return
+  }
+  evidenceBusy.value = true
+  evidenceError.value = ''
+  evidenceMessage.value = null
+  try {
+    evidenceMessage.value = await getFeedbackDmEvidence(ticket.id, reason)
+  } catch (cause) {
+    evidenceError.value = describeLoadFailure(cause)
+  } finally {
+    evidenceBusy.value = false
   }
 }
 
@@ -328,6 +432,12 @@ defineExpose({
   detailLoading,
   detailError,
   openDetail,
+  dmReportId,
+  dmReason,
+  evidenceError,
+  evidenceMessage,
+  linkEvidence,
+  readEvidence,
 })
 
 onMounted(() => {

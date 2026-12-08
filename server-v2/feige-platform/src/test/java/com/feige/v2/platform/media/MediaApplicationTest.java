@@ -12,6 +12,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -20,6 +23,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.port.BlobStorageGateway;
 import com.feige.v2.platform.port.MediaObjectRepository;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
@@ -270,6 +274,25 @@ class MediaApplicationTest {
                 .contains("FAKE-GPS").as("证件照 EXIF 原件保留");
     }
 
+    @Test
+    @DisplayName("EXIF 清洗结果已存在时拒绝完成公开图，不放行原件")
+    void cleanedContentCollisionDoesNotPublishExif() {
+        byte[] original = jpegWithExif();
+        byte[] cleaned = ImageMetadataStripper.strip(MediaType.IMAGE_JPEG, original).orElseThrow();
+        upload(cleaned, "clean.jpg", "image/jpeg");
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "public.jpg", "image/jpeg",
+                        original.length, MediaApplicationService.sha256Hex(original), true), null);
+        String originalKey = repository.rows.get(prepared.mediaId()).objectKey();
+        storage.blobs.put(originalKey, original);
+
+        assertThatThrownBy(() -> service.completeUpload(tenant, prepared.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+        assertThat(repository.rows.get(prepared.mediaId()).moderationState()).isEqualTo(MediaObject.PENDING_UPLOAD);
+    }
+
     /** 最小 PNG：签名 + IHDR + eXIf(GPS) + IDAT + IEND（结构足以过魔数/宽高体检）。 */
     private static byte[] pngWithExif() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -507,6 +530,7 @@ class MediaApplicationTest {
 
         service.applyModerationResult(receipt.mediaId(), true);
         BlobStorageGateway.SignedUrl url = service.issueDownloadUrl(receipt.mediaId(), viewer);
+        assertThat(url.url()).isEqualTo("/api/v2/media/" + receipt.mediaId().value() + "/content");
         assertThat(url.expiresAt()).isEqualTo(T0.plus(Duration.ofMinutes(10)));
         assertThat(url.expiredAt(T0.plus(Duration.ofMinutes(9)))).isFalse();
         assertThat(url.expiredAt(T0.plus(Duration.ofMinutes(11)))).isTrue();
@@ -522,12 +546,79 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("显式退休仍被评论审计引用的媒体必须拒绝")
+    void explicitRetireRejectsMediaStillReferencedByComment() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(33), "comment-evidence.jpg", "image/jpeg");
+        service.applyModerationResult(receipt.mediaId(), true);
+        repository.nonContentReferenceHits = 1;
+
+        assertThatThrownBy(() -> service.retire(tenant, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+        assertThat(service.require(receipt.mediaId()).deletedAt()).isNull();
+        assertThat(service.require(receipt.mediaId()).retentionUntil()).isNull();
+    }
+
+    @Test
+    @DisplayName("同校其他用户不得显式退休上传者的媒体")
+    void explicitRetireRequiresMediaOwner() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(34), "owner-only.jpg", "image/jpeg");
+        ActiveTenant stranger = new ActiveTenant(otherOwner, V2PlatformTestFakes.SCHOOL_A,
+                V2PlatformTestFakes.SCHOOL_A, ActorRole.STUDENT, 1L, java.util.Set.of());
+
+        assertThatThrownBy(() -> service.retire(stranger, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(service.require(receipt.mediaId()).deletedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("显式退休的锁定读取与引用检查持续处于同一事务")
+    void explicitRetireHoldsMediaLockThroughReferenceCheck() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(35), "retire-lock.jpg", "image/jpeg");
+        TrackingTransaction transactions = new TrackingTransaction();
+        repository.transactionProbe = transactions::inTransaction;
+
+        serviceWithTransactions(transactions).retire(tenant, receipt.mediaId());
+
+        assertThat(repository.lockedReadInTransaction).as("媒体锁定读取需在事务内").isTrue();
+        assertThat(repository.referenceCheckedInTransaction).as("引用检查需在同一事务内").isTrue();
+    }
+
+    private MediaApplicationService serviceWithTransactions(UnitOfWork transactions) {
+        return new MediaApplicationService(repository, storage, scanner, queue, jobs, access,
+                MediaPolicy.defaults(), clock, idempotency, transactions);
+    }
+
+    private static final class TrackingTransaction implements UnitOfWork {
+        private final AtomicBoolean active = new AtomicBoolean();
+
+        @Override
+        public <T> T inTransaction(Supplier<T> action) {
+            active.set(true);
+            try {
+                return action.get();
+            } finally {
+                active.set(false);
+            }
+        }
+
+        @Override
+        public boolean inTransaction() {
+            return active.get();
+        }
+    }
+
+    @Test
     @DisplayName("PMX-P1-13 删帖级联：兄弟帖共用同一张图时删 A 不退休，B 仍可挂可签")
     void cascadeKeepsMediaWhileAnotherContentStillReferencesIt() {
         MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(30), "shared.jpg", "image/jpeg");
         PublicId contentA = V2PlatformTestFakes.id();
         PublicId contentB = V2PlatformTestFakes.id();
         repository.linkedContents.put(receipt.mediaId(), List.of(contentA, contentB));
+        service.setForumAccess((reader, mediaId, targetId, comment) -> targetId.equals(contentB));
 
         assertThat(service.retireAfterContentDeletion(V2PlatformTestFakes.SCHOOL_A, receipt.mediaId(), contentA))
                 .as("B 还在引用：一张字节都不许动")
@@ -547,6 +638,7 @@ class MediaApplicationTest {
         service.applyModerationResult(receipt.mediaId(), true);
         PublicId contentA = V2PlatformTestFakes.id();
         repository.linkedContents.put(receipt.mediaId(), List.of(contentA));
+        service.setForumAccess((reader, mediaId, targetId, comment) -> targetId.equals(contentA));
         ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
         String aclBefore = service.aclVersion(service.require(receipt.mediaId()));
@@ -629,6 +721,12 @@ class MediaApplicationTest {
         MediaApplicationService.AuditPreview preview = service.issueAdminAuditUrl(admin, receipt.mediaId());
         assertThat(preview.signed().url()).isNotBlank();
         assertThat(preview.moderationState()).isEqualTo(MediaObject.PENDING);
+        assertThat(service.issueAdminAuditUrl(admin, receipt.mediaId(), clock.now().plusSeconds(2))
+                .signed().expiresAt()).isEqualTo(clock.now().plusSeconds(2));
+        int beforeExpiry = storage.issued.size();
+        assertThatThrownBy(() -> service.issueAdminAuditUrl(admin, receipt.mediaId(), clock.now()))
+                .isInstanceOf(V2Exception.class);
+        assertThat(storage.issued).hasSize(beforeExpiry);
 
         // 跨租户拒绝（本租户约束与普通预览同源）：拒绝路径不产生新签发
         int issuedBefore = storage.issued.size();
@@ -662,6 +760,48 @@ class MediaApplicationTest {
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.TENANT_MISMATCH);
         assertThat(storage.issued).isEmpty();
+    }
+
+    @Test
+    @DisplayName("管理端批量预览签发（2026-11-20）：admin 语义逐条判定，失败进 rejected 不拖垮整批；空清单与超上限 400")
+    void adminBatchPreviewUrlsFollowsAdminSemantics() {
+        ActiveTenant admin = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        MediaApplicationService.MediaUploadReceipt good = upload(jpeg(10), "batch-g.jpg", "image/jpeg");
+        service.applyModerationResult(good.mediaId(), true);
+        MediaApplicationService.MediaUploadReceipt pending = upload(jpeg(11), "batch-p.jpg", "image/jpeg");
+
+        // 过审的照常签发；待审的带 CONTENT_REVIEW_REQUIRED 进 rejected——admin 语义不因批量放宽
+        MediaApplicationService.BatchDownloadUrls batch =
+                service.issueAdminPreviewUrls(admin, List.of(good.mediaId(), pending.mediaId()));
+        assertThat(batch.issued()).as("过审的那条照常签发").hasSize(1);
+        assertThat(batch.issued().get(0).mediaId()).isEqualTo(good.mediaId());
+        assertThat(batch.issued().get(0).signed().url()).isNotBlank();
+        assertThat(batch.rejected()).as("待审的那条带错误码进 rejected").hasSize(1);
+        assertThat(batch.rejected().get(0).mediaId()).isEqualTo(pending.mediaId());
+        assertThat(batch.rejected().get(0).errorCode()).isEqualTo(ErrorCode.CONTENT_REVIEW_REQUIRED);
+
+        // 跨租户媒体不进 urls 也不静默丢失
+        ActiveTenant foreignAdmin = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_B, V2PlatformTestFakes.SCHOOL_B,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        batch = service.issueAdminPreviewUrls(foreignAdmin, List.of(good.mediaId()));
+        assertThat(batch.issued()).isEmpty();
+        assertThat(batch.rejected()).hasSize(1);
+        assertThat(batch.rejected().get(0).errorCode()).isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        // 空清单与超上限在服务层被拒（不靠控制器兜底）
+        assertThatThrownBy(() -> service.issueAdminPreviewUrls(admin, List.of()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        java.util.List<PublicId> tooMany = new java.util.ArrayList<>();
+        for (int i = 0; i < MediaApplicationService.MAX_BATCH_DOWNLOAD_URLS + 1; i++) {
+            tooMany.add(good.mediaId());
+        }
+        assertThatThrownBy(() -> service.issueAdminPreviewUrls(admin, tooMany))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
     @Test
@@ -806,12 +946,15 @@ class MediaApplicationTest {
         ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
 
-        storage.failSign = new IllegalStateException("存储后端爆炸");
+        repository.linkedContents.put(receipt.mediaId(), List.of(V2PlatformTestFakes.id()));
+        service.setForumAccess((reader, mediaId, targetId, comment) -> {
+            throw new IllegalStateException("授权服务不可用");
+        });
 
         assertThatThrownBy(() -> service.issueDownloadUrls(List.of(receipt.mediaId()), viewer))
                 .as("非 V2Exception 必须原样抛出：吞掉它等于把基础设施故障伪装成'这条媒体不可读'")
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("存储后端爆炸");
+                .hasMessage("授权服务不可用");
     }
 
     @Test
@@ -841,24 +984,180 @@ class MediaApplicationTest {
     }
 
     @Test
-    @DisplayName("回收：purge 赢了之后存储删除失败，字节成孤儿并告警（CT-D4 更正：先 purge 后删字节）")
-    void reclaimStorageFailureAfterPurgeLeavesOrphanBytes() {
+    @DisplayName("回收：对象删除失败时保留 key，租约到期后重试并清除行与字节")
+    void reclaimStorageFailureKeepsRetryableKey() {
         byte[] payload = jpeg(20);
         MediaApplicationService.MediaUploadReceipt first = upload(payload, "gone.jpg", "image/jpeg");
         service.retire(tenant, first.mediaId());
         clock.advance(Duration.ofDays(8));
 
-        // 口径更正（P2-35 多副本并发回归）：purge 的 CAS 结果必须先于删字节——若先删字节再 purge，
-        // 输掉竞态的副本会把"已被别人回收、同 key 重新登记"的新对象字节删掉，是数据丢失；
-        // purge 赢了之后存储才失败，行已删、字节成孤儿，只能告警留痕，靠桶侧生命周期策略清捞。
         storage.failDelete = new IllegalStateException("存储网关 503");
         assertThat(service.reclaimExpired(10)).as("存储失败本轮不计回收").isZero();
-        assertThat(repository.rows).as("行已随 purge 删除（CAS 赢家身份成立）").isEmpty();
-        assertThat(storage.blobs).as("字节成孤儿：等桶侧生命周期策略兜底清捞").isNotEmpty();
+        assertThat(repository.rows).as("保留 object_key 供故障恢复重试").containsKey(first.mediaId());
+        assertThat(storage.blobs).isNotEmpty();
 
         storage.failDelete = null;
-        assertThat(service.reclaimExpired(10)).as("行已不在，下轮无可回收").isZero();
-        assertThat(storage.blobs).as("孤儿不会被本任务再扫出").isNotEmpty();
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(service.reclaimExpired(10)).isEqualTo(1);
+        assertThat(repository.rows).isEmpty();
+        assertThat(storage.blobs).isEmpty();
+    }
+
+    @Test
+    @DisplayName("迟到的旧租约删除不能清除同内容重新上传的对象")
+    void lateDeletionDoesNotRemoveNewUpload() {
+        byte[] payload = jpeg(21);
+        MediaApplicationService.MediaUploadReceipt old = upload(payload, "old.jpg", "image/jpeg");
+        String oldKey = repository.rows.get(old.mediaId()).objectKey();
+        service.retire(tenant, old.mediaId());
+        clock.advance(Duration.ofDays(8));
+
+        final MediaApplicationService.MediaUploadReceipt[] replacement = new MediaApplicationService.MediaUploadReceipt[1];
+        storage.beforeDelete = () -> {
+            clock.advance(Duration.ofMinutes(6));
+            assertThat(service.reclaimExpired(10)).isEqualTo(1);
+            replacement[0] = upload(payload, "new.jpg", "image/jpeg");
+        };
+
+        service.reclaimExpired(10);
+
+        assertThat(replacement[0]).isNotNull();
+        String replacementKey = repository.rows.get(replacement[0].mediaId()).objectKey();
+        assertThat(replacementKey).isNotEqualTo(oldKey);
+        assertThat(storage.blobs).containsKey(replacementKey);
+    }
+
+    @Test
+    @DisplayName("并发去重命中其他账号时不返回其媒体回执")
+    void concurrentForeignUploadDoesNotLeakMediaId() {
+        byte[] payload = jpeg(23);
+        String checksum = MediaApplicationService.sha256Hex(payload);
+        String logicalKey = MediaApplicationService.objectKeyOf(tenant.tenantId(), checksum, MediaType.IMAGE_JPEG);
+        PublicId foreignId = PublicId.random();
+        PublicId foreignOwner = PublicId.random();
+        storage.beforePut = () -> repository.insert(MediaObject.fresh(foreignId, tenant.tenantId(), foreignOwner,
+                MediaObject.generationKey(logicalKey, foreignId), MediaType.IMAGE_JPEG,
+                payload.length, checksum, clock.now()));
+
+        assertThatThrownBy(() -> upload(payload, "raced.jpg", "image/jpeg"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+        assertThat(repository.rows).containsOnlyKeys(foreignId);
+    }
+
+    @Test
+    @DisplayName("直传重新登记同内容时使用新物理键，仍按逻辑键复用")
+    void preparedUploadUsesNewGenerationAfterPurge() {
+        byte[] payload = jpeg(22);
+        var command = new MediaApplicationService.MediaUploadPreparation(owner, "image.jpg", "image/jpeg",
+                payload.length, MediaApplicationService.sha256Hex(payload));
+        var old = service.prepareUpload(tenant, command, null);
+        String oldKey = repository.rows.get(old.mediaId()).objectKey();
+        repository.rows.put(old.mediaId(), repository.rows.get(old.mediaId())
+                .markedDeleted(clock.now(), clock.now()));
+        assertThat(service.reclaimExpired(10)).isEqualTo(1);
+
+        var replacement = service.prepareUpload(tenant, command, null);
+        assertThat(repository.rows.get(replacement.mediaId()).objectKey()).isNotEqualTo(oldKey);
+        assertThat(service.prepareUpload(tenant, command, null).mediaId()).isEqualTo(replacement.mediaId());
+    }
+
+    @Test
+    @DisplayName("孤儿认领后不允许迟到的直传完成重新激活媒体")
+    void claimedOrphanCannotCompleteUpload() {
+        byte[] payload = jpeg(24);
+        var prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "late.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
+        storage.blobs.put(repository.rows.get(prepared.mediaId()).objectKey(), payload);
+        clock.advance(Duration.ofHours(25));
+        Instant now = clock.now();
+        assertThat(repository.claimDeletion(prepared.mediaId(), now, now.plus(Duration.ofMinutes(5)),
+                now.minus(Duration.ofHours(24)), PublicId.random())).isTrue();
+
+        assertThatThrownBy(() -> service.completeUpload(tenant, prepared.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_DELETED);
+        assertThat(repository.rows.get(prepared.mediaId()).deleted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("孤儿对象删除失败后由到期回收重试，保留持久物理键")
+    void failedOrphanDeletionRetriesThroughReclaim() {
+        byte[] payload = jpeg(26);
+        var prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "orphan.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)), null);
+        String key = repository.rows.get(prepared.mediaId()).objectKey();
+        storage.blobs.put(key, payload);
+        clock.advance(Duration.ofHours(25));
+        storage.failDelete = new IllegalStateException("存储网关 503");
+
+        assertThat(service.sweepOrphaned(10)).isZero();
+        assertThat(repository.rows.get(prepared.mediaId()).deleted()).isTrue();
+        assertThat(repository.rows.get(prepared.mediaId()).objectKey()).isEqualTo(key);
+        assertThat(storage.blobs).containsKey(key);
+
+        storage.failDelete = null;
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(service.reclaimExpired(10)).isEqualTo(1);
+        assertThat(repository.rows).doesNotContainKey(prepared.mediaId());
+        assertThat(storage.blobs).doesNotContainKey(key);
+    }
+
+    @Test
+    @DisplayName("消息销毁后共享附件保留；最后引用消失时立即进入物理回收")
+    void destroyedMessageAttachmentWaitsForOtherReferences() {
+        var receipt = upload(jpeg(27), "message.jpg", "image/jpeg");
+        repository.nonContentReferenceHits = 1;
+        assertThat(service.retireAfterMessageDestruction(tenant.tenantId(), receipt.mediaId())).isFalse();
+        assertThat(repository.rows.get(receipt.mediaId()).deleted()).isFalse();
+
+        repository.nonContentReferenceHits = 0;
+        assertThat(service.retireAfterMessageDestruction(tenant.tenantId(), receipt.mediaId())).isTrue();
+        assertThat(repository.rows.get(receipt.mediaId()).retentionUntil()).isEqualTo(clock.now());
+        assertThat(service.reclaimExpired(10)).isEqualTo(1);
+        assertThat(service.retireAfterMessageDestruction(tenant.tenantId(), receipt.mediaId()))
+                .as("并发任务已完成回收时仍能结束后续任务").isFalse();
+    }
+
+    @Test
+    @DisplayName("消息销毁退休的媒体锁与引用检查共用事务")
+    void destroyedMessageRetirementHoldsMediaLockThroughReferenceCheck() {
+        var receipt = upload(jpeg(36), "message-lock.jpg", "image/jpeg");
+        TrackingTransaction transactions = new TrackingTransaction();
+        repository.transactionProbe = transactions::inTransaction;
+
+        assertThat(serviceWithTransactions(transactions)
+                .retireAfterMessageDestruction(tenant.tenantId(), receipt.mediaId())).isTrue();
+
+        assertThat(repository.lockedReadInTransaction).as("消息附件媒体行锁需在事务内").isTrue();
+        assertThat(repository.referenceCheckedInTransaction).as("消息附件引用检查需在同一事务内").isTrue();
+    }
+
+    @Test
+    @DisplayName("消息附件定向回收不受旧候选积压影响，存储失败保留 key 供重试")
+    void destroyedMessageAttachmentReclaimsByIdAndRetriesStorageFailure() {
+        var older = upload(jpeg(28), "older.jpg", "image/jpeg");
+        var target = upload(jpeg(29), "target.jpg", "image/jpeg");
+        String targetKey = repository.rows.get(target.mediaId()).objectKey();
+        assertThat(service.retireAfterMessageDestruction(tenant.tenantId(), older.mediaId())).isTrue();
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(service.retireAfterMessageDestruction(tenant.tenantId(), target.mediaId())).isTrue();
+
+        storage.failDelete = new IllegalStateException("存储网关 503");
+        assertThatThrownBy(() -> service.reclaimRetired(target.mediaId()))
+                .hasMessageContaining("存储网关 503");
+        assertThat(repository.rows).containsKeys(older.mediaId(), target.mediaId());
+        assertThat(storage.blobs).containsKey(targetKey);
+
+        storage.failDelete = null;
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(service.reclaimRetired(target.mediaId())).isEqualTo(1);
+        assertThat(repository.rows).containsKey(older.mediaId()).doesNotContainKey(target.mediaId());
+        assertThat(storage.blobs).doesNotContainKey(targetKey);
     }
 
     @Test
@@ -943,6 +1242,20 @@ class MediaApplicationTest {
     }
 
     @Test
+    void historicalUploadReplayPreservesOriginalPurposeBoundary() {
+        var key = com.feige.v2.contracts.idempotency.IdempotencyKey.of("historical-media-id");
+        var hash = MediaApplicationService.sha256Hex(jpeg(25));
+        var legacy = new MediaApplicationService.MediaUploadPreparation(owner, "legacy.jpg", "image/jpeg", 25, hash, true);
+        var first = service.prepareUpload(tenant, legacy, key);
+        var same = new MediaApplicationService.MediaUploadPreparation(owner, "legacy.jpg", "image/jpeg", 25, hash, true, "CONTENT_IMAGE");
+        assertThat(service.prepareUpload(tenant, same, key).mediaId()).isEqualTo(first.mediaId());
+        service.setForumUploadAccess(actor -> {});
+        var forum = new MediaApplicationService.MediaUploadPreparation(owner, "legacy.jpg", "image/jpeg", 25, hash, true, "FORUM_IMAGE");
+        assertThatThrownBy(() -> service.prepareUpload(tenant, forum, key)).isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode()).isEqualTo(ErrorCode.IDEMPOTENT_KEY_REUSED);
+    }
+
+    @Test
     @DisplayName("无键调用不读写幂等日志，行为与键位留空前一致")
     void prepareUploadWithoutKeySkipsIdempotency() {
         byte[] payload = jpeg(18);
@@ -960,11 +1273,17 @@ class MediaApplicationTest {
 
         final Map<PublicId, MediaObject> rows = new LinkedHashMap<>();
         final Map<PublicId, List<PublicId>> linkedContents = new LinkedHashMap<>();
+        final Map<PublicId, Instant> deleteLeases = new LinkedHashMap<>();
+        final Map<PublicId, PublicId> deleteTokens = new LinkedHashMap<>();
+        BooleanSupplier transactionProbe = () -> false;
+        boolean lockedReadInTransaction;
+        boolean referenceCheckedInTransaction;
 
         @Override
         public boolean insert(MediaObject object) {
             boolean duplicate = rows.values().stream()
-                    .anyMatch(row -> row.objectKey().equals(object.objectKey()));
+                    .anyMatch(row -> MediaObject.logicalKeyOf(row.objectKey())
+                            .equals(MediaObject.logicalKeyOf(object.objectKey())));
             if (duplicate) {
                 return false;
             }
@@ -978,8 +1297,20 @@ class MediaApplicationTest {
         }
 
         @Override
+        public Optional<MediaObject> findByIdForUpdate(PublicId id) {
+            lockedReadInTransaction = transactionProbe.getAsBoolean();
+            return findById(id);
+        }
+
+        @Override
         public Optional<MediaObject> findByObjectKey(String objectKey) {
             return rows.values().stream().filter(row -> row.objectKey().equals(objectKey)).findFirst();
+        }
+
+        @Override
+        public Optional<MediaObject> findByLogicalKey(String logicalKey) {
+            return rows.values().stream()
+                    .filter(row -> MediaObject.logicalKeyOf(row.objectKey()).equals(logicalKey)).findFirst();
         }
 
         @Override
@@ -999,6 +1330,9 @@ class MediaApplicationTest {
             if (current == null || current.version() != object.version()) {
                 return false;
             }
+            if (rows.values().stream().anyMatch(row -> !row.id().equals(object.id())
+                    && MediaObject.logicalKeyOf(row.objectKey())
+                            .equals(MediaObject.logicalKeyOf(newObjectKey)))) return false;
             rows.put(object.id(),
                     current.rekeyedAfterCleanup(newObjectKey, newByteSize, newSha256));
             return true;
@@ -1039,6 +1373,7 @@ class MediaApplicationTest {
 
         @Override
         public boolean hasLiveReferences(PublicId mediaId, PublicId excludedContentId) {
+            referenceCheckedInTransaction = transactionProbe.getAsBoolean();
             if (nonContentReferenceHits > 0) {
                 return true;
             }
@@ -1063,8 +1398,41 @@ class MediaApplicationTest {
         }
 
         @Override
+        public boolean claimDeletion(PublicId id, Instant now, Instant leaseUntil,
+                                     Instant orphanBefore, PublicId token) {
+            MediaObject row = rows.get(id);
+            if (row == null || (deleteLeases.containsKey(id) && deleteLeases.get(id).isAfter(now))) return false;
+            if (orphanBefore == null ? !row.reclaimableAt(now)
+                    : row.deleted() || row.retentionUntil() != null ||
+                        !MediaObject.PENDING_UPLOAD.equals(row.moderationState()) || !row.createdAt().isBefore(orphanBefore)) {
+                return false;
+            }
+            deleteLeases.put(id, leaseUntil);
+            deleteTokens.put(id, token);
+            if (orphanBefore != null) rows.put(id, row.markedDeleted(now, now));
+            return true;
+        }
+
+        @Override
+        public boolean completeDeletion(PublicId id, PublicId token, Instant now, Instant orphanBefore) {
+            if (!token.equals(deleteTokens.get(id))) return false;
+            MediaObject row = rows.get(id);
+            if (row == null || !row.reclaimableAt(now)
+                    || (orphanBefore != null && (
+                            !MediaObject.PENDING_UPLOAD.equals(row.moderationState())
+                            || !row.createdAt().isBefore(orphanBefore)))) return false;
+            deleteTokens.remove(id);
+            deleteLeases.remove(id);
+            return rows.remove(id) != null;
+        }
+
+        @Override
         public List<MediaObject> findOrphaned(Instant olderThan, int limit) {
-            return List.of();
+            return rows.values().stream()
+                    .filter(row -> !row.deleted() && row.retentionUntil() == null
+                            && MediaObject.PENDING_UPLOAD.equals(row.moderationState())
+                            && row.createdAt().isBefore(olderThan))
+                    .limit(limit).toList();
         }
     }
 
@@ -1075,6 +1443,9 @@ class MediaApplicationTest {
 
         @Override
         public void put(String objectKey, byte[] payload) {
+            Runnable hook = beforePut;
+            beforePut = null;
+            if (hook != null) hook.run();
             if (blobs.putIfAbsent(objectKey, payload.clone()) != null) {
                 throw new StorageConflictException(objectKey);
             }
@@ -1098,6 +1469,9 @@ class MediaApplicationTest {
 
         @Override
         public void delete(String objectKey) {
+            Runnable hook = beforeDelete;
+            beforeDelete = null;
+            if (hook != null) hook.run();
             if (failDelete != null) {
                 throw failDelete;
             }
@@ -1106,6 +1480,8 @@ class MediaApplicationTest {
 
         /** 故障注入：非空时 {@link #delete} 直接抛它，证明回收失败不产生孤儿行/对象。 */
         RuntimeException failDelete;
+        Runnable beforePut;
+        Runnable beforeDelete;
 
         @Override
         public SignedUrl sign(String objectKey, Instant expiresAt, String aclVersion) {

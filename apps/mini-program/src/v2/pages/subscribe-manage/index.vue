@@ -152,6 +152,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-sub-manage {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));

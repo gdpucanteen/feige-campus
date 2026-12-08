@@ -10,6 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import type { AdminContactConfig } from '../../api/admin'
@@ -190,6 +191,72 @@ describe('v2 平台客服联系方式管控页', () => {
     await vm.load()
     await flushPromises()
     expect(wrapper.find('[data-test="contact-config-loadfail"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('上传在飞：保存按钮禁用且 save() 早退（半程状态不冒充完整配置发出去）', async () => {
+    // 保存按钮在 el-card 的 #footer 里：通用桩不渲染 footer，这里换一个渲染 footer 的卡片桩
+    const footerCard = defineComponent({
+      name: 'ElCardWithFooter',
+      template: '<div class="el-card"><slot name="header" /><slot /><slot name="footer" /></div>',
+    })
+    const mod = await import('./index.vue')
+    const wrapper = mount(mod.default, createGlobalConfig({ stubs: { ElCard: footerCard } }))
+    await flushPromises()
+    const vm = wrapper.vm as unknown as PageVm & { uploading: boolean }
+    vm.reason = '上传中不许保存'
+    vm.uploading = true
+    await flushPromises()
+    await vm.save()
+    expect(mockAdminApi.updateContactConfig).not.toHaveBeenCalled()
+    const saveButton = wrapper.findAll('button').find((b) => b.text().includes('保存并发布'))
+    expect(saveButton, 'footer 里应有保存按钮').toBeDefined()
+    expect(saveButton?.attributes('disabled')).toBeDefined()
+    vm.uploading = false
+    await flushPromises()
+    expect(saveButton?.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('已配置但签名失败：显示"配置仍在"警示而非"未配置"占位；签名恢复后警示退场', async () => {
+    mockAdminApi.getAdminMediaDownloadUrl.mockRejectedValue(new Error('对象存储不可用'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    // 配置仍在：mediaId 保留，只是预览 URL 签不出来
+    expect(vm.draftServiceQrMediaId).toBe(MEDIA_ID)
+    expect(vm.qrPreviewUrl).toBe('')
+    const warn = wrapper.find('[data-test="contact-qr-sign-failed"]')
+    expect(warn.exists()).toBe(true)
+    expect(warn.text()).not.toBe('')
+
+    // 未配置态不出现该警示
+    mockAdminApi.getContactConfig.mockResolvedValue(configBody({ serviceQrMediaId: undefined }))
+    mockAdminApi.getAdminMediaDownloadUrl.mockResolvedValue({ mediaId: MEDIA_ID, url: 'https://signed/qr' })
+    await vm.load()
+    await flushPromises()
+    expect(wrapper.find('[data-test="contact-qr-sign-failed"]').exists()).toBe(false)
+
+    // 签名恢复：警示退场
+    mockAdminApi.getContactConfig.mockResolvedValue(configBody())
+    await vm.load()
+    await flushPromises()
+    expect(vm.qrPreviewUrl).toBe('https://signed/qr')
+    expect(wrapper.find('[data-test="contact-qr-sign-failed"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('非 409 保存失败：失败原话透出（describeActionFailure），不再折叠成一句"保存失败"', async () => {
+    mockAdminApi.updateContactConfig.mockRejectedValueOnce(new V2ApiError({
+      code: 'RESOURCE_NOT_FOUND', number: 404, httpStatus: 404,
+      message: '媒体不存在或已被清理', traceId: 'tr-404', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    vm.reason = '引用失效媒体保存'
+    await vm.save()
+    await flushPromises()
+    const errText = mockElMessage.error.mock.calls[0]?.[0] as string
+    expect(errText).toContain('媒体不存在或已被清理')
     wrapper.unmount()
   })
 })

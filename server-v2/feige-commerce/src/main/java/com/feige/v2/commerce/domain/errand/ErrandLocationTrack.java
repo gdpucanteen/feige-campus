@@ -103,6 +103,17 @@ public record ErrandLocationTrack(
                 lastReportAt, retentionExpiresAt, nextVersion);
     }
 
+    /** 承接骑手重新授权时，开启其独立轨迹时段并以新同意首点开始记录。 */
+    public ErrandLocationTrack withHandoffConsent(PublicId nextRiderId, int nextConsentVersion,
+                                                   String nextConsentTextVersion, Instant nextConsentedAt,
+                                                   Point firstPoint, long nextVersion) {
+        Objects.requireNonNull(firstPoint, "firstPoint");
+        return new ErrandLocationTrack(orderId, tenantId, Objects.requireNonNull(nextRiderId, "nextRiderId"),
+                nextConsentVersion, nextConsentTextVersion, nextConsentedAt, firstPoint, firstPoint,
+                ErrandLocationStatus.ACTIVE, null, firstPoint.capturedAt(), retentionExpiresAt, nextVersion);
+    }
+
+
     /** 保留到期匿名化：坐标清空，状态事实保留（审计仍能回答"异常是否处理过"）。 */
     public ErrandLocationTrack anonymized(long nextVersion) {
         return new ErrandLocationTrack(orderId, tenantId, riderId, consentVersion, consentTextVersion,

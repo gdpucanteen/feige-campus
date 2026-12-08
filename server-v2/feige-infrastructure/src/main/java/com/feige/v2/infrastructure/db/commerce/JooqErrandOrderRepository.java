@@ -19,6 +19,9 @@ import static org.jooq.impl.DSL.val;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -104,6 +107,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             field(name("errand_order", "source_order_id"), byte[].class);
     private static final Field<byte[]> SOURCE_COUNTERPARTY_ID =
             field(name("errand_order", "source_counterparty_id"), byte[].class);
+    private static final Field<Integer> SOURCE_PRICING_REVISION =
+            field(name("errand_order", "source_pricing_revision"), Integer.class);
     private static final Field<Long> FEE_MINOR = field(name("errand_order", "fee_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("errand_order", "currency"), String.class);
     private static final Field<Long> PAID_MINOR = field(name("errand_order", "paid_minor"), Long.class);
@@ -243,11 +248,18 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             // V147 快照五列追加在尾部：既有投影位次不动
             ACCEPT_WINDOW, PICKUP_WINDOW, DELIVERY_WINDOW, COMMISSION_BPS, RIDER_DEFAULT_BPS,
             // V154 来源事实三列同样追加在尾部
-            SOURCE_KIND, SOURCE_ORDER_ID, SOURCE_COUNTERPARTY_ID};
+            SOURCE_KIND, SOURCE_ORDER_ID, SOURCE_COUNTERPARTY_ID, SOURCE_PRICING_REVISION};
 
     private final DSLContext dsl;
 
+    private final JooqErrandRiskSignalRepository riskProjection;
+
     public JooqErrandOrderRepository(DSLContext dsl) {
+        this(dsl, null);
+    }
+
+    public JooqErrandOrderRepository(DSLContext dsl, JooqErrandRiskSignalRepository riskProjection) {
+        this.riskProjection = riskProjection;
         this.dsl = Objects.requireNonNull(dsl, "dsl");
     }
 
@@ -255,6 +267,14 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     public Optional<ErrandOrder> findById(PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
         return fetchOne(ID.eq(UuidBytes.toBytes(orderId.uuid())));
+    }
+
+    @Override
+    public Optional<ContactParties> contactParties(long tenantId, PublicId orderId) {
+        return dsl.select(PUBLISHER_ID, RIDER_ID, ORDER_STATE, COMPLETED_AT, PHONE_MINUTES).from(ORDERS)
+                .where(TENANT_ID.eq(tenantId).and(ID.eq(bytes(orderId))))
+                .fetchOptional(row -> new ContactParties(id(row.value1()), id(row.value2()),
+                        ErrandOrderState.valueOf(row.value3()), instant(row.value4()), row.value5()));
     }
 
     @Override
@@ -266,6 +286,29 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .limit(1)
                 .fetchOptional()
                 .map(row -> row.get(TENANT_ID));
+    }
+
+    @Override
+    public Optional<ErrandOrder> findByIdInTenantForUpdate(PublicId orderId, long tenantId) {
+        Objects.requireNonNull(orderId, "orderId");
+        Optional<Long> owner = findTenantId(orderId);
+        if (owner.isEmpty()) {
+            return Optional.empty();
+        }
+        if (owner.get() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("订单 " + orderId + " 不属于租户 " + tenantId);
+        }
+        // 写入前在可信租户范围内重新读当前行并持有行锁，直到调用方 UnitOfWork 提交：
+        // 邀约/拒绝不得基于旧 PAID 快照越过骑手接单的 CAS。
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
+                .where(ID.eq(bytes(orderId)))
+                .and(TENANT_ID.eq(tenantId))
+                .forUpdate()
+                .fetchOptional()
+                .map(this::map);
     }
 
     @Override
@@ -298,6 +341,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                             : UuidBytes.toBytes(order.source().sourceOrderId().uuid()))
                     .set(SOURCE_COUNTERPARTY_ID, order.source() == null ? null
                             : UuidBytes.toBytes(order.source().counterpartyId().uuid()))
+                    .set(SOURCE_PRICING_REVISION, order.source() == null
+                            ? null : order.source().pricingRevision())
                     .set(field(name("service_type"), String.class), SERVICE_TYPE_OTHER)
                     .set(FEE_MINOR, order.fee().minor())
                     .set(CURRENCY, order.fee().currency())
@@ -439,27 +484,100 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     /**
      * 当日接单量的唯一来源（{@code [from, to)} 半开区间，避免跨日边界重复计入）。
      *
-     * <p>按 {@code accepted_at} 事实计而不是按状态计：接单后被取消的单依然占用过骑手的运力，
-     * 用状态过滤会让"接单—取消—再接单"把配额刷穿。
+     * <p>按持久接受/确认交接事实计：本人释放解除对应承接轮次，取消不抹掉已占用的运力。
+     * 缺少接受审计的旧单沿用可核对的接单快照和首次交出事实，不改写原始 {@code accepted_at}。
      */
     @Override
     public int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to) {
         Objects.requireNonNull(riderId, "riderId");
         Objects.requireNonNull(from, "from");
         Objects.requireNonNull(to, "to");
-        Integer counted = dsl.selectCount()
-                .from(ORDERS)
-                .where(TENANT_ID.eq(tenantId)
-                        .and(RIDER_ID.eq(UuidBytes.toBytes(riderId.uuid())))
-                        .and(ACCEPTED_AT.ge(utc(from)))
-                        .and(ACCEPTED_AT.lt(utc(to))))
-                .fetchOne(0, Integer.class);
-        // count(*) 不返回 null，但显式处理比让拆箱 NPE 成为"不可能路径"更诚实：
-        // 一旦有人把这行改成带 outer join 的写法，null 就是真 bug。
-        if (counted == null) {
-            throw ErrorCode.INTERNAL_ERROR.of("骑手当日接单量统计未返回结果");
+        return acceptedCounts(dsl, tenantId, java.util.List.of(UuidBytes.toBytes(riderId.uuid())), from, to)
+                .getOrDefault(riderId.value(), 0);
+    }
+
+    /** 按承接轮次计数；本人释放仅解除当前轮，交出事实和旧单快照仍可核对。 */
+    static java.util.Map<String, Integer> acceptedCounts(DSLContext dsl, long tenantId, java.util.List<byte[]> ids,
+                                                         Instant from, Instant to) {
+        if (ids.isEmpty()) return java.util.Map.of();
+        // 这里只拼参数占位符，骑手 ID / 租户 / 时间全部绑定，不拼用户输入。
+        String placeholders = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
+        String sql = """
+                WITH assignments AS (
+                    SELECT m.aggregate_id AS order_id, m.operator_id AS rider_id,
+                           m.moved_at AS quota_at, m.to_version AS order_version
+                    FROM trade_order_move m
+                    WHERE m.tenant_id = ? AND m.aggregate_type = 'errand_order'
+                      AND m.action = 'errand.accept' AND m.operator_id IN (%s)
+                    UNION ALL
+                    SELECT h.order_id, h.to_rider, h.to_confirmed_at, hm.to_version
+                    FROM errand_handoff h
+                    LEFT JOIN trade_order_move hm
+                      ON hm.tenant_id = h.tenant_id AND hm.aggregate_type = 'errand_order'
+                     AND hm.aggregate_id = h.order_id AND hm.action = 'errand.handoff.confirm'
+                     AND hm.approval_ref = BIN_TO_UUID(h.id)
+                    WHERE h.tenant_id = ? AND h.status = 'CONFIRMED' AND h.to_rider IN (%s)
+                    UNION ALL
+                    SELECT legacy.id, COALESCE(legacy.first_from_rider, legacy.rider_id), legacy.accepted_at, NULL
+                    FROM (
+                        SELECT o.id, o.rider_id, o.accepted_at,
+                               (SELECT h.from_rider FROM errand_handoff h
+                                WHERE h.tenant_id = o.tenant_id AND h.order_id = o.id
+                                  AND h.status = 'CONFIRMED' AND h.to_confirmed_at >= o.accepted_at
+                                ORDER BY h.to_confirmed_at, h.id LIMIT 1) AS first_from_rider
+                        FROM errand_order o
+                        WHERE o.tenant_id = ? AND o.accepted_at IS NOT NULL
+                    ) legacy
+                    WHERE COALESCE(legacy.first_from_rider, legacy.rider_id) IN (%s)
+                      AND NOT EXISTS (SELECT 1 FROM trade_order_move m
+                                      WHERE m.tenant_id = ? AND m.aggregate_type = 'errand_order'
+                                        AND m.aggregate_id = legacy.id AND m.action = 'errand.accept'
+                                        AND (legacy.first_from_rider IS NULL
+                                             OR (m.operator_id = legacy.first_from_rider
+                                                 AND m.moved_at = legacy.accepted_at)))
+                )
+                SELECT a.rider_id AS rider, COUNT(*) AS count
+                FROM assignments a
+                WHERE a.quota_at >= ? AND a.quota_at < ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM trade_order_move r
+                      WHERE r.tenant_id = ? AND r.aggregate_type = 'errand_order'
+                        AND r.aggregate_id = a.order_id AND r.operator_id = a.rider_id
+                        AND r.action = 'errand.released'
+                        AND ((a.order_version IS NOT NULL AND r.to_version > a.order_version)
+                             OR (a.order_version IS NULL AND r.moved_at > a.quota_at))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM assignments n
+                            WHERE n.order_id = a.order_id AND n.rider_id = a.rider_id
+                              AND ((a.order_version IS NOT NULL AND n.order_version IS NOT NULL
+                                    AND n.order_version > a.order_version)
+                                   OR ((a.order_version IS NULL OR n.order_version IS NULL)
+                                       AND n.quota_at > a.quota_at))
+                              AND ((n.order_version IS NOT NULL AND n.order_version < r.to_version)
+                                   OR (n.order_version IS NULL AND n.quota_at < r.moved_at))
+                        )
+                  )
+                GROUP BY a.rider_id
+                """.replace("%s", placeholders);
+        java.util.List<Object> bindings = new java.util.ArrayList<>();
+        for (int group = 0; group < 3; group++) {
+            bindings.add(tenantId);
+            bindings.addAll(ids);
         }
-        return counted;
+        bindings.add(tenantId);
+        bindings.add(utc(from));
+        bindings.add(utc(to));
+        bindings.add(tenantId);
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (Record row : dsl.fetch(sql, bindings.toArray())) {
+            byte[] rider = row.get("rider", byte[].class);
+            Integer count = row.get("count", Integer.class);
+            if (rider == null || count == null) {
+                throw ErrorCode.INTERNAL_ERROR.of("骑手当日接单量统计未返回完整结果");
+            }
+            counts.put(UuidBytes.toString(rider), count);
+        }
+        return counts;
     }
 
     /**
@@ -471,11 +589,23 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
      */
     @Override
     public CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
-                                                   int pageSize) {
+                                                   int pageSize, ErrandOrderState state) {
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(partyId, "partyId");
         Field<byte[]> party = role == PartyRole.PUBLISHER ? PUBLISHER_ID : RIDER_ID;
-        return scan(TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid()))), cursor, pageSize);
+        Condition predicate = TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid())));
+        if (state != null) {
+            predicate = predicate.and(ORDER_STATE.eq(state.name()));
+        }
+        String pageIndex = role == PartyRole.PUBLISHER
+                ? "idx_errand_publisher_page" : "idx_errand_rider_page";
+        return scan(predicate, cursor, pageSize, ORDERS.forceIndex(pageIndex));
+    }
+
+    @Override
+    public CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
+                                                   int pageSize) {
+        return findPageByParty(role, tenantId, partyId, cursor, pageSize, null);
     }
 
     /**
@@ -500,11 +630,18 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
      */
     @Override
     public CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize) {
-        Condition predicate = TENANT_ID.eq(tenantId).and(ORDER_STATE.in(
-                ErrandOrderState.PAID.name(),
-                ErrandOrderState.ACCEPTED.name(),
-                ErrandOrderState.PICKED_UP.name(),
-                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name()));
+        return findVisibleTasks(tenantId, keyword, cursor, pageSize, true);
+    }
+
+    @Override
+    public CursorPage<ErrandOrder> findVisibleTasks(long tenantId, String keyword, String cursor, int pageSize,
+                                                    boolean includeAwaitingAcceptance) {
+        List<String> visibleStates = includeAwaitingAcceptance
+                ? List.of(ErrandOrderState.PAID.name(), ErrandOrderState.ACCEPTED.name(),
+                ErrandOrderState.PICKED_UP.name(), ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name())
+                : List.of(ErrandOrderState.ACCEPTED.name(), ErrandOrderState.PICKED_UP.name(),
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name());
+        Condition predicate = TENANT_ID.eq(tenantId).and(ORDER_STATE.in(visibleStates));
         if (keyword != null && !keyword.isBlank()) {
             String like = "%" + keyword.trim()
                     .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
@@ -586,6 +723,10 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     @Override
     public CursorPage<ErrandOrder> findAdminPage(long tenantId, ErrandOrderRepository.AdminFilter filter,
                                                  String cursor, int limit) {
+        return scan(adminFilter(tenantId, filter), cursor, limit);
+    }
+
+    private Condition adminFilter(long tenantId, AdminFilter filter) {
         Objects.requireNonNull(filter, "filter");
         Condition predicate = TENANT_ID.eq(tenantId);
         if (filter.state() != null) {
@@ -626,37 +767,118 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     ? CLOSE_KIND.isNull()
                     : CLOSE_KIND.eq(filter.closeKind()));
         }
-        return scan(predicate, cursor, limit);
+        if (filter.orderNo() != null) {
+            predicate = predicate.and(ORDER_NO.eq(filter.orderNo()));
+        }
+        if (filter.sourceOrderNo() != null) {
+            Field<byte[]> sourceId = field(name("secondhand_order", "id"), byte[].class);
+            Field<Long> sourceTenantId = field(name("secondhand_order", "tenant_id"), Long.class);
+            Field<String> sourceOrderNo = field(name("secondhand_order", "order_no"), String.class);
+            predicate = predicate.and(SOURCE_ORDER_ID.in(dsl.select(sourceId)
+                    .from(table(name("secondhand_order")))
+                    .where(sourceTenantId.eq(tenantId).and(sourceOrderNo.eq(filter.sourceOrderNo())))));
+        }
+        if (filter.riderId() != null) {
+            predicate = predicate.and(RIDER_ID.eq(UuidBytes.toBytes(filter.riderId().uuid())));
+        }
+        if (filter.campusId() != null) {
+            predicate = predicate.and(CAMPUS_ID.eq(UuidBytes.toBytes(filter.campusId().uuid())));
+        }
+        if (filter.createdFrom() != null) {
+            predicate = predicate.and(CREATED_AT.ge(utc(filter.createdFrom())));
+        }
+        if (filter.createdTo() != null) {
+            predicate = predicate.and(CREATED_AT.lt(utc(filter.createdTo())));
+        }
+        return predicate;
     }
 
     /**
-     * 救援队列：{@code block_reason != 'NONE'}（可选再按具体原因等值过滤），按截止时间升序、
-     * NULL 最后。翻页用"（截止时刻, ID）"复合 keyset（见端口说明），游标由本页最后一条还原：
-     * {@code <deadlineEpochMillis>|<id>}，截止为空写成 {@code n|<id>}。
+     * 救援队列：持久风险或 OPEN 跟进任务（可选再按具体阻断原因等值过滤），按截止时间升序、
+     * NULL 最后。新游标用精确微秒 keyset（{@code u<epochMicros>|<id>}），旧毫秒游标在当前租户内
+     * 通过游标 ID 读取精确截止时间后续页，并在响应时升级为新格式。
      */
     @Override
-    public CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit) {
-        Condition predicate = TENANT_ID.eq(tenantId).and(BLOCK_REASON.ne(
-                com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason.NONE.name()));
-        if (blockReason != null) {
-            predicate = predicate.and(BLOCK_REASON.eq(blockReason));
-        }
-        Condition condition = cursor == null || cursor.isBlank()
-                ? predicate
-                : predicate.and(afterRescueCursor(cursor));
+    public CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit,
+                                                 Instant now, java.time.Duration settlementRetryDelay) {
+        Condition condition = rescueCondition(tenantId, blockReason, cursor, now, settlementRetryDelay);
         List<ErrandOrder> fetched = dsl.select(COLUMNS)
                 .from(ORDERS)
-                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
-                        .eq(ID))
-                .where(condition)
-                .orderBy(AUTO_DEADLINE.asc().nullsLast(), ID.asc())
-                .limit(limit + 1)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class).eq(ID))
+                .where(condition).orderBy(AUTO_DEADLINE.asc().nullsLast(), ID.asc()).limit(limit + 1)
                 .fetch(this::map);
         return pageOf(fetched, limit, this::rescueCursorOf);
     }
 
+    private Condition rescueCondition(long tenantId, String blockReason, String cursor, Instant now,
+                                      java.time.Duration settlementRetryDelay) {
+        var risks = riskProjection == null ? new JooqErrandRiskSignalRepository(dsl, settlementRetryDelay) : riskProjection;
+        Condition openTask = org.jooq.impl.DSL.exists(org.jooq.impl.DSL.selectOne()
+                .from(table(name("errand_sla_task")))
+                .where(field(name("errand_sla_task", "tenant_id"), Long.class).eq(TENANT_ID))
+                .and(field(name("errand_sla_task", "order_id"), byte[].class).eq(ID))
+                .and(field(name("errand_sla_task", "status"), String.class).eq("OPEN")));
+        Condition predicate = TENANT_ID.eq(tenantId).and(risks.activeRiskCondition(now).or(openTask));
+        if (blockReason != null) {
+            predicate = predicate.and(BLOCK_REASON.eq(blockReason));
+        }
+        return cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(afterRescueCursor(tenantId, cursor));
+    }
+
+    private org.jooq.SelectJoinStep<Record> adminSummaryQuery() {
+        return dsl.select(ID, ORDER_NO, ORDER_STATE, FACT_METHOD, BLOCK_REASON, RISK_LEVEL, DISPUTE_STATUS,
+                AUTO_DEADLINE, DELIVERED_AT, COMPLETED_AT, PUBLISHER_ID, RIDER_ID, FEE_MINOR, CURRENCY,
+                CLOSE_KIND, CREATED_AT, VERSION, ITEM_TYPE, ITEM_VALUE_MINOR, WINDOW_END,
+                SOURCE_KIND, SOURCE_ORDER_ID, SOURCE_PRICING_REVISION).from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class).eq(ID));
+    }
+
+    private static AdminOrderSummary adminSummaryOf(Record row) {
+        return new AdminOrderSummary(id(row.get(ID)), row.get(ORDER_NO), row.get(ORDER_STATE), row.get(FACT_METHOD),
+                row.get(BLOCK_REASON), row.get(RISK_LEVEL), row.get(DISPUTE_STATUS), instant(row.get(AUTO_DEADLINE)),
+                instant(row.get(DELIVERED_AT)), instant(row.get(COMPLETED_AT)), id(row.get(PUBLISHER_ID)),
+                id(row.get(RIDER_ID)), row.get(FEE_MINOR), row.get(CURRENCY), row.get(CLOSE_KIND),
+                instant(row.get(CREATED_AT)), row.get(VERSION), row.get(ITEM_TYPE), row.get(ITEM_VALUE_MINOR),
+                instant(row.get(WINDOW_END)), Objects.requireNonNullElse(row.get(SOURCE_KIND), "NONE"),
+                id(row.get(SOURCE_ORDER_ID)), row.get(SOURCE_PRICING_REVISION));
+    }
+
+    @Override
+    public Optional<AdminOrderSummary> adminSummary(long tenantId, PublicId order) {
+        return adminSummaryQuery().where(TENANT_ID.eq(tenantId).and(ID.eq(bytes(order))))
+                .fetchOptional(JooqErrandOrderRepository::adminSummaryOf);
+    }
+
+    @Override
+    public Optional<AdminFulfillmentText> adminFulfillmentText(long tenantId, PublicId order) {
+        return dsl.select(PICKUP_POINT, DELIVER_TO_POINT, ITEM_DESCRIPTION).from(ORDERS)
+                .where(TENANT_ID.eq(tenantId).and(ID.eq(bytes(order))))
+                .fetchOptional(row -> new AdminFulfillmentText(row.value1(), row.value2(), row.value3()));
+    }
+
+    @Override
+    public CursorPage<AdminOrderSummary> adminSummaryPage(long tenantId, AdminFilter filter, String cursor, int limit) {
+        Condition predicate = adminFilter(tenantId, filter);
+        if (cursor != null) predicate = predicate.and(ID.gt(bytes(PublicId.parse(cursor))));
+        var rows = adminSummaryQuery().where(predicate).orderBy(ID.asc()).limit(limit + 1)
+                .fetch(JooqErrandOrderRepository::adminSummaryOf);
+        return pageOf(rows, limit, row -> row.id().value());
+    }
+
+    @Override
+    public CursorPage<AdminOrderSummary> rescueSummaryPage(long tenantId, String reason, String cursor, int limit,
+            Instant now, java.time.Duration retryDelay) {
+        var rows = adminSummaryQuery().where(rescueCondition(tenantId, reason, cursor, now, retryDelay))
+                .orderBy(AUTO_DEADLINE.asc().nullsLast(), ID.asc()).limit(limit + 1)
+                .fetch(JooqErrandOrderRepository::adminSummaryOf);
+        return pageOf(rows, limit, row -> "u" + (row.autoCompleteDeadlineAt() == null ? "n"
+                : epochMicros(row.autoCompleteDeadlineAt())) + "|" + row.id().value());
+    }
+
     /** 复合 keyset"下一页"条件：先比截止时刻，同刻再比 ID；无截止的单按 NULLS LAST 落在队尾。 */
-    private Condition afterRescueCursor(String cursor) {
+    private Condition afterRescueCursor(long tenantId, String cursor) {
         int separator = cursor.indexOf('|');
         if (separator <= 0) {
             throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
@@ -670,24 +892,65 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
         }
         byte[] cursorBytes = UuidBytes.toBytes(cursorId.uuid());
-        if ("n".equals(deadlinePart)) {
-            return AUTO_DEADLINE.isNull().and(ID.gt(cursorBytes));
+        if (deadlinePart.startsWith("u")) {
+            String microsPart = deadlinePart.substring(1);
+            if ("n".equals(microsPart)) {
+                return afterRescueDeadline(null, cursorBytes);
+            }
+            try {
+                long epochMicros = Long.parseLong(microsPart);
+                Instant cursorInstant = Instant.ofEpochSecond(Math.floorDiv(epochMicros, 1_000_000L),
+                        Math.floorMod(epochMicros, 1_000_000L) * 1_000L);
+                return afterRescueDeadline(utc(cursorInstant), cursorBytes);
+            } catch (NumberFormatException | java.time.DateTimeException malformed) {
+                throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
+            }
         }
-        java.time.LocalDateTime cursorDeadline;
+        // 兼容当前滚动窗口内已发出的旧 cursor。旧格式本身丢了微秒，使用本校游标行回读
+        // 精确 DATETIME(6)，并确认该毫秒仍对应同一个截止时刻。失效或跨校 cursor 拒绝续页。
+        Record cursorRow = dsl.select(AUTO_DEADLINE)
+                .from(ORDERS)
+                .where(TENANT_ID.eq(tenantId).and(ID.eq(cursorBytes)).and(BLOCK_REASON.ne(
+                        com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason.NONE.name())))
+                .fetchOne();
+        if (cursorRow == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("救援队列游标已失效，请刷新列表");
+        }
+        java.time.LocalDateTime exactDeadline = cursorRow.get(AUTO_DEADLINE);
+        if ("n".equals(deadlinePart)) {
+            if (exactDeadline != null) {
+                throw ErrorCode.VALIDATION_FAILED.of("救援队列游标已变化，请刷新列表");
+            }
+            return afterRescueDeadline(null, cursorBytes);
+        }
         try {
-            cursorDeadline = utc(Instant.ofEpochMilli(Long.parseLong(deadlinePart)));
+            long legacyMillis = Long.parseLong(deadlinePart);
+            if (exactDeadline == null || exactDeadline.toInstant(java.time.ZoneOffset.UTC).toEpochMilli() != legacyMillis) {
+                throw ErrorCode.VALIDATION_FAILED.of("救援队列游标已变化，请刷新列表");
+            }
+            return afterRescueDeadline(exactDeadline, cursorBytes);
         } catch (NumberFormatException malformed) {
             throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
         }
+    }
+
+    private Condition afterRescueDeadline(java.time.LocalDateTime cursorDeadline, byte[] cursorBytes) {
+        if (cursorDeadline == null) {
+            return AUTO_DEADLINE.isNull().and(ID.gt(cursorBytes));
+        }
         return AUTO_DEADLINE.isNotNull().and(AUTO_DEADLINE.gt(cursorDeadline))
                 .or(AUTO_DEADLINE.eq(cursorDeadline).and(ID.gt(cursorBytes)))
-                .or(AUTO_DEADLINE.isNull().and(ID.gt(cursorBytes)));
+                .or(AUTO_DEADLINE.isNull());
     }
 
     private String rescueCursorOf(ErrandOrder order) {
-        return (order.autoCompleteDeadlineAt() == null ? "n"
-                : String.valueOf(order.autoCompleteDeadlineAt().toEpochMilli()))
+        return "u" + (order.autoCompleteDeadlineAt() == null ? "n"
+                : String.valueOf(epochMicros(order.autoCompleteDeadlineAt())))
                 + "|" + order.orderId().value();
+    }
+
+    private static long epochMicros(Instant instant) {
+        return Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1_000_000L), instant.getNano() / 1_000L);
     }
 
     // ---------------------------------------------------------------- 用户档案投影（E09）
@@ -702,6 +965,21 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     @Override
     public int countCompletedByParty(long tenantId, PublicId partyId, PartyRole role) {
         return countParty(tenantId, partyId, role, true);
+    }
+
+    @Override
+    public Map<ErrandOrderState, Integer> countByStates(long tenantId, Set<ErrandOrderState> states) {
+        Objects.requireNonNull(states, "states");
+        if (states.isEmpty()) return Map.of();
+        List<String> names = states.stream().map(Enum::name).toList();
+        Map<ErrandOrderState, Integer> counts = new LinkedHashMap<>();
+        dsl.select(ORDER_STATE, org.jooq.impl.DSL.count())
+                .from(ORDERS)
+                .where(TENANT_ID.eq(tenantId).and(ORDER_STATE.in(names)))
+                .groupBy(ORDER_STATE)
+                .fetch()
+                .forEach(row -> counts.put(ErrandOrderState.valueOf(row.get(ORDER_STATE)), row.get(1, Integer.class)));
+        return Map.copyOf(counts);
     }
 
     private int countParty(long tenantId, PublicId partyId, PartyRole role, boolean completedOnly) {
@@ -768,7 +1046,7 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
 
     /**
      * 仍占着来源单的态（V154 去重闸口径，单一事实来源在 {@link ErrandOrderState#occupiesSource()}）：货没到
-     * 买家手里就算在途。完成/取消放行；售后期争议也放行——争议必在完成之后，退货上门取件是正当的第二趟。
+     * 买家手里就算在途。此查询仅判当前占用；历史取货/完成事实另由 findPickedUpBySource 守住，不能据终态授权第二趟。
      */
     private static String[] sourceOccupyingStates() {
         return Arrays.stream(ErrandOrderState.values())
@@ -817,14 +1095,54 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .findFirst();
     }
 
+    @Override
+    public Optional<ErrandOrder> findPickedUpBySource(long tenantId, String sourceKind, PublicId sourceOrderId) {
+        Objects.requireNonNull(sourceKind, "sourceKind");
+        Objects.requireNonNull(sourceOrderId, "sourceOrderId");
+        String[] pickedUpStates = Arrays.stream(ErrandOrderState.values())
+                .filter(ErrandOrderState::pickedUpOrLater).map(Enum::name).toArray(String[]::new);
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class).eq(ID))
+                .where(TENANT_ID.eq(tenantId))
+                .and(SOURCE_KIND.eq(sourceKind))
+                .and(SOURCE_ORDER_ID.eq(UuidBytes.toBytes(sourceOrderId.uuid())))
+                .and(PICKED_UP_AT.isNotNull().or(DELIVERED_AT.isNotNull()).or(COMPLETED_AT.isNotNull())
+                        .or(ORDER_STATE.in(pickedUpStates)))
+                .orderBy(ID.desc()).limit(1)
+                .fetch(this::map).stream().findFirst();
+    }
+
+    @Override
+    public Optional<ErrandOrder> findUnresolvedRefundBySource(long tenantId, String sourceKind, PublicId sourceOrderId) {
+        Objects.requireNonNull(sourceKind, "sourceKind");
+        Objects.requireNonNull(sourceOrderId, "sourceOrderId");
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class).eq(ID))
+                .where(TENANT_ID.eq(tenantId))
+                .and(SOURCE_KIND.eq(sourceKind))
+                .and(SOURCE_ORDER_ID.eq(UuidBytes.toBytes(sourceOrderId.uuid())))
+                .and(PAYMENT_STATE.eq(PaymentState.REFUND_REQUESTED.name())
+                        .or(ORDER_STATE.eq(ErrandOrderState.CANCELLED.name())
+                                .and(COVERED_BY_SOURCE.eq((byte) 0)).and(SELLER_PAYOUT_ADVANCE.eq((byte) 0))
+                                .and(PAID_MINOR.gt(REFUNDED_MINOR))))
+                .orderBy(ID.desc()).limit(1)
+                .fetch(this::map).stream().findFirst();
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private CursorPage<ErrandOrder> scan(Condition predicate, String cursor, int limit) {
+        return scan(predicate, cursor, limit, ORDERS);
+    }
+
+    private CursorPage<ErrandOrder> scan(Condition predicate, String cursor, int limit, Table<?> orders) {
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate
                 : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
         List<ErrandOrder> fetched = dsl.select(COLUMNS)
-                .from(ORDERS)
+                .from(orders)
                 .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
                         .eq(ID))
                 .where(condition)
@@ -895,15 +1213,20 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 Byte.valueOf((byte) 1).equals(row.get(SELLER_PAYOUT_ADVANCE)));
     }
 
-    /** V154 来源事实：kind 为 NULL = 直接发单（历史行同形）；有 kind 必须有另外两列。 */
+    /** V154/V199 来源事实：kind 为 NULL = 直接发单（历史行同形）；历史 revision 不可重建时保持 NULL。 */
     private ErrandOrder.ErrandSource source(Record row, PublicId orderId) {
         String kind = row.get(SOURCE_KIND);
         if (kind == null || kind.isBlank()) {
+            if (row.get(SOURCE_ORDER_ID) != null || row.get(SOURCE_COUNTERPARTY_ID) != null
+                    || row.get(SOURCE_PRICING_REVISION) != null) {
+                throw new IllegalStateException("errand_order 来源事实与 source_pricing_revision 不一致: " + orderId);
+            }
             return null;
         }
         return new ErrandOrder.ErrandSource(kind,
                 requireColumn(id(row.get(SOURCE_ORDER_ID)), "source_order_id", "跑腿订单", orderId),
-                requireColumn(id(row.get(SOURCE_COUNTERPARTY_ID)), "source_counterparty_id", "跑腿订单", orderId));
+                requireColumn(id(row.get(SOURCE_COUNTERPARTY_ID)), "source_counterparty_id", "跑腿订单", orderId),
+                row.get(SOURCE_PRICING_REVISION));
     }
 
     /** V4 履约事实束：策略快照 + 完成事实（权威行）+ 争议镜像 + 门槛事实。 */
@@ -1032,13 +1355,14 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     @Override
     public EarningsBucket riderEarningsSince(long tenantId, PublicId riderId, Instant from) {
         // SUM(bigint) 在 MySQL 回 DECIMAL，按 Number 取避免类型踩坑；空集 coalesce 0
-        org.jooq.Field<?> income = org.jooq.impl.DSL.coalesce(
-                org.jooq.impl.DSL.sum(RIDER_INCOME_MINOR), org.jooq.impl.DSL.val(0L)).as("income");
-        org.jooq.Record row = dsl.select(org.jooq.impl.DSL.count().as("cnt"), income)
+        org.jooq.Field<?> settledIncome = org.jooq.impl.DSL.coalesce(
+                org.jooq.impl.DSL.sum(org.jooq.impl.DSL.when(SETTLEMENT_STATE.eq("SETTLED"), RIDER_INCOME_MINOR)
+                        .otherwise(0L)), org.jooq.impl.DSL.val(0L)).as("income");
+        org.jooq.Record row = dsl.select(org.jooq.impl.DSL.count().as("cnt"), settledIncome)
                 .from(ORDERS)
                 .where(TENANT_ID.eq(tenantId))
                 .and(RIDER_ID.eq(UuidBytes.toBytes(riderId.uuid())))
-                .and(ORDER_STATE.like("COMPLETED%"))
+                .and(ORDER_STATE.like("COMPLETED%").or(ORDER_STATE.eq("POST_COMPLETION_DISPUTE")))
                 .and(COMPLETED_AT.ge(utc(from)))
                 .fetchOne();
         if (row == null) {

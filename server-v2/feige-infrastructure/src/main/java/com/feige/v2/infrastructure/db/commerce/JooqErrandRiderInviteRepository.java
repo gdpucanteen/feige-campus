@@ -6,6 +6,7 @@ import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.selectOne;
 import static org.jooq.impl.DSL.table;
 
 import java.time.Instant;
@@ -58,7 +59,6 @@ public final class JooqErrandRiderInviteRepository implements ErrandRiderInviteR
     private static final Field<LocalDateTime> ORDER_WINDOW_END =
             field(name("errand_order", "service_window_end"), LocalDateTime.class);
     private static final Field<String> ORDER_PICKUP = field(name("errand_order", "pickup_point"), String.class);
-    private static final Field<String> ORDER_DELIVER = field(name("errand_order", "deliver_to_point"), String.class);
     private static final Field<Integer> ORDER_DISTANCE =
             field(name("errand_order", "distance_meters"), Integer.class);
 
@@ -95,14 +95,14 @@ public final class JooqErrandRiderInviteRepository implements ErrandRiderInviteR
         LocalDateTime nowUtc = utc(now);
         return dsl.select(INVITE_ID, TENANT_ID, ORDER_ID, RIDER_ID, STATUS, EXPIRES_AT, INVITED_BY, CREATED_AT,
                         UPDATED_AT, ORDER_NO, ORDER_FEE_MINOR, ORDER_CURRENCY, ORDER_WINDOW_START, ORDER_WINDOW_END,
-                        ORDER_PICKUP, ORDER_DELIVER, ORDER_DISTANCE)
+                        ORDER_PICKUP, ORDER_DISTANCE)
                 .from(TABLE)
                 .join(ORDER_TABLE).on(ORDER_PK.eq(ORDER_ID).and(ORDER_TENANT.eq(TENANT_ID)))
                 .where(TENANT_ID.eq(tenantId))
                 .and(RIDER_ID.eq(bytes(riderId)))
                 .and(STATUS.eq(ErrandRiderInvite.State.PENDING.name()))
                 .and(EXPIRES_AT.gt(nowUtc))
-                // 订单一旦有骑手，邀约就不再对任何人"待处理"（含被他自己接走的那张）
+                // 订单一旦有骑手，邀约收件箱不再对任何人"待处理"（含被他自己接走的那张）
                 .and(ORDER_RIDER.isNull())
                 .orderBy(EXPIRES_AT.asc(), CREATED_AT.asc())
                 .limit(Math.max(1, limit))
@@ -113,8 +113,19 @@ public final class JooqErrandRiderInviteRepository implements ErrandRiderInviteR
                         instant(row.get(ORDER_WINDOW_START)),
                         instant(row.get(ORDER_WINDOW_END)),
                         row.get(ORDER_PICKUP),
-                        row.get(ORDER_DELIVER),
                         row.get(ORDER_DISTANCE) == null ? 0 : row.get(ORDER_DISTANCE)));
+    }
+
+    @Override
+    public boolean hasActiveInvite(long tenantId, PublicId orderId, PublicId riderId, Instant now) {
+        return dsl.fetchExists(selectOne().from(TABLE)
+                .join(ORDER_TABLE).on(ORDER_PK.eq(ORDER_ID).and(ORDER_TENANT.eq(TENANT_ID)))
+                .where(TENANT_ID.eq(tenantId))
+                .and(ORDER_ID.eq(bytes(orderId)))
+                .and(RIDER_ID.eq(bytes(riderId)))
+                .and(STATUS.eq(ErrandRiderInvite.State.PENDING.name()))
+                .and(EXPIRES_AT.gt(utc(now)))
+                .and(ORDER_RIDER.isNull()));
     }
 
     @Override

@@ -1,8 +1,15 @@
 package com.feige.v2.web.rest.admin;
 
 import java.util.UUID;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
 
+import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandCampusZoneService;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyAudit;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyRow;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
@@ -16,6 +23,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 后台校园服务区域（6.1）交付面：真服务 + 内存仓储（与 InMemoryErrandSlaStore 同一先例）——
@@ -33,15 +44,32 @@ class V2AdminErrandZoneControllerTest {
             """.formatted(CAMPUS.value());
 
     private InMemoryErrandZoneStore store;
+    private final Map<Long, PolicyRow> policyStore = new LinkedHashMap<>();
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         store = new InMemoryErrandZoneStore();
-        ErrandCampusZoneService zones = new ErrandCampusZoneService(store, TimeProvider.fixed(
-                V2AdminEndpointHarness.T0), UnitOfWork.passthrough());
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandZoneController(zones),
-                V2AdminEndpointHarness.tenants());
+        ErrandCampusPolicyRepository policies = new ErrandCampusPolicyRepository() {
+            @Override
+            public Optional<PolicyRow> find(long tenantId) {
+                return Optional.ofNullable(policyStore.get(tenantId));
+            }
+
+            @Override
+            public boolean save(PolicyRow next, long expectedVersion, PolicyAudit audit) {
+                PolicyRow current = policyStore.get(next.tenantId());
+                if (current == null ? expectedVersion != 0 : current.version() != expectedVersion) return false;
+                policyStore.put(next.tenantId(), next);
+                return true;
+            }
+        };
+        ErrandCampusZoneService zones = new ErrandCampusZoneService(store, policies,
+                TimeProvider.fixed(V2AdminEndpointHarness.T0), UnitOfWork.passthrough());
+        ErrandApplicationService orders = mock(ErrandApplicationService.class);
+        when(orders.countsByStates(anyLong(), anySet())).thenReturn(Map.of());
+        mvc = V2AdminEndpointHarness.mvcAll(V2AdminEndpointHarness.tenants(),
+                new V2AdminErrandZoneController(zones), new V2AdminErrandSchoolPolicyController(zones, orders));
     }
 
     @Test
@@ -145,6 +173,53 @@ class V2AdminErrandZoneControllerTest {
         mvc.perform(put("/api/v2/admin/errand/zones/{id}", UUID.randomUUID())
                         .contentType("application/json").content(BODY))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("本校跑腿策略端点可读取独立于平台总开关的策略")
+    void campusPolicyReadIsAvailable() throws Exception {
+        mvc.perform(get("/api/v2/admin/errand/policy")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publishEnabled").value(true))
+                .andExpect(jsonPath("$.acceptEnabled").value(true))
+                .andExpect(jsonPath("$.timeZoneId").value("UTC"))
+                .andExpect(jsonPath("$.version").value(0))
+                .andExpect(jsonPath("$.awaitingAcceptanceCount").value(0));
+    }
+
+    @Test
+    @DisplayName("时区切换必须提交本校预览摘要，保存不改区域分钟值")
+    void timezoneChangeRequiresPreviewAndPreservesZoneMinutes() throws Exception {
+        createZone(TENANT_A, "东区");
+        String preview = mvc.perform(get("/api/v2/admin/errand/policy/timezone-preview")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("targetTimeZoneId", "Asia/Shanghai"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.zoneCount").value(1))
+                .andExpect(jsonPath("$.zones[0].openMinute").value(480))
+                .andReturn().getResponse().getContentAsString();
+        String checksum = com.jayway.jsonpath.JsonPath.read(preview, "$.checksum");
+
+        mvc.perform(put("/api/v2/admin/errand/policy")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "policy-zone-change-1")
+                        .contentType("application/json")
+                        .content("""
+                                {"publishEnabled":true,"acceptEnabled":false,"timeZoneId":"Asia/Shanghai",
+                                 "expectedVersion":0,"reason":"设置本校时区","timeZonePreviewChecksum":"%s"}
+                                """.formatted(checksum)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.acceptEnabled").value(false))
+                .andExpect(jsonPath("$.timeZoneId").value("Asia/Shanghai"))
+                .andExpect(jsonPath("$.version").value(1));
+
+        mvc.perform(get("/api/v2/admin/errand/zones")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("campusId", CAMPUS.value()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].openMinute").value(480))
+                .andExpect(jsonPath("$.items[0].closeMinute").value(1320));
     }
 
     // ------------------------------------------------------------------ 夹具

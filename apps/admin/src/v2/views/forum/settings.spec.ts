@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h, ref, watch } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import type { AdminForumSettings } from '../../api/admin'
@@ -67,6 +68,7 @@ type PageVm = {
   loadHistory: (append: boolean) => Promise<void>
   historyItems: Change[]
   historyHasMore: boolean
+  profileMenuDesignerOpen: boolean
   historyCursor: string | null
 }
 
@@ -140,6 +142,75 @@ describe('v2 论坛设置中心', () => {
     await vm.save()
     expect(mockAdminApi.updateForumSettings).not.toHaveBeenCalled()
     expect(mockElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('数字框被清空（null）不算改动、也不进 overrides：min>=1 的键不再把 0 当合法值发给服务端', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm & { draft: Record<string, number | null> }
+    // 模拟 el-input-number 清空：v-model 收到 null。social.replyPageSize 注册表 min=1、现值 10，
+    // Number(null)=0 会造成"改成了 0"的假 dirty → 一保存就 400。
+    vm.draft['social.replyPageSize'] = null
+    expect(vm.dirty).toBe(false)
+
+    vm.reason = '只调折叠阈值'
+    await vm.save()
+    expect(mockAdminApi.updateForumSettings).not.toHaveBeenCalled() // 只清空 = 无变更，不发请求
+
+    vm.draft['social.reportFoldThreshold'] = 6
+    expect(vm.dirty).toBe(true)
+    mockAdminApi.updateForumSettings.mockResolvedValue({
+      ...settingsBody(),
+      values: { ...settingsBody().values, 'social.reportFoldThreshold': 6 },
+      version: ID_VERSION + 1,
+    })
+    await vm.save()
+    await flushPromises()
+    expect(mockAdminApi.updateForumSettings).toHaveBeenCalledWith({
+      expectedVersion: ID_VERSION,
+      reason: '只调折叠阈值',
+      overrides: { 'social.reportFoldThreshold': 6 }, // 被清空的 replyPageSize 必须缺席
+    })
+    wrapper.unmount()
+  })
+
+  it('变更记录时间戳走共享 formatRfc3339（YYYY-MM-DD HH:mm），不再各自 toLocaleString', async () => {
+    // 通用 ElTable stub 渲染的是固定假行（occurredAt 为空串），格式化结果上不了屏；
+    // 这条用例换成"表把 data 行写进共享 ref、列按行渲染"的一对透传 stub，
+    // 让真实行走进列作用域插槽（不依赖 provide/inject：插槽内容的注入上下文归声明方所有）。
+    const stubRows = ref<unknown[]>([])
+    const TableWithData = defineComponent({
+      props: ['data'],
+      setup(props) {
+        watch(() => props.data, (value) => { stubRows.value = Array.isArray(value) ? value : [] }, { immediate: true })
+        return {}
+      },
+      template: '<div class="el-table"><slot /></div>',
+    })
+    const ColumnWithRows = defineComponent({
+      setup(_, { slots }) {
+        return () => stubRows.value.map((row, index) => h('div', { class: 'el-table-column' }, slots.default?.({ row, index })))
+      },
+    })
+    mockAdminApi.getForumSettingChanges.mockResolvedValueOnce({
+      items: [{
+        id: 'c-fmt', actorId: 'actor-1', reason: '格式钉子',
+        before: 'a=1', after: 'a=2', occurredAt: '2026-11-10T04:05:00Z',
+      }],
+      nextCursor: null, hasMore: false,
+    })
+    const mod = await import('./settings.vue')
+    const wrapper = mount(mod.default, createGlobalConfig({ stubs: { ElTable: TableWithData, ElTableColumn: ColumnWithRows } }))
+    await flushPromises()
+    const vm = wrapper.vm as unknown as PageVm
+    await vm.openHistory()
+    await flushPromises()
+    const text = wrapper.text()
+    const at = new Date('2026-11-10T04:05:00Z')
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const expected = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+    expect(text).toContain(expected)
+    expect(text).not.toContain('2026-11-10T04:05:00Z') // 解析失败才原样回退；正常路径必须已格式化
     wrapper.unmount()
   })
 
@@ -265,6 +336,72 @@ describe('v2 论坛设置中心', () => {
     await flushPromises()
     expect(vm.historyItems).toEqual([])
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('审计查询不可用'))
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 2026-11-22：通知中心类目入口版式（notifications.layoutMode）。
+ * 注册表未下发该键时按默认宫格 1 展示、不算脏；选中别的档才进 overrides。
+ */
+describe('通知中心版式设置', () => {
+  it('默认宫格、不误报脏；切到 2×4 卡片只提交这一枚键', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    expect(vm.draft['notifications.layoutMode']).toBe(1)
+    expect(vm.dirty).toBe(false)
+
+    vm.reason = '通知页换横向卡片'
+    vm.draft['notifications.layoutMode'] = 2
+    mockAdminApi.updateForumSettings.mockResolvedValue({
+      ...settingsBody(),
+      values: { ...settingsBody().values, 'notifications.layoutMode': 2 },
+      version: ID_VERSION + 1,
+    })
+    await vm.save()
+    await flushPromises()
+    expect(mockAdminApi.updateForumSettings).toHaveBeenCalledWith({
+      expectedVersion: ID_VERSION,
+      reason: '通知页换横向卡片',
+      overrides: { 'notifications.layoutMode': 2 },
+    })
+    expect(vm.draft['notifications.layoutMode']).toBe(2)
+    wrapper.unmount()
+  })
+})
+
+describe('个人中心入口版式设置', () => {
+  it('默认分组宫格、不误报脏；切到 2 列横卡只提交 profile.menuLayout', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    expect(vm.draft['profile.menuLayout']).toBe(1)
+    expect(vm.dirty).toBe(false)
+
+    vm.reason = '我的页入口改横卡'
+    vm.draft['profile.menuLayout'] = 2
+    mockAdminApi.updateForumSettings.mockResolvedValue({
+      ...settingsBody(),
+      values: { ...settingsBody().values, 'profile.menuLayout': 2 },
+      version: ID_VERSION + 1,
+    })
+    await vm.save()
+    await flushPromises()
+    expect(mockAdminApi.updateForumSettings).toHaveBeenCalledWith({
+      expectedVersion: ID_VERSION,
+      reason: '我的页入口改横卡',
+      overrides: { 'profile.menuLayout': 2 },
+    })
+    expect(vm.draft['profile.menuLayout']).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('设置中心与低代码编辑器共用入口编排：按钮可打开、状态可驱动', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    const openButton = wrapper.find('[data-test="open-profile-menu-designer"]')
+    expect(openButton.exists()).toBe(true)
+    await openButton.trigger('click')
+    expect(vm.profileMenuDesignerOpen).toBe(true)
     wrapper.unmount()
   })
 })

@@ -39,9 +39,10 @@ class JooqConversationRepositoryTest {
     private static final Field<Boolean> PENDING_REQUEST = field(name("pending_request"), Boolean.class);
     private static final Field<Boolean> REQUEST_HIDDEN = field(name("request_hidden"), Boolean.class);
     private static final Field<byte[]> OPENER_ID = field(name("opener_id"), byte[].class);
+    private static final Field<byte[]> LISTING_ID = field(name("listing_id"), byte[].class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, PARTICIPANT_A, PARTICIPANT_B, LAST_MESSAGE_AT, CREATED_AT,
-            VERSION, PENDING_REQUEST, REQUEST_HIDDEN, OPENER_ID};
+            VERSION, PENDING_REQUEST, REQUEST_HIDDEN, OPENER_ID, LISTING_ID};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -117,7 +118,7 @@ class JooqConversationRepositoryTest {
         Conversation conversation = conversation();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(conversation.id().uuid()), TENANT,
                 UuidBytes.toBytes(conversation.firstParticipant().uuid()),
-                UuidBytes.toBytes(conversation.secondParticipant().uuid()), null, UTC_T0, 1L, false, false, null});
+                UuidBytes.toBytes(conversation.secondParticipant().uuid()), null, UTC_T0, 1L, false, false, null, null});
 
         Conversation found = repository.findBetween(conversation.firstParticipant(),
                 conversation.secondParticipant(), TENANT).orElseThrow();
@@ -143,6 +144,14 @@ class JooqConversationRepositoryTest {
         assertThat(sql).contains("`tenant_id` = ?");
         assertThat(sql).contains("`participant_a` = ?");
         assertThat(sql).contains("`participant_b` = ?");
+    }
+
+    @Test
+    void listingScopedReadIncludesListingAndTenantConditions() {
+        db.enqueueEmptySelect();
+        repository.findBetween(PublicId.random(), PublicId.random(), TENANT, PublicId.random());
+        assertThat(db.last().normalised()).contains("`conversation`.`listing_id` = ?")
+                .contains("`conversation`.`tenant_id` = ?");
     }
 
     @Test
@@ -192,7 +201,7 @@ class JooqConversationRepositoryTest {
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(conversation.id().uuid()), TENANT,
                 UuidBytes.toBytes(conversation.firstParticipant().uuid()),
                 UuidBytes.toBytes(conversation.secondParticipant().uuid()),
-                LocalDateTime.ofInstant(T0.plusSeconds(9), ZoneOffset.UTC), UTC_T0, 3L, false, false, null});
+                LocalDateTime.ofInstant(T0.plusSeconds(9), ZoneOffset.UTC), UTC_T0, 3L, false, false, null, null});
 
         Conversation restored = repository.findById(conversation.id()).orElseThrow();
         assertThat(restored.firstParticipant()).isEqualTo(conversation.firstParticipant());

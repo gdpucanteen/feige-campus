@@ -53,9 +53,12 @@
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colActions')" width="200" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" type="danger" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'REMOVED')">{{ t('admin.v2.ratings.hide') }}</el-button>
-              <el-button size="small" type="success" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'UPHELD')">{{ t('admin.v2.ratings.restore') }}</el-button>
-              <el-button size="small" type="warning" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'EDITED')">{{ t('admin.v2.ratings.rewrite') }}</el-button>
+              <!-- 按状态门控（2026-11-15）：三键此前对任意状态恒显，对 HIDDEN 点隐藏/对 PUBLISHED
+                   点恢复必吃 409。服务端语义：隐藏/改写只对 PUBLISHED、恢复只对 HIDDEN 成立
+                   （2026-11-19 收窄：DELETED 行的恢复必 409，不再渲染必失败入口）。 -->
+              <el-button v-if="asRow(row).state === 'PUBLISHED'" size="small" type="danger" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'REMOVED')">{{ t('admin.v2.ratings.hide') }}</el-button>
+              <el-button v-if="asRow(row).state === 'HIDDEN'" size="small" type="success" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'UPHELD')">{{ t('admin.v2.ratings.restore') }}</el-button>
+              <el-button v-if="asRow(row).state === 'PUBLISHED'" size="small" type="warning" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'EDITED')">{{ t('admin.v2.ratings.rewrite') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -115,6 +118,7 @@ import {
   ratingAppealStateText,
 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+import { V2ApiError } from '../../api/client'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
@@ -204,6 +208,11 @@ async function confirm(): Promise<void> {
   }
   const result = await list.runAction(() => moderateRating(body))
   if (!result.ok) {
+    // 409 = 两人先后操作同一行（乐观锁/状态机拒绝）：先重拉拿到最新状态再播报，
+    // 否则界面停留在陈旧行上，管理员再点一次还是 409。
+    if (result.cause instanceof V2ApiError && result.cause.httpStatus === 409) {
+      await list.reload()
+    }
     ElMessage.error(describeActionFailure(result.cause))
     return
   }

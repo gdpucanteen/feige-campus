@@ -47,6 +47,7 @@ const { mockApp, mockTaro, mockApiClient, realtimeMock, mockSilentLogin } = vi.h
   realtimeMock: {
     startRealtimeNotifications: vi.fn(),
     stopRealtimeNotifications: vi.fn(),
+    subscribeRealtimeChat: vi.fn(() => vi.fn()),
     onRealtimeNotification: vi.fn(() => vi.fn()),
   },
 }))
@@ -116,20 +117,26 @@ describe('app entry', () => {
   // 宿主（@tarojs/router）在运行期把 `.taro_page{max-height:100vh}` 插进 <style>，晚于本表
   // 产物，同特异性下会赢 ⇒ 覆盖必须 !important。这两条一旦被删，症状只在真机 iOS 出现，
   // 测试环境永远看不到——只能靠源扫描兜住。
-  it('app.scss 用 dvh 覆盖宿主的 100vh（含 tabBar 页的扣减）', () => {
+  it('app.scss 用 dvh 覆盖宿主的 100vh，tab 页用尾部占位把内容顶出玻璃底栏', () => {
     const scss = readFileSync(resolve(process.cwd(), 'src', 'app.scss'), 'utf8')
     const supportsBlock = scss.match(/@supports \(height: 100dvh\) \{[\s\S]*?\n\}/)?.[0] ?? ''
     expect(supportsBlock).not.toBe('')
     expect(supportsBlock).toContain('min-height: 100dvh')
     expect(supportsBlock).toMatch(/max-height: 100dvh !important/)
-    // 底栏扣减只在窄屏媒体查询里做一次：页面 max-height 减去"渲染后的底栏真实高度"，
-    // body 不再留第二份 padding（两份叠加会造出约 98px 的幽灵外层滚动，切页抖动）。
-    const narrowBlock = scss.match(/@media screen and \(max-width: 899px\) \{[\s\S]*?\n\}/)?.[0] ?? ''
-    expect(narrowBlock).toContain('--feige-nav-height')
-    expect(narrowBlock).toContain('body { padding-bottom: 0')
+    // 页面铺满视口（内容从玻璃后面滚过），不能再按底栏高度把页面挖空——挖空后玻璃下面
+    // 只有 body 底色，backdrop-filter 糊的是空墙。末条内容用 ::after 的真实栏高占位顶出。
+    const pageBlock = scss.match(/body \.taro_page \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(pageBlock).toMatch(/max-height: 100vh !important/)
+    expect(pageBlock).toMatch(/max-height: 100dvh !important/)
+    expect(pageBlock).not.toContain('calc(100dvh - var(--feige-nav-height))')
+    const tail = scss.match(/body\.h5-tab-on \.taro_page::after \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(tail).toContain('--feige-nav-height')
     const shell = readFileSync(resolve(process.cwd(), 'src', 'app.ts'), 'utf8')
     // 变量必须是"渲染后的真实高度"（含 padding/边框/安全区），写死配置值会让内容被底栏压住
     expect(shell).toContain('--feige-nav-height')
+    // 选中态换大图标/粗描边会改变真实栏高，syncNav 后必须重算避让值，不能只量未选中态。
+    expect(shell).toMatch(/applyNavTheme\(\)\r?\n {4}\/\/ 选中态换图标尺寸\/描边粗细会改变真实栏高/)
+    expect(shell).toContain('applyNavReserve()')
     expect(shell).toContain('getBoundingClientRect')
     // rpx 换算基准钉在手机宽度：按整屏宽度算会把桌面底栏放大到 1.5~2 倍
     expect(shell).toContain('H5_NAV_DESIGN_MAX_WIDTH')
@@ -137,6 +144,63 @@ describe('app entry', () => {
     expect(shell).toContain("addEventListener('resize'")
     // 100vh 必须保留在 @supports 之外，作为不支持 dvh 的浏览器兜底
     expect(scss).toMatch(/(?<!d)100vh/)
+    // 液态玻璃折射：滤镜只挂在 CSS.supports 通过的浏览器上，CSS 里必须有独立的 class 分支，
+    // 否则 Safari/iOS 会把整条 backdrop-filter 判非法、连模糊都掉光
+    expect(shell).toContain('h5-liquid-refraction')
+    expect(shell).toContain('CSS.supports')
+    expect(shell).toContain('feImage')
+    expect(shell).toContain('feDisplacementMap')
+    expect(shell).toContain('toDataURL')
+    expect(scss).toContain('#h5-bottomnav.is-liquid-refract')
+    // 关掉液态不能只清 background：base 的 blur/高光伪元素/投影/悬浮边距仍在，视觉上还是玻璃。
+    // DOM 必须落 is-solid，CSS 必须整套清掉 backdrop-filter 与双层伪元素，并改成贴底通栏。
+    expect(shell).toContain("classList.toggle('is-solid', !glassEnabled)")
+    const solidBlock = scss.match(/#h5-bottomnav\.is-solid \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(solidBlock).not.toBe('')
+    expect(solidBlock).toContain('backdrop-filter: none')
+    expect(solidBlock).toContain('border-radius: 0')
+    expect(scss).toMatch(/#h5-bottomnav\.is-solid::before,\s*\n#h5-bottomnav\.is-solid::after \{ display: none; \}/)
+    expect(scss).toContain('#h5-bottomnav.is-solid .h5-bottomnav-item.is-active')
+    // 关掉液态后，布局/字号/红点/发布键这些共用参数仍要写入 DOM；
+    // 发布键不能借白底玻璃色（原生白底下会隐形），必须取本槽选中色。
+    expect(shell).toContain('applyGlassVars(false)')
+    expect(shell).toContain('--nav-create-fill')
+    expect(scss).toContain('#h5-bottomnav.is-solid .h5-bottomnav-item--create')
+    // 高度是下限：8px 描边/放大图标时内容会比配置高度高，不能把选中胶囊底边裁出屏幕。
+    expect(shell).toContain("bottom.style.height = 'auto'")
+    expect(shell).toContain('bottom.style.minHeight')
+    // 逐项选中态形状与未选中透明度：必须在 DOM 上按槽位落 data-active-style，
+    // CSS 的 pill/glow/underline/none 四个分支和 idle 透明度都要在，不能只画全局一种。
+    expect(shell).toContain('bItem.dataset.activeStyle = activeStyle')
+    expect(shell).toContain('--nav-item-idle-opacity')
+    expect(shell).toContain('item.activeBgColor || onColor')
+    expect(shell).toContain('item.activeBgOpacity')
+    expect(shell).toContain('item.activeBorderOpacity')
+    expect(shell).toContain('item.glowOpacity')
+    expect(shell).toContain('item.glowRadius')
+    expect(shell).toContain('item.idleStyle')
+    expect(shell).toContain('item.idleBgOpacity')
+    expect(shell).toContain('--nav-item-underline-width')
+    expect(scss).toContain('text-decoration-thickness: var(--nav-item-underline-width')
+    expect(scss).toContain('[data-active-style="underline"]')
+    expect(scss).toContain('[data-active-style="pill"]')
+    expect(scss).toContain('[data-active-style="glow"]')
+    expect(scss).toContain('[data-active-style="none"]')
+    expect(scss).toContain('--nav-item-idle-opacity')
+    // Chromium 里把 `url(...) blur(...)` 写在同一个 backdrop-filter 会丢掉 blur：
+    // 父层只做 blur+saturate，SVG 折射另起 .h5-bottomnav-refract 子层，两者不得混写。
+    const navBlock = scss.match(/#h5-bottomnav \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(navBlock).toContain('backdrop-filter: blur(')
+    expect(navBlock).not.toContain('url(#h5-liquid-refraction)')
+    const refractBlock = scss.match(/^\.h5-bottomnav-refract \{[\s\S]*?\n\}/m)?.[0] ?? ''
+    expect(refractBlock).toContain('url(#h5-liquid-refraction)')
+    expect(refractBlock).not.toContain('blur(')
+    // 换页闪帧回归（2026-11-22 话题广场）：旧页还在屏上时不得提前摘底栏；
+    // 新页在 taro_page_show 之前必须不可见，避免它在视口右缘的 1px 发丝边闪一下。
+    expect(shell).toContain('scheduleRouteChrome')
+    expect(shell).toContain('routePageReady')
+    expect(scss).toContain('.taro_page.taro_navigation_page:not(.taro_page_show)')
+    expect(scss).toMatch(/visibility:\s*hidden\s*!important/)
   })
 
   // F1 任务 1：底栏五槽 = 广场 / 消息 / 发布 / 通知 / 我的，两端顺序、路径、key 必须一致。
@@ -154,6 +218,33 @@ describe('app entry', () => {
     expect(weapp.map((i) => i.path)).toEqual(h5.map((i) => i.path))
     // 第 2 槽必须落到 tab 页 dm-list：它不是 tab 页的话 switchTab 会被微信拒
     expect(h5[1]?.path).toBe('/v2/pages/dm-list/index')
+    // 逐项选中态在微信原生底栏也必须消费：不然 H5 配了 pill/glow，真机全变一种样子。
+    const weappSrc = readFileSync(resolve(process.cwd(), 'src', 'custom-tab-bar', 'index.js'), 'utf8')
+    expect(weappSrc).toContain('activeStyle')
+    expect(weappSrc).toContain('idleOpacity')
+    expect(weappSrc).toContain('item.activeBgOpacity')
+    expect(weappSrc).toContain('item.activeBorderOpacity')
+    expect(weappSrc).toContain('activeBorderColor')
+    expect(weappSrc).toContain('activeBorderWidth')
+    expect(weappSrc).toContain('item.underlineWidth')
+    expect(weappSrc).toContain('item.glowOpacity')
+    expect(weappSrc).toContain('item.glowRadius')
+    expect(weappSrc).toContain('item.idleStyle')
+    expect(weappSrc).toContain('item.idleBgOpacity')
+    expect(weappSrc).toContain('item.idleBgColor')
+    expect(weappSrc).toContain('item.badgeColor')
+    expect(weappSrc).toContain('item.badgeSize')
+    expect(weappSrc).toContain('item.selectedIconSize')
+    expect(weappSrc).toContain('drop-shadow')
+    expect(weappSrc).toContain('text-decoration:underline')
+    // 逐项文字开关/字号/固定宽度与共用布局参数也必须消费；只读 id 不读这些，
+    // 后台“每个地方都能改”在微信真机上会有一半滑杆没反应。
+    expect(weappSrc).toContain('it.labelVisible')
+    expect(weappSrc).toContain('it.labelFontSize')
+    expect(weappSrc).toContain('it.slotWidth')
+    expect(weappSrc).toContain('parseLayout(source.glass)')
+    expect(weappSrc).toContain('lay.createWidth')
+    expect(weappSrc).toContain('lay.activeIconScale')
   })
 
   it('dm-list 登记在 tabBar.list（微信约束：tab 页必须在主包）', () => {

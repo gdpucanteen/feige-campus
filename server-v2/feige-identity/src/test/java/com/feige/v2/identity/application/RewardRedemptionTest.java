@@ -73,7 +73,7 @@ class RewardRedemptionTest {
     void redeemTakesOneUnitAndOneDeduction() {
         PublicId rewardId = givenReward("COFFEE", 300, 10, 1);
 
-        RewardApplicationService.RedeemResult result = service.redeem(SCHOOL, account, "coffee", KEY);
+        RewardApplicationService.RedeemResult result = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "coffee", KEY);
 
         assertThat(result.replayed()).isFalse();
         assertThat(result.redemption().costPoints()).isEqualTo(300);
@@ -92,8 +92,8 @@ class RewardRedemptionTest {
     void sameIdempotencyKeyReplaysFirstRedemption() {
         PublicId rewardId = givenReward("COFFEE", 300, 10, 5);
 
-        RewardApplicationService.RedeemResult first = service.redeem(SCHOOL, account, "COFFEE", KEY);
-        RewardApplicationService.RedeemResult second = service.redeem(SCHOOL, account, "COFFEE", KEY);
+        RewardApplicationService.RedeemResult first = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY);
+        RewardApplicationService.RedeemResult second = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY);
 
         assertThat(second.replayed()).isTrue();
         assertThat(second.redemption().id()).isEqualTo(first.redemption().id());
@@ -106,10 +106,10 @@ class RewardRedemptionTest {
     void anotherKeyIsANewRedemptionUpToTheLimit() {
         PublicId rewardId = givenReward("COFFEE", 300, 10, 2);
 
-        service.redeem(SCHOOL, account, "COFFEE", "reward-key-0001");
-        service.redeem(SCHOOL, account, "COFFEE", "reward-key-0002");
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "reward-key-0001");
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "reward-key-0002");
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "COFFEE", "reward-key-0003"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "reward-key-0003"))
                 .isInstanceOf(V2Exception.class)
                 .extracting(RewardRedemptionTest::codeOf)
                 .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
@@ -122,7 +122,7 @@ class RewardRedemptionTest {
         PublicId rewardId = givenReward("STICKER", 50, null, 50);
 
         for (int i = 1; i <= 30; i++) {
-            service.redeem(SCHOOL, PublicId.random(), "STICKER", "sticker-key-" + i);
+            service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "STICKER", "sticker-key-" + i);
         }
 
         assertThat(rewards.catalog.get(rewardId).stockUsed()).isEqualTo(30);
@@ -135,9 +135,9 @@ class RewardRedemptionTest {
     @DisplayName("库存卖完：409 且不落凭证、不扣分")
     void soldOutRejectsBeforeAnyRedemptionRow() {
         PublicId rewardId = givenReward("LASTBAG", 300, 1, 5);
-        service.redeem(SCHOOL, PublicId.random(), "LASTBAG", "bag-key-00000001");
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "LASTBAG", "bag-key-00000001");
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "LASTBAG", KEY))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "LASTBAG", KEY))
                 .isInstanceOf(V2Exception.class)
                 .extracting(RewardRedemptionTest::codeOf)
                 .isEqualTo(ErrorCode.CONFLICT);
@@ -152,7 +152,7 @@ class RewardRedemptionTest {
         PublicId rewardId = givenReward("BICYCLE", 5_000, 3, 1);
         ledger.seed = 1_200;
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "BICYCLE", KEY))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "BICYCLE", KEY))
                 .isInstanceOf(V2Exception.class)
                 .hasMessageContaining("还差 3800 分");
         assertThat(rewards.catalog.get(rewardId).stockUsed()).isZero();
@@ -169,14 +169,14 @@ class RewardRedemptionTest {
         PublicId foreign = insert(new GrowthReward(PublicId.random(), OTHER_SCHOOL, "OTHERS", "别校的奖励", null,
                 10, 5, 0, 1, null, null, GrowthReward.ACTIVE, T0, T0, 1L));
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "CLOSED", KEY))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "CLOSED", KEY))
                 .hasMessageContaining("已下架");
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "FUTURE", KEY))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "FUTURE", KEY))
                 .hasMessageContaining("尚未开兑");
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "OVER", KEY))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "OVER", KEY))
                 .hasMessageContaining("已过期");
         for (String code : List.of("NOSUCH", "OTHERS")) {
-            assertThatThrownBy(() -> service.redeem(SCHOOL, account, code, KEY))
+            assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), code, KEY))
                     .isInstanceOf(V2Exception.class)
                     .extracting(RewardRedemptionTest::codeOf)
                     .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
@@ -192,11 +192,11 @@ class RewardRedemptionTest {
     void missingOrMalformedIdempotencyKeyIsRejected() {
         givenReward("COFFEE", 300, 10, 1);
 
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "COFFEE", null))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", null))
                 .isInstanceOf(V2Exception.class)
                 .extracting(RewardRedemptionTest::codeOf)
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "COFFEE", "短"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "短"))
                 .isInstanceOf(V2Exception.class)
                 .extracting(RewardRedemptionTest::codeOf)
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -210,7 +210,7 @@ class RewardRedemptionTest {
     void fulfillMarksVoucherAndIsIdempotent() {
         givenReward("COFFEE", 300, 10, 1);
         PublicId operator = PublicId.random();
-        RewardApplicationService.RedeemResult result = service.redeem(SCHOOL, account, "COFFEE", KEY);
+        RewardApplicationService.RedeemResult result = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY);
         String claim = result.redemption().claimCode();
 
         RewardApplicationService.RedemptionView fulfilled = service.fulfill(SCHOOL, operator, claim);
@@ -230,7 +230,7 @@ class RewardRedemptionTest {
     @DisplayName("核销码输入归一：小写与易混字符（I/L→1、O→0）都指向同一张单")
     void claimCodeInputIsNormalized() {
         givenReward("COFFEE", 300, 10, 1);
-        String claim = service.redeem(SCHOOL, account, "COFFEE", KEY).redemption().claimCode();
+        String claim = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY).redemption().claimCode();
         String sloppy = ("  " + claim + "  ").replace('1', 'I').replace('0', 'O').toLowerCase();
 
         assertThat(service.fulfill(SCHOOL, PublicId.random(), sloppy).claimCode()).isEqualTo(claim);
@@ -240,7 +240,7 @@ class RewardRedemptionTest {
     @DisplayName("撤销：还一件库存并退分；重复撤销幂等；已核销撤不掉")
     void cancelReturnsStockAndPoints() {
         PublicId rewardId = givenReward("COFFEE", 300, 10, 1);
-        RewardApplicationService.RedeemResult result = service.redeem(SCHOOL, account, "COFFEE", KEY);
+        RewardApplicationService.RedeemResult result = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY);
         PublicId redemptionId = PublicId.parse(result.redemption().id());
 
         RewardApplicationService.RedemptionView cancelled = service.cancel(SCHOOL, redemptionId);
@@ -253,7 +253,7 @@ class RewardRedemptionTest {
         assertThat(service.cancel(SCHOOL, redemptionId).state()).isEqualTo(RewardRedemption.CANCELLED);
 
         PublicId second = PublicId.parse(
-                service.redeem(SCHOOL, account, "COFFEE", "reward-key-0009").redemption().id());
+                service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "reward-key-0009").redemption().id());
         service.fulfill(SCHOOL, PublicId.random(), claimCodeOf(second));
         assertThatThrownBy(() -> service.cancel(SCHOOL, second))
                 .isInstanceOf(V2Exception.class)
@@ -264,10 +264,10 @@ class RewardRedemptionTest {
     @DisplayName("撤销后额度让出来：同一人可再兑一次（未撤销行才占额度）")
     void cancelledRedemptionFreesTheQuota() {
         PublicId rewardId = givenReward("COFFEE", 300, 10, 1);
-        PublicId first = PublicId.parse(service.redeem(SCHOOL, account, "COFFEE", KEY).redemption().id());
+        PublicId first = PublicId.parse(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY).redemption().id());
         service.cancel(SCHOOL, first);
 
-        PublicId again = PublicId.parse(service.redeem(SCHOOL, account, "COFFEE", "reward-key-0002")
+        PublicId again = PublicId.parse(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "reward-key-0002")
                 .redemption().id());
 
         assertThat(rewards.catalog.get(rewardId).stockUsed()).isEqualTo(1);
@@ -289,7 +289,7 @@ class RewardRedemptionTest {
                 1, 1, 1, null, null, GrowthReward.CLOSED, T0, T0, 1L));
         insert(new GrowthReward(PublicId.random(), OTHER_SCHOOL, "OTHERS", "别校的", null, 10,
                 1, 0, 1, null, null, GrowthReward.ACTIVE, T0, T0, 1L));
-        service.redeem(SCHOOL, account, "MUG", KEY);
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG", KEY);
 
         RewardApplicationService.CatalogView view = service.catalog(SCHOOL, account);
 
@@ -313,9 +313,9 @@ class RewardRedemptionTest {
         givenReward("COFFEE", 300, 10, 10);
         List<String> mine = new ArrayList<>();
         for (int i = 1; i <= 3; i++) {
-            mine.add(service.redeem(SCHOOL, account, "COFFEE", "mine-key-" + i).redemption().id());
+            mine.add(service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "mine-key-" + i).redemption().id());
         }
-        String foreign = service.redeem(SCHOOL, PublicId.random(), "COFFEE", "mine-key-others")
+        String foreign = service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, PublicId.random()), "COFFEE", "mine-key-others")
                 .redemption().id();
 
         List<String> read = new ArrayList<>();
@@ -350,7 +350,7 @@ class RewardRedemptionTest {
     @DisplayName("改目录：库存不能降到已兑数量以下；不限量要显式表态；缺席=不改")
     void updateRespectsSoldUnitsAndExplicitUnlimited() {
         PublicId rewardId = givenReward("COFFEE", 300, 3, 1);
-        service.redeem(SCHOOL, account, "COFFEE", KEY);
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", KEY);
 
         assertThatThrownBy(() -> service.updateReward(SCHOOL, rewardId, null, null, null, 0, null, null, null, null, null))
                 .isInstanceOf(V2Exception.class)
@@ -369,7 +369,7 @@ class RewardRedemptionTest {
                 service.updateReward(SCHOOL, rewardId, null, null, null, null, null, null, null, null,
                         GrowthReward.CLOSED);
         assertThat(offShelf.state()).isEqualTo(GrowthReward.CLOSED);
-        assertThatThrownBy(() -> service.redeem(SCHOOL, account, "COFFEE", "reward-key-0002"))
+        assertThatThrownBy(() -> service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "COFFEE", "reward-key-0002"))
                 .hasMessageContaining("已下架");
     }
 
@@ -381,8 +381,8 @@ class RewardRedemptionTest {
         givenReward("MUG", 400, 10, 10);
         PublicId coffeeAccount = PublicId.random();
         RewardApplicationService.RedemptionView pending =
-                service.redeem(SCHOOL, coffeeAccount, "COFFEE", "adm-key-0001").redemption();
-        service.redeem(SCHOOL, coffeeAccount, "MUG", "adm-key-0002");
+                service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, coffeeAccount), "COFFEE", "adm-key-0001").redemption();
+        service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, coffeeAccount), "MUG", "adm-key-0002");
         service.fulfill(SCHOOL, PublicId.random(), pending.claimCode());
 
         assertThat(service.adminRedemptions(SCHOOL, null, 20, null).items()).hasSize(2);
@@ -395,7 +395,7 @@ class RewardRedemptionTest {
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
         // 已撤销的凭证核不掉：柜台不能凭一张已经退分的单子发货
         PublicId cancelled = PublicId.parse(
-                service.redeem(SCHOOL, account, "MUG", "adm-key-0003").redemption().id());
+                service.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG", "adm-key-0003").redemption().id());
         String cancelledClaim = rewards.redemptions.get(cancelled).claimCode();
         service.cancel(SCHOOL, cancelled);
         assertThatThrownBy(() -> service.fulfill(SCHOOL, PublicId.random(), cancelledClaim))

@@ -21,6 +21,7 @@ export const MONEY_PATHS = {
   payments: '/api/v2/payments',
   payment: (id: string) => `/api/v2/payments/${id}`,
   refund: (id: string) => `/api/v2/payments/${id}/refund`,
+  latestRefund: (id: string) => `/api/v2/payments/${id}/refunds/latest`,
   refundDetail: (id: string) => `/api/v2/refunds/${id}`,
   withdrawals: '/api/v2/withdrawals',
   withdrawalCapability: '/api/v2/withdrawals/capability',
@@ -53,6 +54,11 @@ export function getPayment(paymentId: string, options?: RequestOptions): Promise
 
 export function refundPayment(paymentId: string, body: Schemas['RefundCreateRequest'], options?: RequestOptions): Promise<RefundOrder> {
   return apiClient.post<RefundOrder>(MONEY_PATHS.refund(paymentId), body, { skipRetry: true, ...options })
+}
+
+export function getLatestRefund(paymentId: string, options?: RequestOptions): Promise<RefundOrder | null> {
+  return apiClient.get<RefundOrder | undefined>(MONEY_PATHS.latestRefund(paymentId), undefined, { skipCache: true, ...options })
+    .then((refund) => refund ?? null)
 }
 
 export function getRefund(refundId: string, options?: RequestOptions): Promise<RefundOrder> {

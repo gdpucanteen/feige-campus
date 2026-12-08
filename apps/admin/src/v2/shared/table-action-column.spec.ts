@@ -26,7 +26,12 @@ const ACTION_LABEL = /(操作|Actions|colActions|colAction|actions)/i
  * 2026-11-13 把它从 `fixed="right"` 改回 `fixed="left"`——它和真正的操作列一起钉在右边，
  * 会让整张表没有阅读起点。它是左固定列，不该被这条「操作列必须右固定」的门禁判红。
  */
-const ACTION_NAME_LABELS = new Set(["t('admin.v2.approvals.colAction')"])
+const ACTION_NAME_LABELS = new Set([
+  "t('admin.v2.approvals.colAction')",
+  // sanction-appeals 的 `actions` 是「被判罚的动作清单」（禁言/封禁…），是内容列不是行操作列；
+  // 真正的操作列 `colActions` 已 width + fixed=right，这里不该被同一条门禁判红。
+  "t('admin.v2.sanctionAppeals.actions')",
+])
 
 function walkVue(dir: string, acc: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

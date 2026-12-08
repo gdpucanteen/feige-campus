@@ -89,6 +89,9 @@ public final class DurableJobRunner {
                     job.progressed(progress.cursor(), time.now());
                     progressing++;
                 }
+            } catch (DeferUntil ex) {
+                job.progressed(job.cursor(), ex.resumeAt());
+                progressing++;
             } catch (NeedsHumanIntervention ex) {
                 job.block(time.now(), ex.getMessage());
                 blocked++;
@@ -106,6 +109,20 @@ public final class DurableJobRunner {
             }
         }
         return new BatchResult(jobType, claimed.size(), succeeded, progressing, retrying, failed, blocked, lost);
+    }
+
+    /** 业务窗口尚未开放时延后同一任务，保留游标和失败重试预算。 */
+    public static final class DeferUntil extends RuntimeException {
+        private final Instant resumeAt;
+
+        public DeferUntil(Instant resumeAt) {
+            super("任务延后至 " + resumeAt);
+            this.resumeAt = Objects.requireNonNull(resumeAt, "resumeAt");
+        }
+
+        public Instant resumeAt() {
+            return resumeAt;
+        }
     }
 
     /** 任务无法自动收敛（对账差异、渠道凭据失效）：BLOCKED + 告警，不得进入下一次重试。 */

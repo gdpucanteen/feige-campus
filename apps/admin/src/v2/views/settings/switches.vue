@@ -61,6 +61,7 @@ import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { getForumSettings, updateForumSettings } from '../../api/admin'
 import type { AdminForumSettings } from '../../api/admin'
+import { V2ApiError } from '../../api/client'
 import { describeActionFailure } from '../shared/errors'
 
 const { t } = useI18n()
@@ -243,6 +244,13 @@ async function save(): Promise<void> {
     reason.value = ''
     ElMessage.success(t('admin.v2.switches.saved', { version: saved.version }))
   } catch (cause) {
+    // 409 乐观锁冲突：版本已被人先改，不重拉基线再怎么试都是 409。
+    // 重载最新值（draft 被服务端值覆盖——重载即"已刷新最新版本"），提示核对后重试。
+    if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+      await load()
+      ElMessage.warning(t('admin.v2.forumSettings.conflictReloaded'))
+      return
+    }
     ElMessage.error(describeActionFailure(cause))
   } finally {
     saving.value = false

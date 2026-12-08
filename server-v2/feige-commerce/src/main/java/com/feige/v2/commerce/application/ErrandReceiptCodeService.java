@@ -147,7 +147,7 @@ public class ErrandReceiptCodeService {
                     ErrorCode.CONFLICT, "收货码重生成正在处理中，请稍后重试");
             String plain = codec.generate();
             Invariant.check(codes.reset(tenantId, orderId, codec.hash(plain), codec.saltVersion(),
-                    order.policy().receiptCodeMaxAttempts(), now, current.version()),
+                    encryptForDisplay(order, plain), order.policy().receiptCodeMaxAttempts(), now, current.version()),
                     ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "收货码已被并发修改，请重试");
             idempotency.complete(scopedKey, orderId, now);
             return plain;
@@ -213,6 +213,31 @@ public class ErrandReceiptCodeService {
     }
 
     /** 管理员重置：重新生成并只通过发布者端点可见；调用方负责 capability/审批/审计。 */
+    public PublicId resetAndAudit(ActiveTenant admin, PublicId orderId,
+            com.feige.v2.contracts.idempotency.IdempotencyKey key, String reason, String approval,
+            java.util.function.Supplier<PublicId> recordAudit) {
+        String action = "errand.admin.receipt.reset";
+        String scoped = key.scopedTo(admin.actorId(), action);
+        String fingerprint = RequestFingerprint.of(admin.tenantId(), orderId, reason, approval);
+        return unitOfWork.inTransaction(() -> {
+            var existing = idempotency.lookup(scoped);
+            if (existing.isPresent()) {
+                var claim = existing.get();
+                Invariant.check(fingerprint.equals(claim.requestFingerprint()), ErrorCode.IDEMPOTENT_KEY_REUSED,
+                        "重置请求与首次请求不一致");
+                Invariant.check(claim.completed(), ErrorCode.CONFLICT, "重置正在处理");
+                return claim.resultId();
+            }
+            var claim = new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(scoped,
+                    admin.actorId(), admin.tenantId(), action, orderId, time.now(), null, fingerprint);
+            Invariant.check(idempotency.tryClaim(claim), ErrorCode.CONFLICT, "重置正在处理，请用原键重试");
+            adminReset(admin.tenantId(), orderId);
+            PublicId auditId = recordAudit.get();
+            idempotency.complete(scoped, auditId, time.now());
+            return auditId;
+        });
+    }
+
     public void adminReset(long tenantId, PublicId orderId) {
         unitOfWork.inTransaction(() -> {
             ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
@@ -221,7 +246,7 @@ public class ErrandReceiptCodeService {
                     .orElseThrow(() -> ErrorCode.ERRAND_RECEIPT_CODE_NOT_CONFIGURED.of("订单没有可重置的收货码"));
             String plain = codec.generate();
             Invariant.check(codes.reset(tenantId, orderId, codec.hash(plain), codec.saltVersion(),
-                    order.policy().receiptCodeMaxAttempts(), time.now(), current.version()),
+                    encryptForDisplay(order, plain), order.policy().receiptCodeMaxAttempts(), time.now(), current.version()),
                     ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "收货码已被并发修改，请重试");
             return null;
         });
@@ -232,7 +257,7 @@ public class ErrandReceiptCodeService {
      * 在该返回类型上不存在，交付层想泄漏也拿不到。
      */
     public Optional<ReceiptStatus> statusForAdmin(long tenantId, PublicId orderId) {
-        return codes.find(tenantId, orderId)
+        return codes.status(tenantId, orderId)
                 .map(code -> new ReceiptStatus(code.attempts(), code.maxAttempts(), code.lockedUntil(),
                         code.resetCount()));
     }

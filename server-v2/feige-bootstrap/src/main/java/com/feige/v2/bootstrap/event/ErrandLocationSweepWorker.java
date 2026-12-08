@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.event;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.ErrandLocationService;
+import com.feige.v2.commerce.application.ErrandHandoffService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,9 +25,15 @@ public final class ErrandLocationSweepWorker {
     private static final Logger log = LoggerFactory.getLogger(ErrandLocationSweepWorker.class);
 
     private final ErrandLocationService locationService;
+    private final ErrandHandoffService handoffService;
 
     public ErrandLocationSweepWorker(ErrandLocationService locationService) {
+        this(locationService, null);
+    }
+
+    public ErrandLocationSweepWorker(ErrandLocationService locationService, ErrandHandoffService handoffService) {
         this.locationService = Objects.requireNonNull(locationService, "locationService");
+        this.handoffService = handoffService;
     }
 
     @Scheduled(fixedDelayString = "${feige.v2.commerce.location-sweep.interval-ms:60000}",
@@ -34,6 +41,9 @@ public final class ErrandLocationSweepWorker {
     public void sweep() {
         sweepQuietly("stale-mark", locationService::markStaleSweep);
         sweepQuietly("retention-anonymize", locationService::anonymizeExpired);
+        if (handoffService != null) {
+            sweepQuietly("handoff-retention-anonymize", handoffService::anonymizeExpiredLocationCoordinates);
+        }
     }
 
     /** 一条扫尾失败不拖累另一条：降级为 ERROR 日志，下一轮重扫。 */

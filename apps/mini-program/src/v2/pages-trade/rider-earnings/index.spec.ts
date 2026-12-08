@@ -1,7 +1,7 @@
 /**
  * V2 骑手收益页用例（2026-10-28）：
  *  - 可提现余额（钱包）+ 今日/7天/30天桶（骑手收益端点）渲染；
- *  - 配送明细：riderEarningAmountMinor 缺席显示"待结算"，存在显示佣金；
+ *  - 配送明细：收益金额与结算状态分别呈现，只有 SETTLED 显示"已结算"；
  *  - 提现记录最近 5 条 + 去提现入口；
  *  - 全周期累计收入 = lifetime 桶真数据（与今/周/月同口径，不拿 30 天冒充累计）；
  *  - 明细首屏失败 = 页级错误态可重试；钱包/收益桶失败不拖垮整页。
@@ -43,7 +43,7 @@ function makePager(items: unknown[], hasMore = false): { next: ReturnType<typeof
 
 beforeEach(() => {
   vi.clearAllMocks()
-  moneyApi.getWallet.mockResolvedValue({ accountId: 'w1', currency: 'CNY', availableAmountMinor: 12345, frozenAmountMinor: 0, state: 'ACTIVE', updatedAt: '2026-10-28T00:00:00Z' })
+  moneyApi.getWallet.mockResolvedValue({ accountId: 'w1', currency: 'CNY', availableAmountMinor: 12345, frozenAmountMinor: 6789, state: 'ACTIVE', updatedAt: '2026-10-28T00:00:00Z' })
   tradeApi.getMyRiderEarnings.mockResolvedValue({
     today: { completedCount: 2, incomeMinor: 600, currency: 'CNY' },
     week: { completedCount: 10, incomeMinor: 3000, currency: 'CNY' },
@@ -51,7 +51,7 @@ beforeEach(() => {
     lifetime: { completedCount: 120, incomeMinor: 35000, currency: 'CNY' },
   })
   tradeApi.errandOrdersPager.mockReturnValue(makePager([
-    order('o1', { riderEarningAmountMinor: 300 }),
+    order('o1', { riderEarningAmountMinor: 300, riderEarningSettlementState: 'SETTLED' }),
     order('o2', { riderEarningAmountMinor: undefined }),
   ]))
   moneyApi.withdrawalsPager.mockReturnValue(makePager([
@@ -70,16 +70,31 @@ describe('v2 骑手收益页', () => {
   it('渲染可提现余额与三桶收益', async () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('¥123.45')
+    expect(wrapper.text()).toContain('¥67.89')
+    expect(wrapper.text()).toContain('冻结')
     expect(wrapper.text()).toContain('今日')
     expect(wrapper.text()).toContain('近 7 天')
     expect(wrapper.text()).toContain('近 30 天')
     wrapper.unmount()
   })
 
-  it('每单佣金：已结算显示金额，缺席显示待结算', async () => {
+  it('每单佣金：已结算显示金额和状态，金额缺席显示待结算', async () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('+¥3.00')
     expect(wrapper.text()).toContain('待结算')
+    wrapper.unmount()
+  })
+
+  it('收益金额已固化但结算仍在途时不得标成已结算', async () => {
+    tradeApi.errandOrdersPager.mockReturnValue(makePager([
+      order('o-pending', { riderEarningAmountMinor: 500, riderEarningSettlementState: 'SETTLEMENT_REQUESTED' }),
+    ]))
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('待结算')
+    expect(wrapper.text()).not.toContain('已结算')
+    expect(wrapper.text()).toContain('¥5.00')
     wrapper.unmount()
   })
 
@@ -129,11 +144,12 @@ describe('v2 骑手收益页 · 分支补齐', () => {
     wrapper.unmount()
   })
 
-  it('提现状态三态都有中文与独立样式（未知状态不冒充已打款）', async () => {
+  it('提现状态三态都有中文与独立样式；未知状态直出原文 + 中性样式，不冒充已失败/已打款', async () => {
     moneyApi.withdrawalsPager.mockReturnValue(makePager([
       { id: 'w1', amountMinor: 100, currency: 'CNY', status: 'REQUESTED', createdAt: '2026-10-28T02:00:00Z' },
       { id: 'w2', amountMinor: 200, currency: 'CNY', status: 'PAID', createdAt: '2026-10-28T03:00:00Z' },
-      { id: 'w3', amountMinor: 300, currency: 'CNY', status: 'SOMETHING', createdAt: '2026-10-28T04:00:00Z' },
+      { id: 'w3', amountMinor: 300, currency: 'CNY', status: 'FAILED', createdAt: '2026-10-28T04:00:00Z' },
+      { id: 'w4', amountMinor: 400, currency: 'CNY', status: 'SOMETHING', createdAt: '2026-10-28T05:00:00Z' },
     ]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
@@ -142,10 +158,12 @@ describe('v2 骑手收益页 · 分支补齐', () => {
     }
     expect(vm.withdrawStatusLabel('REQUESTED')).toContain('审核')
     expect(vm.withdrawStatusLabel('PAID')).toContain('打款')
-    expect(vm.withdrawStatusLabel('SOMETHING')).toBeTruthy()
+    expect(vm.withdrawStatusLabel('FAILED')).toContain('失败')
+    expect(vm.withdrawStatusLabel('SOMETHING')).toBe('SOMETHING')
     expect(vm.withdrawStatusClass('REQUESTED')).toBe('v2-re__withdraw-status--pending')
     expect(vm.withdrawStatusClass('PAID')).toBe('v2-re__withdraw-status--paid')
-    expect(vm.withdrawStatusClass('SOMETHING')).toBe('v2-re__withdraw-status--failed')
+    expect(vm.withdrawStatusClass('FAILED')).toBe('v2-re__withdraw-status--failed')
+    expect(vm.withdrawStatusClass('SOMETHING')).toBe('v2-re__withdraw-status--pending')
     wrapper.unmount()
   })
 

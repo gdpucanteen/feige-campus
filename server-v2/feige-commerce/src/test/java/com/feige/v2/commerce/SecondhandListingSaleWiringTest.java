@@ -1,6 +1,7 @@
 package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +22,7 @@ import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
@@ -109,6 +111,23 @@ class SecondhandListingSaleWiringTest {
         assertThat(state()).as("成交后商品必须是 SOLD，否则会继续出现在在售列表里")
                 .isEqualTo(SecondhandListing.State.SOLD);
         assertThat(SecondhandListing.State.SOLD.countsTowardQuota()).isFalse();
+    }
+
+    @Test
+    @DisplayName("历史匿名商品即使仍标为在售，也不能通过订单用例直接预占")
+    void legacyAnonymousListingCannotBeReserved() {
+        reservations.stock(listingId, 1);
+        listings.insert(new SecondhandListing(listingId, TENANT, sellerId, "历史匿名商品", "描述正文",
+                ConditionLevel.GOOD, PRICE, "books", List.of(), ContactPolicy.DM_ONLY, true,
+                SecondhandListing.State.ON_SALE, 0L, T0, T0, 1L, null, null, null));
+        var command = new PlaceSecondhandOrder(TENANT, listingId, sellerId, buyerId,
+                "历史匿名商品", PRICE, 1, "t", null, null);
+
+        assertThatThrownBy(() -> service.placeOrder(command, buyer, IdempotencyKey.of("anon-place-1")))
+                .isInstanceOf(V2Exception.class);
+        assertThat(state()).isEqualTo(SecondhandListing.State.ON_SALE);
+        assertThat(version()).isEqualTo(1L);
+        assertThat(orders.orderStatsFor(TENANT, sellerId).sellerTotal()).isZero();
     }
 
     // ------------------------------------------------------------------ 夹具

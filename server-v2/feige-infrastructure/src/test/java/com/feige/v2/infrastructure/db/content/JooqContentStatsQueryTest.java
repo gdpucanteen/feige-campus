@@ -41,19 +41,21 @@ class JooqContentStatsQueryTest {
         Field<Long> views = DSL.field(DSL.name("views"), Long.class);
         Field<Long> comments = DSL.field(DSL.name("comments"), Long.class);
         Field<Long> reactions = DSL.field(DSL.name("reactions"), Long.class);
+        Field<Long> adjustment = DSL.field(DSL.name("adjustment"), Long.class);
         Field<Long> reposts = DSL.field(DSL.name("reposts"), Long.class);
         Field<Long> favorites = DSL.field(DSL.name("favorites"), Long.class);
         Field<Long> viewers = DSL.field(DSL.name("viewers"), Long.class);
         Field<Long> newViewers = DSL.field(DSL.name("new_viewers"), Long.class);
-        db.enqueueRows(new Field<?>[] {views, comments, reactions, reposts, favorites, viewers, newViewers},
-                new Object[] {12L, 34L, 56L, 2L, 8L, 9L, 3L});
+        db.enqueueRows(new Field<?>[] {views, comments, reactions, adjustment, reposts, favorites, viewers, newViewers},
+                new Object[] {12L, 34L, 56L, 4L, 2L, 8L, 9L, 3L});
 
         PublicId contentId = PublicId.random();
-        ContentStatsQuery.Stats stats = query.statsOf(contentId);
+        ContentStatsQuery.Stats stats = query.statsOf(91L, contentId);
 
         assertThat(stats.viewCount()).isEqualTo(12L);
         assertThat(stats.commentCount()).isEqualTo(34L);
-        assertThat(stats.reactionCount()).isEqualTo(56L);
+        assertThat(stats.reactionCount()).isEqualTo(60L);
+        assertThat(stats.actualReactionCount()).isEqualTo(56L);
         assertThat(stats.repostCount()).isEqualTo(2L);
         assertThat(stats.favoriteCount()).isEqualTo(8L);
         assertThat(stats.viewerCount()).as("V148 UV 维度").isEqualTo(9L);
@@ -76,7 +78,7 @@ class JooqContentStatsQueryTest {
                 bound++;
             }
         }
-        assertThat(bound).isEqualTo(7);
+        assertThat(bound).isEqualTo(8);
     }
 
     @Test
@@ -89,10 +91,11 @@ class JooqContentStatsQueryTest {
         Field<Long> v5 = DSL.field(DSL.name("v5"), Long.class);
         Field<Long> v6 = DSL.field(DSL.name("v6"), Long.class);
         Field<Long> v7 = DSL.field(DSL.name("v7"), Long.class);
-        db.enqueueRows(new Field<?>[] {v1, v2, v3, v4, v5, v6, v7},
-                new Object[] {0L, 0L, 0L, 0L, 0L, 0L, 0L});
+        Field<Long> v8 = DSL.field(DSL.name("v8"), Long.class);
+        db.enqueueRows(new Field<?>[] {v1, v2, v3, v4, v5, v6, v7, v8},
+                new Object[] {0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L});
 
-        query.statsOf(PublicId.random());
+        query.statsOf(91L, PublicId.random());
 
         String sql = normalised(db.lastSql());
         // view：与 JooqContentFactRepository.tally 同口径，只数真实浏览

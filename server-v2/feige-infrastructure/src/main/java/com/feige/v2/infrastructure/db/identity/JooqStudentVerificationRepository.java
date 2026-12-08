@@ -85,6 +85,11 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
     private static final Field<byte[]> REVOKED_BY = field(name("revoked_by"), byte[].class);
     private static final Field<String> REVOKE_REASON = field(name("revoke_reason"), String.class);
 
+    private static final Field<String> PROGRESS = field(name("evidence_progress"), String.class);
+    private static final Field<Long> LATEST = field(name("latest_evidence_version"), Long.class);
+    private static final Field<Long> CURRENT = field(name("current_evidence_version"), Long.class);
+    private static final Field<Long> REVIEWED = field(name("reviewed_evidence_version"), Long.class);
+
     static final int REASON_WIDTH = 512;
     static final int EVIDENCE_KEY_WIDTH = 256;
     static final int HMAC_WIDTH = 64;
@@ -101,7 +106,7 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, STATUS, VERIFICATION_TYPE,
             VERIFICATION_SOURCE, STUDENT_NUMBER_DIGEST, STUDENT_NUMBER_HMAC, EVIDENCE_OBJECT_KEY, APPLIED_AT,
             VERIFIED_AT, EXPIRES_AT, REVOKED_AT, REVIEWER_ID, REVIEWED_AT, REVIEW_REASON, POLICY_VERSION, VERSION,
-            REVIEW_DEADLINE_AT, REVOKED_BY, REVOKE_REASON};
+            REVIEW_DEADLINE_AT, REVOKED_BY, REVOKE_REASON, PROGRESS, LATEST, CURRENT, REVIEWED};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -109,6 +114,94 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
     public JooqStudentVerificationRepository(DSLContext dsl, AesGcmCipher cipher) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    @Override public List<StudentVerification> expiredOccupants(long schoolId, PublicId account, String hmac, Instant now) {
+        return dsl.select(COLUMNS).from(VERIFICATION).where(TENANT_ID.eq(schoolId))
+                .and(ACCOUNT_ID.eq(IdentityValues.bytes(account)).or(STUDENT_NUMBER_HMAC.eq(hmac)))
+                .and(duePredicate(now)).orderBy(ID.asc()).forUpdate().fetch(this::map);
+    }
+
+    @Override
+    public void insertSlot(Slot slot) {
+        dsl.execute("""
+            INSERT INTO student_verification_evidence
+                (evidence_id,tenant_id,verification_id,evidence_version,staging_object_key,sealed_object_key,
+                 status,upload_expires_at,purge_after) VALUES (?,?,?,?,?,?,?,?,?)
+            """, IdentityValues.bytes(slot.id()), slot.schoolId(), IdentityValues.bytes(slot.verificationId()),
+                slot.version(), slot.stagingKey(), slot.sealedKey(), slot.status(), utc(slot.uploadExpiresAt()),
+                utc(slot.purgeAfter()));
+    }
+
+    @Override public Optional<Slot> slot(long schoolId, PublicId id, long version) {
+        return dsl.fetchOptional("""
+            SELECT * FROM student_verification_evidence WHERE tenant_id=? AND verification_id=? AND evidence_version=?
+            """, schoolId, IdentityValues.bytes(id), version).map(this::slot);
+    }
+
+    private Slot slot(Record row) {
+        return new Slot(IdentityValues.id(row.get("evidence_id", byte[].class)), row.get("tenant_id", Long.class),
+                IdentityValues.id(row.get("verification_id", byte[].class)), row.get("evidence_version", Long.class),
+                row.get("staging_object_key", String.class), row.get("sealed_object_key", String.class),
+                row.get("status", String.class), IdentityValues.instant(row.get("upload_expires_at", LocalDateTime.class)),
+                IdentityValues.instant(row.get("purge_after", LocalDateTime.class)));
+    }
+
+    @Override public void renewSlot(Slot slot, Instant expiresAt, Instant purgeAfter) {
+        requireSlotUpdate(dsl.execute("""
+            UPDATE student_verification_evidence SET upload_expires_at=GREATEST(upload_expires_at,?),
+            purge_after=GREATEST(purge_after,?) WHERE evidence_id=? AND status='STAGED'
+            """, utc(expiresAt), utc(purgeAfter), IdentityValues.bytes(slot.id())));
+    }
+
+    @Override public void confirmSlot(Slot slot, com.feige.v2.identity.port.VerificationEvidencePort.FrozenEvidence frozen) {
+        requireSlotUpdate(dsl.execute("""
+            UPDATE student_verification_evidence SET status='CONFIRMED',byte_size=?,detected_mime=?,sha256=?,
+            confirmed_at=?,purge_after=NULL WHERE evidence_id=? AND status='STAGED'
+            """, frozen.byteSize(), frozen.detectedMime(), frozen.sha256(), utc(frozen.verifiedAt()), IdentityValues.bytes(slot.id())));
+    }
+
+    @Override public void schedulePurge(long schoolId, PublicId id, Instant purgeAfter) {
+        dsl.execute("""
+            UPDATE student_verification_evidence SET purge_after=COALESCE(LEAST(purge_after,GREATEST(upload_expires_at,?)),GREATEST(upload_expires_at,?))
+            WHERE tenant_id=? AND verification_id=? AND status IN ('CONFIRMED','LEGACY')
+            """, utc(purgeAfter), utc(purgeAfter), schoolId, IdentityValues.bytes(id));
+    }
+
+    @Override public List<Slot> dueSlots(Instant now, int limit) {
+        return dsl.fetch("""
+            SELECT * FROM student_verification_evidence WHERE purge_after<=? AND upload_expires_at<=?
+            ORDER BY purge_after,evidence_id LIMIT ?
+            """, utc(now), utc(now), limit).map(this::slot);
+    }
+
+    @Override public boolean claimPurge(Slot slot, Instant now) {
+        return dsl.execute("""
+            UPDATE student_verification_evidence SET status='PURGING',purge_after=?
+            WHERE evidence_id=? AND purge_after<=? AND upload_expires_at<=?
+            """, utc(now.plusSeconds(300)), IdentityValues.bytes(slot.id()), utc(now), utc(now)) == 1;
+    }
+
+    @Override public void completePurge(Slot slot) {
+        dsl.execute("""
+            UPDATE student_verification_evidence e JOIN student_verification v
+              ON v.tenant_id=e.tenant_id AND v.id=e.verification_id
+            SET e.status='PURGED', e.purge_after=DATE_ADD(e.purge_after, INTERVAL 1 DAY),
+                v.evidence_progress=IF(v.current_evidence_version=e.evidence_version AND v.evidence_progress='READY',
+                                       'PURGED',v.evidence_progress),
+                v.current_evidence_version=IF(v.current_evidence_version=e.evidence_version,NULL,v.current_evidence_version)
+            WHERE e.evidence_id=? AND e.status='PURGING'
+            """, IdentityValues.bytes(slot.id()));
+    }
+
+    @Override public void retryPurge(Slot slot, Instant retryAt) {
+        dsl.execute("""
+            UPDATE student_verification_evidence SET purge_after=? WHERE evidence_id=? AND status='PURGING'
+            """, utc(retryAt), IdentityValues.bytes(slot.id()));
+    }
+
+    private static void requireSlotUpdate(int affected) {
+        if (affected != 1) throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("材料槽状态已变化");
     }
 
     @Override
@@ -162,12 +255,13 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
 
     @Override
     public CursorPage<StudentVerification> listForReview(long schoolId, VerificationStatus status,
-                                                        PublicId afterVerificationId, int limit) {
+                                                        PublicId afterVerificationId, int limit, StudentVerification.Progress progress) {
         Objects.requireNonNull(status, "status");
         int pageSize = Math.max(1, limit);
         SelectConditionStep<Record> query = dsl.select(COLUMNS).from(VERIFICATION)
                 .where(TENANT_ID.eq(schoolId))
                 .and(STATUS.eq(status.name()));
+        if (progress != null) query = query.and(PROGRESS.eq(progress.name()));
         if (afterVerificationId != null) {
             query = query.and(ID.gt(UuidBytes.toBytes(afterVerificationId.uuid())));
         }
@@ -202,6 +296,10 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
                     .set(TENANT_ID, verification.schoolId())
                     .set(ACCOUNT_ID, UuidBytes.toBytes(verification.accountId().uuid()))
                     .set(STATUS, verification.status().name())
+                    .set(PROGRESS, verification.material().progress().name())
+                    .set(LATEST, verification.material().latestVersion())
+                    .set(CURRENT, verification.material().currentVersion())
+                    .set(REVIEWED, verification.material().reviewedVersion())
                     .set(VERIFICATION_TYPE, verification.verificationType().name())
                     .set(VERIFICATION_SOURCE, verification.verificationSource().name())
                     .set(STUDENT_NUMBER_DIGEST, sealFingerprint(verification))
@@ -247,6 +345,10 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
                 .set(TENANT_ID, next.schoolId())
                 .set(ACCOUNT_ID, UuidBytes.toBytes(next.accountId().uuid()))
                 .set(STATUS, next.status().name())
+                .set(PROGRESS, next.material().progress().name())
+                .set(LATEST, next.material().latestVersion())
+                .set(CURRENT, next.material().currentVersion())
+                .set(REVIEWED, next.material().reviewedVersion())
                 .set(VERIFICATION_TYPE, next.verificationType().name())
                 .set(VERIFICATION_SOURCE, next.verificationSource().name())
                 .set(STUDENT_NUMBER_DIGEST, sealFingerprint(next))
@@ -265,6 +367,7 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
                 .set(REVOKE_REASON, truncate(next.revokeReason(), REASON_WIDTH))
                 .set(VERSION, expectedVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.verificationId().uuid())))
+                .and(TENANT_ID.eq(next.schoolId()))
                 .and(VERSION.eq(expectedVersion))
                 .execute();
         if (affected == 0) {
@@ -378,7 +481,9 @@ public final class JooqStudentVerificationRepository implements StudentVerificat
                 IdentityValues.instant(row.get(REVOKED_AT)),
                 IdentityValues.id(row.get(REVOKED_BY)),
                 row.get(REVOKE_REASON),
-                requireColumn(row.get(VERSION), "version", "学生认证记录", verificationId));
+                requireColumn(row.get(VERSION), "version", "学生认证记录", verificationId),
+                new StudentVerification.Material(StudentVerification.Progress.valueOf(row.get(PROGRESS)),
+                        row.get(LATEST), row.get(CURRENT), row.get(REVIEWED)));
     }
 
     private StudentNumberFingerprint openFingerprint(Record row, PublicId verificationId) {

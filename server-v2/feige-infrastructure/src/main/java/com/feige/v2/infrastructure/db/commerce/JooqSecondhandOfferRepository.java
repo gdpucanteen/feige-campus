@@ -43,6 +43,7 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
     private static final Field<Long> TENANT = field(name("tenant_id"), Long.class);
     private static final Field<byte[]> LISTING = field(name("listing_id"), byte[].class);
     private static final Field<byte[]> BUYER = field(name("buyer_id"), byte[].class);
+    private static final Field<byte[]> ACTIVE_BUYER = field(name("active_buyer"), byte[].class);
     private static final Field<byte[]> SELLER = field(name("seller_id"), byte[].class);
     private static final Field<Long> AMOUNT = field(name("amount_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("currency"), String.class);
@@ -53,10 +54,11 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
     private static final Field<LocalDateTime> EXPIRES_AT = field(name("expires_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> RESPONDED_AT = field(name("responded_at"), LocalDateTime.class);
     private static final Field<byte[]> ORDER = field(name("order_id"), byte[].class);
+    private static final Field<Boolean> EXCLUSIVE = field(name("exclusive_reservation"), Boolean.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT, LISTING, BUYER, SELLER, AMOUNT, CURRENCY, MESSAGE, STATE,
-            CREATED_AT, UPDATED_AT, EXPIRES_AT, RESPONDED_AT, ORDER, VERSION};
+            CREATED_AT, UPDATED_AT, EXPIRES_AT, RESPONDED_AT, ORDER, VERSION, EXCLUSIVE};
 
     private final DSLContext dsl;
 
@@ -85,12 +87,32 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
                 .from(OFFER)
                 .where(TENANT.eq(tenantId))
                 .and(LISTING.eq(bytes(listingId)))
-                .and(BUYER.eq(bytes(buyerId)))
-                .and(STATE.in(SecondhandOffer.State.PENDING.name(), SecondhandOffer.State.ACCEPTED.name()))
-                .limit(1)
-                .fetch(this::map)
-                .stream()
-                .findFirst();
+                .and(ACTIVE_BUYER.eq(bytes(buyerId)))
+                .fetchOptional(this::map);
+    }
+
+    @Override
+    public Optional<SecondhandOffer> activeExclusive(long tenantId, PublicId listingId, Instant now) {
+        return dsl.select(COLUMNS).from(OFFER)
+                .where(exclusiveActive(tenantId, now).and(LISTING.eq(bytes(listingId))))
+                .fetchOptional(this::map);
+    }
+
+    @Override
+    public int activeExclusiveUnits(long tenantId, PublicId buyerId, Instant now) {
+        return dsl.fetchCount(OFFER, exclusiveActive(tenantId, now).and(BUYER.eq(bytes(buyerId))));
+    }
+
+    @Override
+    public boolean cancelledExclusiveAfter(long tenantId, PublicId buyerId, PublicId listingId, Instant cutoff) {
+        return dsl.fetchExists(dsl.selectOne().from(OFFER).where(TENANT.eq(tenantId))
+                .and(LISTING.eq(bytes(listingId))).and(BUYER.eq(bytes(buyerId))).and(EXCLUSIVE.isTrue())
+                .and(STATE.eq(SecondhandOffer.State.CANCELLED.name())).and(UPDATED_AT.gt(utc(cutoff))));
+    }
+
+    private static Condition exclusiveActive(long tenantId, Instant now) {
+        return TENANT.eq(tenantId).and(EXCLUSIVE.isTrue()).and(STATE.eq(SecondhandOffer.State.ACCEPTED.name()))
+                .and(EXPIRES_AT.gt(utc(now)));
     }
 
     @Override
@@ -112,6 +134,7 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
                     .set(EXPIRES_AT, utc(offer.expiresAt()))
                     .set(RESPONDED_AT, utc(offer.respondedAt()))
                     .set(ORDER, bytes(offer.orderId()))
+                    .set(EXCLUSIVE, offer.exclusiveReservation())
                     .set(VERSION, offer.version())
                     .execute();
             return true;
@@ -134,6 +157,7 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
                 .set(EXPIRES_AT, utc(offer.expiresAt()))
                 .set(RESPONDED_AT, utc(offer.respondedAt()))
                 .set(ORDER, bytes(offer.orderId()))
+                .set(EXCLUSIVE, offer.exclusiveReservation())
                 .set(VERSION, offer.version())
                 .where(ID.eq(bytes(offer.id())))
                 .and(TENANT.eq(offer.tenantId()))
@@ -200,6 +224,6 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
                 requireInstant(row.get(EXPIRES_AT), "expires_at", "SecondhandOffer", offerId),
                 instant(row.get(RESPONDED_AT)),
                 id(row.get(ORDER)),
-                requireColumn(row.get(VERSION), "version", "SecondhandOffer", offerId));
+                requireColumn(row.get(VERSION), "version", "SecondhandOffer", offerId), Boolean.TRUE.equals(row.get(EXCLUSIVE)));
     }
 }

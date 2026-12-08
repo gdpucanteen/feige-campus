@@ -25,7 +25,7 @@ class AdminApprovalActionCoverageTest {
     }
 
     @Test
-    @DisplayName("真审批集合 = ApprovalAction = 契约/词汇表（9 个资金动作，不多不少）")
+    @DisplayName("真审批集合 = ApprovalAction = 契约/词汇表（13 个资金决定，不多不少）")
     void approvalRequiredSetMatchesExecutableActions() {
         var executable = Arrays.stream(V2AdminApprovalController.ApprovalAction.values())
                 .map(V2AdminApprovalController.ApprovalAction::actionCode)
@@ -35,7 +35,7 @@ class AdminApprovalActionCoverageTest {
         assertThat(requiresApprovalActions())
                 .as("requiresApproval=true 的动作必须都能在审批中心建单")
                 .containsExactlyInAnyOrderElementsOf(executable)
-                .hasSize(9);
+                .hasSize(13);
         assertThat(vocabulary)
                 .as("契约/出参词表与执行侧动作目录逐字一致")
                 .containsExactlyInAnyOrderElementsOf(executable);

@@ -182,4 +182,56 @@ describe('广告位投放管理', () => {
     expect(mockAdminApi.listAdSlots).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
+
+  it('上线在途：actingId 记当前行并禁用该行按钮；重入不叠发请求，完成后清锁', async () => {
+    let resolveActivate: (value: Slot) => void = () => undefined
+    mockAdminApi.activateAdSlot.mockImplementationOnce(
+      () => new Promise<Slot>((resolve) => { resolveActivate = resolve }))
+    const row = queueRow()
+    // 通用 ElTable stub 渲染的是固定假行（无 id），disabled 绑定到不了真实行；
+    // 本用例换成喂真实行的透传 stub，让按钮的 :disabled 真按 actingId 求值。
+    const ColumnWithRow = {
+      methods: { stubRow: () => row },
+      template: '<div class="el-table-column"><slot :row="stubRow()" :index="0" /></div>',
+    }
+    const mod = await import('./ad-slots.vue')
+    const wrapper = mount(mod.default, createGlobalConfig({ stubs: { ElTableColumn: ColumnWithRow } }))
+    await flushPromises()
+    const vm = wrapper.vm as unknown as PageVm & {
+      actingId: string
+      changeState: (row: Slot, action: 'activate' | 'pause') => Promise<void>
+    }
+    const pending = vm.changeState(row, 'activate')
+    await flushPromises()
+    expect(vm.actingId).toBe(row.id)
+    // 该行按钮在途禁用（resolve 前 reload 不会发生，DOM 停在在途态）
+    expect(wrapper.findAll('[disabled]').length).toBeGreaterThanOrEqual(1)
+
+    // 在途重入（activate 与 pause 同锁）：不弹确认、不发请求
+    await vm.changeState(row, 'pause')
+    expect(mockConfirm).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.pauseAdSlot).not.toHaveBeenCalled()
+
+    resolveActivate(fullRow({ state: 'ACTIVE' }))
+    await pending
+    await flushPromises()
+    expect(vm.actingId).toBe('')
+    expect(mockElMessage.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('取消确认框不上锁：actingId 保持空串，不发动作请求', async () => {
+    mockConfirm.mockRejectedValueOnce(new Error('cancelled'))
+    const wrapper = await mountPage()
+    const row = queueRow()
+    const vm = wrapper.vm as unknown as PageVm & {
+      actingId: string
+      changeState: (row: Slot, action: 'activate' | 'pause') => Promise<void>
+    }
+    await vm.changeState(row, 'activate')
+    await flushPromises()
+    expect(vm.actingId).toBe('')
+    expect(mockAdminApi.activateAdSlot).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
 })

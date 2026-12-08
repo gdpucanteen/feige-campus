@@ -135,7 +135,7 @@ class V2NotificationControllerTest {
     @Test
     @DisplayName("GET /notifications/unread-counts：社交 + 平台两源合并、九类恒在、total 为合计（P2-10）")
     void mergesUnreadCountsFromBothSources() throws Exception {
-        when(notifications.unreadCountsByCategory(any(), anyLong())).thenReturn(java.util.Map.of(
+        when(notifications.unreadCountsByCategory(any(com.feige.v2.contracts.access.ViewerAccess.class), anyLong())).thenReturn(java.util.Map.of(
                 "COMMENT", 2L, "REPLY", 0L, "REACTION", 0L, "FOLLOW", 0L, "DM", 0L, "SYSTEM", 1L));
         when(inbox.unreadCounts(any(), anyLong())).thenReturn(java.util.Map.of(
                 "SYSTEM", 3L, "TRADE", 4L, "VERIFICATION", 0L, "REMINDER", 0L));
@@ -304,9 +304,9 @@ class V2NotificationControllerTest {
     @DisplayName("B9 同目标 REACTION 相邻行合并 actorIds（聚合读取，Threads '等 N 人'同型）")
     void reactionActorIdsMergeForSameTarget() throws Exception {
         PublicId target = PublicId.random();
-        NotificationView reaction1 = reaction(target, PublicId.random(), false);
+        NotificationView reaction1 = reaction(target, PublicId.random(), true);
         NotificationView reaction2 = reaction(target, PublicId.random(), false);
-        NotificationView reaction3 = reaction(target, PublicId.random(), true);
+        NotificationView reaction3 = reaction(target, PublicId.random(), false);
 
         when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(reaction1, reaction2, reaction3), "next-1", true));
@@ -314,6 +314,9 @@ class V2NotificationControllerTest {
 
         mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].memberIds.length()").value(3))
+                .andExpect(jsonPath("$.items[0].unreadMemberCount").value(2))
+                .andExpect(jsonPath("$.items[0].read").value(false))
                 .andExpect(jsonPath("$.items[0].actorIds.length()").value(3));
     }
 
@@ -371,6 +374,93 @@ class V2NotificationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /notifications/platform：CommerceNotifier 的 order 按通知 kind 分流到跑腿或二手订单")
+    void mapsCommerceOrderTargetTypeByKind() throws Exception {
+        NotificationFact errand = commerceOrderFact("errand.order.accepted", "order");
+        NotificationFact secondhand = commerceOrderFact("secondhand.order.shipped", "order");
+        NotificationFact secondhandSeller = commerceOrderFact("secondhand.order.created", "order");
+        when(inbox.page(any(), anyLong(), eq("TRADE"), eq(false), any(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(errand, secondhand, secondhandSeller), null, false));
+        when(inbox.unreadCount(any(), anyLong())).thenReturn(3L);
+
+        mvc.perform(get("/api/v2/notifications/platform")
+                        .header("Authorization", "Bearer student-token")
+                        .param("category", "TRADE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].targetType").value("ERRAND_ORDER"))
+                .andExpect(jsonPath("$.items[0].targetId").value(V2MessagingEndpointHarness.CONTENT.value()))
+                .andExpect(jsonPath("$.items[0].route").doesNotExist())
+                .andExpect(jsonPath("$.items[1].targetType").value("SECONDHAND_ORDER"))
+                .andExpect(jsonPath("$.items[1].targetId").value(V2MessagingEndpointHarness.CONTENT.value()))
+                .andExpect(jsonPath("$.items[2].targetType").value("SECONDHAND_ORDER"))
+                .andExpect(jsonPath("$.items[2].route")
+                        .value("/v2/pages-trade/secondhand-order/index?tab=SELLER"));
+    }
+
+    @Test
+    @DisplayName("骑手交接三类通知均回投现有跑腿订单入口且不携带角色路由")
+    void mapsHandoffNoticesToErrandOrderWithoutRoleRoute() throws Exception {
+        List<NotificationFact> facts = List.of(
+                commerceOrderFact("errand.handoff.offered", "order"),
+                commerceOrderFact("errand.handoff.confirmed", "order"),
+                commerceOrderFact("errand.handoff.withdrawn", "order"));
+        when(inbox.page(any(), anyLong(), eq("TRADE"), eq(false), any(), eq(20)))
+                .thenReturn(new CursorPage<>(facts, null, false));
+        when(inbox.unreadCount(any(), anyLong())).thenReturn((long) facts.size());
+
+        var result = mvc.perform(get("/api/v2/notifications/platform")
+                        .header("Authorization", "Bearer student-token")
+                        .param("category", "TRADE"))
+                .andExpect(status().isOk())
+                .andReturn();
+        var json = new tools.jackson.databind.ObjectMapper().readTree(result.getResponse().getContentAsString());
+        for (int i = 0; i < facts.size(); i++) {
+            assertThat(json.at("/items/" + i + "/targetType").asText()).isEqualTo("ERRAND_ORDER");
+            assertThat(json.at("/items/" + i + "/targetId").asText())
+                    .isEqualTo(V2MessagingEndpointHarness.CONTENT.value());
+            assertThat(json.at("/items/" + i + "/route").isMissingNode()).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("平台订单通知角色矩阵：所有已知二手卖家发送点落 SELLER，跑腿与未知类型不误导路由")
+    void mapsCommerceOrderRoutesByKnownRecipientRole() throws Exception {
+        List<NotificationFact> facts = List.of(
+                commerceOrderFact("secondhand.order.created", "order"),
+                commerceOrderFact("secondhand.order.paid", "order"),
+                commerceOrderFact("secondhand.refund.requested", "order"),
+                commerceOrderFact("secondhand.refund.withdrawn", "order"),
+                commerceOrderFact("secondhand.refund.failed", "order"),
+                commerceOrderFact("secondhand.escrow.failed", "order"),
+                commerceOrderFact("secondhand.escrow.released", "order"),
+                commerceOrderFact("secondhand.order.closed", "order"),
+                commerceOrderFact("errand.order.delivered", "order"),
+                commerceOrderFact("other.order.changed", "order"),
+                commerceOrderFact("secondhand.order.created", "listing"));
+        when(inbox.page(any(), anyLong(), eq("TRADE"), eq(false), any(), eq(20)))
+                .thenReturn(new CursorPage<>(facts, null, false));
+        when(inbox.unreadCount(any(), anyLong())).thenReturn((long) facts.size());
+
+        var result = mvc.perform(get("/api/v2/notifications/platform")
+                        .header("Authorization", "Bearer student-token")
+                        .param("category", "TRADE"))
+                .andExpect(status().isOk())
+                .andReturn();
+        var json = new tools.jackson.databind.ObjectMapper().readTree(result.getResponse().getContentAsString());
+        String sellerRoute = "/v2/pages-trade/secondhand-order/index?tab=SELLER";
+        for (int i = 0; i < 8; i++) {
+            assertThat(json.at("/items/" + i + "/targetType").asText()).isEqualTo("SECONDHAND_ORDER");
+            assertThat(json.at("/items/" + i + "/route").asText()).isEqualTo(sellerRoute);
+        }
+        assertThat(json.at("/items/8/targetType").asText()).isEqualTo("ERRAND_ORDER");
+        assertThat(json.at("/items/8/route").isMissingNode()).isTrue();
+        assertThat(json.at("/items/9/targetType").asText()).isEqualTo("order");
+        assertThat(json.at("/items/9/route").isMissingNode()).isTrue();
+        assertThat(json.at("/items/10/targetType").asText()).isEqualTo("listing");
+        assertThat(json.at("/items/10/route").isMissingNode()).isTrue();
+    }
+
+    @Test
     @DisplayName("PUT /notifications/platform/{id}/read：置读回执；缺幂等键 400 且不打进服务")
     void marksPlatformRead() throws Exception {
         when(inbox.markRead(eq(V2MessagingEndpointHarness.NOTIFICATION), any(), anyLong()))
@@ -410,8 +500,16 @@ class V2NotificationControllerTest {
                 read ? V2MessagingEndpointHarness.T1 : null, V2MessagingEndpointHarness.T0);
     }
 
+    private static NotificationFact commerceOrderFact(String kind, String targetType) {
+        return new NotificationFact(V2MessagingEndpointHarness.NOTIFICATION,
+                V2MessagingEndpointHarness.TENANT, V2MessagingEndpointHarness.STUDENT,
+                "commerce:" + kind + ":" + V2MessagingEndpointHarness.CONTENT.value(), kind,
+                "订单通知", "订单状态已更新", null, false,
+                targetType, V2MessagingEndpointHarness.CONTENT, null, null, V2MessagingEndpointHarness.T0);
+    }
+
     private static NotificationView reaction(PublicId targetId, PublicId actorId, boolean read) {
-        return new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.LIKE, true, null,
+        return new NotificationView(PublicId.random(), NotificationAction.LIKE, true, null,
                 "同学赞了你", actorId, targetId,
                 com.feige.v2.social.domain.Notification.NotificationTargetType.CONTENT,
                 targetId, read, V2MessagingEndpointHarness.T0, null);

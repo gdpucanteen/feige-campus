@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
+import { V2ApiError } from '../../api/client'
 import CompensationCases from './compensation-cases.vue'
 
 const { prompt, confirm } = vi.hoisted(() => ({ prompt: vi.fn(), confirm: vi.fn(() => Promise.resolve()) }))
@@ -86,6 +87,75 @@ describe('资金补偿工单页', () => {
       expectedVersion: 0,
     })
     expect(api.listAdminCompensationCases).toHaveBeenCalledTimes(2)
+  })
+
+  it('409 冲突：报错后就地重拉列表，不把陈旧行留给下一次提交', async () => {
+    prompt.mockResolvedValue({ value: '已与渠道核对，确认赔付' })
+    api.resolveAdminCompensationCase.mockRejectedValueOnce(new V2ApiError({
+      code: 'CONFLICT', number: 40900, httpStatus: 409, message: '工单已被他人处置',
+      traceId: 'tr-409', retryable: false, details: {}, envelope: true,
+    }) as never)
+    const wrapper = await mountPage()
+    await wrapper.vm.resolve(row, true)
+    await flushPromises()
+    const { ElMessage } = await import('element-plus')
+    expect(vi.mocked(ElMessage.error)).toHaveBeenCalled()
+    // 首屏 + 409 后的重拉：与 orders/ratings 页同一口径
+    expect(api.listAdminCompensationCases).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('非 409 失败：只报错不重拉（不虚报"列表已刷新"）', async () => {
+    prompt.mockResolvedValue({ value: '已与渠道核对，确认赔付' })
+    api.resolveAdminCompensationCase.mockRejectedValueOnce(new V2ApiError({
+      code: 'ACCESS_DENIED', number: 40300, httpStatus: 403, message: '无权处置该工单',
+      traceId: 'tr-403', retryable: false, details: {}, envelope: true,
+    }) as never)
+    const wrapper = await mountPage()
+    await wrapper.vm.resolve(row, true)
+    await flushPromises()
+    expect(api.listAdminCompensationCases).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('处置文本上界与契约同源：resolve note 1024、release reason 500（超长不发请求）', async () => {
+    const wrapper = await mountPage()
+
+    prompt.mockResolvedValue({ value: 'ok' } as never)
+    await wrapper.vm.resolve(row, true)
+    const resolveValidator = prompt.mock.calls.at(-1)?.[2] as { inputValidator: (v: string) => boolean | string }
+    expect(resolveValidator.inputValidator('x'.repeat(1024))).toBe(true)
+    expect(resolveValidator.inputValidator('x'.repeat(1025))).not.toBe(true)
+    expect(resolveValidator.inputValidator('x')).not.toBe(true)
+
+    prompt.mockResolvedValue({ value: '释放' } as never)
+    api.releaseAdminRefundReservation.mockResolvedValue(undefined as never)
+    await wrapper.vm.releaseRefund(row)
+    const releaseValidator = prompt.mock.calls.at(-1)?.[2] as { inputValidator: (v: string) => boolean | string }
+    expect(releaseValidator.inputValidator('x'.repeat(500))).toBe(true)
+    expect(releaseValidator.inputValidator('x'.repeat(501))).not.toBe(true)
+    expect(api.releaseAdminRefundReservation).toHaveBeenCalledWith(row.subjectId, { reason: '释放' })
+    wrapper.unmount()
+  })
+
+  it('红冲原因上界 500：超长在本地拦下，不发红冲请求', async () => {
+    api.listAdminCompensationOriginalEvents.mockResolvedValue({
+      items: [{
+        businessEventId: 'refund:01JTEST0000000000000000002:payout',
+        sourceType: 'REFUND',
+        amountMinor: 3500,
+        currency: 'CNY',
+        occurredAt: '2026-10-29T00:00:00Z',
+      }],
+    } as never)
+    const wrapper = await mountPage()
+    await wrapper.vm.reverse(row)
+    await flushPromises()
+    wrapper.vm.reverseReason = 'x'.repeat(501)
+    await wrapper.vm.confirmReverse()
+    await flushPromises()
+    expect(api.reverseAdminCompensationCase).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('P0-05 红冲：原事件只能从候选里选，提交选中事件并刷新', async () => {

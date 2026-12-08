@@ -28,6 +28,64 @@ class ContentScheduledPublishTest {
     private static final PublicId AUTHOR = PublicId.parse(ContentFixtures.AUTHOR_ID);
 
     @Test
+    void reviewAfterTheScheduledTimeStillWaitsForCurrentAuthorChecks() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        Instant due = world.time.now().plusSeconds(1);
+        PublicId id = world.publishScheduled(AUTHOR, due, ContentFixtures.SECRET_BODY);
+        Content post = world.contents.findById(id).orElseThrow();
+        var late = due.plusSeconds(3);
+        var review = com.feige.v2.content.domain.ReviewRecord.approved(PublicId.random(), late, "完成审核",
+                com.feige.v2.content.domain.ReviewRecord.EvidenceType.MANUAL, 1);
+        post.approve(review, () -> late);
+        assertThat(post.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
+        assertThat(post.publishAt()).isEqualTo(late);
+        assertThat(post.publishedAt()).isNull();
+    }
+
+    @Test
+    void scheduledSubmissionNeedsBothThePostTypeAndSchedulingAction() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        var checked = new java.util.ArrayList<com.feige.v2.contracts.access.BusinessAction>();
+        world.service.setActionDecisions(request -> {
+            assertThat(request.actor().actorId()).isEqualTo(AUTHOR);
+            checked.add(request.action());
+            var outcome = request.action() == com.feige.v2.contracts.access.BusinessAction.FORUM_POST_SCHEDULE
+                    ? com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED
+                    : com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE;
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key, outcome,
+                    request.action().unverified, 7);
+        });
+        assertThatThrownBy(() -> world.publishScheduled(AUTHOR, world.time.now().plusSeconds(30), "预约正文"))
+                .isInstanceOf(V2Exception.class);
+        assertThat(checked).contains(com.feige.v2.contracts.access.BusinessAction.FORUM_POST_NORMAL,
+                com.feige.v2.contracts.access.BusinessAction.FORUM_POST_SCHEDULE);
+        assertThat(world.events.eventTypes()).isEmpty();
+    }
+
+    @Test
+    void disabledAuthorAtDueTimeKeepsTheBodyAsAnEditableDraft() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        Instant due = world.time.now().plusSeconds(1);
+        PublicId id = world.publishScheduled(AUTHOR, due, ContentFixtures.SECRET_BODY);
+        world.approve(id);
+        world.authors.disable(AUTHOR);
+        ContentApplicationService scheduler = new ContentApplicationService(world.contents, world.authors,
+                world.media, world.idempotency, world.events, world.notifications, world.policies,
+                world.accessPolicy, world.keys, world.cache, world.outlets, () -> world.settings,
+                () -> due, com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+
+        assertThat(scheduler.applyScheduledPublish(scheduler.dueScheduledPublishes(1).getFirst(), "trace-disabled"))
+                .isEmpty();
+        var draft = world.contents.findById(id).orElseThrow();
+        assertThat(draft.status()).isEqualTo(ContentStatus.DRAFT);
+        assertThat(draft.persistedBodyForStorage()).isEqualTo(ContentFixtures.SECRET_BODY);
+        assertThat(draft.publishAt()).isNull();
+        assertThat(scheduler.dueScheduledPublishes(1)).isEmpty();
+        assertThat(world.events.eventTypes()).doesNotContain("content.published");
+        assertThat(world.search.docs).isEmpty();
+    }
+
+    @Test
     @DisplayName("过审未到点：陌生人不可见（详情拒绝/feed 空/搜索零痕迹），作者自己的信息流可见（状态 UNDER_REVIEW）")
     void approvedScheduledContentHoldsUntilDue() {
         ContentFixtures.World world = new ContentFixtures.World();

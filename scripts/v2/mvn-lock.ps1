@@ -8,7 +8,7 @@
       pwsh -File scripts/v2/mvn-lock.ps1 -B -ntp -pl feige-money test
 
   行为：
-    1) 启动前扫描是否有其它 java Maven 进程（覆盖不经过本包装器直接跑的 mvn）；
+    1) 启动前扫描同一工作树的 java Maven 进程（覆盖不经过本包装器直接跑的 mvn）；
     2) 用 server-v2/.mvn-lock 目录做工作树级互斥（目录创建是原子的；锁内记 PID + 开始时间）；
     3) 持锁进程若已消失，自动清掉过期锁，避免"一次崩溃永久阻塞"；
     4) 结束时（含异常）删除锁目录；退出码透传 mvn 的退出码。
@@ -16,6 +16,8 @@
   只读诊断：`pwsh -File scripts/v2/mvn-lock.ps1 -Status` 打印当前锁与运行中的 Maven，不启动构建。
 .PARAMETER Status
   只打印状态，不运行 Maven，也不创建锁。
+.PARAMETER SelfTest
+  验证 Maven 工作树识别规则，不运行 Maven。
 .PARAMETER MvnArgs
   其余参数原样透传给 mvn（例如 -B -ntp -pl feige-web -am test）。
 .EXAMPLE
@@ -24,6 +26,7 @@
 [CmdletBinding()]
 param(
     [switch]$Status,
+    [switch]$SelfTest,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$MvnArgs
 )
@@ -35,9 +38,28 @@ $LockDir = Join-Path $RepoRoot 'server-v2\.mvn-lock'
 $LockPidFile = Join-Path $LockDir 'pid'
 $LockStartedFile = Join-Path $LockDir 'started-at'
 
+function Test-MavenInWorkspace([string]$commandLine) {
+    if ($commandLine -match '"-Dmaven\.multiModuleProjectDirectory=([^"]+)"') {
+        $projectDirectory = $Matches[1]
+    } elseif ($commandLine -match '-Dmaven\.multiModuleProjectDirectory=(\S+)') {
+        $projectDirectory = $Matches[1].Trim('"')
+    } else {
+        return $true
+    }
+    try {
+        $projectDirectory = [System.IO.Path]::GetFullPath($projectDirectory)
+    } catch {
+        return $true
+    }
+    return $projectDirectory.Equals($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $projectDirectory.StartsWith($RepoRoot + [System.IO.Path]::DirectorySeparatorChar,
+            [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function Get-RunningMaven {
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine -match 'maven|plexus-classworlds' } |
+        Where-Object { $_.CommandLine -and $_.CommandLine -match 'maven|plexus-classworlds' -and
+            (Test-MavenInWorkspace $_.CommandLine) } |
         Select-Object ProcessId, CreationDate
 }
 
@@ -52,6 +74,18 @@ function Get-LockState {
         $alive = $null -ne (Get-Process -Id ([int]$pidText) -ErrorAction SilentlyContinue)
     }
     return [pscustomobject]@{ Exists = $true; Pid = $pidText; StartedAt = $started; Alive = $alive }
+}
+
+if ($SelfTest) {
+    $same = '"-Dmaven.multiModuleProjectDirectory=' + (Join-Path $RepoRoot 'server-v2') + '"'
+    $other = '"-Dmaven.multiModuleProjectDirectory=' +
+        (Join-Path ((Split-Path $RepoRoot -Parent) + '\feige-campus-other') 'server-v2') + '"'
+    if (-not (Test-MavenInWorkspace $same) -or (Test-MavenInWorkspace $other) -or
+        -not (Test-MavenInWorkspace 'org.codehaus.plexus.classworlds.launcher.Launcher')) {
+        throw 'Maven 工作树识别自检失败'
+    }
+    Write-Host '[mvn-lock] selftest passed'
+    exit 0
 }
 
 if ($Status) {

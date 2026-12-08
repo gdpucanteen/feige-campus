@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>设置 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 0 12px; }
+  .nav__t { font-size: var(--t-h2); font-weight: 800; flex: 1; }
+
+  .me { display: flex; align-items: center; gap: 12px; padding: 15px 14px 15px 15px; margin-bottom: 12px; }
+  .me__av { width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; background: linear-gradient(140deg, #FFE07A, #F0B400); display: grid; place-items: center; font-size: 17px; font-weight: 800; color: #4a3300; position: relative; }
+  .me__av i { position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; border-radius: 50%; background: var(--green); border: 2px solid #fff; }
+  .me__n { font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
+  .me__m { font-size: 10.5px; color: var(--ink-3); margin-top: 3px; }
+
+  .grp { font-size: 10.5px; font-weight: 700; color: #8a7745; margin: 0 4px 7px; letter-spacing: .4px; }
+  .card { padding: 0 14px; margin-bottom: 12px; }
+
+  .row { display: flex; align-items: center; gap: 10px; padding: 13px 0; }
+  .row + .row { border-top: 1px solid var(--line-soft); }
+  .row__t { font-size: 13.5px; font-weight: 600; }
+  .row__d { font-size: 10px; color: var(--ink-3); margin-top: 3px; }
+  .row__v { font-size: 11.5px; color: var(--ink-3); }
+  .chev { width: 15px; height: 15px; color: var(--ink-4); }
+
+  .sw { width: 42px; height: 25px; border-radius: 999px; background: #e7dfc9; position: relative; flex: 0 0 42px; }
+  .sw::after { content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .sw.on { background: var(--ink); }
+  .sw.on::after { left: auto; right: 2.5px; }
+
+  /* 主题外观 */
+  .theme { padding: 13px 0 12px; border-bottom: 1px solid var(--line-soft); }
+  .theme__hd { display: flex; align-items: center; gap: 8px; }
+  .theme__t { font-size: 13.5px; font-weight: 800; }
+  .theme__now { margin-left: auto; font-size: 11px; font-weight: 800; color: #6b4b00; background: var(--brand-mist); padding: 4px 10px; border-radius: 999px; }
+  .theme__d { font-size: 10px; color: var(--ink-3); margin-top: 4px; }
+  .swatches { display: flex; gap: 9px; margin-top: 11px; }
+  .sw2 { flex: 1; text-align: center; }
+  .sw2 i {
+    display: block; height: 34px; border-radius: 11px; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(0,0,0,.04);
+  }
+  .sw2 span { display: block; font-size: 9px; color: var(--ink-3); margin-top: 5px; letter-spacing: -.2px; }
+  .sw2.on i { border-color: var(--ink); }
+  .sw2.on span { color: var(--ink); font-weight: 800; }
+  .sw2--c1 i { background: linear-gradient(140deg, #f7f7f7 0 58%, #1a1a1a 58% 100%); }
+  .sw2--c2 i { background: linear-gradient(140deg, #FFF7DE 0 58%, #FFD43B 58% 100%); }
+  .sw2--c3 i { background: linear-gradient(140deg, #EFF8F2 0 58%, #6FBF97 58% 100%); }
+  .sw2--c4 i { background: linear-gradient(140deg, #EDF3FC 0 58%, #7FA6E0 58% 100%); }
+  .sw2--c5 i { background: linear-gradient(140deg, #FDF0F4 0 58%, #E9A8BF 58% 100%); }
+  .sw2--c6 i { background: linear-gradient(140deg, #F7F1E8 0 58%, #C0A483 58% 100%); }
+
+  /* 配色：主题内换强调色，页底与卡片不变 */
+  .plrow { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+  .plrow__t { font-size: 10px; color: var(--ink-3); }
+  .pl { display: flex; gap: 7px; margin-left: auto; }
+  .pl i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid transparent; }
+  .pl i::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--brand-deep); }
+  .pl i.on { border-color: var(--ink); }
+  .pl i.p2 { background: #FFEBD6; } .pl i.p2::after { background: #FFB878; }
+  .pl i.p3 { background: #EAF6D9; } .pl i.p3::after { background: #CBE7A2; }
+  .pl i.p4 { background: #DFEEFB; } .pl i.p4::after { background: #A8D3F0; }
+  .pl i.p5 { background: #FCE3EB; } .pl i.p5::after { background: #FFC2D2; }
+
+  .logout { height: 46px; border-radius: var(--r-md); background: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--danger); box-shadow: var(--sh-1); }
+  .ver { text-align: center; font-size: 10px; color: #a4935f; padding: 12px 0 6px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__t">设置</div>
+    </div>
+
+    <div class="card me">
+      <div class="me__av">林<i></i></div>
+      <div class="grow">
+        <div class="me__n">林一</div>
+        <div class="me__m">中山大学 · 已认证在校生 · 信用 98</div>
+      </div>
+      <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </div>
+
+    <div class="grp">外观</div>
+    <div class="card">
+      <div class="theme">
+        <div class="theme__hd">
+          <div class="theme__t">主题外观</div>
+          <div class="theme__now">明亮黄</div>
+        </div>
+        <div class="theme__d">切换后首页、列表、详情、底栏一起变，立即生效</div>
+        <div class="swatches">
+          <div class="sw2 sw2--c1"><i></i><span>黑白</span></div>
+          <div class="sw2 sw2--c2 on"><i></i><span>明亮黄</span></div>
+          <div class="sw2 sw2--c3"><i></i><span>薄荷</span></div>
+          <div class="sw2 sw2--c4"><i></i><span>海盐</span></div>
+          <div class="sw2 sw2--c5"><i></i><span>樱花</span></div>
+          <div class="sw2 sw2--c6"><i></i><span>暖沙</span></div>
+        </div>
+        <div class="plrow">
+          <span class="plrow__t">配色</span>
+          <div class="pl">
+            <i class="on" title="跟随主题"></i>
+            <i class="p2" title="蜜橘"></i>
+            <i class="p3" title="抹茶"></i>
+            <i class="p4" title="雾蓝"></i>
+            <i class="p5" title="樱粉"></i>
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="grow">
+          <div class="row__t">跟随系统深色</div>
+          <div class="row__d">夜间自动压低亮度，白天恢复明黄</div>
+        </div>
+        <div class="sw"></div>
+      </div>
+    </div>
+
+    <div class="grp">通知</div>
+    <div class="card">
+      <div class="row">
+        <div class="grow"><div class="row__t">新消息提醒</div></div>
+        <div class="sw on"></div>
+      </div>
+      <div class="row">
+        <div class="grow"><div class="row__t">跑腿进度提醒</div></div>
+        <div class="sw on"></div>
+      </div>
+      <div class="row">
+        <div class="grow"><div class="row__t">夜间免打扰</div><div class="row__d">23:00 - 7:00 静音</div></div>
+        <div class="sw"></div>
+      </div>
+    </div>
+
+    <div class="grp">通用</div>
+    <div class="card">
+      <div class="row">
+        <div class="row__t grow">清除缓存</div>
+        <span class="row__v">24.6 MB</span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </div>
+      <div class="row">
+        <div class="row__t grow">语言</div>
+        <span class="row__v">简体中文</span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </div>
+      <div class="row">
+        <div class="row__t grow">关于肥哥校园</div>
+        <span class="row__v">v2.4.0</span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+      </div>
+    </div>
+
+    <div class="logout">退出登录</div>
+    <div class="ver">肥哥校园 · 只服务本校 · 有问题点「关于」找客服</div>
+  </div>
+</div>
+</body>
+</html>

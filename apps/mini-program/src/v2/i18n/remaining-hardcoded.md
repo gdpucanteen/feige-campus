@@ -44,8 +44,9 @@
    H5 写 document.title），50 页接入（主包 21 + 分包 29；auth/chat/topic-feed/topics/search 五页 config
    已是编译期 t() 化先例不接）。config.ts 静态标题保留作首屏/无 JS 兜底；新增键复用既有命名空间 +
    `mini.*` 12 键四语言同步。证据：i18n 门禁 8 项全绿、mini 全量绿。
-4. **非页面 `.ts` 53 行**（`services/api/*`、`lowcode/{action,data,runtime,render}`）：内部报障/校验信息，
-   仅进日志/控制台/测试；维持第七批"保留中文排障原文"决策。
+4. **非页面 `.ts` 内部报障/校验信息**（`services/api/*`、`lowcode/{data,runtime,render}`）：仅进日志/控制台/测试；
+   维持第七批"保留中文排障原文"决策。`lowcode/action/action-executor.ts` 例外——它的 reject 消息会直接
+   `platform.toast` 上屏，2026-11-27 已全部迁 `mini.lowcode.action.*`（25 键 × 四语 × 根聚合/分册两套）。
 5. **注释**：口径明确不计债（含行尾 ` // 中文`）。
 6. **语言名/端口等原生数据**：语言自称已迁 `mini.tpl.text/text-2/text-3`（zh 保持简体中文/繁體中文/日本語，
    en/tw/ja 用 English 名称）；商品分类等数据值保持原值，不进入 UI 文案迁移。

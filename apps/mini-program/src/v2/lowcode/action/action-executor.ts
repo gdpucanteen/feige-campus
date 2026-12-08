@@ -59,6 +59,11 @@ export interface ActionResult {
   ok: boolean
   code?: string
   message?: string
+  /**
+   * 异步动作的真实完成信号（目前只有 settings-save）。执行器本身保持同步返回，
+   * 宿主用它把按钮切到 loading/aria-busy，避免“点了没反应”或重复提交。
+   */
+  pending?: Promise<void>
 }
 
 const FORBIDDEN_NAV_PARAM_KEYS: readonly string[] = ['tenantId', 'schoolId', 'school_id', 'targetSchoolId']
@@ -107,6 +112,15 @@ function readItemField(item: Record<string, unknown>, fieldPath: string): string
  */
 type ActionView = components['schemas']['LowcodeAction']
 
+/**
+ * 注册表自带中文（设置操作的字段名 / 成功提示）在展示层优先取译文。
+ * 键未命中时回退注册表原文——新增 operation 而词典没跟上，运营看到中文而不是裸键。
+ */
+function registryText(key: string, fallback: string): string {
+  const text = t(key)
+  return text === key ? fallback : text
+}
+
 export function createActionRunner(schema: LowcodePageSchemaV3, platform: ActionPlatform) {
   const actions = schema.actions ?? []
   /** 设置写回是网络请求；同一页面连点保存时不并发，避免旧响应覆盖新结果。 */
@@ -139,27 +153,57 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       }
       if (spec.type === 'item') {
         if (FORBIDDEN_NAV_PARAM_KEYS.includes(spec.value)) {
-          return { params: {}, error: { code: 'NAV_PARAM_NOT_ALLOWED', message: `动作参数 ${key} 不能取租户上下文字段 ${spec.value}` } }
+          return {
+            params: {},
+            error: {
+              code: 'NAV_PARAM_NOT_ALLOWED',
+              message: t('mini.lowcode.action.paramTenantForbidden', { key, field: spec.value }),
+            },
+          }
         }
         const value = context.item ? readItemField(context.item, spec.value) : null
         if (value === null) {
-          return { params: {}, error: { code: 'ITEM_PARAM_MISSING', message: `动作参数 ${key} 需要列表行数据（字段 ${spec.value}）` } }
+          return {
+            params: {},
+            error: {
+              code: 'ITEM_PARAM_MISSING',
+              message: t('mini.lowcode.action.paramItemMissing', { key, field: spec.value }),
+            },
+          }
         }
         params[key] = value
         continue
       }
       if (spec.type === 'route') {
         if (FORBIDDEN_NAV_PARAM_KEYS.includes(spec.value)) {
-          return { params: {}, error: { code: 'NAV_PARAM_NOT_ALLOWED', message: `动作参数 ${key} 不能取租户上下文字段 ${spec.value}` } }
+          return {
+            params: {},
+            error: {
+              code: 'NAV_PARAM_NOT_ALLOWED',
+              message: t('mini.lowcode.action.paramTenantForbidden', { key, field: spec.value }),
+            },
+          }
         }
         const value = context.routeContext?.[spec.value]
         if (typeof value !== 'string' || value === '' || value.length > MAX_RESOLVED_PARAM_LENGTH) {
-          return { params: {}, error: { code: 'ROUTE_PARAM_MISSING', message: `动作参数 ${key} 需要页面路由参数 ${spec.value}` } }
+          return {
+            params: {},
+            error: {
+              code: 'ROUTE_PARAM_MISSING',
+              message: t('mini.lowcode.action.paramRouteMissing', { key, field: spec.value }),
+            },
+          }
         }
         params[key] = value
         continue
       }
-      return { params: {}, error: { code: 'ACTION_CONFIG_INVALID', message: `参数 ${key} 的类型 ${String(spec.type)} 不受支持` } }
+      return {
+        params: {},
+        error: {
+          code: 'ACTION_CONFIG_INVALID',
+          message: t('mini.lowcode.action.paramTypeUnsupported', { key, type: String(spec.type) }),
+        },
+      }
     }
     return { params }
   }
@@ -171,10 +215,10 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     const keys = Object.keys(params)
     for (const key of keys) {
       if (FORBIDDEN_NAV_PARAM_KEYS.includes(key)) {
-        return { query: '', error: `导航参数 ${key} 属于租户上下文，已拒绝` }
+        return { query: '', error: t('mini.lowcode.action.navParamTenantForbidden', { key }) }
       }
       if (allowedParams !== undefined && !allowedParams.includes(key)) {
-        return { query: '', error: `目标页面不接受参数 ${key}` }
+        return { query: '', error: t('mini.lowcode.action.navParamNotAccepted', { key }) }
       }
     }
     const search = keys
@@ -196,7 +240,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     if (config.target === 'internal-page') {
       const registration = findPageRoute(String(config.pageKey))
       if (!registration) {
-        return reject('PAGE_KEY_NOT_REGISTERED', `页面 ${String(config.pageKey)} 未登记，无法跳转`)
+        return reject('PAGE_KEY_NOT_REGISTERED', t('mini.lowcode.action.pageNotRegistered', { pageKey: String(config.pageKey) }))
       }
       const { query, error } = buildQuery(resolved.params, registration.allowedParams)
       if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
@@ -217,7 +261,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       const field = config.target === 'h5-route' ? 'h5' as const : 'miniProgram' as const
       const registration = LOWCODE_PAGE_ROUTES.find((r) => r[field] === route) ?? null
       if (!registration) {
-        return reject('ROUTE_NOT_REGISTERED', `路由 ${route} 未登记，无法跳转`)
+        return reject('ROUTE_NOT_REGISTERED', t('mini.lowcode.action.routeNotRegistered', { route }))
       }
       const { query, error } = buildQuery(resolved.params, registration.allowedParams)
       if (error !== undefined) return reject('NAV_PARAM_NOT_ALLOWED', error)
@@ -228,18 +272,18 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
     if (config.target === 'external-link') {
       const url = String(config.externalUrl ?? '')
       if (!isAllowedExternalUrl(url)) {
-        return reject('EXTERNAL_HOST_FORBIDDEN', '外链域名不在平台白名单内')
+        return reject('EXTERNAL_HOST_FORBIDDEN', t('mini.lowcode.action.externalHostForbidden'))
       }
       platform.openExternal(url)
       return { ok: true }
     }
-    return reject('ACTION_CONFIG_INVALID', '导航目标不合法')
+    return reject('ACTION_CONFIG_INVALID', t('mini.lowcode.action.navTargetInvalid'))
   }
 
   function runById(actionId: string, depth: number, context: ActionContext): ActionResult {
     const action = findAction(actionId)
-    if (!action) return reject('ACTION_NOT_FOUND', `动作 ${actionId} 不存在`)
-    if (depth > MAX_LOGIN_CHAIN_DEPTH) return reject('LOGIN_CHAIN_TOO_DEEP', '登录后继续链过深')
+    if (!action) return reject('ACTION_NOT_FOUND', t('mini.lowcode.action.actionNotFound', { actionId }))
+    if (depth > MAX_LOGIN_CHAIN_DEPTH) return reject('LOGIN_CHAIN_TOO_DEEP', t('mini.lowcode.action.loginChainTooDeep'))
 
     switch (action.actionType) {
       case 'navigate':
@@ -250,9 +294,9 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
       case 'login-gate': {
         const continueId = String(action.config.continueActionId ?? '')
         const next = findAction(continueId)
-        if (!next) return reject('ACTION_NOT_FOUND', `登录后继续动作 ${continueId} 不存在`)
+        if (!next) return reject('ACTION_NOT_FOUND', t('mini.lowcode.action.continueActionNotFound', { actionId: continueId }))
         if (next.actionType === 'navigate' && next.config.target === 'external-link') {
-          return reject('LOGIN_CHAIN_OPEN_REDIRECT', '登录后不允许跳转外站')
+          return reject('LOGIN_CHAIN_OPEN_REDIRECT', t('mini.lowcode.action.loginChainOpenRedirect'))
         }
         if (!platform.isAuthenticated()) {
           platform.navigateToLogin(platform.currentPath())
@@ -264,12 +308,13 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         void platform.showModal(String(action.config.title ?? ''), String(action.config.content ?? ''))
         return { ok: true }
       case 'copy-text':
+        // 成功/失败提示都由 platform.setClipboard 自己发（含非安全上下文的长按指引）。
+        // 这里再无条件 toast "已复制" 会在失败时和指引同时出现、互相打脸（审查 P1-5）。
         platform.setClipboard(String(action.config.text ?? ''))
-        platform.toast(t('mini.common.copied'))
         return { ok: true }
       case 'call-phone': {
         const phoneNumber = String(action.config.phoneNumber ?? '')
-        void platform.showModal('拨打客服电话', phoneNumber).then((confirmed) => {
+        void platform.showModal(t('mini.lowcode.action.callPhoneTitle'), phoneNumber).then((confirmed) => {
           if (confirmed) platform.callPhone(phoneNumber)
         })
         return { ok: true }
@@ -287,7 +332,7 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         const key = String(action.config.nativeActionKey ?? '')
         const registration = findNativeAction(key)
         if (!registration) {
-          return reject('NATIVE_ACTION_NOT_REGISTERED', `原生动作 ${key} 未注册`)
+          return reject('NATIVE_ACTION_NOT_REGISTERED', t('mini.lowcode.action.nativeActionNotRegistered', { key }))
         }
         const resolved = resolveParams(action.config.params, context)
         if (resolved.error !== undefined) return reject(resolved.error.code, resolved.error.message)
@@ -304,11 +349,11 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         const key = String(action.config.nativeActionKey ?? '')
         const registration = findNativeAction(key)
         if (!registration) {
-          return reject('NATIVE_ACTION_NOT_REGISTERED', `原生动作 ${key} 未注册`)
+          return reject('NATIVE_ACTION_NOT_REGISTERED', t('mini.lowcode.action.nativeActionNotRegistered', { key }))
         }
         const fieldMapping = action.config.fieldMapping as Record<string, string> | undefined
         if (!fieldMapping || typeof fieldMapping !== 'object') {
-          return reject('FORM_MAPPING_INVALID', 'form-submit 缺少 fieldMapping')
+          return reject('FORM_MAPPING_INVALID', t('mini.lowcode.action.formMappingMissing'))
         }
         const formValues = platform.getFormValues()
         const params: Record<string, { type: 'literal'; value: string }> = {}
@@ -332,21 +377,30 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
         const operationKey = String(action.config.operationKey ?? '')
         const operation = findSettingsOperation(operationKey)
         if (!operation) {
-          return reject('SETTINGS_OPERATION_UNKNOWN', `设置操作 ${operationKey} 未登记`)
+          return reject('SETTINGS_OPERATION_UNKNOWN', t('mini.lowcode.action.settingsOperationUnknown', { key: operationKey }))
         }
         const formValues = platform.getFormValues()
         const payload: Record<string, unknown> = {}
+        /** 字段名同样是注册表中文（契约数据），展示前按 operationKey + formKey 取译文。 */
+        const fieldLabelOf = (field: { formKey: string; label: string }) =>
+          registryText(`mini.lowcode.action.settingsFields.${operation.operationKey}.${field.formKey}`, field.label)
         for (const field of operation.fields) {
           const raw = formValues[field.formKey]
           if (raw === undefined || raw === '') {
             if (field.required) {
-              return reject('SETTINGS_FIELD_MISSING', `设置项「${field.label}」缺少取值（字段 ${field.formKey}）`)
+              return reject(
+                'SETTINGS_FIELD_MISSING',
+                t('mini.lowcode.action.settingsFieldMissing', { label: fieldLabelOf(field), formKey: field.formKey }),
+              )
             }
             continue
           }
           if (field.type === 'boolean') {
             if (raw !== 'true' && raw !== 'false') {
-              return reject('SETTINGS_FIELD_INVALID', `设置项「${field.label}」必须是 true/false（收到 ${raw}）`)
+              return reject(
+                'SETTINGS_FIELD_INVALID',
+                t('mini.lowcode.action.settingsFieldInvalid', { label: fieldLabelOf(field), value: raw }),
+              )
             }
             payload[field.payloadKey] = raw === 'true'
           } else {
@@ -354,33 +408,35 @@ export function createActionRunner(schema: LowcodePageSchemaV3, platform: Action
           }
         }
         if (typeof platform.saveSettings !== 'function') {
-          return reject('SETTINGS_PLATFORM_UNAVAILABLE', '当前宿主未提供设置写回能力')
+          return reject('SETTINGS_PLATFORM_UNAVAILABLE', t('mini.lowcode.action.settingsPlatformUnavailable'))
         }
         if (settingsSaveInFlight) {
-          platform.toast('正在保存，请稍候')
+          platform.toast(t('mini.lowcode.action.settingsSaving'))
           return { ok: true, code: 'SETTINGS_SAVE_IN_FLIGHT' }
         }
         settingsSaveInFlight = true
         // 执行器对外是同步契约（事件系统只拿 actionId、同步返回接受/拒绝），
         // 网络写回不能在这里 await——校验全过后把请求发出去，结果用 toast 告知，
         // 失败既不改本地状态也不吞掉（catch 兜住宿主异常）。
-        void platform.saveSettings(operation.operationKey, payload)
+        // 网络写回必须给宿主一个可等待的完成信号：执行器仍同步返回“已受理”，
+        // 但把真实 promise 放在 pending，按钮据此显示 loading 并在 finally 后复位。
+        const pending = platform.saveSettings(operation.operationKey, payload)
           .then((result) => {
             if (!result.ok) {
-              platform.toast(result.message ?? '设置保存失败')
+              platform.toast(result.message ?? t('mini.lowcode.action.settingsSaveFailed'))
               return
             }
-            platform.toast(operation.successMessage)
+            platform.toast(registryText(`mini.lowcode.action.settingsSaved.${operation.operationKey}`, operation.successMessage))
             platform.track('lowcode.settings.saved', { operationKey: operation.operationKey })
           })
-          .catch(() => platform.toast('设置保存失败，请稍后重试'))
+          .catch(() => platform.toast(t('mini.lowcode.action.settingsSaveFailedRetry')))
           .finally(() => {
             settingsSaveInFlight = false
           })
-        return { ok: true }
+        return { ok: true, pending }
       }
       default:
-        return reject('ACTION_TYPE_FORBIDDEN', `动作类型 ${action.actionType} 不在白名单内`)
+        return reject('ACTION_TYPE_FORBIDDEN', t('mini.lowcode.action.actionTypeForbidden', { type: action.actionType }))
     }
   }
 

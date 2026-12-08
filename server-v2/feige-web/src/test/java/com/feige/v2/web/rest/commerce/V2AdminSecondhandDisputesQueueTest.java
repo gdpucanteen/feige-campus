@@ -51,8 +51,18 @@ class V2AdminSecondhandDisputesQueueTest {
 
     private final DisputeQueueReadPort disputes = mock(DisputeQueueReadPort.class);
     private final TradeApplicationService trade = mock(TradeApplicationService.class);
+    // 队列用例不触裁决：审批/二次因子/审计这几个依赖只为满足构造（裁决闸门另见
+    // V2AdminSecondhandDisputeRulingTest），队列读取不碰它们。
     private final MockMvc mvc = V2CommerceEndpointHarness.mvc(
-            new V2AdminSecondhandDisputeController(disputes, trade), V2CommerceEndpointHarness.tenants());
+            new V2AdminSecondhandDisputeController(disputes, trade,
+                    mock(com.feige.v2.commerce.application.ErrandApplicationService.class),
+                    mock(com.feige.v2.platform.operation.AdminAuditService.class),
+                    mock(com.feige.v2.identity.port.AuditTrailPort.class),
+                    mock(com.feige.v2.platform.operation.ApprovalApplicationService.class),
+                    mock(com.feige.v2.identity.application.AdminMfaService.class),
+                    com.feige.v2.kernel.time.TimeProvider.fixed(T0),
+                    com.feige.v2.kernel.tx.UnitOfWork.passthrough(), null),
+            V2CommerceEndpointHarness.tenants());
 
     @Test
     @DisplayName("已放款 + 到账期未到期：escrowReleased=true 且 payoutHoldUntil 送达")
@@ -106,6 +116,51 @@ class V2AdminSecondhandDisputesQueueTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].escrowReleased").value(true))
                 .andExpect(jsonPath("$.items[0].payoutHoldUntil").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("页签（2026-11-27）：同一订单上未决与已裁决两件案子，state=RULED 只回已裁决那件并带结论/金额/裁决时刻；缺省仍只回未决")
+    void queueTabsByCaseState() throws Exception {
+        ArbitrationCase open = filedCase();
+        ArbitrationCase ruled = open.rule(ArbitrationCase.Ruling.REFUND_PARTIAL,
+                com.feige.v2.kernel.money.Money.ofCnyMinor(3_000L),
+                new com.feige.v2.commerce.domain.support.Supervision(
+                        com.feige.v2.kernel.id.PublicId.random(), com.feige.v2.contracts.tenant.ActorRole.SCHOOL_ADMIN,
+                        "仲裁裁决", "approval-1", T0));
+        SecondhandOrder order = mock(SecondhandOrder.class);
+        when(order.orderId()).thenReturn(ORDER);
+        when(order.orderNo()).thenReturn("SH-TEST-0001");
+        when(order.listingId()).thenReturn(V2CommerceEndpointHarness.LISTING);
+        when(order.buyerId()).thenReturn(STUDENT);
+        when(order.sellerId()).thenReturn(COUNTERPARTY);
+        when(order.escrowState()).thenReturn(TradeEscrowState.HELD);
+        when(order.paidAmount()).thenReturn(V2CommerceEndpointHarness.PRICE);
+        when(order.arbitrations()).thenReturn(List.of(open, ruled));
+        when(disputes.pageWithArbitrations(TENANT_A, null, 20))
+                .thenReturn(new CursorPage<>(List.of(order), null, false));
+        when(trade.payoutHoldUntilOf(eq(TENANT_A), any())).thenReturn(Map.of());
+        when(trade.refundCeilingOf(order)).thenReturn(V2CommerceEndpointHarness.PRICE);
+
+        // 缺省页签：待裁决——只回未决那件，不带任何裁决信息
+        mvc.perform(get("/api/v2/admin/secondhand/disputes").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].state").value("FILED"))
+                .andExpect(jsonPath("$.items[0].ruling").doesNotExist())
+                .andExpect(jsonPath("$.items[0].refundAmountMinor").doesNotExist());
+        // 待执行页签：只回已裁决那件，带着"判了什么、判了多少钱"
+        mvc.perform(get("/api/v2/admin/secondhand/disputes").header("Authorization", "Bearer admin-token")
+                        .param("state", "RULED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].state").value("RULED"))
+                .andExpect(jsonPath("$.items[0].ruling").value("REFUND_PARTIAL"))
+                .andExpect(jsonPath("$.items[0].refundAmountMinor").value(3_000))
+                .andExpect(jsonPath("$.items[0].currency").value("CNY"));
+        // 域外的页签值 400，不落到"当作缺省"上去
+        mvc.perform(get("/api/v2/admin/secondhand/disputes").header("Authorization", "Bearer admin-token")
+                        .param("state", "CLOSED"))
+                .andExpect(status().isBadRequest());
     }
 
     private static ArbitrationCase filedCase() {

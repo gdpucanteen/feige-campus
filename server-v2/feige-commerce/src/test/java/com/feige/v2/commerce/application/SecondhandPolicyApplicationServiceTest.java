@@ -64,6 +64,22 @@ class SecondhandPolicyApplicationServiceTest {
         }
     }
 
+    @Test
+    void schoolAllowsUnverifiedSellerWithoutChangingCertificationOrQuota() {
+        var unverified = new SecondhandPolicyApplicationService(listings, settings, entitlements,
+                new CommerceFakes.Verifications(false), time);
+        unverified.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE,
+                request.action().unverified, 10));
+        configure(new SecondhandGlobalSettings.Quota(2, false, true), noGraduation(),
+                SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0);
+        var result = unverified.assertCanPublish(seller);
+        assertThat(result.canPublish()).isTrue();
+        assertThat(result.certification()).isEqualTo(com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED);
+        seedOnline(2);
+        assertThat(unverified.publishPolicy(seller).reasonCode()).isEqualTo("MEMBERSHIP_REQUIRED");
+    }
+
     private static SecondhandGlobalSettings.GraduationSeason noGraduation() {
         return new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告");
     }

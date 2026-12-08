@@ -95,7 +95,8 @@ public final class SecondhandListingReadService {
      */
     public Optional<Instant> paymentDeadline(SecondhandOrder order) {
         Objects.requireNonNull(order, "order");
-        if (order.createdAt() == null || order.orderState() != TradeOrderState.RESERVED) {
+        if (!order.paymentRequired() || order.createdAt() == null
+                || order.orderState() != TradeOrderState.RESERVED) {
             return Optional.empty();
         }
         Optional<Duration> window = deadlines == null
@@ -211,10 +212,18 @@ public final class SecondhandListingReadService {
      * </ul>
      */
     public SecondhandOrder findForActor(ActiveTenant actor, PublicId orderId) {
+        return findForActor(actor, orderId, false);
+    }
+
+    SecondhandOrder findForActorForUpdate(ActiveTenant actor, PublicId orderId) {
+        return findForActor(actor, orderId, true);
+    }
+
+    private SecondhandOrder findForActor(ActiveTenant actor, PublicId orderId, boolean lock) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(orderId, "orderId");
-        SecondhandOrder order = orders.findById(orderId)
-                .filter(loaded -> loaded.tenantId() == actor.tenantId())
+        SecondhandOrder order = (lock ? orders.findByIdInTenantForUpdate(orderId, actor.tenantId())
+                : orders.findByIdInTenant(orderId, actor.tenantId()))
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + orderId));
         Invariant.check(actor.role().administrative() || order.buyerId().equals(actor.actorId())
                 || order.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED, "只能读取自己参与的订单");
@@ -241,6 +250,15 @@ public final class SecondhandListingReadService {
                 OrderTimeoutPolicy effective = timeouts.withPaymentWindow(window.get());
                 yield toTasks(orders.findAwaitingPaymentBefore(now.minus(window.get()),
                         query.cursor(), query.limit()), kind, order -> order.paymentDeadline(effective));
+            }
+            case FREE_GIFT_CLAIM_TIMEOUT -> {
+                CursorPage<SecondhandOrderRepository.FreeGiftClaimCandidate> candidates =
+                        orders.findDueFreeGiftClaims(now, query.cursor(), query.limit());
+                List<TradeApplicationService.TimeoutTask> tasks = candidates.items().stream()
+                        .map(candidate -> new TradeApplicationService.TimeoutTask(candidate.order().orderId(),
+                                candidate.order().tenantId(), kind, candidate.deadline()))
+                        .toList();
+                yield new CursorPage<>(tasks, candidates.nextCursor(), candidates.hasMore());
             }
             case SHIPMENT_OVERDUE -> {
                 Optional<Duration> window = deadlines == null

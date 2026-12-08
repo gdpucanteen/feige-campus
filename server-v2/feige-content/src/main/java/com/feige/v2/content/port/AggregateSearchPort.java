@@ -31,7 +31,7 @@ public interface AggregateSearchPort {
      * 按 {@code display_name} 大小写不敏感 LIKE 匹配，id 升序 keyset 分页
      * （{@code cursor} 为本域上一页末条账号 ID，null=首页）。
      */
-    List<UserHit> searchUsers(long tenantId, String keyword, UUID cursor, int limit);
+    List<UserHit> searchUsers(long tenantId, UUID readerId, String keyword, UUID cursor, int limit);
 
     /**
      * 商品域：本校在售二手商品（{@code state = LISTED 且 deleted_at IS NULL}），

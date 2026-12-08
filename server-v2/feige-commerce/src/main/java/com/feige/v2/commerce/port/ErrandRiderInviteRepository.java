@@ -27,12 +27,15 @@ public interface ErrandRiderInviteRepository {
      */
     List<InboxRow> listPendingForRider(long tenantId, PublicId riderId, Instant now, int limit);
 
+    /** 精确判定指定订单的待回应邀约，不受骑手收件箱分页上限影响。 */
+    boolean hasActiveInvite(long tenantId, PublicId orderId, PublicId riderId, Instant now);
+
     /** 按唯一键写回：不存在则插入，存在则按传入值更新（含 DECLINED→PENDING 的重新邀约）。 */
     void upsert(ErrandRiderInvite invite);
 
     /**
-     * 骑手端列表行：邀约 + 够骑手判断"要不要跑这一趟"的订单事实（不含发布者手机号/详细地址，
-     * 那两样仍走下单后的联系方式窗口）。
+     * 骑手端列表行：邀约 + 够骑手判断"要不要跑这一趟"的订单事实。
+     * 不含发布者手机号与收件地址（ER-10）——那两样仍走接单成功后的联系方式窗口与订单详情。
      */
     record InboxRow(
             ErrandRiderInvite invite,
@@ -41,7 +44,6 @@ public interface ErrandRiderInviteRepository {
             Instant serviceWindowStart,
             Instant serviceWindowEnd,
             String pickUpPoint,
-            String deliverToPoint,
             int distanceMeters) {
     }
 }

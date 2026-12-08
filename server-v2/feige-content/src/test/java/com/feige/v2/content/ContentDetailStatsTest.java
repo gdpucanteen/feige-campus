@@ -50,7 +50,7 @@ class ContentDetailStatsTest {
         }
 
         @Override
-        public Stats statsOf(PublicId contentId) {
+        public Stats statsOf(long tenantId, PublicId contentId) {
             if (failure != null) {
                 throw failure;
             }

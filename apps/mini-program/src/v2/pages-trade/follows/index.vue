@@ -46,13 +46,13 @@
           @tap.stop="unfollow(entry)"
         >{{ pendingId === entry.userId ? t('mini.tpl.processing') : t('mini.tpl.following') }}</button>
         <button
-          v-else-if="canFollowBack(entry.userId)"
+          v-else-if="canFollowBack(entry.userId, entry.viewerFollows)"
           class="v2-follows__followback"
           :disabled="pendingId !== ''"
           @tap.stop="followBack(entry)"
         >{{ pendingId === entry.userId ? t('mini.tpl.processing') : t('mini.tpl.follow-back') }}</button>
         <text
-          v-else-if="relation === 'FOLLOWERS' && ownProfile && followedBackIds.has(entry.userId)"
+          v-else-if="relation === 'FOLLOWERS' && ownProfile && (entry.viewerFollows === true || followedBackIds.has(entry.userId))"
           class="v2-follows__followedback"
         >{{ t('mini.follows.followed') }}</text>
       </view>
@@ -69,8 +69,9 @@
 /**
  * V2 关注/粉丝列表（GET /api/v2/follows?relation=&userId=，游标分页）。
  * 从 user-profile 的"N 关注 / N 粉丝"行进入；列表行点头像/昵称进对方主页。
- * 取关：POST /follows {targetUserId, follow:false}——契约没有"查关系"读端点，
- * 按钮初始一律"已关注"（FOLLOWING 列表里的人必然已关注），动作结果以服务端为准。
+ * 取关：POST /follows {targetUserId, follow:false}——FOLLOWING 列表里的人必然已关注，动作结果以服务端为准。
+ * 回关初始态：契约 Follow.viewerFollows（走查 2026-11-27 新增）给出查看者真实关注态，
+ * 粉丝列表不再依赖会话内本地标记（旧实现重进页面已回关的粉丝又显示「回关」，会失真）。
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
@@ -104,7 +105,7 @@ const moreError = ref('')
 const hasMore = ref(false)
 const pendingId = ref('')
 const selfUserId = ref('')
-/** 本次会话内已回关的粉丝 userId：契约 Follow 不带"是否已互关"字段，回关成功后本地标记为"已关注" */
+/** 本次会话内的乐观标记：回关动作成功后立即置「已关注」，不等下次进页拉新列表（初始态以服务端 viewerFollows 为准） */
 const followedBackIds = ref<Set<string>>(new Set())
 let nextCursor: string | null = null
 let loadGeneration = 0
@@ -123,11 +124,12 @@ function canUnfollow(targetUserId: string): boolean {
 }
 
 /** FOLLOWERS 列表里，自己尚未回关的粉丝显示"回关"按钮。
- *  契约 Follow 项不带"我是否已关注回他"字段：列表初始一律视为待回关，
- *  回关动作成功后本地加入 followedBackIds 标记为"已关注"；重复点 setFollow 幂等。 */
-function canFollowBack(targetUserId: string): boolean {
+ *  初始态来自契约 Follow.viewerFollows（服务端真实关注态，随列表逐条下发）；
+ *  回关动作成功后本地加入 followedBackIds 乐观标记为"已关注"；重复点 setFollow 幂等。 */
+function canFollowBack(targetUserId: string, viewerFollows?: boolean): boolean {
   return relation.value === 'FOLLOWERS' && ownProfile.value
-    && targetUserId !== selfUserId.value && !followedBackIds.value.has(targetUserId)
+    && targetUserId !== selfUserId.value
+    && viewerFollows !== true && !followedBackIds.value.has(targetUserId)
 }
 
 /** 相对时间（Threads 口径）。 */
@@ -252,6 +254,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-follows {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   box-sizing: border-box;

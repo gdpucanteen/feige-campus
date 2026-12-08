@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.port;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -21,6 +22,15 @@ import com.feige.v2.kernel.id.PublicId;
 public interface SecondhandGlobalSettingRepository {
 
     Optional<Saved> find(long tenantId);
+
+    /** 通知发送事务持共享锁重读规则，避免配置已经提交停用后仍发旧提醒。 */
+    default Optional<Saved> findForShare(long tenantId) {
+        return find(tenantId);
+    }
+
+    default List<Long> findSaleReminderTenantsAfter(long afterTenantId, int limit) {
+        return List.of();
+    }
 
     Optional<Saved> save(long tenantId, SecondhandGlobalSettings settings, PublicId updatedBy,
                          Integer expectedVersion, Instant at);

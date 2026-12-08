@@ -23,6 +23,15 @@ const { taro, tradeApi } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => tradeApi)
 
+import { V2ApiError } from '../../services/api/client'
+
+function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
+  return new V2ApiError({
+    code, number: 70_002, httpStatus, message, traceId: 'trace-picker',
+    retryable: false, details: {}, envelope: true,
+  })
+}
+
 type Entry = Record<string, unknown>
 
 const ENTRIES: Entry[] = [
@@ -161,5 +170,36 @@ describe('FeigeAddressPicker', () => {
     expect(tradeApi.updateAddress).toHaveBeenCalledWith('addr-default', expect.anything())
     expect(body).not.toHaveProperty('phone')
     expect(body.pointName).toBe('海伦堡·青云台8栋')
+  })
+
+  it('新增配额超限：按 QUOTA_EXCEEDED 码展示上限提示，不回落服务端文案', async () => {
+    const wrapper = await mountOpened()
+    await wrapper.find('.v2-addr__add').trigger('tap')
+    await wrapper.find('.v2-addr-form__input').setValue('图书馆二楼自习区')
+    tradeApi.createAddress.mockRejectedValueOnce(apiError('QUOTA_EXCEEDED', '配额已用尽'))
+    await wrapper.find('.v2-addr-form__save').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-addr-form__error').text()).toContain('50 条')
+  })
+
+  it('编辑冲突：按 CONFLICT 码展示回列表重试提示，不按 message 文本匹配', async () => {
+    const wrapper = await mountOpened()
+    await wrapper.findAll('.v2-addr__edit')[0]!.trigger('tap')
+    tradeApi.updateAddress.mockRejectedValueOnce(apiError('CONFLICT', '地址已被修改，请刷新后重试'))
+    await wrapper.find('.v2-addr-form__save').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-addr-form__error').text()).toContain('返回列表后重试')
+  })
+
+  it('非冲突/配额码：文案含码串也不命中专用分支，走通用兜底', async () => {
+    const wrapper = await mountOpened()
+    await wrapper.find('.v2-addr__add').trigger('tap')
+    await wrapper.find('.v2-addr-form__input').setValue('图书馆二楼自习区')
+    tradeApi.createAddress.mockRejectedValueOnce(apiError('VALIDATION_FAILED', 'CONFLICT 字样仅在文案里', 400))
+    await wrapper.find('.v2-addr-form__save').trigger('tap')
+    await flushPromises()
+    const text = wrapper.find('.v2-addr-form__error').text()
+    expect(text).not.toContain('返回列表后重试')
+    expect(text).not.toContain('50 条')
   })
 })

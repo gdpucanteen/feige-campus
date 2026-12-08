@@ -46,6 +46,23 @@ class SecondhandFeeSnapshotPayoutTest {
     }
 
     @Test
+    void campaignSubsidyFundsSellerDiscountWithoutChangingBuyerEscrowFeeAllocation() {
+        SecondhandFeeBreakdown discounted = SecondhandFeeCalculator.calculate(
+                Money.ofCnyMinor(10_000), false,
+                new SecondhandGlobalSettings.FeePolicy(500, 1_000, 0, 0))
+                .withSubsidyDiscount(Money.ofCnyMinor(2_000));
+        SecondhandFeeSnapshot fees = SecondhandFeeSnapshot.of(TENANT, PublicId.random(), discounted, T0,
+                null, null, null, "spring-sale", 7);
+
+        assertThat(fees.buyerTotal()).isEqualTo(Money.ofCnyMinor(8_500));
+        assertThat(fees.sellerNetOn(fees.buyerTotal())).isEqualTo(Money.ofCnyMinor(7_000));
+        assertThat(fees.subsidyPayoutOn(fees.buyerTotal())).isEqualTo(Money.ofCnyMinor(2_000));
+        assertThat(fees.platformFeeOn(fees.buyerTotal())).isEqualTo(Money.ofCnyMinor(1_500));
+        assertThat(fees.sellerNetOn(Money.ofCnyMinor(4_250))).isEqualTo(Money.ofCnyMinor(3_500));
+        assertThat(fees.subsidyPayoutOn(Money.ofCnyMinor(4_250))).isEqualTo(Money.ofCnyMinor(1_000));
+    }
+
+    @Test
     @DisplayName("零佣金但有买家服务费时，放款不得等于整个担保余额")
     void zeroCommissionStillExcludesBuyerServiceFee() {
         SecondhandFeeSnapshot fees = snapshot(10_000, 500, 0);
@@ -111,6 +128,28 @@ class SecondhandFeeSnapshotPayoutTest {
         assertThat(snapshot.sellerNetOn(Money.ofCnyMinor(7_200)))
                 .as("部分退款按未退比例切卖家净额（跑腿费同比例退回买家，卖家不多拿也不少拿）")
                 .isEqualTo(Money.ofCnyMinor(6_000));
+    }
+
+    @Test
+    @DisplayName("小额部分退款按最大余数法分配，三项独立 HALF_UP 不得把担保余额分超")
+    void tinyPartialBalanceUsesLargestRemainderAllocation() {
+        SecondhandFeeBreakdown breakdown = new SecondhandFeeBreakdown(
+                Money.ofCnyMinor(2), Money.ZERO_CNY, Money.ofCnyMinor(1),
+                Money.ofCnyMinor(3), Money.ofCnyMinor(1), Money.ofCnyMinor(1), Money.ofCnyMinor(1));
+        SecondhandFeeSnapshot fees = SecondhandFeeSnapshot.of(TENANT, PublicId.random(), breakdown, T0);
+        Money held = Money.ofCnyMinor(2);
+
+        Money seller = fees.sellerNetOn(held);
+        Money platform = fees.platformFeeOn(held);
+        Money errand = fees.errandFeeOn(held);
+
+        assertThat(seller.add(platform).add(errand))
+                .as("最大余数法只分配现有余额，不能出现 1+1+1 > 2")
+                .isEqualTo(held);
+        assertThat(seller.minor() + platform.minor() + errand.minor()).isEqualTo(2L);
+        assertThat(fees.sellerNetOn(fees.buyerTotal())).isEqualTo(Money.ofCnyMinor(1));
+        assertThat(fees.platformFeeOn(fees.buyerTotal())).isEqualTo(Money.ofCnyMinor(1));
+        assertThat(fees.errandFeeOn(fees.buyerTotal())).isEqualTo(Money.ofCnyMinor(1));
     }
 
     @Test

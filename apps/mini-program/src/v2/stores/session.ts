@@ -3,6 +3,7 @@ import './pinia'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { currentAccessToken, type TokensLifecycleEvent } from '../services/api/client'
+import { clearCrashReport } from '../shared/crash-buffer'
 
 /**
  * 非可逆 token 指纹（FNV-1a 32bit）：仅用于页面/跨页比较“登录态是否变化”，
@@ -53,6 +54,8 @@ export const useSessionStore = defineStore('session', () => {
     tokenFingerprint.value = ''
     tenantCacheKey.value = ''
     viewer.value = null
+    // 登出 / 会话死亡 / 换号登出：上一会话的崩溃诊断条目一并清空，避免 H5 同浏览器换号后诊断视图残留旧会话记录（#130）。
+    clearCrashReport()
   }
 
   return { tokenFingerprint, tenantCacheKey, viewer, authenticated, syncFromStorage, markViewer, reset }

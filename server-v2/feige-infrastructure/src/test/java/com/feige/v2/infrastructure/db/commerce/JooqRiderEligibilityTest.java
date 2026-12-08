@@ -78,6 +78,9 @@ class JooqRiderEligibilityTest {
     private final FakeCampusZones campusZones = new FakeCampusZones();
     private final JooqRiderEligibility zonedEligibility =
             new JooqRiderEligibility(db.dsl(), time, 3000, 20, campusZones);
+    private final FakeCampusPolicy campusPolicy = new FakeCampusPolicy();
+    private final JooqRiderEligibility schoolTimeZoneEligibility =
+            new JooqRiderEligibility(db.dsl(), time, 3000, 20, campusZones, campusPolicy, null);
 
     @Test
     @DisplayName("档案齐全且各项达标：ELIGIBLE，等级按 BASIC/VERIFIED/PRO 映射为 1/2/3")
@@ -318,6 +321,30 @@ class JooqRiderEligibilityTest {
     }
 
     @Test
+    @DisplayName("本校区域按已保存的 IANA 时区营业，骑手自身服务时段仍按 UTC")
+    void allowedZoneUsesTrustedSchoolTimeZoneWithoutChangingRiderUtcWindow() {
+        campusZones.rows.add(zone("东区", 8 * 60, 10 * 60, true));
+        campusPolicy.rows.put(1001L, new com.feige.v2.commerce.port.ErrandCampusPolicyRepository.PolicyRow(
+                1001L, true, true, java.time.ZoneId.of("Asia/Shanghai"), 1, PublicId.random(), T0, "test"));
+        db.enqueueRows(PROFILE_ROW, profileRow("PRO", 1001L, null, null, "东区", null, APPROVED_AT, null, true));
+
+        assertThat(schoolTimeZoneEligibility.evaluate(requestAt(Instant.parse("2026-09-19T01:30:00Z"), 800, 0))
+                .decision()).as("10:00 本校营业时间应命中，而同一瞬间的 UTC 分钟为 02:00")
+                .isEqualTo(RiderEligibility.Decision.ELIGIBLE);
+
+        db.enqueueRows(PROFILE_ROW, profileRow("PRO", 1001L, null, null, "东区", null, APPROVED_AT, null, true));
+        assertThat(schoolTimeZoneEligibility.evaluate(requestAt(Instant.parse("2026-09-19T08:00:00Z"), 800, 0))
+                .decision()).as("16:00 本校时间超出区域营业窗口，即使 UTC 是 08:00 也应拒绝")
+                .isEqualTo(RiderEligibility.Decision.ZONE_NOT_ALLOWED);
+
+        db.enqueueRows(PROFILE_ROW, profileRow("PRO", 1001L, LocalTime.of(8, 0), LocalTime.of(10, 0),
+                "东区", null, APPROVED_AT, null, true));
+        assertThat(schoolTimeZoneEligibility.evaluate(requestAt(Instant.parse("2026-09-19T01:30:00Z"), 800, 0))
+                .decision()).as("骑手自身 08:00–10:00 UTC 时段不得随学校时区改为本地时刻")
+                .isEqualTo(RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW);
+    }
+
+    @Test
     @DisplayName("P3-29 allowed_zone 为 NULL（历史行）：不判区域，行为与加上本判定之前完全一致")
     void nullAllowedZoneIsUnrestricted() {
         campusZones.rows.add(zone("西区", 8 * 60, 22 * 60, true));
@@ -424,6 +451,11 @@ class JooqRiderEligibilityTest {
         }
 
         @Override
+        public List<ErrandCampusZoneRepository.ZoneRow> findAllByTenant(long tenantId, int limit) {
+            return rows.stream().limit(limit).toList();
+        }
+
+        @Override
         public boolean insert(ErrandCampusZoneRepository.ZoneRow row) {
             throw new UnsupportedOperationException("判定测试不写区域");
         }
@@ -449,6 +481,21 @@ class JooqRiderEligibilityTest {
         @Override
         public boolean existsByName(long tenantId, String name) {
             throw new UnsupportedOperationException("判定测试不写区域");
+        }
+    }
+
+    private static final class FakeCampusPolicy
+            implements com.feige.v2.commerce.port.ErrandCampusPolicyRepository {
+        private final java.util.Map<Long, PolicyRow> rows = new java.util.HashMap<>();
+
+        @Override
+        public Optional<PolicyRow> find(long tenantId) {
+            return Optional.ofNullable(rows.get(tenantId));
+        }
+
+        @Override
+        public boolean save(PolicyRow next, long expectedVersion, PolicyAudit audit) {
+            throw new UnsupportedOperationException("判定测试不写学校策略");
         }
     }
 

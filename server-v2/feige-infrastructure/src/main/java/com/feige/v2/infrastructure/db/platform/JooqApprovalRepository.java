@@ -98,6 +98,61 @@ public final class JooqApprovalRepository implements ApprovalRepository {
     }
 
     @Override
+    public Optional<ApprovalRequest> findForUpdate(long tenantId, PublicId approvalId) {
+        return dsl.select(A_COLUMNS).from(APPROVAL).where(A_ID.eq(bytes(approvalId)))
+                .and(A_TENANT.eq(tenantId)).forUpdate().fetchOptional(this::map);
+    }
+
+    @Override
+    public Optional<ExecutionReceipt> executionReceipt(long tenantId, PublicId approvalId) {
+        return dsl.fetchOptional("""
+                select bin_to_uuid(execution_actor) actor,execution_key_hash,execution_digest,cast(execution_receipt as char) receipt
+                from errand_approval_commitment where tenant_id=? and approval_id=uuid_to_bin(?)
+                    and execution_receipt is not null
+                """,tenantId,approvalId.value()).map(row -> new ExecutionReceipt(
+                        PublicId.parse(row.get(0,String.class)),row.get(1,String.class),row.get(2,String.class),row.get(3,String.class)));
+    }
+
+    @Override
+    public void saveExecutionReceipt(long tenantId, PublicId approvalId, ExecutionReceipt receipt) {
+        final int updated;
+        try {
+            updated = dsl.execute("""
+                    update errand_approval_commitment set execution_actor=uuid_to_bin(?),execution_key_hash=?,execution_digest=?,
+                        execution_receipt=cast(? as json)
+                    where tenant_id=? and approval_id=uuid_to_bin(?) and execution_receipt is null
+                    """,receipt.actor().value(),receipt.keyHash(),receipt.fingerprint(),receipt.json(),tenantId,approvalId.value());
+        } catch (RuntimeException rejected) {
+            for(Throwable cause=rejected;cause!=null;cause=cause.getCause()) {
+                if(cause instanceof java.sql.SQLException sql && sql.getErrorCode()==1062) {
+                    throw com.feige.v2.kernel.error.ErrorCode.IDEMPOTENT_KEY_REUSED.of("本校操作者的跑腿资金请求 key 已用于另一张审批",rejected);
+                }
+            }
+            throw rejected;
+        }
+        if (updated != 1) throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("审批回执已被并发写入");
+    }
+
+    @Override
+    public void insertErrandCommitment(ApprovalRequest request, ErrandCommitment commitment) {
+        dsl.execute("""
+                insert into errand_approval_commitment
+                    (approval_id,tenant_id,order_id,schema_version,order_version,impact_revision,decision_json)
+                values(uuid_to_bin(?),?,uuid_to_bin(?),1,?,?,cast(? as json))
+                """, request.id().value(), request.tenantId(), request.targetId().value(),
+                commitment.orderVersion(), commitment.impactRevision(), commitment.decisionJson());
+    }
+
+    @Override
+    public Optional<ErrandCommitment> errandCommitment(long tenantId, PublicId approvalId) {
+        return dsl.fetchOptional("""
+                select order_version,impact_revision,cast(decision_json as char) decision_json
+                from errand_approval_commitment where tenant_id=? and approval_id=uuid_to_bin(?)
+                """, tenantId, approvalId.value()).map(row -> new ErrandCommitment(row.get(0,Long.class),
+                        row.get(1,String.class),row.get(2,String.class)));
+    }
+
+    @Override
     public void insert(ApprovalRequest request) {
         Objects.requireNonNull(request, "request");
         dsl.insertInto(APPROVAL)

@@ -2,6 +2,7 @@ package com.feige.v2.commerce.application;
 
 import java.util.Objects;
 
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.port.SecondhandListingWantRepository;
@@ -33,13 +34,31 @@ public class SecondhandListingWantApplicationService {
     private final SecondhandListingApplicationService listings;
     private final SecondhandListingWantRepository wants;
     private final com.feige.v2.kernel.time.TimeProvider time;
+    private final java.util.function.LongFunction<SecondhandGlobalSettings.WantControls> controls;
+    private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public SecondhandListingWantApplicationService(SecondhandListingApplicationService listings,
                                                    SecondhandListingWantRepository wants,
                                                    com.feige.v2.kernel.time.TimeProvider time) {
+        this(listings, wants, time, tenantId -> SecondhandGlobalSettings.WantControls.defaults(),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+    }
+
+    public SecondhandListingWantApplicationService(SecondhandListingApplicationService listings,
+                                                   SecondhandListingWantRepository wants,
+                                                   com.feige.v2.kernel.time.TimeProvider time,
+                                                   java.util.function.LongFunction<SecondhandGlobalSettings.WantControls> controls,
+                                                   com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.wants = Objects.requireNonNull(wants, "wants");
         this.time = Objects.requireNonNull(time, "time");
+        this.controls = Objects.requireNonNull(controls, "controls");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 契约 {@code SecondhandWantState}。 */
@@ -59,9 +78,27 @@ public class SecondhandListingWantApplicationService {
                 "只有正在出售的商品可以想要，当前状态: " + listing.state());
         Invariant.check(!listing.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED,
                 "不能想要自己发布的商品");
-        // INSERT IGNORE 语义：并发双击只有一条生效，落败方不是错误——返回当前事实即可。
-        wants.insertWant(actor.tenantId(), listingId, actor.actorId(), time.now());
-        return new WantState(listingId, true, wants.countWant(actor.tenantId(), listingId));
+        if (actionDecisions != null) {
+            actionDecisions.require(actor, listingId, null,
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_WANT);
+        }
+        return unitOfWork.inTransaction(() -> {
+            SecondhandGlobalSettings.WantControls control = controls.apply(actor.tenantId());
+            Invariant.check(control.enabled(), ErrorCode.CONFLICT, "当前租户已关闭想要功能");
+            var admission = wants.reserveWant(actor.tenantId(), listingId, actor.actorId(), time.now(),
+                    control.unlimited(), control.dailyLimit(), control.cooldownSeconds());
+            if (admission == SecondhandListingWantRepository.Admission.COOLDOWN) {
+                throw ErrorCode.CONFLICT.of("想要操作过于频繁，请稍后再试");
+            }
+            if (admission == SecondhandListingWantRepository.Admission.DAILY_LIMIT) {
+                throw ErrorCode.CONFLICT.of("今日想要次数已达上限");
+            }
+            if (admission == SecondhandListingWantRepository.Admission.ALLOWED) {
+                // 唯一键仍负责最后一道事实去重；事务失败会同时回滚频控租约。
+                wants.insertWant(actor.tenantId(), listingId, actor.actorId(), time.now());
+            }
+            return new WantState(listingId, true, wants.countWant(actor.tenantId(), listingId));
+        });
     }
 
     /**

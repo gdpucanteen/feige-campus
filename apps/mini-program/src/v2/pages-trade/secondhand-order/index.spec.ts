@@ -39,6 +39,9 @@ const { taro, trade, content, identity, media, money } = vi.hoisted(() => ({
     },
     listListings: vi.fn(),
     listMyListings: vi.fn(),
+    confirmSecondhandListingOnSale: vi.fn(),
+    markSecondhandListingSoldOffline: vi.fn(),
+    relistSecondhandListing: vi.fn(),
     removeSecondhandListing: vi.fn(),
     listSecondhandOrders: vi.fn(),
     confirmSecondhandOrder: vi.fn(),
@@ -47,9 +50,20 @@ const { taro, trade, content, identity, media, money } = vi.hoisted(() => ({
     withdrawSecondhandRefund: vi.fn(),
     cancelSecondhandOrder: vi.fn(),
     createSecondhandOrder: vi.fn(),
+    getSecondhandCheckoutQuote: vi.fn(),
+    getSecondhandRestockSubscription: vi.fn().mockResolvedValue({ subscribed: false, canSubscribe: false }),
+    setSecondhandRestockSubscription: vi.fn(),
+    getSecondhandPriceDropSubscription: vi.fn().mockResolvedValue({ subscribed: false, canSubscribe: false, currentPriceMinor: 1000 }),
+    setSecondhandPriceDropSubscription: vi.fn(),
     getListing: vi.fn(),
+    getMySecondhandListingAppeal: vi.fn(),
+    submitSecondhandListingAppeal: vi.fn(),
+    getSecondhandCategoryDisclosureTemplates: vi.fn(),
+    getPublishPolicy: vi.fn(),
     getSecondhandOrder: vi.fn(),
     getSecondhandOrderTimeline: vi.fn(),
+    getCurrentSecondhandOrderTerms: vi.fn(),
+    getSecondhandOrderTerms: vi.fn(),
     createSecondhandOffer: vi.fn(),
     listMySecondhandOffers: vi.fn(),
     listReceivedSecondhandOffers: vi.fn(),
@@ -75,6 +89,7 @@ const { taro, trade, content, identity, media, money } = vi.hoisted(() => ({
     createListingComment: vi.fn(),
     deleteListingComment: vi.fn(),
     getSellerSummary: vi.fn(),
+    getUserRating: vi.fn(),
     listUserListings: vi.fn(),
   },
   content: {
@@ -103,6 +118,7 @@ vi.mock('../../services/api/content', () => content)
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/media', () => media)
 vi.mock('../../services/api/money', () => money)
+vi.mock('../secondhand-campaign/MarketCampaignBanner.vue', () => ({ default: { template: '<view />' } }))
 beforeEach(() => {
   resetPaymentFlowCache()
   // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
@@ -112,17 +128,26 @@ beforeEach(() => {
   trade.listReceivedSecondhandOffers.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
 })
 
-function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
+function apiError(code: string, message: string, httpStatus = 409, retryable = false): V2ApiError {
   return new V2ApiError({
     code,
     number: 10_004,
     httpStatus,
     message,
     traceId: 'trace-sh-1',
-    retryable: false,
+    retryable,
     details: {},
     envelope: true,
   })
+}
+
+function checkoutQuote(itemAmountMinor: number, listingVersion = 1, buyerServiceFeeMinor = 0, errandFeeMinor = 0) {
+  return {
+    listingVersion, itemAmountMinor, buyerServiceFeeMinor, errandFeeMinor,
+    buyerTotalMinor: itemAmountMinor + buyerServiceFeeMinor + errandFeeMinor,
+    currency: 'CNY', quoteFingerprint: 'a'.repeat(64),
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  }
 }
 
 function listing(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -241,6 +266,7 @@ type ShVm = {
   handleShip: (order: Record<string, unknown>) => Promise<void>
   handleComplete: (order: Record<string, unknown>) => Promise<void>
   handleArbitration: (order: Record<string, unknown>) => Promise<void>
+  handleHandoffRejection: (order: Record<string, unknown>) => Promise<void>
   handleApproveRefund: (order: Record<string, unknown>) => Promise<void>
   handleRejectRefund: (order: Record<string, unknown>) => Promise<void>
   handleWithdrawRefund: (order: Record<string, unknown>) => Promise<void>
@@ -270,6 +296,15 @@ beforeEach(() => {
   // reset 而非 clear：mockResolvedValueOnce/Once 队列不跨用例泄漏，
   // 否则上一个用例排队的"一次性返回值"会被下一个用例的计划外消费掉。
   vi.resetAllMocks()
+  trade.getSecondhandRestockSubscription.mockResolvedValue({ subscribed: false, canSubscribe: false })
+  trade.getSecondhandCategoryDisclosureTemplates.mockResolvedValue({ categories: [] })
+  trade.getPublishPolicy.mockResolvedValue({} as Awaited<ReturnType<typeof trade.getPublishPolicy>>)
+  trade.getCurrentSecondhandOrderTerms.mockResolvedValue({ terms: [] })
+  trade.getSecondhandOrderTerms.mockResolvedValue({ terms: [] })
+  trade.getSecondhandCheckoutQuote.mockImplementation(async () => {
+    const fresh = await trade.getListing.mock.results.at(-1)?.value as { priceAmountMinor: number; version?: number }
+    return checkoutQuote(fresh.priceAmountMinor, fresh.version)
+  })
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
   // goBack 走 navigateBack().catch(...)：默认必须 resolve，否则链式调用直接 TypeError
@@ -497,6 +532,239 @@ describe('v2 订单评价入口', () => {
 })
 
 describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () => {
+  it('全额专题补贴导致实付为零时仍须确认报价', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ version: 1, priceAmountMinor: 25800 }))
+    trade.getSecondhandCheckoutQuote.mockResolvedValue({
+      ...checkoutQuote(25800),
+      buyerTotalMinor: 0,
+      subsidyDiscountMinor: 25800,
+    })
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+
+    await vm.handleCreateOrder()
+
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('¥258'),
+    }))
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('-¥258'),
+    }))
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('明确同意买家应付及费用明细后才建单，取消确认不占库存', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ version: 1 }))
+    trade.getSecondhandCheckoutQuote.mockResolvedValue({
+      ...checkoutQuote(25800, 1, 500, 300), paymentChannel: 'WECHAT',
+    })
+    trade.createSecondhandOrder.mockResolvedValue(shOrder({ amountMinor: 26600 }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('应付金额 ¥266\n渠道 微信支付\n报价有效至'),
+    }))
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).toHaveBeenCalledWith(expect.objectContaining({
+      amountMinor: 25800, listingVersion: 1, quoteFingerprint: 'a'.repeat(64),
+    }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('确认期间报价到期时不建单，再次操作重新报价和确认', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ version: 1 }))
+    const now = vi.spyOn(Date, 'now')
+    try {
+      const start = Date.parse('2026-12-06T09:00:00Z')
+      now.mockReturnValue(start)
+      trade.getSecondhandCheckoutQuote
+        .mockResolvedValueOnce({ ...checkoutQuote(25800, 1), expiresAt: new Date(start + 60_000).toISOString() })
+        .mockResolvedValueOnce({ ...checkoutQuote(25800, 1), quoteFingerprint: 'b'.repeat(64),
+          expiresAt: new Date(start + 120_000).toISOString() })
+      taro.showModal.mockImplementationOnce(async () => {
+        now.mockReturnValue(start + 60_000)
+        return { confirm: true }
+      })
+      trade.createSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-new-quote' }))
+      const wrapper = await mountPage()
+      try {
+        const vm = wrapper.vm as unknown as ShVm
+        await vm.handleCreateOrder()
+        expect(vm.feedback).toBe('报价已过期，请重新获取并确认。')
+        expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+        await vm.handleCreateOrder()
+        expect(taro.showModal).toHaveBeenCalledTimes(2)
+        expect(trade.createSecondhandOrder).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ quoteFingerprint: 'b'.repeat(64) }), expect.anything())
+      } finally {
+        wrapper.unmount()
+      }
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('报价失败显示原因，未得到应付金额时不提交订单', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    trade.getSecondhandCheckoutQuote.mockRejectedValue(apiError('CONFLICT', '还价当前不可用于下单，请刷新'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.handleCreateOrder()
+    expect(vm.feedback).toBe('还价当前不可用于下单，请刷新')
+    expect(taro.showModal).not.toHaveBeenCalled()
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('商品改价后先更新展示，买家重新确认才提交订单', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ version: 1 }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    trade.getListing.mockResolvedValue(listing({ priceAmountMinor: 26000, version: 2 }))
+    trade.createSecondhandOrder.mockResolvedValue(shOrder({ amountMinor: 26000 }))
+
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+    expect(trade.getListing).toHaveBeenLastCalledWith('ls-1', { skipCache: true })
+    expect(vm.feedback).toBe('商品信息、费用或交付条件已更新，请核对后重新确认')
+    expect(wrapper.get('.v2-sh-order__checkout-bar-label').text()).toBe('商品金额')
+    expect(wrapper.get('.v2-sh-order__checkout-bar-price').text()).toBe('¥260')
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).toHaveBeenCalledWith(expect.objectContaining({
+      listingId: 'ls-1', amountMinor: 26000, currency: 'CNY', listingVersion: 2,
+    }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('服务端发现提交期间的商品变更，刷新详情并等待再次确认', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    trade.getListing.mockResolvedValueOnce(listing()).mockResolvedValue(listing({ priceAmountMinor: 26000 }))
+    trade.createSecondhandOrder
+      .mockRejectedValueOnce(apiError('OPTIMISTIC_LOCK_CONFLICT', '商品版本已变化', 409, true))
+      .mockResolvedValueOnce(shOrder({ amountMinor: 26000 }))
+
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('¥260')
+    expect(vm.feedback).toBe('报价已过期或交易条件已更新，请核对新报价后重新确认。')
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).toHaveBeenLastCalledWith(expect.objectContaining({
+      listingId: 'ls-1', amountMinor: 26000, currency: 'CNY',
+    }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('免费赠送商品显示领取入口，零元下单不进入议价流程', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-gift' } } })
+    trade.getListing.mockResolvedValue(listing({
+      id: 'ls-gift', title: '赠送教材', priceAmountMinor: 0, tradeMode: 'F2F',
+    }))
+    trade.createSecondhandOrder.mockResolvedValue(shOrder({
+      id: 'so-gift', listingId: 'ls-gift', listingTitle: '赠送教材', amountMinor: 0,
+      freeGift: true, state: 'CREATED', giftClaimDeadlineAt: '2026-12-03T10:00:00Z',
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('免费赠送')
+    expect(wrapper.text()).toContain('立即领取')
+    expect(wrapper.find('.v2-sh-order__action-offer').exists()).toBe(false)
+
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.handleCreateOrder()
+    await flushPromises()
+    expect(trade.createSecondhandOrder).toHaveBeenCalledWith(expect.objectContaining({
+      listingId: 'ls-gift', amountMinor: 0, currency: 'CNY',
+    }), expect.anything())
+    expect(wrapper.text()).toContain('请在 2026-12-03 10:00 前完成领取')
+    expect(wrapper.text()).not.toContain('去支付')
+    await vm.handlePay(vm.activeOrder as Record<string, unknown>)
+    expect(trade.paySecondhandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('卖家可履行免费赠送面交单，买家可取消未交付领取，不显示跑腿配送入口', async () => {
+    const giftOrder = shOrder({
+      id: 'so-gift', listingId: 'ls-gift', freeGift: true, amountMinor: 0,
+      state: 'AWAITING_PAYMENT', giftClaimDeadlineAt: '2026-12-03T10:00:00Z',
+    })
+    trade.listSecondhandOrders.mockResolvedValue(page([giftOrder]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+
+    await vm.switchTab('SELLER')
+    await flushPromises()
+    expect(wrapper.text()).toContain('等待卖家与买家完成校内交接')
+    expect(wrapper.text()).toContain('确认发货')
+    expect(wrapper.text()).not.toContain('叫跑腿送货')
+
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    expect(wrapper.text()).toContain('取消领取')
+    expect(wrapper.text()).not.toContain('去支付')
+    wrapper.unmount()
+  })
+
+  it('全额专题补贴的零实付订单可正常发货，买家查看费用且无需去支付', async () => {
+    const subsidizedOrder = shOrder({
+      id: 'so-subsidized-zero',
+      amountMinor: 0,
+      state: 'AWAITING_PAYMENT',
+      freeGift: false,
+      seller: { authorId: 'seller-1', handle: '卖家' },
+      buyer: { authorId: 'buyer-1', handle: '买家' },
+      feeBreakdown: {
+        itemAmountMinor: 25800,
+        buyerServiceFeeMinor: 0,
+        sellerCommissionMinor: 0,
+        buyerTotalMinor: 0,
+        sellerNetMinor: 25800,
+        platformRevenueMinor: 0,
+        currency: 'CNY',
+      },
+    })
+    trade.listSecondhandOrders.mockResolvedValue(page([subsidizedOrder]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+
+    await vm.switchTab('SELLER')
+    await flushPromises()
+    expect(wrapper.text()).toContain('确认发货')
+    expect(wrapper.text()).not.toContain('免费领取已锁定库存')
+    vm.myUserId = 'seller-1'
+    vm.openOrderDetail(subsidizedOrder)
+    await flushPromises()
+    expect(wrapper.text()).toContain('确认发货')
+    vm.backToTabs()
+    await flushPromises()
+
+    await vm.switchTab('BUYER')
+    await flushPromises()
+    expect(wrapper.text()).toContain('待发货')
+    expect(wrapper.text()).toContain('取消订单')
+    expect(wrapper.text()).not.toContain('去支付')
+
+    vm.myUserId = 'buyer-1'
+    vm.openOrderDetail(subsidizedOrder)
+    await flushPromises()
+    expect(wrapper.text()).toContain('¥258')
+    expect(wrapper.text()).toContain('¥0')
+    expect(wrapper.text()).not.toContain('去支付')
+    wrapper.unmount()
+  })
+
   it('商品加载失败 → error 态展示契约信封 message；商品与订单均 404 → empty（商品不存在或已下架）', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ls-1' } } })
     trade.getListing.mockRejectedValue(apiError('INTERNAL_ERROR', '网关异常', 500))
@@ -528,6 +796,156 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     detail.unmount()
   })
 
+  it('到期通知直达商品详情，卖家可重新上架并看到待审核结果', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-expired' } } })
+    const seller = { authorId: 'me-1', handle: '我', verification: 'VERIFIED' }
+    trade.getListing.mockResolvedValue(listing({
+      id: 'ls-expired', seller, state: 'REMOVED', saleExpiredAt: '2026-12-04T08:00:00Z', stockRemaining: 0,
+    }))
+    trade.relistSecondhandListing.mockResolvedValue(listing({ id: 'ls-expired', seller, state: 'REVIEWING' }))
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('已到期隐藏')
+    expect(wrapper.get('.v2-sh-order__checkout-submit').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="detail-expiry-relist"]').trigger('tap')
+    await flushPromises()
+
+    expect(trade.relistSecondhandListing).toHaveBeenCalledExactlyOnceWith('ls-expired', false)
+    expect((wrapper.vm as unknown as ShVm).viewingListing?.state).toBe('REVIEWING')
+    expect(wrapper.find('[data-test="detail-expiry-relist"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('已提交审核，通过后重新上架')
+    expect(wrapper.text()).not.toContain('已到期隐藏')
+    wrapper.unmount()
+  })
+
+  it('到期商品被违规下架后，卖家详情显示处置状态并关闭重新上架', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-takedown' } } })
+    trade.getListing.mockResolvedValue(listing({
+      id: 'ls-takedown',
+      seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' },
+      state: 'REMOVED',
+      saleExpiredAt: '2026-12-04T08:00:00Z',
+      takedownAt: '2026-12-04T09:00:00Z',
+      moderationReason: '商品图片与描述不一致，请补充实拍',
+      stockRemaining: 0,
+    }))
+    const wrapper = await mountPage()
+
+    expect(trade.getListing).toHaveBeenCalledWith('ls-takedown', { skipCache: true })
+    expect(wrapper.text()).toContain('已违规下架')
+    expect(wrapper.get('[data-test="listing-moderation-reason"]').text())
+      .toContain('商品图片与描述不一致，请补充实拍')
+    expect(wrapper.find('[data-test="detail-expiry-relist"]').exists()).toBe(false)
+    expect(wrapper.get('.v2-sh-order__checkout-submit').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('卖家可从本人驳回商品详情提交申诉，受理后显示 OPEN', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-appeal' } } })
+    trade.getListing.mockResolvedValue(listing({
+      id: 'ls-appeal', seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' },
+      state: 'REJECTED', moderationReason: '请补充清晰实拍图片',
+    }))
+    trade.getMySecondhandListingAppeal.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', '尚未申诉', 404))
+    trade.submitSecondhandListingAppeal.mockResolvedValueOnce({
+      id: 'appeal-1', listingId: 'ls-appeal', sourceReviewId: 'review-1',
+      submissionText: '商品图片清晰，请重新核查审核依据。', submittedAt: '2026-12-07T00:00:00Z', mediaIds: [],
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-test="listing-moderation-reason"]').text()).toContain('请补充清晰实拍图片')
+    await wrapper.get('[data-test="listing-appeal-open"]').trigger('tap')
+    await flushPromises()
+    await wrapper.get('[data-test="listing-appeal"] textarea').setValue('商品图片清晰，请重新核查审核依据。')
+    await wrapper.get('[data-test="listing-appeal-submit"]').trigger('tap')
+    await flushPromises()
+
+    expect(trade.submitSecondhandListingAppeal).toHaveBeenCalledWith('ls-appeal', {
+      submissionText: '商品图片清晰，请重新核查审核依据。',
+    }, expect.objectContaining({ assertCurrent: expect.any(Function) }))
+    expect(wrapper.get('[data-test="listing-appeal-status"]').text()).toContain('处理中')
+    wrapper.unmount()
+  })
+
+  it('切换商品后忽略上一件商品迟到的申诉回执', async () => {
+    const seller = { authorId: 'me-1', handle: '我', verification: 'VERIFIED' }
+    const first = listing({ id: 'ls-appeal-a', seller, state: 'REJECTED' })
+    const second = listing({ id: 'ls-appeal-b', seller, state: 'REJECTED' })
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: first.id } } })
+    trade.getListing.mockResolvedValue(first)
+    let resolveAppeal: ((appeal: unknown) => void) | undefined
+    trade.getMySecondhandListingAppeal.mockImplementationOnce(() => new Promise(resolve => { resolveAppeal = resolve }))
+    const wrapper = await mountPage()
+    await wrapper.get('[data-test="listing-appeal-open"]').trigger('tap')
+    await flushPromises()
+    const vm = wrapper.vm as unknown as ShVm & { listingAppeal: unknown }
+    await vm.openListing(second)
+    expect(resolveAppeal).toBeDefined()
+    resolveAppeal?.({ listingId: first.id, submissionText: '仅第一件商品的申诉详情' })
+    await flushPromises()
+
+    expect(vm.listingAppeal).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('账号切换后忽略迟到的申诉详情，且不保留旧账号的申诉草稿', async () => {
+    const subject = listing({
+      id: 'ls-appeal-session', seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' },
+      state: 'REJECTED',
+    })
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: subject.id } } })
+    trade.getListing.mockResolvedValue(subject)
+    let resolveAppeal: ((appeal: unknown) => void) | undefined
+    trade.getMySecondhandListingAppeal.mockImplementationOnce(() => new Promise(resolve => { resolveAppeal = resolve }))
+    const wrapper = await mountPage()
+    await wrapper.get('[data-test="listing-appeal-open"]').trigger('tap')
+    await flushPromises()
+    const vm = wrapper.vm as unknown as ShVm & { listingAppeal: unknown; appealText: string }
+    vm.appealText = '账号A的申诉说明草稿'
+    const { createTaroTokenStore } = await import('../../services/api/client')
+    createTaroTokenStore().clear()
+    resolveAppeal?.({ listingId: subject.id, submissionText: '账号A的历史申诉' })
+    await flushPromises()
+
+    expect(vm.listingAppeal).toBeNull()
+    expect(vm.appealText).toBe('')
+    wrapper.unmount()
+  })
+
+  it('本人申诉读取失败显示重试态；他人商品没有申诉入口', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-appeal-read' } } })
+    trade.getListing.mockResolvedValue(listing({
+      id: 'ls-appeal-read', seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' }, state: 'REJECTED',
+    }))
+    trade.getMySecondhandListingAppeal.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '申诉读取暂不可用', 500))
+    const wrapper = await mountPage()
+    await wrapper.get('[data-test="listing-appeal-open"]').trigger('tap')
+    await flushPromises()
+    expect(wrapper.get('[data-test="listing-appeal"]').text()).toContain('申诉读取暂不可用')
+    wrapper.unmount()
+  })
+
+  it('申诉补充图片仅接受审核可用媒体，未通过审核的图片显示提示', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-appeal-media' } } })
+    trade.getListing.mockResolvedValue(listing({
+      id: 'ls-appeal-media', seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' }, state: 'REJECTED',
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & {
+      uploadAppealMedia: (path: string) => Promise<void>
+      appealMediaIds: string[]
+      appealError: string
+    }
+    media.uploadMediaFile.mockResolvedValueOnce({ id: 'pending-evidence', state: 'REVIEWING' })
+    await vm.uploadAppealMedia('temp-pending.png')
+    expect(vm.appealMediaIds).toEqual([])
+    expect(vm.appealError).toContain('图片审核通过后才能作为申诉材料')
+
+    media.uploadMediaFile.mockResolvedValueOnce({ id: 'available-evidence', state: 'AVAILABLE' })
+    await vm.uploadAppealMedia('temp-approved.png')
+    expect(vm.appealMediaIds).toEqual(['available-evidence'])
+    wrapper.unmount()
+  })
+
   it('下单金额取商品价（amountMinor=25800）；CONFLICT（商品被锁定/售出）→ 专属文案', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
     trade.getListing.mockResolvedValue(listing())
@@ -546,6 +964,131 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     expect(vm.actionOk).toBe(false)
     expect(vm.feedback).toBe('商品当前不可下单（可能已被锁定/售出）')
     wrapper.unmount()
+  })
+
+  it('必需同意的规则换版后清除旧勾选并保留取货地点', async () => {
+    const original = {
+      revisionId: 'old-rule',
+      docKey: 'TRADING_RULES',
+      title: '二手交易规则',
+      version: 'v1',
+      explicitConsentRequired: true,
+      content: '<p>第一版</p>',
+    }
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    trade.getCurrentSecondhandOrderTerms.mockResolvedValue({ terms: [original] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & {
+      pickupAddress: string
+      acceptedTermIds: string[]
+    }
+    vm.pickupAddress = '北门'
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+
+    vm.acceptedTermIds = [original.revisionId]
+    trade.createSecondhandOrder.mockRejectedValueOnce(apiError('CONFLICT', '条款换版'))
+    trade.getCurrentSecondhandOrderTerms.mockResolvedValue({
+      terms: [{ ...original, revisionId: 'new-rule', version: 'v2' }],
+    })
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).toHaveBeenCalledWith(expect.objectContaining({
+      pickupAddress: '北门',
+      consentedAgreementRevisionIds: ['old-rule'],
+    }), expect.anything())
+    expect(vm.acceptedTermIds).toEqual([])
+    expect(vm.pickupAddress).toBe('北门')
+    expect(vm.feedback).toBe('条款已更新，请查看新版并重新确认')
+    wrapper.unmount()
+  })
+
+  it('原商品说明与成色变化后先展示前后内容，重新确认才下单', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ version: 1, description: '含原装盒', conditionLevel: 'GOOD' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    trade.getListing.mockResolvedValue(listing({ version: 2, description: '充电盒缺失', conditionLevel: 'FAIR' }))
+    await vm.handleCreateOrder()
+    await flushPromises()
+
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('含原装盒')
+    expect(wrapper.text()).toContain('充电盒缺失')
+    trade.getSecondhandCheckoutQuote.mockResolvedValue({
+      listingVersion: 2, itemAmountMinor: 25800, buyerServiceFeeMinor: 0, errandFeeMinor: 0,
+      buyerTotalMinor: 25800, currency: 'CNY', quoteFingerprint: '2'.repeat(64),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    })
+    trade.createSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-new' }))
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      listingId: 'ls-1', listingVersion: 2,
+    }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('已成立订单从本单记录加载原说明，并注明不可用的原图', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'so-archived' } } })
+    trade.getListing.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '商品不存在', 404))
+    trade.getSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-archived' }))
+    trade.getSecondhandOrderTerms.mockResolvedValue({
+      terms: [],
+      listingSnapshot: {
+        listingVersion: 4, description: '耳机缺充电盒', conditionLevel: 'FAIR', imageCount: 2,
+        images: [{ mediaId: 'approved', url: 'https://media.example.test/signed' }, { mediaId: 'unavailable' }],
+        disclosure: { categoryCode: 'HEADPHONES', templateVersion: 3, fields: [
+          { code: 'FUNCTION', label: '左耳', value: 'NO_SOUND', displayValue: '无声', photoPositions: [0] },
+        ] },
+      },
+    })
+    const wrapper = await mountPage()
+    await wrapper.get('.v2-sh-order__order-detail .v2-sh-order__terms button').trigger('tap')
+    await flushPromises()
+
+    expect(trade.getSecondhandOrderTerms).toHaveBeenCalledExactlyOnceWith('so-archived')
+    expect(wrapper.text()).toContain('耳机缺充电盒')
+    expect(wrapper.text()).toContain('左耳 · 无声')
+    expect(wrapper.text()).toContain('第 1 张图')
+    expect(wrapper.text()).toContain('部分原图暂不可查看')
+    expect(wrapper.findAll('.v2-sh-order__archive-images .v2-sh-order__checkout-thumb')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('披露字段变化会展示原披露和新披露，首次点击不会下单', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    const withDisclosure = (displayValue: string) => listing({
+      version: 5, disclosure: { categoryCode: 'HEADPHONES', templateVersion: 3, fields: [
+        { code: 'KIT', label: '配件', value: displayValue, displayValue, photoPositions: [] },
+      ] },
+    })
+    trade.getListing.mockResolvedValue(withDisclosure('有原装盒'))
+    const wrapper = await mountPage()
+    try {
+      trade.getListing.mockResolvedValue(withDisclosure('缺原装盒'))
+      await (wrapper.vm as unknown as ShVm).handleCreateOrder()
+      await flushPromises()
+      expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('配件 · 有原装盒')
+      expect(wrapper.text()).toContain('配件 · 缺原装盒')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('同一商品更换披露照片后会请求新图片', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ version: 5, mediaIds: ['previous-photo'] }))
+    const wrapper = await mountPage()
+    try {
+      trade.getListing.mockResolvedValue(listing({ version: 6, mediaIds: ['updated-photo'] }))
+      await (wrapper.vm as unknown as ShVm).handleCreateOrder()
+      await flushPromises()
+      expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+      expect(content.getMediaDownloadUrl).toHaveBeenCalledWith('updated-photo')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('下单超时重试复用同一幂等键；改地址后换新键', async () => {
@@ -570,6 +1113,79 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     await flushPromises()
     const changedKey = (trade.createSecondhandOrder.mock.calls[2]?.[1] as { idempotencyKey?: string })?.idempotencyKey
     expect(changedKey, '载荷已变，必须换新键').not.toBe(firstKey)
+    wrapper.unmount()
+  })
+
+  it('锁定商品可订阅和撤回恢复在售提醒', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ state: 'LOCKED' }))
+    trade.getSecondhandRestockSubscription.mockResolvedValue({ subscribed: false, canSubscribe: true })
+    trade.setSecondhandRestockSubscription
+      .mockResolvedValueOnce({ subscribed: true, canSubscribe: true, expiresAt: '2026-12-11T00:00:00Z' })
+      .mockResolvedValueOnce({ subscribed: false, canSubscribe: true })
+    const wrapper = await mountPage()
+    const button = wrapper.get('[data-test="restock-subscription"]')
+    expect(trade.getSecondhandRestockSubscription).toHaveBeenCalledWith('ls-1')
+    await button.trigger('tap')
+    await flushPromises()
+    expect(trade.setSecondhandRestockSubscription).toHaveBeenLastCalledWith('ls-1', true)
+    expect(button.text()).toContain('取消')
+    await button.trigger('tap')
+    await flushPromises()
+    expect(trade.setSecondhandRestockSubscription).toHaveBeenLastCalledWith('ls-1', false)
+    expect(button.text()).toContain('提醒我')
+    wrapper.unmount()
+  })
+
+  it('在售商品可独立订阅或撤回一次性降价提醒', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ state: 'ON_SALE', priceAmountMinor: 1250 }))
+    trade.getSecondhandRestockSubscription.mockResolvedValue({ subscribed: false, canSubscribe: false })
+    trade.getSecondhandPriceDropSubscription.mockResolvedValue({ subscribed: false, canSubscribe: true, currentPriceMinor: 1250 })
+    trade.setSecondhandPriceDropSubscription
+      .mockResolvedValueOnce({ subscribed: true, canSubscribe: true, currentPriceMinor: 1250,
+        expiresAt: '2026-12-11T00:00:00Z' })
+      .mockResolvedValueOnce({ subscribed: false, canSubscribe: true, currentPriceMinor: 1250 })
+    const wrapper = await mountPage()
+    const button = wrapper.get('[data-test="price-drop-subscription"]')
+    expect(trade.getSecondhandPriceDropSubscription).toHaveBeenCalledWith('ls-1')
+    await button.trigger('tap')
+    await flushPromises()
+    expect(trade.setSecondhandPriceDropSubscription).toHaveBeenLastCalledWith('ls-1', true)
+    expect(button.text()).toContain('取消降价提醒')
+    await button.trigger('tap')
+    await flushPromises()
+    expect(trade.setSecondhandPriceDropSubscription).toHaveBeenLastCalledWith('ls-1', false)
+    expect(button.text()).toContain('降价时提醒我')
+    wrapper.unmount()
+  })
+
+  it('最后一件被他人议价保留时展示截止时间，禁用普通下单并允许订阅', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    trade.getSecondhandRestockSubscription.mockResolvedValue({
+      subscribed: false, canSubscribe: true, exclusiveUntil: new Date(Date.now() + 120_000).toISOString(),
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-test="exclusive-offer-status"]').text()).toContain('最后一件暂被保留至')
+    expect(wrapper.get('.v2-sh-order__checkout-submit').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="restock-subscription"]').text()).toContain('提醒我')
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('请求结果未知且商品随后锁定时，仍用原请求确认订单结果', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing())
+    trade.createSecondhandOrder.mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(shOrder({ state: 'AWAITING_PAYMENT' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & { viewingListing: Record<string, unknown> }
+    await vm.handleCreateOrder()
+    vm.viewingListing = { ...vm.viewingListing, state: 'LOCKED' }
+    await vm.handleCreateOrder()
+    expect(trade.createSecondhandOrder.mock.calls[1]).toEqual(trade.createSecondhandOrder.mock.calls[0])
+    expect(vm.activeOrder?.state).toBe('AWAITING_PAYMENT')
     wrapper.unmount()
   })
 
@@ -767,6 +1383,39 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
 })
 
 describe('v2 二手交易页 · 列表浏览', () => {
+  it('默认推荐页显示精选标记，切到最新排序后不请求推荐布局', async () => {
+    trade.listListings.mockResolvedValue(page([listing({ homePlacement: 'FEATURED' })]))
+    const wrapper = await mountPage()
+    expect(trade.listListings).toHaveBeenLastCalledWith(expect.objectContaining({ home: true }))
+    expect(wrapper.get('[data-test="home-featured-label"]').text()).toContain('精选')
+
+    trade.listListings.mockResolvedValue(page([listing()]))
+    const latest = wrapper.findAll('.v2-sh-order__quick-chip').find((chip) => chip.text() === '最新')
+    expect(latest).toBeDefined()
+    await latest!.trigger('tap')
+    await flushPromises()
+    expect(trade.listListings).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'LATEST' }))
+    expect(trade.listListings).toHaveBeenLastCalledWith(expect.not.objectContaining({ home: true }))
+    expect(wrapper.find('[data-test="home-featured-label"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('推荐列表变更后从第一页重新读取，旧推荐卡片不会留在列表里', async () => {
+    trade.listListings
+      .mockResolvedValueOnce(page([listing({ id: 'before' })], { nextCursor: 'home-cursor', hasMore: true }))
+      .mockRejectedValueOnce(apiError('OPTIMISTIC_LOCK_CONFLICT', '推荐商品已更新，请刷新列表', 409))
+      .mockResolvedValueOnce(page([listing({ id: 'after' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & { loadMoreListings: () => Promise<void> }
+
+    await vm.loadMoreListings()
+
+    expect(trade.listListings).toHaveBeenNthCalledWith(2, expect.objectContaining({ home: true, cursor: 'home-cursor' }))
+    expect(trade.listListings).toHaveBeenLastCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(vm.listings.map((item) => item.id)).toEqual(['after'])
+    wrapper.unmount()
+  })
+
   it('默认发现 tab：listListings 按当前租户拉在售商品；接口失败 → 诚实错误文案', async () => {
     trade.listListings.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '网关异常', 500))
     const failed = await mountPage()
@@ -896,6 +1545,11 @@ describe('v2 二手交易页 · 列表浏览', () => {
     await vm.handleArbitration(vm.visibleOrders[1] ?? {})
     expect(trade.openSecondhandArbitration).not.toHaveBeenCalled()
 
+    // 契约 minLength 5：1–4 字本地拦下，不发立案请求（LA-05）。
+    vm.arbFormOf('so-dispute').description = '太短了'
+    await vm.handleArbitration(vm.visibleOrders[1] ?? {})
+    expect(trade.openSecondhandArbitration).not.toHaveBeenCalled()
+
     vm.arbFormOf('so-dispute').description = '商品已完好送达，买家恶意退款'
     await vm.handleArbitration(vm.visibleOrders[1] ?? {})
     await flushPromises()
@@ -903,6 +1557,25 @@ describe('v2 二手交易页 · 列表浏览', () => {
       claimType: 'REFUND_FOR_ME',
       description: '商品已完好送达，买家恶意退款',
     }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('面交拒收快捷入口只进入现有仲裁流程，不发起退款或确认收货', async () => {
+    const order = shOrder({ id: 'so-handoff-reject', state: 'SHIPPED', deliveryMode: 'IN_PERSON', arbitrationState: 'NONE' })
+    trade.openSecondhandArbitration.mockResolvedValue(shOrder({ ...order, arbitrationState: 'OPEN', arbitrationCaseId: 'case-1' }))
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+
+    await vm.handleHandoffRejection(order)
+    await flushPromises()
+
+    expect(trade.openSecondhandArbitration).toHaveBeenCalledWith('so-handoff-reject', {
+      claimType: 'REFUND_FOR_ME',
+      description: '面交验货发现问题，请平台协助处理。',
+    }, expect.anything())
+    expect(trade.requestSecondhandRefund).not.toHaveBeenCalled()
+    expect(trade.confirmSecondhandOrder).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })
@@ -927,6 +1600,99 @@ describe('v2 二手交易页 · 我的在售与下架', () => {
     wrapper.unmount()
   })
 
+  it('我的在售可确认商品仍在售，成功后显示确认时间', async () => {
+    trade.listMyListings.mockResolvedValue(page([
+      listing({ id: 'ls-confirm', state: 'ON_SALE' }),
+      listing({ id: 'ls-reserved', state: 'LOCKED' }),
+    ]))
+    trade.confirmSecondhandListingOnSale.mockResolvedValue({ lastConfirmedOnSaleAt: '2026-12-04T06:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('MINE')
+    await flushPromises()
+    const buttons = wrapper.findAll('.v2-sh-order__confirm-on-sale')
+    expect(buttons).toHaveLength(1)
+    await buttons[0].trigger('tap')
+    await flushPromises()
+    expect(trade.confirmSecondhandListingOnSale).toHaveBeenCalledWith('ls-confirm')
+    expect(wrapper.text()).toContain('最近确认在售')
+    expect(wrapper.text()).toContain('2026-12-04')
+    wrapper.unmount()
+  })
+
+  it('从商品详情进入时卖家可直接确认仍在售', async () => {
+    const item = listing({ id: 'ls-sale-notice', state: 'ON_SALE', stockRemaining: 1, version: 1,
+      seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' } })
+    const confirmedAt = '2026-12-04T06:00:00Z'
+    trade.confirmSecondhandListingOnSale.mockResolvedValue({ lastConfirmedOnSaleAt: confirmedAt })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.openListing(item)
+    await flushPromises()
+    await wrapper.get('[data-test="detail-confirm-sale"]').trigger('tap')
+    await flushPromises()
+    expect(trade.confirmSecondhandListingOnSale).toHaveBeenCalledExactlyOnceWith('ls-sale-notice')
+    expect(vm.viewingListing?.lastConfirmedOnSaleAt).toBe(confirmedAt)
+    expect(wrapper.text()).toContain('最近确认在售')
+    wrapper.unmount()
+  })
+
+  it('我的在售刷新返回旧数据时保留已成功的在售确认', async () => {
+    const item = listing({ id: 'ls-confirm-during-refresh', state: 'ON_SALE' })
+    trade.listMyListings.mockResolvedValueOnce(page([item]))
+    let completeConfirmation!: (value: { lastConfirmedOnSaleAt: string }) => void
+    trade.confirmSecondhandListingOnSale.mockReturnValueOnce(new Promise((resolve) => {
+      completeConfirmation = resolve
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('MINE')
+    await wrapper.get('.v2-sh-order__confirm-on-sale').trigger('tap')
+
+    const stalePage = page([{ ...item }])
+    let completeRefresh!: (value: typeof stalePage) => void
+    trade.listMyListings.mockReturnValueOnce(new Promise((resolve) => {
+      completeRefresh = resolve
+    }))
+    const refresh = vm.loadMine()
+    const confirmedAt = '2026-12-04T06:00:00Z'
+    completeConfirmation({ lastConfirmedOnSaleAt: confirmedAt })
+    await flushPromises()
+    completeRefresh(stalePage)
+    await refresh
+    await flushPromises()
+
+    expect(vm.mineListings[0]?.lastConfirmedOnSaleAt).toBe(confirmedAt)
+    expect(wrapper.text()).toContain('最近确认在售')
+    wrapper.unmount()
+  })
+
+  it('二次确认后标记线下售出并跳到线下售出历史', async () => {
+    const item = listing({ id: 'ls-offline', state: 'ON_SALE', stockRemaining: 2, version: 1 })
+    const soldOfflineAt = '2026-12-04T06:00:00Z'
+    const sold = { ...item, state: 'SOLD', stockRemaining: 0, soldOfflineAt }
+    trade.listMyListings.mockResolvedValueOnce(page([item])).mockResolvedValueOnce(page([sold]))
+    trade.markSecondhandListingSoldOffline.mockResolvedValue({ soldOfflineAt })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm
+    await vm.switchTab('MINE')
+
+    taro.showModal.mockResolvedValueOnce({ confirm: false }).mockResolvedValueOnce({ confirm: true })
+    const button = wrapper.get('.v2-sh-order__sold-offline')
+    await button.trigger('tap')
+    await flushPromises()
+    expect(trade.markSecondhandListingSoldOffline).not.toHaveBeenCalled()
+    await button.trigger('tap')
+    await flushPromises()
+
+    expect(trade.markSecondhandListingSoldOffline).toHaveBeenCalledExactlyOnceWith('ls-offline', 1)
+    expect(trade.listMyListings).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'OFFLINE_SOLD' }))
+    expect(wrapper.text()).toContain('已线下售出')
+    expect(wrapper.text()).toContain('2026-12-04')
+    expect(wrapper.find('.v2-sh-order__sold-offline').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('下架：二次确认取消不发请求；确认后按 removeListing 提交并就地更新为 REMOVED', async () => {
     trade.listMyListings.mockResolvedValue(page([listing({ id: 'ls-delist', title: '待下架的商品', state: 'ON_SALE' })]))
     trade.removeSecondhandListing.mockResolvedValue(listing({ id: 'ls-delist', state: 'REMOVED' }))
@@ -946,6 +1712,43 @@ describe('v2 二手交易页 · 我的在售与下架', () => {
     expect(vm.mineListings[0]?.state).toBe('REMOVED')
     expect(vm.listingFeedback).toBe('已下架')
     expect(vm.pendingListingId).toBe('')
+    wrapper.unmount()
+  })
+
+  it('启用类目披露模板时从我的商品进入补填页，此时不提交重上架', async () => {
+    const legacy = listing({ id: 'ls-legacy', state: 'REMOVED', category: '图书' })
+    trade.listMyListings.mockResolvedValue(page([legacy]))
+    trade.getSecondhandCategoryDisclosureTemplates.mockResolvedValue({ categories: [{ categoryCode: 'BOOKS', categoryName: '图书' }] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & { handleRelist: (item: Record<string, unknown>) => Promise<void> }
+    await vm.switchTab('MINE')
+    await vm.handleRelist(vm.mineListings[0] ?? {})
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/listing-publish/index?listingId=ls-legacy&mode=relist' })
+    expect(trade.relistSecondhandListing).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('历史匿名商品实名重发需明确同意；取消不提交，确认后以新身份重发', async () => {
+    const legacy = listing({ id: 'ls-legacy', title: '历史匿名教材', state: 'REMOVED', anonymous: true })
+    trade.listMyListings.mockResolvedValue(page([legacy]))
+    trade.relistSecondhandListing.mockResolvedValue(listing({ id: 'ls-new', state: 'ON_SALE', anonymous: false }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & { handleRelist: (item: Record<string, unknown>) => Promise<void> }
+    await vm.switchTab('MINE')
+    await flushPromises()
+
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+    await vm.handleRelist(vm.mineListings[0] ?? {})
+    expect(trade.relistSecondhandListing).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    await vm.handleRelist(vm.mineListings[0] ?? {})
+    expect(trade.relistSecondhandListing).toHaveBeenCalledWith('ls-legacy', true)
+    expect(taro.showModal).toHaveBeenLastCalledWith(expect.objectContaining({
+      content: expect.stringContaining('原匿名商品、历史订单和会话记录保持不变'),
+    }))
+    expect(vm.listingFeedback).toContain('原匿名记录已保留')
+    expect(vm.listingFeedbackId).toBe('ls-new')
     wrapper.unmount()
   })
 
@@ -1254,6 +2057,23 @@ describe('v2 二手交易页 · 退款理由与买卖沟通', () => {
     wrapper.unmount()
   })
 
+  it('自有非在售商品详情不渲染"编辑商品"必败入口；在售自有商品才给入口（LA-04）', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ state: 'SOLD', seller: { authorId: 'me-1' } }))
+    let wrapper = await mountPage()
+    await flushPromises()
+    let editButtons = wrapper.findAll('button').filter((b) => b.text().includes('编辑商品'))
+    expect(editButtons).toHaveLength(0)
+    wrapper.unmount()
+
+    trade.getListing.mockResolvedValue(listing({ state: 'ON_SALE', seller: { authorId: 'me-1' } }))
+    wrapper = await mountPage()
+    await flushPromises()
+    editButtons = wrapper.findAll('button').filter((b) => b.text().includes('编辑商品'))
+    expect(editButtons).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('订单卡联系对方：买家视角对卖家（source=ORDER）；快照脱敏时不提供入口', async () => {
     trade.listSecondhandOrders.mockResolvedValue(page([
       shOrder({ id: 'so-dm', state: 'PAID', seller: { authorId: 's-9', handle: '卖家九', verification: 'VERIFIED' } }),
@@ -1269,7 +2089,7 @@ describe('v2 二手交易页 · 退款理由与买卖沟通', () => {
     expect(vm.counterpartyId(dmOrder)).toBe('s-9')
     await vm.contactOrderPeer(dmOrder)
     await flushPromises()
-    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-9', source: 'ORDER' })
+    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-9', source: 'ORDER', listingId: 'ls-1' })
 
     const masked = vm.visibleOrders.find((order) => order.id === 'so-masked') ?? {}
     expect(vm.counterpartyId(masked)).toBe('')
@@ -1369,10 +2189,40 @@ describe('v2 二手交易页 · 商品互动层（想要/收藏/留言/卖家概
     wrapper.unmount()
   })
 
-  it('卖家概览（#4）与橱窗入口（#3）：概览文案带成交数与评分；卖家卡可进他人主页与编辑入口；匿名脱敏视图收敛入口', async () => {
+  it('删留言在途闸：首请求未返回前重复触发只调一次，返回后释放 busyId', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
+    trade.getListing.mockResolvedValue(listing({ seller: { authorId: 's-1', handle: '卖家', verification: 'VERIFIED' } }))
+    trade.listListingComments.mockResolvedValue(page([
+      { id: 'c-mine', listingId: 'ls-1', author: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' }, body: '在吗', anonymous: false, createdAt: '2026-10-07T08:00:00Z' },
+    ]))
+    let resolveDel: (value: unknown) => void = () => undefined
+    trade.deleteListingComment.mockImplementation(() => new Promise((resolve) => { resolveDel = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ShVm & {
+      comments: { id: string; author?: { authorId?: string } }[]
+      removeComment: (comment: Record<string, unknown>) => Promise<void>
+      commentDeletingId: string
+    }
+    await flushPromises()
+    const mine = vm.comments[0] ?? { id: 'c-mine', author: { authorId: 'me-1' } }
+
+    const first = vm.removeComment(mine)
+    await flushPromises()
+    expect(vm.commentDeletingId).toBe('c-mine')
+    await vm.removeComment(mine)
+    expect(trade.deleteListingComment).toHaveBeenCalledTimes(1)
+
+    resolveDel(undefined)
+    await first
+    await flushPromises()
+    expect(vm.commentDeletingId).toBe('')
+    wrapper.unmount()
+  })
+
+  it('卖家概览（#4）与橱窗入口（#3）：仅展示成交数；卖家卡可进他人主页与编辑入口；匿名脱敏视图收敛入口', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { listingId: 'ls-1' } } })
     trade.getListing.mockResolvedValue(listing())
-    trade.getSellerSummary.mockResolvedValue({ sellerUserId: 's-1', soldCount: 16, ratingCount: 5, ratingAverage: 96 })
+    trade.getSellerSummary.mockResolvedValue({ sellerUserId: 's-1', soldCount: 16 })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ShVm & {
       sellerSummaryTextOf: () => string
@@ -1382,10 +2232,11 @@ describe('v2 二手交易页 · 商品互动层（想要/收藏/留言/卖家概
     await flushPromises()
     expect(trade.getSellerSummary).toHaveBeenCalledWith('s-1')
     expect(vm.sellerSummaryTextOf()).toContain('已售出 16 件')
-    expect(vm.sellerSummaryTextOf()).toContain('评分 96')
+    expect(vm.sellerSummaryTextOf()).not.toContain('评分')
+    expect(trade.getUserRating).not.toHaveBeenCalled()
 
     vm.openSellerProfile()
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=s-1' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=s-1&source=SECONDHAND' })
 
     // 编辑入口（#2）：在售商品可进发布页编辑模式
     vm.editListing(vm.viewingListing ?? {})
@@ -1602,7 +2453,7 @@ describe('v2 二手交易页 · 订单卡与订单详情（对标闲鱼列表卡
     failed.unmount()
   })
 
-  it('订单详情商品卡：点击拉商品进商品视图；已下架（404）如实 toast 不跳转', async () => {
+  it('订单商品不可公开读取时从原订单提取历史标题和金额', async () => {
     trade.listSecondhandOrders.mockResolvedValue(page([
       shOrder({ id: 'so-detail', state: 'COMPLETED', listingTitle: '旧台灯', listingId: 'ls-gone' }),
     ]))
@@ -1615,12 +2466,24 @@ describe('v2 二手交易页 · 订单卡与订单详情（对标闲鱼列表卡
     trade.getListing.mockResolvedValue(listing({ id: 'ls-gone', title: '旧台灯' }))
     await vm.openOrderListing(target)
     await flushPromises()
-    expect(trade.getListing).toHaveBeenCalledWith('ls-gone')
+    expect(trade.getListing).toHaveBeenCalledWith('ls-gone', { skipCache: true })
     expect(vm.viewingListing?.title).toBe('旧台灯')
 
-    trade.getListing.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', '商品不存在', 404))
+    trade.getListing.mockRejectedValueOnce(apiError('STUDENT_VERIFICATION_REQUIRED', '学校详情准入已收紧', 403))
+    trade.getSecondhandOrder.mockResolvedValueOnce(shOrder({
+      id: 'so-detail', listingId: 'ls-gone', listingTitle: '原订单台灯', amountMinor: 2500,
+    }))
     await vm.openOrderListing(target)
     await flushPromises()
+    expect(trade.getSecondhandOrder).toHaveBeenCalledWith('so-detail', { skipCache: true })
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
+      title: '原订单台灯', content: expect.stringContaining('¥25'), showCancel: false,
+    }))
+    expect(trade.createSecondhandOrder).not.toHaveBeenCalled()
+
+    trade.getListing.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', '商品不存在', 404))
+    trade.getSecondhandOrder.mockRejectedValueOnce(apiError('ACCESS_DENIED', '订单不可访问', 403))
+    await vm.openOrderListing(target)
     expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '商品已下架或当前不可查看' }))
     wrapper.unmount()
   })
@@ -1687,7 +2550,7 @@ describe('v2 二手交易页 · 订单卡与订单详情（对标闲鱼列表卡
     const buyAgain = wrapper.findAll('.v2-sh-order__order-quick-buy')[0]!
     await buyAgain.trigger('tap')
     await flushPromises()
-    expect(trade.getListing).toHaveBeenCalledWith('ls-again')
+    expect(trade.getListing).toHaveBeenCalledWith('ls-again', { skipCache: true })
     expect(vm.viewingListing?.title).toBe('旧台灯')
     expect(vm.view).toBe('listing')
     wrapper.unmount()
@@ -1722,7 +2585,7 @@ describe('v2 订单详情粘性动作栏（对标闲鱼详情底栏）', () => {
       orderStateTextOf: (order: { state?: unknown; refundAmountMinor?: unknown; deliveryMode?: unknown }) => string
     }
     await flushPromises()
-    vm.openOrderDetail(shOrder({ id: 'so-bar', state: 'AWAITING_PAYMENT', orderNo: 'SH-1', listingTitle: '山地车', seller: { authorId: 's-9', handle: '卖家九', verification: 'VERIFIED' } }))
+    vm.openOrderDetail(shOrder({ id: 'so-bar', state: 'AWAITING_PAYMENT', orderNo: 'SH-1', listingTitle: '山地车', seller: { authorId: 's-9', handle: '卖家九', verification: 'VERIFIED' }, buyer: { authorId: 'me-1', handle: '我' } }))
     await flushPromises()
     await flushPromises()
     const bar = wrapper.find('.v2-sh-order__detail-bar')
@@ -2181,9 +3044,11 @@ describe('v2 二手交易页 · 订单详情工作区模板（深链 ?id=）', (
     expect(taro.setClipboardData).toHaveBeenCalledWith({ data: 'SH20261008001' })
     expect(taro.showToast).toHaveBeenCalledWith({ title: '订单编号已复制', icon: 'none' })
 
-    // 发货工作区：快递 chip → 运单号 + 发货留言 → 确认发货
+    // 发货工作区：快递 chip → 运单号 + 发货留言 → 确认发货。
+    // 2026-11-15 角色门控修复后：卖家看 PAID 单只剩发货工作区（买家的"申请退款"表单不再对卖家渲染），
+    // 所以发货块是 blocks[0]。
     const blocks = wrapper.findAll('.v2-sh-order__order-detail .v2-sh-order__actions')
-    const shipBlock = blocks[1]!
+    const shipBlock = blocks[0]!
     expect(shipBlock.text()).toContain('确认发货')
     await shipBlock.findAll('.v2-sh-order__option')[1]!.trigger('tap')
     const shipInputs = shipBlock.findAll('.v2-sh-order__input')
@@ -2208,20 +3073,13 @@ describe('v2 二手交易页 · 订单详情工作区模板（深链 ?id=）', (
     expect(vm.activeOrder).toBeNull()
     wrapper.unmount()
 
-    // 重新深链同一单（仍是 PAID）：验证退款工作区。退款会把单推进到 REFUND_REQUESTED，
-    // 与发货同属一次性状态迁移，所以拆成两个实例各验一条工作区。
+    // 重新深链同一单（仍是 PAID、卖家视角）：验证买家退款工作区**不再对卖家渲染**
+    // （2026-11-15 角色门控修复：此前卖家也能看到"申请退款"表单，提交必吃服务端 403）。
     const fresh = await mountPage()
     const freshVm = fresh.vm as unknown as ShVm
     expect(freshVm.activeOrder?.state).toBe('PAID')
-    const refundBlock = fresh.findAll('.v2-sh-order__order-detail .v2-sh-order__actions')[0]!
-    expect(refundBlock.text()).toContain('申请退款')
-    await refundBlock.findAll('.v2-sh-order__option')[1]!.trigger('tap')
-    await fill(refundBlock.find('.v2-sh-order__input'), '成色不符')
-    await cardButton(refundBlock, '申请退款').trigger('tap')
-    await flushPromises()
-    expect(trade.requestSecondhandRefund).toHaveBeenCalledWith('so-p', expect.objectContaining({
-      reason: 'DAMAGED', detail: '成色不符',
-    }), expect.anything())
+    const freshBlocks = fresh.findAll('.v2-sh-order__order-detail .v2-sh-order__actions')
+    expect(freshBlocks.some((block) => block.text().includes('申请退款'))).toBe(false)
     fresh.unmount()
   })
 
@@ -2272,10 +3130,9 @@ describe('v2 二手交易页 · 订单详情工作区模板（深链 ?id=）', (
       fileReference: 'media-7', description: '外壳磕裂照片',
     }, expect.anything())
 
-    // 粘性栏：确认收货（不直接放款）
-    await cardButton(wrapper.find('.v2-sh-order__detail-bar'), '确认收货').trigger('tap')
-    await flushPromises()
-    expect(trade.confirmSecondhandOrder).toHaveBeenCalledWith('so-s', expect.anything())
+    // 粘性栏（卖家视角）：确认收货是买家动作——2026-11-15 角色门控修复后卖家不再看到它
+    // （此前卖家可点，提交必吃服务端 403）。买家侧的确认收货在"SHIPPED 无仲裁案买家单"用例里覆盖。
+    expect(wrapper.find('.v2-sh-order__detail-bar').text()).not.toContain('确认收货')
 
     // 换一单 CONFIRMED 托管单进详情：粘性栏的"完成放款"在这里。
     // 放款是终态迁移（返回 COMPLETED），所以"登记退货"另换一单 SHIPPED 立案单验证。
@@ -2333,8 +3190,8 @@ describe('v2 二手交易页 · 订单详情工作区模板（深链 ?id=）', (
     // 粘性栏联系对方（买家视角看卖家快照）
     await cardButton(wrapper.find('.v2-sh-order__detail-bar'), '联系对方').trigger('tap')
     await flushPromises()
-    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-9', source: 'ORDER' })
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=dm-a' })
+    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-9', source: 'ORDER', listingId: 'ls-1' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=dm-a&listingId=ls-1&orderId=so-a' })
     // counterpartyId 以"非我一方"为准：买家视角取卖家
     expect(vm.counterpartyId(vm.activeOrder ?? {})).toBe('s-9')
     wrapper.unmount()
@@ -2346,9 +3203,14 @@ describe('v2 二手交易页 · 订单详情工作区模板（深链 ?id=）', (
     trade.getSecondhandOrder.mockResolvedValue(shOrder({
       id: 'so-w', state: 'AWAITING_PAYMENT', orderNo: 'SH-W', listingTitle: '台灯', listingId: 'ls-1',
       seller: { authorId: 's-5', handle: '卖家五', verification: 'VERIFIED' },
+      buyer: { authorId: 'me-1', handle: '我' },
     }))
     trade.paySecondhandOrder.mockResolvedValue(paymentIntent({ bizId: 'so-w', status: 'PAYING', channel: 'WALLET' }))
-    trade.getSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-w', state: 'AWAITING_PAYMENT', listingTitle: '台灯' }))
+    trade.getSecondhandOrder.mockResolvedValue(shOrder({
+      id: 'so-w', state: 'AWAITING_PAYMENT', listingTitle: '台灯', listingId: 'ls-1',
+      seller: { authorId: 's-5', handle: '卖家五', verification: 'VERIFIED' },
+      buyer: { authorId: 'me-1', handle: '我' },
+    }))
     trade.cancelSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-w', state: 'CLOSED' }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ShVm
@@ -2400,7 +3262,7 @@ describe('v2 二手交易页 · 订单详情工作区模板（深链 ?id=）', (
     // 粘性栏再次购买：拉原商品进下单视图
     await cardButton(wrapper.find('.v2-sh-order__detail-bar'), '再次购买').trigger('tap')
     await flushPromises()
-    expect(trade.getListing).toHaveBeenCalledWith('ls-again')
+    expect(trade.getListing).toHaveBeenCalledWith('ls-again', { skipCache: true })
     expect(vm.viewingListing?.title).toBe('旧台灯')
     wrapper.unmount()
   })
@@ -2707,7 +3569,7 @@ describe('v2 二手交易页 · 守卫与错误码分支', () => {
     expect(vm.feedback).toBe('请填写仲裁说明')
 
     // 仲裁弹窗取消：不发请求
-    vm.arbFormOf('so-1').description = '货不对板'
+    vm.arbFormOf('so-1').description = '货不对板，与描述不符'
     taro.showModal.mockResolvedValue({ confirm: false })
     await vm.handleArbitration(order)
     expect(trade.openSecondhandArbitration).not.toHaveBeenCalled()
@@ -3297,8 +4159,8 @@ describe('v2 二手交易页 · 订单卡模板交互（BUYER）', () => {
     // 联系对方：买卖沟通走 DM（source=ORDER）
     await cardButton(orderCard(wrapper, '风扇'), '联系对方').trigger('tap')
     await flushPromises()
-    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-7', source: 'ORDER' })
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=dm-1' })
+    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-7', source: 'ORDER', listingId: 'ls-1' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=dm-1&listingId=ls-1&orderId=so-paid' })
     wrapper.unmount()
   })
 
@@ -3494,12 +4356,12 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
     expect(vm.arbFormOf('so-arb').claimType).toBe('SPLIT')
     // 说明输入框（行 398 v-model）
     const desc = card.find('input[placeholder="仲裁说明（必填）"]')
-    await fill(desc, '货不对板')
-    expect(vm.arbFormOf('so-arb').description).toBe('货不对板')
+    await fill(desc, '货不对板，与描述不符')
+    expect(vm.arbFormOf('so-arb').description).toBe('货不对板，与描述不符')
     // 发起仲裁按钮（行 399 @tap）
     await cardButton(card, '发起仲裁').trigger('tap')
     await flushPromises()
-    expect(trade.openSecondhandArbitration).toHaveBeenCalledWith('so-arb', expect.objectContaining({ claimType: 'SPLIT', description: '货不对板' }), expect.anything())
+    expect(trade.openSecondhandArbitration).toHaveBeenCalledWith('so-arb', expect.objectContaining({ claimType: 'SPLIT', description: '货不对板，与描述不符' }), expect.anything())
     expect(vm.feedback).toBe('仲裁申请已受理')
     wrapper.unmount()
   })
@@ -3541,7 +4403,7 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
     await flushPromises()
     await vm.contactOrderPeer(vm.visibleOrders[0] ?? {})
     await flushPromises()
-    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-1', source: 'ORDER' })
+    expect(content.createDmConversation).toHaveBeenCalledWith({ peerUserId: 's-1', source: 'ORDER', listingId: 'ls-1' })
     // 建会话失败走 catch（行 1727）：会话未建好就不导航进聊天页
     expect(taro.navigateTo).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -3592,14 +4454,21 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
     wrapper.unmount()
   })
 
-  it('议价：接受后的还价用于下单（带 offerId 与还价金额）', async () => {
+  it('议价：按当前商品查询有效报价并按接受后的金额下单', async () => {
     const offer = {
       id: 'of-1', listingId: 'ls-1', buyerId: 'u-me', sellerId: 's-1', amountMinor: 20000,
       currency: 'CNY', message: '便宜点', state: 'ACCEPTED',
       createdAt: '2026-10-31T02:00:00Z', expiresAt: '2026-10-31T06:00:00Z',
     }
-    trade.listMySecondhandOffers.mockResolvedValue({ items: [offer], nextCursor: null, hasMore: false })
+    trade.listMySecondhandOffers.mockImplementation(async (query) =>
+      query?.listingId === 'ls-1'
+        ? page([offer], { hasMore: false })
+        : page(Array.from({ length: 100 }, (_, index) => ({
+          ...offer, id: `another-offer-${index}`, listingId: `another-listing-${index}`,
+        })), { nextCursor: 'more', hasMore: true }),
+    )
     trade.getListing.mockResolvedValue(listing())
+    trade.getSecondhandCheckoutQuote.mockResolvedValue(checkoutQuote(20000))
     trade.createSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-offer', state: 'AWAITING_PAYMENT' }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
@@ -3609,12 +4478,53 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
     }
     await vm.openListing(listing())
     await flushPromises()
+    expect(trade.listMySecondhandOffers).toHaveBeenCalledWith({ listingId: 'ls-1', limit: 1 })
     expect(vm.myOffer?.id).toBe('of-1')
 
     await vm.handleCreateOrder()
     await flushPromises()
     expect(trade.createSecondhandOrder).toHaveBeenCalledWith(
       expect.objectContaining({ offerId: 'of-1', amountMinor: 20000 }), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('接受报价在途闸：首请求未返回前重复触发只调一次，返回后释放 busyId', async () => {
+    const offer = {
+      id: 'of-r1', listingId: 'ls-1', buyerId: 'b-1', sellerId: 'me-1', amountMinor: 18000,
+      currency: 'CNY', message: '', state: 'PENDING',
+      createdAt: '2026-10-31T02:00:00Z', expiresAt: '2026-10-31T06:00:00Z',
+    }
+    const ownListing = listing({ seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' } })
+    trade.listReceivedSecondhandOffers.mockResolvedValue({ items: [offer], nextCursor: null, hasMore: false })
+    trade.getListing.mockResolvedValue(ownListing)
+    let resolveAccept: (value: unknown) => void = () => undefined
+    trade.acceptSecondhandOffer.mockReturnValue(new Promise((resolve) => { resolveAccept = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      receivedOffers: Array<{ id: string }>
+      offerActionBusyId: string
+      myUserId: string
+      openListing: (listing: Record<string, unknown>) => Promise<void>
+      acceptOfferAction: (o: Record<string, unknown>) => Promise<void>
+    }
+    // 先灌身份（loadMyUserId 与报价加载并行首发），第二次进入时 myUserId 已缓存，卖家收到报价分支才会拉取
+    await vm.openListing(ownListing)
+    await flushPromises()
+    await vm.openListing(ownListing)
+    await flushPromises()
+    expect(vm.myUserId).toBe('me-1')
+    expect(vm.receivedOffers.map((o) => o.id)).toContain('of-r1')
+
+    const first = vm.acceptOfferAction(offer)
+    await flushPromises()
+    expect(vm.offerActionBusyId).toBe('of-r1')
+    await vm.acceptOfferAction(offer)
+    expect(trade.acceptSecondhandOffer).toHaveBeenCalledTimes(1)
+
+    resolveAccept({ ...offer, state: 'ACCEPTED' })
+    await first
+    await flushPromises()
+    expect(vm.offerActionBusyId).toBe('')
     wrapper.unmount()
   })
 })

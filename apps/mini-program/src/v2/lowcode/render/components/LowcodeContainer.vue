@@ -9,6 +9,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed } from 'vue'
 
 /**
@@ -21,6 +22,10 @@ import { computed } from 'vue'
  */
 const props = defineProps<{
   direction?: string
+  gap?: number
+  align?: string
+  justify?: string
+  wrap?: boolean
   padding?: string
   margin?: string
   bgColor?: string
@@ -33,17 +38,27 @@ const props = defineProps<{
 
 const effectiveDirection = computed(() => props.direction || 'vertical')
 
+const ALIGN_TO_CSS: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' }
+const JUSTIFY_TO_CSS: Record<string, string> = {
+  start: 'flex-start', center: 'center', end: 'flex-end', between: 'space-between', around: 'space-around',
+}
+
 const containerStyle = computed(() => {
   const style: Record<string, string> = {}
   if (props.padding) style.padding = props.padding
   if (props.margin) style.margin = props.margin
   if (props.bgColor) style.background = props.bgColor
-  if (props.radius !== undefined) style['border-radius'] = `${props.radius}rpx`
+  if (props.radius !== undefined) style['border-radius'] = `${rpxLength(props.radius)}`
   if (props.borderWidth !== undefined && props.borderWidth > 0) {
-    style.border = `${props.borderWidth}rpx solid ${props.borderColor || 'var(--feige-border)'}`
+    style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor || 'var(--feige-border)'}`
   }
   if (props.shadow) style['box-shadow'] = 'var(--feige-shadow-hover)'
-  if (props.minHeight !== undefined && props.minHeight > 0) style['min-height'] = `${props.minHeight}rpx`
+  if (props.minHeight !== undefined && props.minHeight > 0) style['min-height'] = `${rpxLength(props.minHeight)}`
+  // 3.3 布局表达力：间距/对齐/换行。未配置时不写行内样式，保持既有 flex 默认行为不变。
+  if (props.gap !== undefined && props.gap > 0) style.gap = `${rpxLength(props.gap)}`
+  if (props.align) style['align-items'] = ALIGN_TO_CSS[props.align] ?? props.align
+  if (props.justify) style['justify-content'] = JUSTIFY_TO_CSS[props.justify] ?? props.justify
+  if (props.wrap === true && effectiveDirection.value === 'horizontal') style['flex-wrap'] = 'wrap'
   return style
 })
 </script>

@@ -5,6 +5,7 @@ import java.util.Set;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.AdminPermissionService;
+import com.feige.v2.identity.application.AdminPermissionCatalog;
 import com.feige.v2.identity.domain.TokenClaims;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -17,6 +18,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -76,10 +79,78 @@ class AdminPermissionEnforcementTest {
             return "pages-ok";
         }
 
+        @GetMapping("/api/v2/admin/errand/orders/{id}/handoff/history")
+        String errandHandoffHistory(@PathVariable String id) {
+            return "handoff-history-ok:" + id;
+        }
+
+        @GetMapping("/api/v2/admin/errand/riders/{id}/finance")
+        String errandRiderFinance(@PathVariable String id) {
+            return "finance-ok:" + id;
+        }
+
+        @GetMapping("/api/v2/admin/schools/{id}/access-policy/workspace")
+        String schoolPolicyWorkspace() { return "policy"; }
+
+        @GetMapping("/api/v2/admin/agreements/{docKey}")
+        String agreement(@PathVariable String docKey) { return "agreement:" + docKey; }
+
+        @org.springframework.web.bind.annotation.PutMapping("/api/v2/admin/agreements/{docKey}")
+        String updateAgreement(@PathVariable String docKey) { return "updated:" + docKey; }
+
+        @org.springframework.web.bind.annotation.PostMapping("/api/v2/admin/agreements/{docKey}/schedule")
+        String scheduleAgreement(@PathVariable String docKey) { return "scheduled:" + docKey; }
+
+        @org.springframework.web.bind.annotation.PostMapping(
+                "/api/v2/admin/agreements/{docKey}/schedule/{scheduleId}/cancel")
+        String cancelAgreementSchedule(@PathVariable String docKey, @PathVariable String scheduleId) {
+            return "cancelled:" + docKey + ":" + scheduleId;
+        }
+
+        @org.springframework.web.bind.annotation.PostMapping("/api/v2/admin/schools/{id}/access-policy/workspace/preview")
+        String previewSchoolPolicy() { return "preview"; }
+
         @GetMapping("/api/v2/health/probe")
         String health() {
             return "health-ok";
         }
+    }
+
+    @Test
+    @DisplayName("全局协议读写分权：读键不允许 PUT，发布键允许 PUT")
+    void globalAgreementWriteRequiresPublishPermission() throws Exception {
+        loginAs(ActorRole.STUDENT);
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("miniapp.agreements"), "CUSTOM", PublicId.random(), "协议查看"));
+        mvc.perform(get("/api/v2/admin/agreements/USER_AGREEMENT")).andExpect(status().isOk());
+        mvc.perform(put("/api/v2/admin/agreements/USER_AGREEMENT"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("miniapp.agreements.publish")));
+
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("miniapp.agreements.publish"), "CUSTOM", PublicId.random(), "协议发布"));
+        mvc.perform(put("/api/v2/admin/agreements/USER_AGREEMENT")).andExpect(status().isOk());
+    }
+
+    @Test
+    void scheduledAgreementWritesRequirePublishPermission() throws Exception {
+        loginAs(ActorRole.STUDENT);
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("miniapp.agreements"), "CUSTOM", PublicId.random(), "协议查看"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v2/admin/agreements/TRADING_RULES/schedule"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("miniapp.agreements.publish")));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v2/admin/agreements/TRADING_RULES/schedule/abc/cancel"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("miniapp.agreements.publish")));
     }
 
     private AdminPermissionService permissions;
@@ -177,6 +248,22 @@ class AdminPermissionEnforcementTest {
     }
 
     @Test
+    @DisplayName("骑手跨订单资金汇总要求 trade.orders；缺权时在控制器执行前拒绝")
+    void riderFinanceSummaryRequiresTradeOrders() throws Exception {
+        loginAs(ActorRole.STUDENT);
+        String path = "/api/v2/admin/errand/riders/0197abc/finance";
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("errand.orders"), "CUSTOM", PublicId.random(), "跑腿调度员"));
+        mvc.perform(get(path)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("trade.orders")));
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("trade.orders"), "CUSTOM", PublicId.random(), "财务查看员"));
+        mvc.perform(get(path)).andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("BUILTIN 放行不打标（版主的粗闸口径不被细闸改变）")
     void builtInPassDoesNotSetAttribute() throws Exception {
         loginAs(ActorRole.MODERATOR);
@@ -187,6 +274,46 @@ class AdminPermissionEnforcementTest {
                 .andExpect(status().isOk())
                 .andExpect(result -> assertThat(
                         result.getRequest().getAttribute(AdminPermissionInterceptor.ATTR_CUSTOM_ROLE)).isNull());
+    }
+
+    @Test
+    void schoolPolicyWorkspaceAndPreviewRequireAccessPolicyPermission() throws Exception {
+        loginAs(ActorRole.STUDENT);
+        when(permissions.effectivePermissions(any())).thenReturn(new AdminPermissionService.EffectivePermissions(
+                Set.of("forum.contents"), "CUSTOM", PublicId.random(), "内容管理"));
+        mvc.perform(get("/api/v2/admin/schools/101/access-policy/workspace"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                "/api/v2/admin/schools/101/access-policy/workspace/preview"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+    }
+
+    @Test
+    @DisplayName("后台交接历史必须同时持有订单和敏感位置权限")
+    void errandHandoffHistoryRequiresOrderPermission() throws Exception {
+        loginAs(ActorRole.STUDENT);
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("errand.riders"), "CUSTOM", PublicId.random(), "骑手管理员"));
+
+        mvc.perform(get("/api/v2/admin/errand/orders/0197abc/handoff/history"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("errand.orders")));
+
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("errand.orders"), "CUSTOM", PublicId.random(), "订单值班员"));
+        mvc.perform(get("/api/v2/admin/errand/orders/0197abc/handoff/history"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        when(permissions.effectivePermissions(any()))
+                .thenReturn(new AdminPermissionService.EffectivePermissions(
+                        Set.of("errand.orders", AdminPermissionCatalog.ERRAND_LOCATION),
+                        "CUSTOM", PublicId.random(), "订单值班员"));
+        mvc.perform(get("/api/v2/admin/errand/orders/0197abc/handoff/history"))
+                .andExpect(status().isOk());
     }
 
     @Test

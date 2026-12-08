@@ -1,5 +1,6 @@
 {
     "content": {
+        "@review": "needs-native-review",
         "publish": "投稿",
         "like": "いいね",
         "comment": "コメント",

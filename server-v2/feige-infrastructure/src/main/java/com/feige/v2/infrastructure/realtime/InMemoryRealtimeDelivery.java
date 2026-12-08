@@ -116,7 +116,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         }
         // 有界队列已满：宁可回退离线补发，也不阻塞调用方线程。
         metrics.wsDeliveryDropped("queue_full");
-        return new Result(Outcome.OFFLINE_QUEUED, null, "会话队列已满（慢消费者），已回退离线补发");
+        return new Result(Outcome.BACKPRESSURE, null, "会话队列已满（慢消费者），已回退离线补发");
     }
 
     @Override
@@ -132,7 +132,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     }
 
     @Override
-    public void registerRoute(RealtimeRouteToken token) {
+    public synchronized void registerRoute(RealtimeRouteToken token) {
         Objects.requireNonNull(token, "token");
         if (!token.instanceId().equals(selfInstanceId)) {
             // 用户迁往其它实例：本地的会话与队列立即清理，路由只保留转发所需的令牌。
@@ -190,13 +190,15 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
      * 注册本地会话：路由令牌 + 投递出口一并登记；同一收件人的旧会话立即被顶替
      * （最新代次为准），旧消费线程在优雅停机窗口内退出。
      */
-    public void registerSession(RealtimeRouteToken token, SessionSink sink) {
+    public synchronized void registerSession(RealtimeRouteToken token, SessionSink sink) {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(sink, "sink");
         if (!token.instanceId().equals(selfInstanceId)) {
             throw new IllegalArgumentException("只能在本实例上注册本地会话: " + token.instanceId());
         }
         String sessionKey = key(token.recipientId());
+        Session previous = sessions.get(sessionKey);
+        if (previous != null && previous.token().sessionGeneration() >= token.sessionGeneration()) return;
         // 顶替必须原子（fullaudit-20261006 D-FA-074）：断线重连风暴里同一收件人两条连接
         // 并发注册时，先到者的 close→put 与后到者交错会把先 put 的会话整个挤出 map 而
         // 没人 close——泄漏一条永久阻塞在 take() 上的消费线程。compute 把
@@ -214,12 +216,13 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     }
 
     /** 断开清理：会话与路由一起摘除；令牌不匹配说明是陈旧连接的迟暮注销，忽略。 */
-    public void unregister(PublicId recipientId, long sessionGeneration) {
+    public synchronized void unregister(PublicId recipientId, long sessionGeneration) {
         Session session = sessions.get(key(recipientId));
         if (session == null || session.token().sessionGeneration() != sessionGeneration) {
             return;
         }
-        routes.remove(key(recipientId), session.token());
+        routes.computeIfPresent(key(recipientId), (unused, latest) ->
+                latest.sameSessionAs(session.token()) ? null : latest);
         sessions.remove(key(recipientId), session);
         session.close();
         metrics.wsOnlineSessions(sessions.size());
@@ -263,6 +266,11 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         this.undeliveredListener = Objects.requireNonNull(listener, "listener");
     }
 
+    public void onDelivered(java.util.function.Consumer<Receipt> listener) {
+        deliveredListener = Objects.requireNonNull(listener);
+    }
+
+    private volatile java.util.function.Consumer<Receipt> deliveredListener;
     private volatile java.util.function.Consumer<RealtimeDeliveryPort.Receipt> undeliveredListener;
 
     private static String key(PublicId recipientId) {
@@ -327,7 +335,20 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 QueuedPayload queued = queue.take();
-                if (sink.push(queued.payload())) {
+                boolean written;
+                try {
+                    written = sink.push(queued.payload());
+                } catch (RealtimeDeliveryPort.ProjectionRejected rejected) {
+                    metrics.wsDeliveryDropped("projection_rejected");
+                    handled.incrementAndGet();
+                    continue;
+                } catch (RuntimeException failedWrite) {
+                    written = false;
+                }
+                if (written) {
+                    if (!queued.payload().replacement() && sessions.get(key(token.recipientId())) == this) {
+                        notifyListener(queued, deliveredListener);
+                    }
                     metrics.wsDelivery("realtime", java.time.Duration.between(queued.enqueuedAt(), time.now()));
                     handled.incrementAndGet();
                     continue;
@@ -348,11 +369,15 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
 
     /** 写失败/停机丢弃的统一出口：能重建 Receipt 时回调补发登记方；回调绝不向上抛。 */
     private void markUndelivered(QueuedPayload queued) {
-        if (undeliveredListener == null) {
+        notifyListener(queued, undeliveredListener);
+    }
+
+    private void notifyListener(QueuedPayload queued, java.util.function.Consumer<Receipt> listener) {
+        if (listener == null) {
             return;
         }
         try {
-            undeliveredListener.accept(new RealtimeDeliveryPort.Receipt(token.recipientId(),
+            listener.accept(new RealtimeDeliveryPort.Receipt(token.recipientId(),
                     queued.payload().conversationId(), queued.payload().messageId(),
                     queued.payload().payloadText(), queued.payload().eventId()));
         } catch (RuntimeException listenerFailed) {

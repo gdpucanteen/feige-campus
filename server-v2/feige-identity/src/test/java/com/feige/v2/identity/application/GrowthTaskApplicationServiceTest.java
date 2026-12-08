@@ -71,11 +71,28 @@ class GrowthTaskApplicationServiceTest {
     }
 
     @Test
+    void deniedIncentiveCannotClaimTaskPoints() {
+        var growth = new GrowthApplicationService(growthRows);
+        var tasks = new GrowthTaskApplicationService(claims, growth, UnitOfWork.passthrough(), TimeProvider.fixed(T0));
+        var actor = com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ACCOUNT);
+        growth.setActionDecisions(request -> {
+            assertThat(request.actor()).isEqualTo(actor);
+            assertThat(request.action()).isEqualTo(com.feige.v2.contracts.access.BusinessAction.GROWTH_INCENTIVE_JOIN);
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().verified, 5);
+        });
+        growthRows.counts.put("POST", 1L);
+        assertThatThrownBy(() -> tasks.claim(actor, "POST")).isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(claims.rows).isEmpty();
+        assertThat(growthRows.awards).isEmpty();
+    }
+
+    @Test
     @DisplayName("领取：完成才可领，奖励写入积分流水（TASK_REWARD），重复领取幂等不再加分")
     void claimAwardsOnce() {
         growthRows.counts.put("POST", 1L);
 
-        GrowthTaskApplicationService.ClaimResultView first = service.claim(ACCOUNT, "post");
+        GrowthTaskApplicationService.ClaimResultView first = service.claim(com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ACCOUNT), "post");
 
         assertThat(first.code()).isEqualTo("POST");
         assertThat(first.rewardPoints()).isEqualTo(5);
@@ -84,7 +101,7 @@ class GrowthTaskApplicationServiceTest {
         assertThat(growthRows.awards.get(0)).containsExactly("TASK_REWARD", "5", ACCOUNT.value());
         assertThat(claims.rows).hasSize(1);
 
-        GrowthTaskApplicationService.ClaimResultView replay = service.claim(ACCOUNT, "POST");
+        GrowthTaskApplicationService.ClaimResultView replay = service.claim(com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ACCOUNT), "POST");
         assertThat(replay.alreadyClaimed()).isTrue();
         assertThat(replay.rewardPoints()).isEqualTo(5);
         assertThat(growthRows.awards).as("重放不得二次加分").hasSize(1);
@@ -93,11 +110,11 @@ class GrowthTaskApplicationServiceTest {
     @Test
     @DisplayName("未完成 409 并点名进度；未知任务码 404")
     void rejectsIncompleteAndUnknown() {
-        assertThatThrownBy(() -> service.claim(ACCOUNT, "COMMENT"))
+        assertThatThrownBy(() -> service.claim(com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ACCOUNT), "COMMENT"))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.CONFLICT))
                 .hasMessageContaining("尚未完成");
-        assertThatThrownBy(() -> service.claim(ACCOUNT, "NOT_A_TASK"))
+        assertThatThrownBy(() -> service.claim(com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ACCOUNT), "NOT_A_TASK"))
                 .isInstanceOf(V2Exception.class)
                 .satisfies(ex -> assertThat(((V2Exception) ex).errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
         assertThat(growthRows.awards).isEmpty();

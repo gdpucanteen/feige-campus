@@ -183,15 +183,17 @@ public final class PaymentChannelConfigManagerImpl implements PaymentChannelConf
 
     @Override
     public RuntimeChannelStatus status() {
+        Map<String, String> wechatTails = new LinkedHashMap<>();
+        wechatTails.put("appId", tailOrNull(envPresence.wechatAppIdTail()));
+        wechatTails.put("merchantId", tailOrNull(envPresence.wechatMchIdTail()));
+        Map<String, String> tianqueTails = new LinkedHashMap<>();
+        tianqueTails.put("orgId", tailOrNull(envPresence.tianqueOrgIdTail()));
+        tianqueTails.put("appid", tailOrNull(envPresence.tianqueAppidTail()));
         List<RuntimeChannelStatus.StatusRow> rows = List.of(
                 statusRowOf(PaymentChannel.WECHAT,
-                        envPresence.wechatConfigured(),
-                        Map.of("appId", tailOrNull(envPresence.wechatAppIdTail()),
-                                "merchantId", tailOrNull(envPresence.wechatMchIdTail()))),
+                        envPresence.wechatConfigured(), wechatTails),
                 statusRowOf(PaymentChannel.TIANQUE,
-                        envPresence.tianqueConfigured(),
-                        Map.of("orgId", tailOrNull(envPresence.tianqueOrgIdTail()),
-                                "appid", tailOrNull(envPresence.tianqueAppidTail()))));
+                        envPresence.tianqueConfigured(), tianqueTails));
         return new RuntimeChannelStatus(rows);
     }
 

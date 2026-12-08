@@ -70,8 +70,6 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     private static final Field<byte[]> REPLY_TO_MESSAGE_ID =
             field(name("direct_message", "reply_to_message_id"), byte[].class);
     /** V113：正文小写归一化副本（会话内 LIKE 搜索用；与 body_ciphertext 同事务落库）。 */
-    private static final Field<String> BODY_SEARCH =
-            field(name("direct_message", "body_search"), String.class);
     private static final Field<String> CLIENT_MESSAGE_ID =
             field(name("direct_message", "client_message_id"), String.class);
     private static final Field<LocalDateTime> DELIVERED_AT =
@@ -95,6 +93,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     private static final Field<Boolean> REQUEST_HIDDEN_C =
             field(name("conversation", "request_hidden"), Boolean.class);
     private static final Field<byte[]> OPENER_ID_C = field(name("conversation", "opener_id"), byte[].class);
+    private static final Field<byte[]> LISTING_ID_C = field(name("conversation", "listing_id"), byte[].class);
 
     /** 派生版本：与聚合 lockVersion 推进规则一一对应，见类注释。 */
     private static final Field<Long> DERIVED_VERSION = inline(1L)
@@ -103,7 +102,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
             .plus(when(RECALLED_AT.isNotNull(), inline(1L)).otherwise(inline(0L)));
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY_CIPHERTEXT,
-            BODY_SEARCH, QUOTED_CONTENT_ID, FORWARDED_FROM_MESSAGE_ID, REPLY_TO_MESSAGE_ID, CLIENT_MESSAGE_ID,
+            QUOTED_CONTENT_ID, FORWARDED_FROM_MESSAGE_ID, REPLY_TO_MESSAGE_ID, CLIENT_MESSAGE_ID,
             DELIVERED_AT, READ_AT,
             RECALLED_AT, DESTROYED_AT, CREATED_AT, PARTICIPANT_A, PARTICIPANT_B};
 
@@ -125,7 +124,6 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                     .set(CONVERSATION_ID, bytes(message.conversationId()))
                     .set(SENDER_ID, bytes(message.senderId()))
                     .set(BODY_CIPHERTEXT, cipher.encrypt(message.persistedBodyForStorage(), bodyAad(message.id())))
-                    .set(BODY_SEARCH, searchableBody(message.persistedBodyForStorage()))
                     .set(QUOTED_CONTENT_ID, bytes(message.quotedContentId()))
                     .set(FORWARDED_FROM_MESSAGE_ID, bytes(message.forwardedFromMessageId()))
                     .set(REPLY_TO_MESSAGE_ID, bytes(message.replyToMessageId()))
@@ -154,8 +152,6 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         }
         int affected = dsl.update(MESSAGE)
                 .set(BODY_CIPHERTEXT, cipher.encrypt(message.persistedBodyForStorage(), bodyAad(message.id())))
-                // 撤回后正文事实保留在密文列（审计可查），但搜索副本清空——撤回消息不应在搜索结果中出现
-                .set(BODY_SEARCH, message.revoked() ? null : searchableBody(message.persistedBodyForStorage()))
                 .set(QUOTED_CONTENT_ID, bytes(message.quotedContentId()))
                 .set(DELIVERED_AT, utc(message.deliveredAt()))
                 .set(READ_AT, utc(message.readAt()))
@@ -205,14 +201,15 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     }
 
     @Override
-    public List<DirectMessage> undeliveredFor(PublicId recipientId, int limit) {
+    public List<DirectMessage> undeliveredFor(PublicId recipientId, long tenantId, PublicId afterId, int limit) {
         Objects.requireNonNull(recipientId, "recipientId");
         byte[] recipient = bytes(recipientId);
         // 收件人 = 会话中非发送方一方；不含已撤回与已销毁消息（占位文案没有补发价值，B1.2）。
         Condition recipientSide = PARTICIPANT_A.eq(recipient).or(PARTICIPANT_B.eq(recipient));
         return dsl.select(COLUMNS).from(MESSAGE).join(CONVERSATION)
                 .on(CONVERSATION_ID.eq(field(name("conversation", "id"), byte[].class)))
-                .where(recipientSide)
+                .where(recipientSide).and(TENANT_ID.eq(tenantId)).and(TENANT_ID_C.eq(tenantId))
+                .and(afterId == null ? org.jooq.impl.DSL.noCondition() : ID.gt(bytes(afterId)))
                 .and(SENDER_ID.ne(recipient))
                 .and(DELIVERED_AT.isNull())
                 .and(RECALLED_AT.isNull())
@@ -246,7 +243,8 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         Condition condition = CONVERSATION_ID.eq(bytes(conversationId))
                 .and(SENDER_ID.ne(bytes(participantId)))
                 .and(READ_AT.isNull())
-                .and(RECALLED_AT.isNull());
+                .and(RECALLED_AT.isNull())
+                .and(DESTROYED_AT.isNull());
         if (lastReadAt != null) {
             condition = condition.and(CREATED_AT.gt(utc(lastReadAt)));
         }
@@ -270,6 +268,15 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     }
 
     @Override
+    public List<DirectMessage> neighbours(PublicId conversationId, PublicId target, boolean older, int limit) {
+        return dsl.select(COLUMNS).from(MESSAGE).join(CONVERSATION)
+                .on(CONVERSATION_ID.eq(field(name("conversation", "id"), byte[].class)))
+                .where(CONVERSATION_ID.eq(bytes(conversationId)))
+                .and(older ? ID.lt(bytes(target)) : ID.gt(bytes(target)))
+                .orderBy(older ? ID.desc() : ID.asc()).limit(limit).fetch(this::map);
+    }
+
+    @Override
     public Optional<DirectMessage> latestFor(PublicId conversationId) {
         Objects.requireNonNull(conversationId, "conversationId");
         List<DirectMessage> fetched = dsl.select(COLUMNS).from(MESSAGE).join(CONVERSATION)
@@ -282,15 +289,28 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     }
 
     @Override
-    public CursorPage<DirectMessage> searchInConversation(PublicId conversationId, String keyword, String cursor,
-                                                          int limit) {
+    public Optional<Instant> latestUnansweredConsultationAt(long tenantId, PublicId conversationId, PublicId listingId,
+                                                            PublicId buyer, PublicId seller, Instant after) {
+        var listing = table(name("secondhand_listing"));
+        var sellerOwnsListing = dsl.selectOne().from(listing)
+                .where(field(name("secondhand_listing", "tenant_id"), Long.class).eq(tenantId))
+                .and(field(name("secondhand_listing", "id"), byte[].class).eq(bytes(listingId)))
+                .and(field(name("secondhand_listing", "seller_id"), byte[].class).eq(bytes(seller)));
+        // The send transaction holds the conversation row and uses READ COMMITTED. A plain read sees the
+        // preceding send without taking message locks that would conflict with read and delivery receipts.
+        return dsl.select(SENDER_ID, CREATED_AT).from(MESSAGE)
+                .where(TENANT_ID.eq(tenantId)).and(CONVERSATION_ID.eq(bytes(conversationId)))
+                .and(CREATED_AT.gt(utc(after))).andExists(sellerOwnsListing)
+                .orderBy(CREATED_AT.desc(), ID.desc()).limit(1).fetchOptional()
+                .filter(row -> buyer.equals(id(row.get(SENDER_ID))))
+                .map(row -> instant(row.get(CREATED_AT)));
+    }
+
+    @Override
+    public CursorPage<DirectMessage> searchCandidatesInConversation(PublicId conversationId, String cursor,
+                                                                   int limit) {
         Objects.requireNonNull(conversationId, "conversationId");
-        Objects.requireNonNull(keyword, "keyword");
-        // 会话内收敛 + LIKE '%kw%'：body_search 是小写归一化副本，调用方已把 keyword 归一化。
-        // 排除撤回与销毁（与列表口径一致：撤回/销毁的正文不应可搜）。
         Condition condition = CONVERSATION_ID.eq(bytes(conversationId))
-                .and(BODY_SEARCH.isNotNull())
-                .and(BODY_SEARCH.like("%" + escapeLike(keyword) + "%"))
                 .and(RECALLED_AT.isNull())
                 .and(DESTROYED_AT.isNull());
         if (cursor != null && !cursor.isBlank()) {
@@ -304,6 +324,47 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 .limit(bounded + 1)
                 .fetch(this::map);
         return SocialValues.pageOf(fetched, bounded, message -> message.id().value());
+    }
+
+    @Override
+    public List<UnreadConsultationContribution> unreadConsultationContributions(long tenantId,
+            PublicId participantId, java.util.Set<PublicId> restrictedPeers) {
+        return unreadConversationContributions(tenantId, participantId, restrictedPeers).stream()
+                .filter(UnreadConversationContribution::consultation)
+                .map(row -> new UnreadConsultationContribution(row.conversationId(), row.peerId(), row.unreadCount(), row.pendingRequest()))
+                .toList();
+    }
+
+    @Override
+    public List<UnreadConversationContribution> unreadConversationContributions(long tenantId,
+            PublicId participantId, java.util.Set<PublicId> restrictedPeers) {
+        byte[] participant = bytes(participantId);
+        Field<byte[]> conversationId = field(name("conversation", "id"), byte[].class);
+        Field<byte[]> peer = when(PARTICIPANT_A.eq(participant), PARTICIPANT_B).otherwise(PARTICIPANT_A);
+        Field<Integer> unreadCount = org.jooq.impl.DSL.count(ID).as("unread_count");
+        Condition hiddenRequest = PENDING_REQUEST_C.eq(true).and(REQUEST_HIDDEN_C.eq(true))
+                .and(OPENER_ID_C.ne(participant));
+        Condition pendingRequest = PENDING_REQUEST_C.eq(true).and(OPENER_ID_C.isNotNull())
+                .and(OPENER_ID_C.ne(participant));
+        Condition scope = TENANT_ID_C.eq(tenantId)
+                .and(PARTICIPANT_A.eq(participant).or(PARTICIPANT_B.eq(participant)))
+                .and(hiddenRequest.not());
+        if (restrictedPeers != null && !restrictedPeers.isEmpty()) {
+            scope = scope.and(peer.notIn(restrictedPeers.stream().map(SocialValues::bytes).toList()));
+        }
+        Condition unread = CONVERSATION_ID.eq(conversationId).and(TENANT_ID.eq(tenantId))
+                .and(SENDER_ID.ne(participant)).and(READ_AT.isNull())
+                .and(RECALLED_AT.isNull()).and(DESTROYED_AT.isNull());
+        return dsl.select(conversationId, peer, PENDING_REQUEST_C, OPENER_ID_C, LISTING_ID_C, unreadCount)
+                .from(CONVERSATION).leftJoin(MESSAGE).on(unread)
+                .where(scope)
+                .groupBy(conversationId, PARTICIPANT_A, PARTICIPANT_B, PENDING_REQUEST_C, OPENER_ID_C)
+                .having(unreadCount.gt(0).or(pendingRequest))
+                .fetch(row -> new UnreadConversationContribution(id(row.get(conversationId)), id(row.get(peer)),
+                        row.get(unreadCount).longValue(), Boolean.TRUE.equals(row.get(PENDING_REQUEST_C))
+                                && row.get(OPENER_ID_C) != null
+                                && !java.util.Arrays.equals(row.get(OPENER_ID_C), participant),
+                        row.get(LISTING_ID_C) != null));
     }
 
     @Override
@@ -330,10 +391,10 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         if (!restricted.isEmpty()) {
             totalCondition = totalCondition.and(SENDER_ID.notIn(restricted));
         }
-        Integer total = dsl.selectCount().from(MESSAGE).join(CONVERSATION)
+        var total = dsl.select(org.jooq.impl.DSL.count(), org.jooq.impl.DSL.countDistinct(CONVERSATION_ID))
+                .from(MESSAGE).join(CONVERSATION)
                 .on(CONVERSATION_ID.eq(field(name("conversation", "id"), byte[].class)))
-                .where(totalCondition)
-                .fetchOne(0, Integer.class);
+                .where(totalCondition).fetchSingle();
         // 待处理请求：请求态、对方发起、我未隐藏（hidden 请求不提醒，去已隐藏 Tab 才看得见）
         Condition pendingCondition = mine
                 .and(PENDING_REQUEST_C.eq(true))
@@ -345,7 +406,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         }
         Integer pending = dsl.selectCount().from(CONVERSATION).where(pendingCondition)
                 .fetchOne(0, Integer.class);
-        return new UnreadSummary(total == null ? 0L : total, pending == null ? 0L : pending);
+        return new UnreadSummary(total.value1(), pending == null ? 0L : pending, total.value2());
     }
 
     @Override
@@ -355,7 +416,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         // 我发的消息 = sender_id = me；对方已读 = read_at 非空（未撤回）。
         Condition mine = CONVERSATION_ID.eq(bytes(conversationId))
                 .and(SENDER_ID.eq(bytes(senderId)))
-                .and(RECALLED_AT.isNull());
+                .and(RECALLED_AT.isNull()).and(DESTROYED_AT.isNull());
         // 最新一条已读消息的 read_at（对方置读时刻）。
         LocalDateTime latestRead = dsl.select(org.jooq.impl.DSL.max(READ_AT)).from(MESSAGE)
                 .where(mine.and(READ_AT.isNotNull()))
@@ -364,12 +425,14 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 .fetchOne(0, Integer.class);
         Integer unreadCount = dsl.selectCount().from(MESSAGE).where(mine.and(READ_AT.isNull()))
                 .fetchOne(0, Integer.class);
+        byte[] through = dsl.select(ID).from(MESSAGE).where(mine.and(READ_AT.isNotNull()))
+                .orderBy(ID.desc()).limit(1).fetchOne(ID);
         return new ReadStateAggregate(instant(latestRead), readCount == null ? 0L : readCount,
-                unreadCount == null ? 0L : unreadCount);
+                unreadCount == null ? 0L : unreadCount, through == null ? null : id(through));
     }
 
     @Override
-    public int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt) {
+    public int markReadThrough(PublicId conversationId, PublicId readerId, PublicId anchor, Instant readAt) {
         Objects.requireNonNull(conversationId, "conversationId");
         Objects.requireNonNull(readerId, "readerId");
         Objects.requireNonNull(readAt, "readAt");
@@ -378,25 +441,24 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 .set(READ_AT, utc(readAt))
                 .where(CONVERSATION_ID.eq(bytes(conversationId)))
                 .and(SENDER_ID.ne(bytes(readerId)))
+                .and(anchor == null ? org.jooq.impl.DSL.noCondition() : ID.le(bytes(anchor)))
+                .and(DESTROYED_AT.isNull())
                 .and(READ_AT.isNull())
                 .and(RECALLED_AT.isNull())
                 .execute();
     }
 
     @Override
-    public int markConversationDelivered(PublicId conversationId, PublicId recipientId, Instant deliveredAt) {
-        Objects.requireNonNull(conversationId, "conversationId");
-        Objects.requireNonNull(recipientId, "recipientId");
-        Objects.requireNonNull(deliveredAt, "deliveredAt");
-        // 离线补发真源（undeliveredFor/undeliveredInConversation 按 IS NULL 判定）：
-        // 与 markConversationRead 同型——"对方的、尚未投递、未撤回"一次置位，无版本谓词、只前进。
-        return dsl.update(MESSAGE)
-                .set(DELIVERED_AT, utc(deliveredAt))
-                .where(CONVERSATION_ID.eq(bytes(conversationId)))
-                .and(SENDER_ID.ne(bytes(recipientId)))
-                .and(DELIVERED_AT.isNull())
-                .and(RECALLED_AT.isNull())
-                .execute();
+    public int markDelivered(PublicId messageId, PublicId conversationId, long tenantId,
+                             PublicId recipient, Instant at) {
+        byte[] actor = bytes(recipient);
+        return dsl.update(MESSAGE).set(DELIVERED_AT, utc(at))
+                .where(ID.eq(bytes(messageId))).and(CONVERSATION_ID.eq(bytes(conversationId)))
+                .and(TENANT_ID.eq(tenantId)).and(SENDER_ID.ne(actor))
+                .andExists(dsl.selectOne().from(CONVERSATION)
+                        .where(field(name("conversation", "id"), byte[].class).eq(bytes(conversationId)))
+                        .and(TENANT_ID_C.eq(tenantId)).and(PARTICIPANT_A.eq(actor).or(PARTICIPANT_B.eq(actor))))
+                .and(DELIVERED_AT.isNull()).and(RECALLED_AT.isNull()).and(DESTROYED_AT.isNull()).execute();
     }
 
     private Optional<DirectMessage> fetchOne(Condition condition) {
@@ -450,36 +512,11 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 SocialValues.instant(recalledAt),
                 SocialValues.instant(deliveredAt),
                 SocialValues.instant(readAt),
-                derivedVersion);
+                derivedVersion, destroyed);
     }
 
     static String bodyAad(PublicId messageId) {
         return "social:dm:" + messageId.value() + ":body";
-    }
-
-    /**
-     * 正文搜索副本（V113）：小写 + 去首尾空白 + 截断到列宽。中文 LIKE 在 MySQL 默认 collation 下
-     * 不敏感大小写（中文无大小写概念），小写化主要服务英文/数字关键词；不做分词——
-     * 会话内搜索是子串匹配，与 Threads/WeChat 聊天记录搜索同型。
-     */
-    private static String searchableBody(String body) {
-        if (body == null) {
-            return null;
-        }
-        String normalized = body.strip().toLowerCase(java.util.Locale.ROOT);
-        if (normalized.isEmpty()) {
-            return null;
-        }
-        // body_search 列宽 VARCHAR(2000)；与领域 2000 码点上限同口径，超长截断
-        if (normalized.length() > 2000) {
-            normalized = normalized.substring(0, 2000);
-        }
-        return normalized;
-    }
-
-    /** LIKE 转义：_%\\ 是 LIKE 通配符，用户关键词里出现时按字面匹配。 */
-    private static String escapeLike(String keyword) {
-        return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private static String requireScope(String scopedKey) {

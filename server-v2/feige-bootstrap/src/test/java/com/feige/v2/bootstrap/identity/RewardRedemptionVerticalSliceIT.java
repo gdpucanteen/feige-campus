@@ -168,7 +168,7 @@ class RewardRedemptionVerticalSliceIT {
         PublicId account = fundedAccount(1_000);
         assertThat(balanceOf(account)).isEqualTo(1_000);
 
-        RewardApplicationService.RedeemResult result = rewards.redeem(SCHOOL, account, "mug1", "idem-ok-0001");
+        RewardApplicationService.RedeemResult result = rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "mug1", "idem-ok-0001");
 
         assertThat(result.replayed()).isFalse();
         assertThat(result.redemption().claimCode()).matches("[0-9A-HJKMNP-TV-Z]{8}");
@@ -193,7 +193,7 @@ class RewardRedemptionVerticalSliceIT {
         RewardApplicationService exploding = new RewardApplicationService(new JooqRewardRepository(dsl), growth,
                 new ExplodingBeforeCommit(unitOfWork), TimeProvider.system());
 
-        assertThatThrownBy(() -> exploding.redeem(SCHOOL, account, "MUG2", "idem-boom-0001"))
+        assertThatThrownBy(() -> exploding.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG2", "idem-boom-0001"))
                 .as("异常必须原样穿透到调用方")
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("提交前崩溃");
@@ -223,7 +223,7 @@ class RewardRedemptionVerticalSliceIT {
                     ready.countDown();
                     go.await();
                     try {
-                        rewards.redeem(SCHOOL, account, "MUG3", key);
+                        rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG3", key);
                         return "OK";
                     } catch (V2Exception ex) {
                         return ex.errorCode().name();
@@ -259,8 +259,8 @@ class RewardRedemptionVerticalSliceIT {
         createReward("MUG4", null, 1);
         PublicId account = fundedAccount(1_000);
 
-        RewardApplicationService.RedeemResult first = rewards.redeem(SCHOOL, account, "MUG4", "idem-dupe-000001");
-        RewardApplicationService.RedeemResult replay = rewards.redeem(SCHOOL, account, "MUG4", "idem-dupe-000001");
+        RewardApplicationService.RedeemResult first = rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG4", "idem-dupe-000001");
+        RewardApplicationService.RedeemResult replay = rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG4", "idem-dupe-000001");
 
         assertThat(replay.replayed()).isTrue();
         assertThat(replay.redemption().id()).isEqualTo(first.redemption().id());
@@ -268,7 +268,7 @@ class RewardRedemptionVerticalSliceIT {
         assertThat(redeemLogsOf(account)).as("重放不得再写一条扣分流水").isEqualTo(1);
         assertThat(redemptionsOf("MUG4")).isEqualTo(1);
 
-        assertThatThrownBy(() -> rewards.redeem(SCHOOL, account, "MUG4", "idem-dupe-000002"))
+        assertThatThrownBy(() -> rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG4", "idem-dupe-000002"))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
@@ -279,7 +279,7 @@ class RewardRedemptionVerticalSliceIT {
         assertThat(balanceOf(account)).as("撤销把分还回去").isEqualTo(1_000);
         assertThat(rewards.cancel(SCHOOL, redemption).state()).isEqualTo(RewardRedemption.CANCELLED);
 
-        RewardApplicationService.RedeemResult again = rewards.redeem(SCHOOL, account, "MUG4", "idem-dupe-000003");
+        RewardApplicationService.RedeemResult again = rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG4", "idem-dupe-000003");
         assertThat(again.replayed()).as("撤销后再兑是新的一次兑换，不是重放").isFalse();
         assertThat(again.redemption().state()).isEqualTo(RewardRedemption.REDEEMED);
         assertThat(again.redemption().claimCode()).matches("[0-9A-HJKMNP-TV-Z]{8}");
@@ -290,9 +290,9 @@ class RewardRedemptionVerticalSliceIT {
     void foreignSchoolCodeIsNotFoundAndFulfillLands() {
         createReward("MUG5", 5, 2);
         PublicId account = fundedAccount(1_000);
-        RewardApplicationService.RedeemResult result = rewards.redeem(SCHOOL, account, "MUG5", "idem-cross-00001");
+        RewardApplicationService.RedeemResult result = rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(SCHOOL, account), "MUG5", "idem-cross-00001");
 
-        assertThatThrownBy(() -> rewards.redeem(OTHER_SCHOOL, PublicId.random(), "MUG5", "idem-cross-00002"))
+        assertThatThrownBy(() -> rewards.redeem(com.feige.v2.contracts.tenant.ActiveTenant.of(OTHER_SCHOOL, PublicId.random()), "MUG5", "idem-cross-00002"))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);

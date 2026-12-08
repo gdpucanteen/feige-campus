@@ -24,6 +24,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.social.application.AppealApplicationService;
 import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
@@ -148,15 +149,36 @@ public final class SocialFixtures {
          * 与生产 {@code visibleInTenant}（同租户 + ON_SALE + 未软删）不可见时同答 404。
          */
         public final java.util.Set<PublicId> hiddenListings = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        public final java.util.Set<PublicId> reportableMessages = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         public final NotificationApplicationService notificationService;
         public final CommentApplicationService commentService;
         public final ReactionApplicationService reactionService;
         public final FavoriteApplicationService favoriteService;
         public final ReportApplicationService reportService;
+        private final ThreadLocal<Boolean> reportTransaction = ThreadLocal.withInitial(() -> false);
+        private final UnitOfWork reportUnitOfWork = new UnitOfWork() {
+            @Override
+            public <T> T inTransaction(java.util.function.Supplier<T> action) {
+                boolean previous = reportTransaction.get();
+                reportTransaction.set(true);
+                try {
+                    return action.get();
+                } finally {
+                    reportTransaction.set(previous);
+                }
+            }
+
+            @Override
+            public boolean inTransaction() {
+                return reportTransaction.get();
+            }
+        };
         public final FollowApplicationService followService;
         public final DirectMessageApplicationService messageService;
         public final ProfilePrivacyApplicationService privacySettingsService;
+        public final InMemoryAppealRepository appeals = new InMemoryAppealRepository();
+        public final AppealApplicationService appealService;
         public final UserBlockApplicationService userBlockService;
         public final UserRestrictApplicationService restrictService;
 
@@ -188,15 +210,32 @@ public final class SocialFixtures {
                     UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
                     moderation, actors, notificationService, settingsSupplier, time,
-                    UnitOfWork.passthrough(), (tenantId, listingId) -> !hiddenListings.contains(listingId));
+                    reportUnitOfWork, (tenantId, listingId) -> !hiddenListings.contains(listingId),
+                    (tenantId, reporterId, messageId) -> tenantId == SCHOOL_A
+                            && (reporterId.equals(DM_SENDER) || reporterId.equals(DM_RECEIVER))
+                            && reportableMessages.contains(messageId));
+            this.commentService.setMentionFollows(follows);
             this.followService = new FollowApplicationService(follows, privacy, profilePrivacy, actors,
                     notificationService, time, UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
+            // 申诉用例（W2-I-P1-002）：仓储内存假件 + 治理事实走 FakeContentAccess.governanceFactOf。
+            this.appealService = new AppealApplicationService(appeals, comments, contentAccess,
+                    notificationService, time, UnitOfWork.passthrough());
             this.restrictService = new UserRestrictApplicationService(restricts, actors, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settingsSupplier, time,
                     privacySettingsService, userBlockService, restrictService, follows, prefs,
                     UnitOfWork.passthrough());
+            this.reportService.setDirectMessageReportAuthorizer((reporter, messageId) -> {
+                if (!reportUnitOfWork.inTransaction()) {
+                    throw new IllegalStateException("私信历史权限必须在举报写事务内校验");
+                }
+                if (reporter.tenantId() != SCHOOL_A || !reporter.actorId().equals(DM_RECEIVER)
+                        || !reportableMessages.contains(messageId)) {
+                    throw com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND
+                            .of("私信不存在或不可举报");
+                }
+            });
         }
 
         /** 一条"认证用户发布、学校已开启闸门"的内容。 */
@@ -271,7 +310,14 @@ public final class SocialFixtures {
 
         private record Gate(long tenantId, PublicId owner, boolean authorVerified, SchoolAccessPolicyMode mode,
                             boolean anonymousAuthor, boolean deleted,
-                            com.feige.v2.kernel.anon.AnonymousPersona persona) {
+                            com.feige.v2.kernel.anon.AnonymousPersona persona,
+                            boolean governanceHidden, boolean governanceCollapsed) {
+
+            private Gate(long tenantId, PublicId owner, boolean authorVerified, SchoolAccessPolicyMode mode,
+                         boolean anonymousAuthor, boolean deleted,
+                         com.feige.v2.kernel.anon.AnonymousPersona persona) {
+                this(tenantId, owner, authorVerified, mode, anonymousAuthor, deleted, persona, false, false);
+            }
         }
 
         private final Map<String, Gate> gates = new ConcurrentHashMap<>();
@@ -286,6 +332,19 @@ public final class SocialFixtures {
                              SchoolAccessPolicyMode mode, com.feige.v2.kernel.anon.AnonymousPersona persona) {
             gates.put(contentId.value(), new Gate(tenantId, owner, authorVerified, mode,
                     persona != null, false, persona));
+        }
+
+        /** 注册被治理内容（申诉受理用）：hidden/collapsed 两格进 Gate。 */
+        public void registerGoverned(PublicId contentId, PublicId owner, long tenantId,
+                                     boolean hidden, boolean collapsed) {
+            Gate base = gates.get(contentId.value());
+            if (base != null) {
+                gates.put(contentId.value(), new Gate(base.tenantId(), base.owner(), base.authorVerified(),
+                        base.mode(), base.anonymousAuthor(), base.deleted(), base.persona(), hidden, collapsed));
+                return;
+            }
+            gates.put(contentId.value(), new Gate(tenantId, owner, true, SchoolAccessPolicyMode.OFF,
+                    false, false, null, hidden, collapsed));
         }
 
         /** @return 帖主 persona（匿名内容注册时给出）；测试断言楼主评论复用分支用。 */
@@ -363,6 +422,16 @@ public final class SocialFixtures {
         }
 
         @Override
+        public java.util.Optional<ContentGovernanceFact> governanceFactOf(PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            if (gate == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new ContentGovernanceFact(gate.owner(), gate.governanceHidden(),
+                    gate.governanceCollapsed()));
+        }
+
+        @Override
         public long policyVersionOf(long tenantId) {
             return 1L;
         }
@@ -406,14 +475,107 @@ public final class SocialFixtures {
             actors.put(id.value(), new AuthorSnapshot(id, handle, homeSchool, status, false));
         }
 
+        /** 注销账号（A1 缺席兜底用）：模拟账号行被删后的历史评论读取。 */
+        public void unregister(PublicId id) {
+            actors.remove(id.value());
+        }
+
         @Override
         public Optional<AuthorSnapshot> findActor(PublicId actorId) {
             return Optional.ofNullable(actors.get(actorId.value()));
         }
 
+        /** 与生产 JooqSocialActorQuery.handlesOf 同口径：注册过的账号批量回 display_name。 */
+        @Override
+        public java.util.Map<PublicId, String> handlesOf(java.util.Collection<PublicId> actorIds) {
+            java.util.Map<PublicId, String> found = new java.util.LinkedHashMap<>();
+            for (PublicId actorId : actorIds) {
+                AuthorSnapshot snapshot = actors.get(actorId.value());
+                if (snapshot != null) {
+                    found.put(actorId, snapshot.handle());
+                }
+            }
+            return java.util.Map.copyOf(found);
+        }
+
         @Override
         public PublicId pseudonymFor(PublicId actorId, long schoolId) {
             return pseudonyms.computeIfAbsent(actorId.value() + "@" + schoolId, key -> PublicId.random());
+        }
+    }
+
+    /** 申诉仓储内存假件（W2-I-P1-002 测试切片）：行存 Map，CAS 校验与 OPEN 查询同生产口径。 */
+    public static final class InMemoryAppealRepository implements com.feige.v2.social.port.AppealRepository {
+
+        private final Map<String, com.feige.v2.social.domain.Appeal> rows = new ConcurrentHashMap<>();
+
+        public int size() {
+            return rows.size();
+        }
+
+        @Override
+        public void insert(com.feige.v2.social.domain.Appeal appeal) {
+            if (rows.putIfAbsent(appeal.id().value(), appeal) != null) {
+                throw ErrorCode.CONFLICT.of("申诉 " + appeal.id() + " 已存在");
+            }
+        }
+
+        @Override
+        public java.util.Optional<com.feige.v2.social.domain.Appeal> findById(PublicId appealId) {
+            return java.util.Optional.ofNullable(rows.get(appealId.value()));
+        }
+
+        @Override
+        public java.util.Optional<com.feige.v2.social.domain.Appeal> findOpenByTarget(
+                long tenantId, com.feige.v2.social.domain.Appeal.TargetType targetType, PublicId targetId) {
+            return rows.values().stream()
+                    .filter(appeal -> appeal.tenantId() == tenantId)
+                    .filter(appeal -> appeal.targetType() == targetType)
+                    .filter(appeal -> appeal.targetId().equals(targetId))
+                    .filter(appeal -> appeal.status() == com.feige.v2.social.domain.Appeal.Status.OPEN)
+                    .findFirst();
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<com.feige.v2.social.domain.Appeal> pageByAppellant(
+                long tenantId, PublicId appellantId, String cursor, int limit) {
+            var matches = rows.values().stream()
+                    .filter(appeal -> appeal.tenantId() == tenantId)
+                    .filter(appeal -> appeal.appellantId().equals(appellantId))
+                    .sorted(java.util.Comparator.comparing(com.feige.v2.social.domain.Appeal::createdAt).reversed())
+                    .toList();
+            return page(matches, limit, appeal -> appeal.id().value(), cursor);
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<com.feige.v2.social.domain.Appeal> pageOpenByDue(
+                long tenantId, String cursor, int limit) {
+            var matches = rows.values().stream()
+                    .filter(appeal -> appeal.tenantId() == tenantId)
+                    .filter(appeal -> appeal.status() == com.feige.v2.social.domain.Appeal.Status.OPEN)
+                    .sorted(java.util.Comparator.comparing(com.feige.v2.social.domain.Appeal::dueAt))
+                    .toList();
+            return page(matches, limit, appeal -> String.valueOf(appeal.dueAt().toEpochMilli()), cursor);
+        }
+
+        @Override
+        public void update(com.feige.v2.social.domain.Appeal appeal, long expectedVersion) {
+            if (appeal.version() != expectedVersion + 1) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("申诉乐观锁冲突");
+            }
+            rows.put(appeal.id().value(), appeal);
+        }
+
+        private static com.feige.v2.kernel.pagination.CursorPage<com.feige.v2.social.domain.Appeal> page(
+                java.util.List<com.feige.v2.social.domain.Appeal> matches, int limit,
+                java.util.function.Function<com.feige.v2.social.domain.Appeal, String> keyOf, String cursor) {
+            java.util.List<com.feige.v2.social.domain.Appeal> items = cursor == null ? matches : matches.stream()
+                    .filter(appeal -> !appeal.id().value().equals(cursor))
+                    .toList();
+            boolean hasMore = items.size() > limit;
+            java.util.List<com.feige.v2.social.domain.Appeal> shown = hasMore ? items.subList(0, limit) : items;
+            return new com.feige.v2.kernel.pagination.CursorPage<>(java.util.List.copyOf(shown),
+                    hasMore ? keyOf.apply(shown.get(shown.size() - 1)) : null, hasMore);
         }
     }
 
@@ -451,7 +613,18 @@ public final class SocialFixtures {
 
     public static final class InMemoryCommentRepository implements CommentRepository {
 
+        private final Map<PublicId, List<com.feige.v2.social.domain.CommentMention>> mentions = new ConcurrentHashMap<>();
+
+        public void storeMentions(PublicId id, List<com.feige.v2.social.domain.CommentMention> list) {
+            mentions.put(id, List.copyOf(list));
+        }
+
+        public List<com.feige.v2.social.domain.CommentMention> readMentions(PublicId id) {
+            return mentions.getOrDefault(id, List.of());
+        }
+
         private final Map<String, Comment> rows = new ConcurrentHashMap<>();
+        private final Map<String, PublicId> legacyRepublishes = new ConcurrentHashMap<>();
 
         /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
          *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
@@ -484,8 +657,47 @@ public final class SocialFixtures {
         }
 
         @Override
+        public List<Comment> contextSide(long tenantId, PublicId content, PublicId root,
+                                         PublicId anchor, boolean newer, int limit) {
+            return rows.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.contentId().equals(content)
+                            && root.equals(row.parentId()) && !row.anonymous())
+                    .filter(row -> anchor == null || (newer ? PublicId.compare(row.id(), anchor) > 0
+                            : PublicId.compare(row.id(), anchor) < 0))
+                    .sorted(newer ? ID_DESC.reversed() : ID_DESC).limit(limit).toList();
+        }
+
+        @Override
         public Optional<Comment> findById(PublicId commentId) {
             return Optional.ofNullable(rows.get(commentId.value()));
+        }
+
+        @Override
+        public Optional<Comment> findForLegacyRepublish(PublicId commentId) {
+            return findById(commentId);
+        }
+
+        @Override
+        public java.util.Optional<PublicId> legacyRepublishTarget(long tenantId, PublicId authorId,
+                                                                  PublicId sourceCommentId) {
+            Comment source = rows.get(sourceCommentId.value());
+            if (source == null || source.tenantId() != tenantId || !source.authorId().equals(authorId)) {
+                return java.util.Optional.empty();
+            }
+            return java.util.Optional.ofNullable(legacyRepublishes.get(sourceCommentId.value()));
+        }
+
+        @Override
+        public void linkLegacyRepublish(long tenantId, PublicId authorId, PublicId sourceCommentId,
+                                        PublicId publishedCommentId) {
+            Comment source = rows.get(sourceCommentId.value());
+            if (source == null || source.tenantId() != tenantId || !source.authorId().equals(authorId)) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("历史评论不存在或无权重发");
+            }
+            PublicId previous = legacyRepublishes.putIfAbsent(sourceCommentId.value(), publishedCommentId);
+            if (previous != null && !previous.equals(publishedCommentId)) {
+                throw ErrorCode.CONFLICT.of("历史评论已经实名重发");
+            }
         }
 
         /** 与 jOOQ 同口径：含已删/折叠行（防"删评洗身份"）、直读列、NULL 列不派生 legacy。 */
@@ -522,7 +734,8 @@ public final class SocialFixtures {
 
         @Override
         public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
-            List<Comment> sorted = filtered(contentId, true);
+            List<Comment> sorted = filtered(contentId, true).stream().filter(c -> !c.anonymous()).toList();
+            sorted = new ArrayList<>(sorted);
             sorted.sort(hottest ? HEAT_DESC : ID_DESC);
             return pageOf(sorted, cursor, limit, hottest);
         }
@@ -530,7 +743,8 @@ public final class SocialFixtures {
         @Override
         public CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
             List<Comment> replies = rows.values().stream()
-                    .filter(comment -> rootCommentId.equals(comment.rootId()) && !rootCommentId.equals(comment.id()))
+                    .filter(comment -> rootCommentId.equals(comment.rootId()) && !rootCommentId.equals(comment.id())
+                            && !comment.anonymous())
                     .sorted(ID_DESC)
                     .toList();
             return pageOf(replies, cursor, limit, false);
@@ -546,7 +760,7 @@ public final class SocialFixtures {
             java.util.Map<PublicId, List<Comment>> byRoot = new java.util.LinkedHashMap<>();
             rows.values().stream()
                     .filter(comment -> wanted.contains(comment.rootId())
-                            && !comment.rootId().equals(comment.id()))
+                            && !comment.rootId().equals(comment.id()) && !comment.anonymous())
                     .sorted(ID_DESC)
                     .forEach(comment -> byRoot.computeIfAbsent(comment.rootId(), key -> new ArrayList<>())
                             .add(comment));
@@ -558,7 +772,17 @@ public final class SocialFixtures {
         @Override
         public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
             List<Comment> authored = rows.values().stream()
-                    .filter(c -> c.authorId().equals(authorId))
+                    .filter(c -> c.authorId().equals(authorId) && !c.anonymous())
+                    .sorted(ID_DESC)
+                    .toList();
+            return pageOf(authored, cursor, limit, false);
+        }
+
+        @Override
+        public CursorPage<Comment> legacyAnonymousByAuthor(long tenantId, PublicId authorId, String cursor, int limit) {
+            List<Comment> authored = rows.values().stream()
+                    .filter(c -> c.tenantId() == tenantId && c.authorId().equals(authorId) && c.anonymous()
+                            && c.status() != CommentStatus.DELETED && c.deletedAt() == null)
                     .sorted(ID_DESC)
                     .toList();
             return pageOf(authored, cursor, limit, false);
@@ -651,7 +875,9 @@ public final class SocialFixtures {
             // 与生产仓储 JooqCommentRepository.countOf 同口径（B2）：已删行不计入，
             // 否则 fake 会把"删了还计数"的错误语义当成正确行为固化进测试。
             return filtered(contentId, false).stream()
-                    .filter(comment -> comment.status() != CommentStatus.DELETED)
+                    .filter(comment -> comment.status() != CommentStatus.DELETED && !comment.anonymous())
+                    .filter(comment -> comment.parentId() == null || rows.values().stream()
+                            .anyMatch(root -> root.id().equals(comment.rootId()) && !root.anonymous()))
                     .count();
         }
 
@@ -738,14 +964,16 @@ public final class SocialFixtures {
             if (stored == null) {
                 return Optional.empty();
             }
-            // 如实建模生产存储语义：content_reaction 不持久化收藏夹，通用回读靠条目表反推归属，
-            // 而条目表只登记 CONTENT——非 CONTENT 的 FAVORITE 通用回读拿不到 folderId
-            // （jOOQ map 的 FOLDER_ID 子查询返回 null）。缺口曾在 fake 里被掩盖，论坛 P0-2 据此漏检。
-            if (stored.kind() == ReactionKind.FAVORITE && stored.targetType() != ReactionTargetType.CONTENT
-                    && stored.folderId() != null) {
-                return Optional.of(new Reaction(stored.reactionId(), stored.targetId(), stored.targetType(),
-                        stored.tenantId(), stored.actorId(), stored.kind(), stored.active(), null,
-                        stored.scopedIdempotencyKey(), stored.createdAt(), stored.revokedAt()));
+            if (stored.kind() == ReactionKind.FAVORITE && stored.folderId() == null) {
+                PublicId folderId = folderSlots.values().stream()
+                        .filter(item -> item.actorId().equals(actorId) && item.targetId().equals(targetId)
+                                && item.targetType() == targetType)
+                        .map(Reaction::folderId).findFirst().orElse(null);
+                if (folderId != null) {
+                    stored = new Reaction(stored.reactionId(), stored.targetId(), stored.targetType(),
+                            stored.tenantId(), stored.actorId(), stored.kind(), stored.active(), folderId,
+                            stored.scopedIdempotencyKey(), stored.createdAt(), stored.revokedAt());
+                }
             }
             return Optional.of(stored);
         }
@@ -1123,6 +1351,7 @@ public final class SocialFixtures {
         private final Map<String, Notification> byScope = new ConcurrentHashMap<>();
         private final Map<String, Notification> byEvent = new ConcurrentHashMap<>();
         private final Map<String, Notification> byId = new ConcurrentHashMap<>();
+        public final java.util.Set<PublicId> consultationConversations = ConcurrentHashMap.newKeySet();
 
         @Override
         public Optional<Notification> insertIfNew(Notification notification) {
@@ -1176,9 +1405,37 @@ public final class SocialFixtures {
         }
 
         @Override
+        public List<IdempotentNotificationRepository.UnreadDirectMessageTarget> unreadDirectMessageTargets(
+                PublicId recipientId, long tenantId) {
+            java.util.Map<PublicId, Long> counts = new java.util.HashMap<>();
+            byId.values().stream()
+                    .filter(n -> n.recipientId().equals(recipientId) && n.tenantId() == tenantId && !n.read())
+                    .filter(n -> n.action() == Notification.NotificationAction.DIRECT_MESSAGE)
+                    .filter(n -> n.targetType() == Notification.NotificationTargetType.CONVERSATION)
+                    .forEach(n -> counts.merge(n.targetId(), 1L, Long::sum));
+            return counts.entrySet().stream()
+                    .map(entry -> new IdempotentNotificationRepository.UnreadDirectMessageTarget(
+                            entry.getKey(), byId.values().stream().filter(n -> n.targetId().equals(entry.getKey()))
+                                    .findFirst().orElseThrow().actorId(),
+                            consultationConversations.contains(entry.getKey()), true, entry.getValue()))
+                    .toList();
+        }
+
+        @Override
         public void markRead(PublicId notificationId, Notification read) {
             byId.put(notificationId.value(), read);
             byScope.put(read.scopedIdempotencyKey(), read);
+        }
+
+        @Override
+        public int markDirectMessageReadThrough(PublicId recipient, long tenant, PublicId conversation,
+                                                PublicId anchor, Instant at) {
+            var match = byId.values().stream().filter(n -> !n.read() && n.recipientId().equals(recipient)
+                    && n.tenantId() == tenant && conversation.equals(n.targetId())
+                    && n.action() == Notification.NotificationAction.DIRECT_MESSAGE && n.eventId().startsWith("dm:")
+                    && n.eventId().substring(3).compareTo(anchor.value()) <= 0).toList();
+            match.forEach(n -> markRead(n.notificationId(), n.markRead(at)));
+            return match.size();
         }
 
         @Override
@@ -1319,10 +1576,32 @@ public final class SocialFixtures {
         }
 
         @Override
+        public Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId,
+                                                  PublicId listingId) {
+            return rows.values().stream()
+                    .filter(conversation -> conversation.tenantId() == tenantId)
+                    .filter(conversation -> java.util.Objects.equals(conversation.listingId(), listingId))
+                    .filter(conversation -> conversation.hasParticipant(first)
+                            && conversation.hasParticipant(second))
+                    .findFirst();
+        }
+
+        @Override
         public Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId) {
             // 内存 fake 无行锁语义：同结果返回。锁的正确性由 JooqConversationRepository 的
             // FOR UPDATE 承担（见端口契约），fake 只保证 get-or-create 的控制流可测。
             return findBetween(first, second, tenantId);
+        }
+
+        @Override
+        public Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId,
+                                                           PublicId listingId) {
+            return rows.values().stream()
+                    .filter(conversation -> conversation.tenantId() == tenantId)
+                    .filter(conversation -> java.util.Objects.equals(conversation.listingId(), listingId))
+                    .filter(conversation -> conversation.hasParticipant(first)
+                            && conversation.hasParticipant(second))
+                    .findFirst();
         }
 
         @Override
@@ -1507,27 +1786,29 @@ public final class SocialFixtures {
         }
 
         @Override
-        public CursorPage<DirectMessage> searchInConversation(PublicId conversationId, String keyword,
-                                                              String cursor, int limit) {
+        public CursorPage<DirectMessage> searchCandidatesInConversation(PublicId conversationId,
+                                                                        String cursor, int limit) {
             PublicId before = cursor == null ? null : PublicId.parse(cursor);
-            List<DirectMessage> hits = byId.values().stream()
+            List<DirectMessage> candidates = byId.values().stream()
                     .filter(message -> message.conversationId().equals(conversationId))
-                    .filter(message -> message.status() != com.feige.v2.social.domain.DirectMessageStatus.REVOKED)
-                    .filter(message -> message.persistedBodyForStorage() != null && keyword != null
-                            && message.persistedBodyForStorage().toLowerCase(java.util.Locale.ROOT)
-                                    .contains(keyword))
+                    .filter(message -> !message.revoked() && !message.destroyed())
                     .filter(message -> before == null || PublicId.compare(message.id(), before) < 0)
                     .sorted((left, right) -> PublicId.compare(right.id(), left.id()))
-                    .limit(limit)
+                    .limit(limit + 1L)
                     .toList();
-            String next = hits.size() >= limit && !hits.isEmpty() ? hits.get(hits.size() - 1).id().value() : null;
-            return new CursorPage<>(hits, next, next != null);
+            boolean more = candidates.size() > limit;
+            List<DirectMessage> page = more ? candidates.subList(0, limit) : candidates;
+            String next = more && !page.isEmpty() ? page.getLast().id().value() : null;
+            return new CursorPage<>(page, next, more);
         }
 
         @Override
-        public List<DirectMessage> undeliveredFor(PublicId recipientId, int limit) {
+        public List<DirectMessage> undeliveredFor(PublicId recipientId, long tenantId, PublicId afterId, int limit) {
             return byId.values().stream()
                     .filter(message -> message.recipientId().equals(recipientId) && message.deliveredAt() == null)
+                    .filter(message -> message.tenantId() == tenantId && !message.revoked() && !message.destroyed())
+                    .filter(message -> afterId == null || PublicId.compare(message.id(), afterId) > 0)
+                    .sorted((a, b) -> PublicId.compare(a.id(), b.id()))
                     .limit(limit)
                     .toList();
         }
@@ -1553,6 +1834,23 @@ public final class SocialFixtures {
         }
 
         @Override
+        public List<DirectMessage> neighbours(PublicId conversationId, PublicId target, boolean older, int limit) {
+            var order = java.util.Comparator.comparing(DirectMessage::id, PublicId::compare);
+            return byId.values().stream().filter(m -> m.conversationId().equals(conversationId))
+                    .filter(m -> older ? PublicId.compare(m.id(), target) < 0 : PublicId.compare(m.id(), target) > 0)
+                    .sorted(older ? order.reversed() : order).limit(limit).toList();
+        }
+
+        @Override
+        public Optional<Instant> latestUnansweredConsultationAt(long tenantId, PublicId conversationId,
+                PublicId listingId, PublicId buyer, PublicId seller, Instant after) {
+            return latestFor(conversationId).filter(message -> message.tenantId() == tenantId
+                            && message.createdAt().isAfter(after) && message.senderId().equals(buyer)
+                            && message.recipientId().equals(seller))
+                    .map(DirectMessage::createdAt);
+        }
+
+        @Override
         public Optional<DirectMessage> latestFor(PublicId conversationId) {
             return byId.values().stream()
                     .filter(message -> message.conversationId().equals(conversationId))
@@ -1563,8 +1861,8 @@ public final class SocialFixtures {
         public long unreadCount(PublicId conversationId, PublicId participantId, Instant lastReadAt) {
             return byId.values().stream()
                     .filter(message -> message.conversationId().equals(conversationId))
-                    .filter(message -> !message.recipientId().equals(participantId)
-                            || message.readAt() == null)
+                    .filter(message -> message.recipientId().equals(participantId)
+                            && !message.revoked() && !message.destroyed() && message.readAt() == null)
                     .count();
         }
 
@@ -1582,15 +1880,17 @@ public final class SocialFixtures {
                     .orElse(null);
             long read = mine.stream().filter(m -> m.readAt() != null).count();
             long unread = mine.size() - read;
-            return new ReadStateAggregate(latestRead, read, unread);
+            return new ReadStateAggregate(latestRead, read, unread, mine.stream().filter(m -> m.readAt() != null)
+                    .map(DirectMessage::id).max(PublicId::compare).orElse(null));
         }
 
         @Override
-        public int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt) {
+        public int markReadThrough(PublicId conversationId, PublicId readerId, PublicId anchor, Instant readAt) {
             List<DirectMessage> targets = byId.values().stream()
                     .filter(message -> message.conversationId().equals(conversationId))
                     .filter(message -> !message.senderId().equals(readerId))
-                    .filter(message -> message.readAt() == null)
+                    .filter(message -> anchor == null || PublicId.compare(message.id(), anchor) <= 0)
+                    .filter(message -> !message.revoked() && !message.destroyed() && message.readAt() == null)
                     .toList();
             targets.forEach(message -> {
                 message.markRead(readAt);
@@ -1603,13 +1903,13 @@ public final class SocialFixtures {
         }
 
         @Override
-        public int markConversationDelivered(PublicId conversationId, PublicId recipientId, Instant deliveredAt) {
+        public int markDelivered(PublicId messageId, PublicId conversationId, long tenantId, PublicId recipientId, Instant deliveredAt) {
             // 与 SQL 同口径（IM 打磨 2026-10-24 R-2）：对方的、尚未投递、未撤回，一次置位
             List<DirectMessage> targets = byId.values().stream()
                     .filter(message -> message.conversationId().equals(conversationId))
                     .filter(message -> !message.senderId().equals(recipientId))
-                    .filter(message -> message.deliveredAt() == null)
-                    .filter(message -> message.revokedAt() == null)
+                    .filter(message -> message.id().equals(messageId) && message.tenantId() == tenantId)
+                    .filter(message -> message.deliveredAt() == null && message.revokedAt() == null)
                     .toList();
             targets.forEach(message -> {
                 message.markDelivered(deliveredAt);
@@ -1642,10 +1942,11 @@ public final class SocialFixtures {
             java.util.Set<PublicId> restricted = restrictedPeers == null ? java.util.Set.of() : restrictedPeers;
             java.util.function.Function<PublicId, Conversation> lookup =
                     id -> conversationSource.rows.get(id.value());
-            long total = byId.values().stream()
+            var unread = byId.values().stream()
                     .filter(message -> message.recipientId().equals(participantId))
                     .filter(message -> message.readAt() == null)
                     .filter(message -> message.revokedAt() == null)
+                    .filter(message -> !message.destroyed())
                     .filter(message -> !restricted.contains(message.senderId()))
                     .filter(message -> {
                         Conversation conversation = lookup.apply(message.conversationId());
@@ -1655,7 +1956,7 @@ public final class SocialFixtures {
                         return !(conversation.pendingRequest() && conversation.requestHidden()
                                 && !conversation.isOpener(participantId));
                     })
-                    .count();
+                    .toList();
             long pending = conversationSource.rows.values().stream()
                     .filter(conversation -> conversation.tenantId() == tenantId
                             && conversation.hasParticipant(participantId))
@@ -1665,7 +1966,41 @@ public final class SocialFixtures {
                             && !conversation.requestHidden()
                             && !restricted.contains(conversation.openerId()))
                     .count();
-            return new UnreadSummary(total, pending);
+            return new UnreadSummary(unread.size(), pending, unread.stream().map(DirectMessage::conversationId).distinct().count());
+        }
+
+        @Override
+        public List<UnreadConsultationContribution> unreadConsultationContributions(long tenantId,
+                PublicId participantId, java.util.Set<PublicId> restrictedPeers) {
+            return unreadConversationContributions(tenantId, participantId, restrictedPeers).stream()
+                    .filter(UnreadConversationContribution::consultation)
+                    .map(row -> new UnreadConsultationContribution(row.conversationId(), row.peerId(), row.unreadCount(), row.pendingRequest()))
+                    .toList();
+        }
+
+        @Override
+        public List<UnreadConversationContribution> unreadConversationContributions(long tenantId,
+                PublicId participantId, java.util.Set<PublicId> restrictedPeers) {
+            java.util.Set<PublicId> restricted = restrictedPeers == null ? java.util.Set.of() : restrictedPeers;
+            return conversationSource.rows.values().stream()
+                    .filter(conversation -> conversation.tenantId() == tenantId
+                            && conversation.hasParticipant(participantId))
+                    .filter(conversation -> !restricted.contains(conversation.otherParticipant(participantId)))
+                    .filter(conversation -> !(conversation.pendingRequest() && conversation.requestHidden()
+                            && !conversation.isOpener(participantId)))
+                    .map(conversation -> {
+                        long unread = byId.values().stream()
+                                .filter(message -> message.conversationId().equals(conversation.id()))
+                                .filter(message -> message.recipientId().equals(participantId)
+                                        && message.readAt() == null && !message.revoked() && !message.destroyed())
+                                .count();
+                        boolean pending = conversation.pendingRequest() && conversation.openerId() != null
+                                && !conversation.isOpener(participantId);
+                        return new UnreadConversationContribution(conversation.id(),
+                                conversation.otherParticipant(participantId), unread, pending, conversation.listingId() != null);
+                    })
+                    .filter(row -> row.unreadCount() > 0 || row.pendingRequest())
+                    .toList();
         }
     }
 

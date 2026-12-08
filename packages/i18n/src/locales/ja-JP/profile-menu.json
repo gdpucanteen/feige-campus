@@ -1,0 +1,45 @@
+{
+  "admin": {
+    "v2": {
+      "common": {
+        "cancel": "キャンセル"
+      },
+      "forumSettings": {
+        "reasonTooShort": "変更理由は 2 文字以上必要です",
+        "profileLayout": "機能入口レイアウト",
+        "profileMenuDesignerConflict": "他の管理者が設定を変更しました。編集内容は残っていますが、保存するには最新の設定を再読み込みしてください。",
+        "profileMenuDesignerConflictHint": "編集内容はこの画面に残ります。再読み込みするとサーバーの最新設定で上書きされます。",
+        "profileMenuDesignerConflictReload": "最新設定を再読み込み",
+        "profileMenuDesignerCount": "全 {n} 項目",
+        "profileMenuDesignerDiscard": "破棄",
+        "profileMenuDesignerDiscardMessage": "閉じると、今回の並び順・文言・遷移先の変更は保存されません。",
+        "profileMenuDesignerDiscardTitle": "未保存の変更を破棄しますか？",
+        "profileMenuDesignerDrag": "ドラッグで並び替え",
+        "profileMenuDesignerEmpty": "他のグループの項目をここにドラッグ",
+        "profileMenuDesignerHint": "カードをドラッグして並び替え・グループ間移動できます。名前を空にすると組み込みの文言を使います。約12文字以内を推奨（最大2行、長い場合は省略）。保存後、ミニプログラムが次にページを開いたときに反映されます。",
+        "profileMenuDesignerMoveDown": "下へ移動",
+        "profileMenuDesignerMoveUp": "上へ移動",
+        "profileMenuDesignerNoChanges": "順序・文言・遷移先・レイアウトに変更はありません",
+        "profileMenuDesignerReason": "変更理由（2〜200 文字、変更履歴に記録）",
+        "profileMenuDesignerReset": "既定メニューに戻す",
+        "profileMenuDesignerSave": "メニュー配置を保存",
+        "profileMenuDesignerSaveFailed": "保存に失敗しました：{text}",
+        "profileMenuDesignerSaved": "メニュー配置を保存しました。次回ページ表示時に反映されます",
+        "profileMenuDesignerTarget": "遷移先を選択、または /v2/ のアプリ内パスを入力",
+        "profileMenuDesignerTitle": "「マイ」ページのメニュー編集",
+        "profileMenuDesignerUnsavedBadge": "未保存の変更あり",
+        "profileLayoutClassic": "1列リスト（旧版）",
+        "profileLayoutGrid": "グループ別 4列アイコングリッド（推奨）",
+        "profileLayoutBento": "グループ別 2列横カード",
+        "profileLayoutDock": "グループ別 5列アイコン Dock",
+        "profileLayoutTiles": "グループ別 3列カラータイル",
+        "profileLayoutMosaic": "グループ別 2列モザイク Bento",
+        "profileLayoutGlass": "グループ別グラスパネル",
+        "profileMenuGroupTrade": "取引と保存",
+        "profileMenuGroupErrand": "配送とライダー",
+        "profileMenuGroupContent": "コンテンツと通知",
+        "profileMenuGroupAccount": "アカウントとヘルプ"
+      }
+    }
+  }
+}

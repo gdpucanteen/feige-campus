@@ -52,6 +52,8 @@ class RateLimitDeclarationCoverageTest {
      *   <li>{@code POST /errand/orders/{id}/receipt-code} —— 连续失败锁定
      *       （{@code ERRAND_RECEIPT_CODE_LOCKED}，契约里带"剩余尝试次数"）；</li>
      *   <li>{@code POST /errand/orders/{id}/receipt-code/regenerate} —— 重签冷却期。</li>
+     *   <li>{@code POST /dm/messages/forward} —— 目标商品会话的催问间隔及每日首联上限。</li>
+     *   <li>{@code POST /secondhand/orders/{id}/handoff/issue} —— 面交码重签冷却期。</li>
      * </ul>
      * 契约把两者 {@code $ref} 到同一个 {@code RateLimited} 响应形状，于是它们看起来和"被限流器拒掉"
      * 长得一样。但给它们挂令牌桶没有意义：领域已经在**每次失败**上计数并锁定，令牌桶只是在
@@ -64,7 +66,9 @@ class RateLimitDeclarationCoverageTest {
      */
     private static final Set<String> DOMAIN_LOCKED_429 = Set.of(
             "post /api/v2/errand/orders/{id}/receipt-code",
-            "post /api/v2/errand/orders/{id}/receipt-code/regenerate");
+            "post /api/v2/errand/orders/{id}/receipt-code/regenerate",
+            "post /api/v2/dm/messages/forward",
+            "post /api/v2/secondhand/orders/{id}/handoff/issue");
 
     /**
      * 已登记为"声明 429 但今天没有档位"的缺口（取数那一刻：2026-10-18，本轮现扫 0 条）。

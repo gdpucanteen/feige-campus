@@ -56,6 +56,7 @@ describe('v2 浏览足迹页', () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('二手l1')
     expect(wrapper.text()).toContain('¥52.00')
+    expect(wrapper.find('.v2-history__price').classes()).toContain('feige-num')
     wrapper.unmount()
   })
 

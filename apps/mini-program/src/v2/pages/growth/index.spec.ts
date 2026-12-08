@@ -173,10 +173,19 @@ describe('v2 用户成长页', () => {
     wrapper.unmount()
   })
 
+  it('未登记原因直出原枚举，不误标成"平台调整"', async () => {
+    mocks.getMyPointsLog.mockResolvedValue(logPage([logRow('r-x', 'FUTURE_REASON')], false))
+    const wrapper = await mountPage()
+    const labels = wrapper.findAll('.v2-growth__log-reason').map((node) => node.text())
+    expect(labels).toEqual(['FUTURE_REASON'])
+    expect(wrapper.text()).not.toContain('平台调整')
+    wrapper.unmount()
+  })
+
   /**
    * 词表钉：分母直接取自契约的 PointsLogEntry.reason 枚举，不在测试里手抄一份。
-   * 后端新增一档而页面标签表没跟上时，reasonLabel 会静默兜底成"平台调整"——
-   * 这条判据把那种"看起来正常"的错标签当场抓出来（V134 的 TASK_REWARD 就是这么漏的）。
+   * 后端新增一档而页面标签表没跟上时，reasonLabel 直出原 reason 枚举、不再兜底成"平台调整"；
+   * 这条判据把"看起来正常"的撞标签当场抓出来（V134 的 TASK_REWARD 就是这么漏的）。
    */
   it('契约里每一档积分原因都渲染出各自标签，既不兜底也不撞车', async () => {
     const yaml = readFileSync(`${process.cwd()}/../../packages/api-contract/openapi.yaml`, 'utf8')

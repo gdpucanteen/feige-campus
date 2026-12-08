@@ -54,7 +54,7 @@ describe('LowcodeRadioGroup', () => {
     const style = wrapper.attributes('style') ?? ''
     expect(style).toContain('background-color: rgb(16, 24, 32)')
     // rpx 不是 jsdom 可识别的 CSS 单位，border 简写会被丢弃；真机由 Taro 转换后生效。
-    expect(style).toContain('border-radius: 12rpx')
+    expect(style).toContain('border-radius: calc(12 * var(--feige-rpx))')
     const active = wrapper.findAll('.lowcode-radio-group__item')[0]
     expect(active.attributes('style') ?? '').toContain('border-color: rgb(0, 0, 255)')
   })

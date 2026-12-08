@@ -64,7 +64,7 @@ class SecondhandTradeNodeSettingsServiceTest {
     @Test
     @DisplayName("保存 15 天 / 72 小时立刻生效、configured=true，且只落在本租户")
     void savedValuesWinAndStayPerTenant() {
-        service.saveSettings(TENANT, 15, 72, PublicId.random(), AT);
+        service.saveSettings(TENANT, 15, 72, PublicId.random(), AT, 0L);
 
         assertThat(service.settings(TENANT).autoReleaseGraceDays()).isEqualTo(15);
         assertThat(service.settings(TENANT).evidenceHours()).isEqualTo(72);
@@ -80,7 +80,7 @@ class SecondhandTradeNodeSettingsServiceTest {
     @DisplayName("越界配置不落库：兜底 0/31 天、举证 0/169 小时都被拒，仍是默认")
     void rejectsOutOfRangeWithoutPersisting() {
         for (int[] pair : new int[][] {{0, 48}, {31, 48}, {7, 0}, {7, 169}}) {
-            assertThatThrownBy(() -> service.saveSettings(TENANT, pair[0], pair[1], PublicId.random(), AT))
+            assertThatThrownBy(() -> service.saveSettings(TENANT, pair[0], pair[1], PublicId.random(), AT, 0L))
                     .as("grace=%d evidence=%d", pair[0], pair[1])
                     .isInstanceOf(V2Exception.class)
                     .extracting(ex -> ((V2Exception) ex).errorCode())

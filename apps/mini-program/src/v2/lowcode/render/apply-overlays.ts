@@ -28,6 +28,12 @@ type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
  * 报名/购买/登录/订单状态入口一旦被隐藏，就是「页面在、入口没了」的静默业务损失。
  */
 const TRANSACTION_CRITICAL = new Set<string>(TRANSACTION_CRITICAL_COMPONENT_TYPES)
+const ITEM_SCOPE_PREFIX = '$item.'
+/** 条目作用域条件在 overlay 阶段无法求值（`$item` 尚未注入），交给循环条目作用域处理。 */
+function isItemScopedCondition(condition: unknown): boolean {
+  return !!condition && typeof condition === 'object'
+    && String((condition as { fieldPath?: unknown }).fieldPath ?? '').startsWith(ITEM_SCOPE_PREFIX)
+}
 
 /** 目标节点 id → 要合并进 props 的字段（同一目标的多条绑定已按 overlay 聚合）。 */
 export type OverlayMap = ReadonlyMap<string, Record<string, unknown>>
@@ -87,13 +93,14 @@ export function applyOverlayToNode(
   const merged = overlay ? { ...node, props: { ...baseProps, ...overlay } } : node
   if (overlay !== undefined) {
     const condition = merged.visibleWhen as LowcodeVisibleWhenCondition | null | undefined
-    if (condition && !TRANSACTION_CRITICAL.has(String(merged.componentType))
+    if (condition && !isItemScopedCondition(condition) && !TRANSACTION_CRITICAL.has(String(merged.componentType))
       && !isConditionMet(condition, merged.props as Record<string, unknown>)) return null
   } else {
     // 能力门 opt-in：取数失败/尚未返回 ⇒ 直接不渲染，和原生“能力未开就隐藏入口”同口径。
     // 未声明 onMissing 的节点保持既有 fail-open，不把普通数据故障放大成内容缺失。
     const condition = node.visibleWhen as LowcodeVisibleWhenCondition | null | undefined
-    if (condition?.onMissing === 'hide' && !TRANSACTION_CRITICAL.has(String(node.componentType))) return null
+    if (condition?.onMissing === 'hide' && !isItemScopedCondition(condition)
+      && !TRANSACTION_CRITICAL.has(String(node.componentType))) return null
   }
   const children = merged.nodes
   if (!Array.isArray(children)) return merged

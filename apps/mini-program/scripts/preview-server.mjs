@@ -39,11 +39,16 @@ const MIME = {
 }
 
 /** path 形式预览地址的同源入口：index.html + hash 引导脚本（Taro 初始化前把 query 搬进 hash）。 */
-const indexHtmlCache = { html: '' }
+const indexHtmlCache = { html: '', mtimeMs: 0 }
 
 async function previewEntryHtml() {
-  if (!indexHtmlCache.html) {
-    indexHtmlCache.html = await readFile(join(DIST, 'index.html'), 'utf8')
+  const indexPath = join(DIST, 'index.html')
+  // H5 重建后 index.html 会换 chunk 哈希；缓存不随 mtime 失效会继续发旧入口，
+  // iframe 指向已删除的旧 app.*.js，表现为画布白屏/“预览服务未连接”。
+  const mtimeMs = (await stat(indexPath)).mtimeMs
+  if (!indexHtmlCache.html || indexHtmlCache.mtimeMs !== mtimeMs) {
+    indexHtmlCache.html = await readFile(indexPath, 'utf8')
+    indexHtmlCache.mtimeMs = mtimeMs
   }
   const boot = '<script>history.replaceState(null,"",location.pathname+location.search+"#"+location.pathname+location.search)</script>'
   if (indexHtmlCache.html.includes('<head>')) {

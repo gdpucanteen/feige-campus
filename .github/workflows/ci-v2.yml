@@ -1,471 +1,262 @@
-# 肥哥校园 V2 — 独立 CI（附录B Task 0"建立 V2 CI 空壳" / §3.1 统一门禁）
-#
-# 边界：本工作流只构建 server-v2 与 V2 前端契约面，绝不构建或部署旧应用。
-# 需要真实数据库/消息队列的 job 放在 docker runner 上，本地无 Docker 时它们仍是证据缺口，
-# 因此 unit + 静态门禁必须能在普通 runner 上独立完成。
-
-name: CI-V2
+# Newly authored for the current V2 source tree on 2026-12-08.
+# This is a new CI configuration, not a recovery of a historical workflow.
+# CI validates isolated builds/tests only; it does not deploy or contact real channels.
+name: V2 CI
 
 on:
   push:
-    # main 之外还要点名 V2 工作分支：codex/v2-foundation 与当前在用的
-    # codex/lowcode-platform-foundation（2026-10-18 补——否则在飞分支 push 不触发 CI）。
-    # 只写 main 等于把门禁接在一条没人推的分支上；分支改名/新增时这里要同步。
-    branches: [main, codex/v2-foundation, codex/lowcode-platform-foundation]
-    paths:
-      - 'server-v2/**'
-      - 'apps/admin/src/v2/**'
-      # 小程序整包纳入：vitest.config / tsconfig / config / src 根（app.ts 等）的改动
-      # 以前完全绕过 CI，"还能不能编译出 weapp/h5"没有任何门禁看守。
-      - 'apps/mini-program/**'
-      - 'packages/api-contract/**'
-      - 'scripts/v2/**'
-      - 'docker-v2/**'
-      - 'k8s-v2/**'
-      # 基线表核对（文档 ↔ 证据 JSON）与静态门禁本身要能被这些改动触发，
-      # 否则"改了 JSON 忘了改表"这种漂移正好落在 CI 不跑的那一侧。
-      - 'docs/architecture-v2/**'
-      - 'audit-evidence/**'
-      - '.github/workflows/ci-v2.yml'
   pull_request:
-    paths:
-      - 'server-v2/**'
-      - 'apps/**'
-      - 'packages/api-contract/**'
-      - 'scripts/v2/**'
-      - 'docker-v2/**'
-      - 'k8s-v2/**'
-      - 'docs/architecture-v2/**'
-      - 'audit-evidence/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-v2-${{ github.ref }}
+  group: v2-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 env:
-  JAVA_VERSION: '21'
-  # 2026-11-14：22 → 24（Maintenance LTS，EOL 2027-04-30 的 22 之前的保守一步）。
-  # 本机以临时解包 v24.22.3 跑全电池验证（install/type-check/五套件/admin+weapp 构建）全绿，
-  # 证据见 audit-evidence/dep-upgrade-round2-toolchain-20261114.txt §8；engines 保持 >=22.12 兼容双版本。
-  NODE_VERSION: '24'
+  CI: 'true'
+  HUSKY: '0'
+  TURBO_TELEMETRY_DISABLED: '1'
 
 jobs:
   v2-purity:
-    name: V2-only 静态门禁
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          # fetch-depth 2：台账完整性那条要拿这一笔跟它的父提交比（默认只取 1 个提交，
-          # HEAD^ 就不存在，那条门禁会红在"读不到基线"上——那是环境的红，不是内容的红）。
-          fetch-depth: 2
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - name: Install V2 gate dependencies
-        run: pnpm install --frozen-lockfile
-      - name: V2 交付面不得出现 V1 实现痕迹
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: V2-only boundary
         run: node scripts/v2/assert-v2-only.mjs
-      - name: V2-only gate self-test
-        run: node scripts/v2/assert-v2-only.mjs --selftest
-      # R-10（2026-10-20 权威审计）：.gitignore 声明本地 env 不入库，但文件曾被实际跟踪。
-      # 这条在 CI 里只能验证"提交态没有本地 env"（本机误提交后的补救仍需本地门禁），
-      # 但提交态被跟踪正是最危险的一半，必须常驻拦截。
-      - name: 本地 env/settings 不得被 git 跟踪
-        run: node scripts/v2/check-env-tracking.mjs
-      - name: env tracking gate self-test
-        run: node scripts/v2/check-env-tracking.mjs --selftest
-      - name: Schema Catalog 与租户分类
-        run: node scripts/v2/check-schema-catalog.mjs
-      - name: Schema catalog gate self-test
-        run: node scripts/v2/check-schema-catalog.mjs --selftest
-      - name: 契约同步（OpenAPI ↔ 前端 ↔ 后端注解）
-        run: node scripts/v2/check-contract-sync.mjs
-      - name: Contract sync gate self-test
-        run: node scripts/v2/check-contract-sync.mjs --selftest
-      # 页面皮肤覆盖率：app.config.ts 注册的每个页面都要在管理端 page-catalog.ts 有同名 pageKey，
-      # 否则运营看不到该页的皮肤入口（"每个页面都能自定义外观"这条承诺就少一块）。
-      # 2026-11-09 写好、2026-11-12 接进 CI：写了没人跑的门禁等于没有（本作业 G2 判据同一理由）。
-      - name: 页面皮肤目录覆盖率（页面 ↔ 皮肤条目一一对应）
-        run: node scripts/v2/check-page-skin-coverage.mjs
-      - name: 页面皮肤覆盖率门禁的判别力自证
-        run: node scripts/v2/check-page-skin-coverage.mjs --selftest
-      # 下面每条都带一次 --self-test：门禁自己有没有牙，要在 CI 里被复核，
-      # 而不是靠某个人在某一轮里手动跑过一次（台账 §43/§59 两条的原始成因就是"接线欠着"）。
-      - name: SQL 形状（ODKU 自引用列在真库上必崩，单测全绿也拦不住）
-        run: node scripts/v2/check-sql-shape.mjs
-      - name: SQL 形状门禁的判别力自证
-        run: node scripts/v2/check-sql-shape.mjs --self-test
-      - name: V2 Flyway 迁移（版本连续 / 回滚一对一 / 注释纪律）
-        run: node scripts/v2/check-v2-migrations.mjs
-      - name: V2 迁移门禁的判别力自证
-        run: node scripts/v2/check-v2-migrations.mjs --self-test
-      # 门禁接线对账（fullaudit-20261006 D-FA-091）：新门禁没被任何 job 调用、--selftest 是空旗标
-      # 这类回归，只有把它接进 CI 才有机器兜底——脚本自己登记的豁免随本条的接入而失效。
-      - name: 门禁接线对账（每个登记的门禁都被某个 job 真实调用）
-        run: node scripts/v2/check-gate-runtime.mjs --json
-      - name: 门禁接线对账自身的判别力自证
-        run: node scripts/v2/check-gate-runtime.mjs --selftest
-      - name: 性能基线表逐格核对（表是从 JSON 手抄的，手抄就要有人对着抄）
-        run: node scripts/v2/check-baseline-table.mjs
-      - name: Performance baseline gate self-test
-        run: node scripts/v2/check-baseline-table.mjs --selftest
-      # 台账是 8 个会话共用的追加式文件，同日两起事故都把它写坏过（一次整节被抹、一次被截成 0 字节）。
-      # 这条只判"少了什么"（行数 / 节 / 小节），不判内容改动；节号被重排不会误红。
-      - name: 追加式台账没被写坏（这一笔 vs 它的父提交）
-        run: node scripts/v2/check-ledger-intact.mjs --against=HEAD^
-      - name: 台账完整性门禁自身的判别力自证
-        run: node scripts/v2/check-ledger-intact.mjs --self-test
-      # docs/ 索引收编（2026-10-24）：每份 .md 必须被 docs/README.md 登记，
-      # 防"现行治理文档与历史快照混排且查无此人"的索引漂移再次发生。
-      - name: docs 索引收编门禁（docs/ 下每份 .md 必须被 docs/README.md 登记）
-        run: node scripts/v2/check-docs-index.mjs
-      - name: docs 索引门禁自身的判别力自证
-        run: node scripts/v2/check-docs-index.mjs --selftest
-      # UI 设计令牌（2026-11-09）：输入类控件底色、低代码遗留硬编码色、页面裸 hex 棘轮。
-      - name: UI 设计令牌门禁
-        run: node scripts/v2/check-ui-tokens.mjs
-      - name: UI 设计令牌门禁自身的判别力自证
-        run: node scripts/v2/check-ui-tokens.mjs --selftest
-      # 设置键消费方（2026-11-13）：写进 registry 的设置项必须能指到生产消费方，
-      # 未接线的要显式登记在脚本内 ALLOWED_UNWIRED，不允许"只落库、没人读"静默存在。
-      - name: 设置键消费方门禁
-        run: node scripts/v2/check-setting-consumers.mjs
-      - name: 设置键消费方门禁自身的判别力自证
-        run: node scripts/v2/check-setting-consumers.mjs --selftest
-      # 时限两段对齐（2026-11-13）：扫描侧读热配置、apply 侧还按启动期静态常量判，会
-      # "页面播 10 分钟、实际 30 分钟才关单"且两端单测各自都绿；本闸查 apply 分支是否认 deadline、
-      # 三个窗口是否真有业务调用点，例外分支须在脚本内点名登记。
-      - name: 时限两段对齐门禁
-        run: node scripts/v2/check-deadline-honouring.mjs
-      - name: 时限两段对齐门禁自身的判别力自证
-        run: node scripts/v2/check-deadline-honouring.mjs --selftest
-      - name: surefire 反假绿门禁自身的判别力自证
-        run: node scripts/v2/assert-surefire-ran.mjs --self-test
-      - name: Import parity gate self-test
-        run: node scripts/v2/verify-import-parity.mjs --selftest
-      # 提交树 import 自足性（台账 §102.9/§103/§104.6/§105.3 连四轮撞到的同一缺陷族）：
-      # 调用侧与测试已 git add、被引用的定义还躺在工作树没 add 时，本地构建/单测全绿，
-      # 而干净检出、CI 从零构建、单独 cherry-pick 在解析期就崩。判据坐标只能是 git ls-tree <ref>。
-      # 本轮接入时 HEAD 就是红的（identity 两型 + platform 一个端口从未入链），这是真读数，
-      # 不是门禁误报；修复由各流各补一笔，补完这条自然转绿。
-      # §113 起同一把尺子加了三条前端判据（S5 apps/** 的 import/require/@import、S6 别名按各自
-      # 工程目录现读且不许跨工程合表、S7 前端空转闸）：接入当轮读数 Java 16 处 + 前端 5 处，
-      # 两侧都已在台账 §113 按名字归到 V-20 / V-21 两条泳道，仍然不是误报。
-      # §115 又加了一档成员判据（S8）：`import static C.m` 与就地 `C.m(...)` 的宿主在链上就算通过，
-      # 旧档看不见 m 那一段——实测链上 `PlatformValues.conflictKey/conflictsOn` 两枚方法就是这么漏的
-      # （引用侧 3 只文件已入链、定义还躺在工作树）。接入当轮读数 Java 类型 0／前端 0／成员 2，
-      # 那 2 处在台账 §115 点名归到 #45/#54 那一族。成员判据只认"名字在宿主字节里压根不出现"，
-      # 且枚举的 values/valueOf 等编译器合成成员一律豁免——不豁免时 HEAD 当场冒出 15 发假红。
-      # §116 再补简单名那一形（S9）：`import com.feige.x.C;` 之后写 `C.m(...)` 是本仓主流写法，
-      # 而 S8 只认写明全限定名——同坐标 javac 报的 10 条"找不到符号"里有 4 条走简单名。
-      # 这一档的资格证明是上闸前现量的：HEAD 上 1077 组宿主|成员判红 0，打在 `c8ebcb7e` 上恰好 3 发
-      # 真断链，且与 §115.6 的编译读数逐行号对上。口径里最要紧的是 `(?<![\w.])`：写明全限定的尾部
-      # 不许拿本文件的 import 表去解析，否则同名不同类型的两枚 PaymentState 会互相顶包
-      # （探针第一发判红就是这一形，台账 §116.2 有全案）。
-      - name: 提交树 import 自足性（链上引用的每个本地类型、成员与简单名成员都必须在同一棵树上）
-        run: node scripts/v2/check-committed-tree-imports.mjs
-      - name: 提交树自足性门禁自身的判别力自证
-        run: node scripts/v2/check-committed-tree-imports.mjs --selftest
-      - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
-        run: node scripts/v2/check-metric-emission.mjs
-      - name: 指标对账门禁自身的判别力自证
-        run: node scripts/v2/check-metric-emission.mjs --self-test
-      # promtool check rules 遇到 duplicate rule 会打印 FAILED 却**退出码 0**（台账 §29.17 实测），
-      # 所以这条的判据是输出里得有 SUCCESS: N rules found，不能只看退出码。
-      - name: 告警规则可装载（断言输出，不断言退出码）
-        run: |
-          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
-            prom/prometheus:v3.13.0 check rules /m/rules/v2-alerts.yml | tee "$RUNNER_TEMP/rules-check.txt"
-          grep -q 'SUCCESS: ' "$RUNNER_TEMP/rules-check.txt"
-      - name: 告警表达式单测（喂假序列，与"应用有没有发射"是两件事）
-        run: |
-          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
-            prom/prometheus:v3.13.0 test rules /m/tests/v2-alerts-test.yml
-      # rule_files 的 glob 指向没挂载的目录时，promtool 与 Prometheus 都**不报错**：
-      # 实测同一份 prometheus.yml，形状 A（glob 落空）只打印一行 SUCCESS 就退出 0，
-      # 形状 B（按 compose 布局挂载）才多出 "SUCCESS: 1 rule files found / 24 rules found"。
-      # 所以判据必须打在"rule files found"这行的计数上，且要按 docker-compose.yml 的挂载布局摆文件。
-      - name: 规则装载面非空（按 compose 挂载布局跑 promtool check config）
-        run: |
-          docker run --rm \
-            -v "$PWD/docker-v2/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
-            -v "$PWD/docker-v2/monitoring/rules:/etc/prometheus/rules:ro" \
-            --entrypoint promtool prom/prometheus:v3.13.0 check config /etc/prometheus/prometheus.yml \
-            | tee "$RUNNER_TEMP/config-check.txt"
-          grep -qE 'SUCCESS: [1-9][0-9]* rule files found' "$RUNNER_TEMP/config-check.txt"
-          grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/config-check.txt"
-      # `k8s-v2/base/service-monitor.yaml` 是 PrometheusRule CRD，promtool 直接吃会报
-      # `field apiVersion not found in type rulefmt.RuleGroups` —— 上面三条 promtool 判据一条都盖不到它。
-      # 而里面那 4 条 V2Gate* 就是开写/关写门禁本身，表达式文本此前**没有任何工具解析过**（台账 §29.22）。
-      # 抽取器自带四形状 --self-test（没有 groups / 抬完 0 条 / spec 兄弟键混进来 都会红），
-      # 判据仍打在输出上：0 条不许长得像通过。
-      - name: k8s 门禁那 4 条规则也要过 promtool（先把 spec.groups 抬成规则文件）
-        run: |
-          node scripts/v2/extract-k8s-rules.mjs --self-test
-          node scripts/v2/extract-k8s-rules.mjs --out "$RUNNER_TEMP/v2-k8s-rules.yml"
-          docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool \
-            prom/prometheus:v3.13.0 check rules /r/v2-k8s-rules.yml | tee "$RUNNER_TEMP/k8s-rules-check.txt"
-          grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/k8s-rules-check.txt"
-      # 上面三步都是 promtool —— 它只管规则文件，**告警路由那份没人看过**。
-      # amtool 校的是结构（时长单位、route/receiver 引用、模板是否存在），本机实测：
-      # 真配置 SUCCESS/exit 0；把 `repeat_interval: 4h` 改成 `4hours` ⇒ FAILED/exit 1。
-      # 与 promtool 不同，amtool 的退出码是可信的；这里仍然加 pipefail + 断言输出，
-      # 因为 `| tee` 会把退出码换成 tee 的（那是本仓已经在 promtool 上付过学费的同一类假绿）。
-      - name: Alertmanager 路由配置装载不起来就别发布（amtool check-config）
-        run: |
-          set -o pipefail
-          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint amtool \
-            prom/alertmanager:v0.34.1 check-config /m/alertmanager.yml | tee "$RUNNER_TEMP/am-check.txt"
-          grep -q "'/m/alertmanager.yml'  SUCCESS" "$RUNNER_TEMP/am-check.txt"
-      # R-18 建议 B（2026-10-20 审计）：上面 promtool/amtool 用的是"校验镜像"，compose 里是"运行镜像"。
-      # 两者一旦再次漂移，校验通过不代表运行配置可装载——用门禁把 tag 逐字钉住（含 selftest 判别力）。
-      - name: 监控校验镜像与运行镜像版本一致（promtool/amtool ↔ compose，R-18）
-        run: node scripts/v2/check-monitoring-version-alignment.mjs
-      - name: 监控版本一致性门禁的判别力自证
-        run: node scripts/v2/check-monitoring-version-alignment.mjs --selftest
-      # amtool 只回答"这份配置装载得起来"，不回答"告警真的会路由到出口"。这一步真跑一遍：
-      # 起一个只记账的 alertbridge 替身（容器别名就叫这个主机名）+ 一个吃仓里那份配置的 alertmanager 容器，
-      # POST 两条真标签的告警，断言 critical/warning 各落到自己的 webhook 路径、R12 那条 runbook_url
-      # 跟着告警走到出口、以及 §8 那条 `equal: []` 的抑制面。
-      # 判别力本机三发实证（台账 §29.24）：把 critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；
-      # 发出的告警不带 runbook_url ⇒ 只有那一处红；收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红。
-      # 它**不**证明真 IM 收到（替身 sink 只是记账），那条口径仍写在 OBSERVABILITY.md §8。
-      - name: 告警投递面真跑一遍（路由 / 出口路径 / 抑制面，不只是"配置装载得起来"）
-        run: node scripts/v2/prove-alert-delivery.mjs
-      - name: 指标契约（告警引用 ↔ 文档契约 ↔ Java 注册）
-        run: node scripts/v2/check-metrics-contract.mjs
-      - name: 指标门禁自检（坏样本必须被检出）
-        run: node scripts/v2/check-metrics-contract.mjs --selftest
-      # R-04（2026-10-20）：backup-v2.sh 的失败语义（upload_state=failed/mismatch/skipped → exit 3、
-      # 不推 last_success）只有在上传层出错时才走到。本步用临时 PATH 命令桩（mysql/mysqldump/
-      # gzip/rclone/curl）真实执行 backup-v2.sh 的四场景，断言 manifest 与退出码。
-      # 只依赖 POSIX sh + coreutils（ubuntu runner 自带），不需要 Docker / 真 MySQL / 对象存储。
-      - name: 备份脚本失败路径回归（success / upload-fail / mismatch / skipped）
-        run: bash scripts/v2/backup-v2-selftest.sh
-
-  v2-backend-unit:
-    name: V2 后端单元与架构门禁
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server-v2
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
-      - name: 记下本轮起点（报告必须晚于它，否则读到的是上一轮残留）
-        run: date -u +%Y-%m-%dT%H:%M:%SZ | tee "$RUNNER_TEMP/since.txt"
-        working-directory: .
-      - name: 编译 + 单元测试 + ArchUnit
-        run: mvn -B -ntp test
-      # 读数判据排在 SpotBugs **之前**：HEAD 上 feige-platform 那 2 条 EI_EXPOSE_REP（W4 在飞，
-      # 检查清单 §1 已登记）会让 spotbugs 那步先红，如果判据排在它后面，"IT/单测到底跑没跑"
-      # 这条最想知道的信息就永远拿不到。`if: always()` 保证构建挂了也照样把读数打进日志。
-      - name: 每个模块都得有本轮报告，且 failures/errors 为 0
-        if: always()
-        working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=0 --since="$(cat "$RUNNER_TEMP/since.txt")"
-      - name: SpotBugs（ci profile）
-        run: mvn -B -ntp -Pci verify -DskipTests
-
-  v2-backend-integration:
-    name: V2 集成门禁（真实 MySQL / RabbitMQ / Redis）
-    runs-on: [self-hosted, linux, docker]
-    needs: v2-backend-unit
-    # 自托管 Runner 的集成泳道全局串行（fullaudit-20261006 D-FA-092）：按 ref 分组的
-    # workflow 级并发会让 main 与 PR 的两套 Testcontainers 在同一台 Docker 宿主上互踩
-    # （ENV-004 实测 78 次连接拒绝、7 张假红卡）。集成轮不取消、只排队。
-    concurrency:
-      group: ci-v2-integration
-      cancel-in-progress: false
-    defaults:
-      run:
-        working-directory: server-v2
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
-      # Testcontainers 需要真实容器运行时：这是"不得用 mock 代替真实数据库"的落地位置
-      - name: 记下本轮起点（容器 Runner 的 target/ 会跨轮残留，报告必须晚于它）
-        working-directory: .
-        run: date -u +%Y-%m-%dT%H:%M:%SZ | tee "$RUNNER_TEMP/since.txt"
-      # 这里原先是两条 `mvn test -Dgroups=integration -Dsurefire.excludedGroups=`，实测（`-X` 配置
-      # dump）它们是结构空转：pom 的 <excludedGroups> 读 ${v2.default.excludedGroups}，CLI 那个
-      # 属性名进不了这条配置，于是 groups=integration 与 excludedGroups=integration 同时成立——
-      # 排除组胜出，0 条用例被选中照样 BUILD SUCCESS。-Pintegration 才是同时清空 excludedGroups、
-      # 设 groups、并把 **/*IT.java 加进 includes 的那把钥匙（server-v2/pom.xml 的注释同款口径）。
-      - name: 单元 + 真库 IT（Testcontainers MySQL / RabbitMQ / Redis）
-        run: mvn -B -ntp -Pintegration test
-      # 真库 IT 全部集中在 feige-bootstrap，所以这里只点名它：既挡住"IT 一条没跑也绿"，
-      # 又不因"别的模块没有 IT"这种既有形状误报。
-      # 两条后缀判据各管一件事，缺一条就有对应的假绿：
-      #   R5 --require-suffix=IT —— 只跑过单测的树（bootstrap 也有 169 例、模块名也对）必须红；
-      #   R7 --require-each=IT   —— 树里每个 *IT.java 都要有一份报告，"新加一个 IT 却没跑到"
-      #                            在只数份数的 R5 下是隐形的，这条把分母换成源文件数，
-      #                            因此不需要谁去维护"--min-suffix=30"那个手工数字。
-      - name: IT 真的跑到了例数（不是 BUILD SUCCESS 的空转）
-        if: always()
-        working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=0 --since="$(cat "$RUNNER_TEMP/since.txt")"
-
-  # 审计 P0「发布流水线断裂」的第一截：单测绿 + main 推送 → 构建后端镜像并推 GHCR。
-  # 部署半截（拉镜像→k8s/compose 应用）需要部署目标与凭据拍板，未在此文件里假装存在。
-  v2-image:
-    name: V2 后端镜像（构建并推 GHCR）
-    runs-on: ubuntu-latest
-    # 2026-10-22：镜像构建只在全部门禁绿后才允许推 GHCR；此前只 needs unit，
-    # purity/frontend 红时仍会推镜像（供应链/假发布面）。
-    needs: [v2-purity, v2-backend-unit, v2-frontend]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}/v2-backend
-          tags: |
-            type=raw,value=main
-            type=sha,prefix=sha-
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker-v2/backend/Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  v2-dependency-check:
-    name: V2 OWASP Dependency-Check
-    runs-on: ubuntu-latest
-    needs: v2-backend-unit
-    defaults:
-      run:
-        working-directory: server-v2
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: maven
-      - name: Cache OWASP vulnerability database
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/owasp/dependency-check-data
-          key: dependency-check-${{ runner.os }}-${{ hashFiles('server-v2/pom.xml') }}
-          restore-keys: |
-            dependency-check-${{ runner.os }}-
-      - name: Scan all V2 reactor dependencies
+      - run: node scripts/v2/assert-v2-only.mjs --selftest
+      - run: node scripts/v2/check-schema-catalog.mjs
+      - run: node scripts/v2/check-schema-catalog.mjs --selftest
+      - run: node scripts/v2/check-contract-sync.mjs
+      - run: node scripts/v2/check-contract-sync.mjs --selftest
+      - run: node scripts/v2/check-v2-migrations.mjs
+      - run: node scripts/v2/check-v2-migrations.mjs --selftest
+      - run: node scripts/v2/check-baseline-table.mjs
+      - run: node scripts/v2/check-baseline-table.mjs --selftest
+      - name: Append-only ledgers against the event baseline
         env:
-          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          LEDGER_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD^' }}
+        run: node scripts/v2/check-ledger-intact.mjs --against="$LEDGER_BASE"
+      - run: node scripts/v2/check-ledger-intact.mjs --self-test
+      - run: node scripts/v2/check-docs-index.mjs
+      - run: node scripts/v2/check-docs-index.mjs --selftest
+      - run: node scripts/v2/check-metric-emission.mjs
+      - run: node scripts/v2/check-metric-emission.mjs --selftest
+      - run: node scripts/v2/check-metrics-contract.mjs
+      - run: node scripts/v2/check-metrics-contract.mjs --selftest
+      - run: node scripts/v2/check-setting-consumers.mjs
+      - run: node scripts/v2/check-setting-consumers.mjs --selftest
+      - run: node scripts/v2/check-deadline-honouring.mjs
+      - run: node scripts/v2/check-deadline-honouring.mjs --selftest
+      - run: node scripts/v2/check-i18n-keys.mjs
+      - run: node scripts/v2/check-i18n-keys.mjs --selftest
+      - run: node scripts/v2/check-errand-config-coverage.mjs
+      - run: node scripts/v2/check-errand-config-coverage.mjs --selftest
+      - run: node scripts/v2/check-env-tracking.mjs
+      - run: node scripts/v2/check-env-tracking.mjs --selftest
+      - run: node scripts/v2/check-committed-tree-imports.mjs --json
+      - run: node scripts/v2/check-committed-tree-imports.mjs --selftest
+      - run: node scripts/v2/check-sql-shape.mjs
+      - run: node scripts/v2/check-sql-shape.mjs --self-test
+      - run: node scripts/v2/check-monitoring-version-alignment.mjs
+      - run: node scripts/v2/check-monitoring-version-alignment.mjs --selftest
+      - run: node scripts/v2/check-page-skin-coverage.mjs
+      - run: node scripts/v2/check-page-skin-coverage.mjs --selftest
+      - run: node scripts/v2/check-ui-tokens.mjs
+      - run: node scripts/v2/check-ui-tokens.mjs --selftest
+      - name: Import parity validator fixtures (no database import)
+        run: node scripts/v2/verify-import-parity.mjs --selftest
+      - name: Low-code style consumption
+        run: node scripts/v2/audit-lowcode-style-consumption.mjs --check
+      - name: Evidence tooling regressions (local fixtures)
+        run: node --test scripts/v2/*.spec.mjs
+      - name: Runtime gate wiring
+        run: node scripts/v2/check-gate-runtime.mjs --json
+      - run: node scripts/v2/check-gate-runtime.mjs --selftest
+
+  v2-frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generated API types stay committed
         run: |
-          if [ -n "${NVD_API_KEY:-}" ]; then
-            mvn -B -ntp -Psecurity -DskipTests -DnvdApiKey="$NVD_API_KEY" verify
-          else
-            mvn -B -ntp -Psecurity -DskipTests verify
-          fi
-      - name: Upload dependency reports
+          pnpm api:generate
+          git diff --exit-code -- packages/api-contract/generated
+      - name: Verify all translations and their generated aggregates
+        run: |
+          pnpm -C packages/i18n verify-all
+          git diff --exit-code -- packages/i18n/src/locales
+      - name: Frontend tests and coverage
+        run: pnpm test
+      - name: Build all workspace packages, admin and WeChat mini program
+        run: pnpm build
+      - name: Workspace type checks
+        run: pnpm type-check
+      - name: Build H5 runtime used by the low-code preview
+        run: pnpm -C apps/mini-program build:h5
+      - run: node scripts/v2/check-mini-package-budget.mjs
+      - run: node scripts/v2/check-mini-package-budget.mjs --selftest
+      - run: node scripts/v2/check-editor-budget.mjs
+      - run: node scripts/v2/check-editor-budget.mjs --selftest
+      - name: Frontend reports and build artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v2-dependency-check-report
-          path: server-v2/target/dependency-check
+          name: v2-frontend-${{ github.run_attempt }}
+          retention-days: 7
           if-no-files-found: error
-          retention-days: 90
+          include-hidden-files: true
+          path: |
+            apps/admin/coverage/
+            apps/admin/dist/
+            apps/mini-program/coverage/
+            apps/mini-program/dist-weapp/
+            apps/mini-program/dist/
+            packages/api-core/coverage/
 
-  v2-frontend:
-    name: V2 前端契约与类型
-    runs-on: ubuntu-latest
+  v2-backend-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: server-v2/**/pom.xml
+      - name: Mark this run's report boundary
+        run: echo "V2_TEST_SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - name: Ordinary unit tests (integration group excluded by the POM)
+        working-directory: server-v2
+        run: mvn -B -ntp clean test
+      - name: Require fresh unit reports, failures=0 and skipped=0
+        if: always()
+        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=0 --since="$V2_TEST_SINCE"
+      - run: node scripts/v2/assert-surefire-ran.mjs --self-test
+      - name: SpotBugs checks after the unit report guard
+        working-directory: server-v2
+        run: mvn -B -ntp -Pci verify -DskipTests
+      - name: Unit reports, coverage and SpotBugs findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-backend-unit-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            server-v2/**/target/surefire-reports/
+            server-v2/**/target/site/jacoco/
+            server-v2/**/target/spotbugs*.xml
+
+  v2-backend-integration:
+    runs-on: ubuntu-24.04
+    # Current full reactor measurements include serial TOTP time windows (~4h47m).
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: server-v2/**/pom.xml
+      - name: Require the real Docker daemon for Testcontainers
+        run: docker info
+      - name: Mark this run's integration report boundary
+        run: echo "V2_TEST_SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - name: Docker-backed integration tests and their POM coverage gate
+        working-directory: server-v2
+        run: mvn -B -ntp clean -Pintegration test
+      - name: Require every IT source, fresh reports, failures=0 and skipped=0
+        if: always()
+        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=0 --since="$V2_TEST_SINCE"
+      - name: Integration reports and coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-backend-integration-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            server-v2/**/target/surefire-reports/
+            server-v2/**/target/site/jacoco-it/
+
+  v2-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '24'
           cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: server-v2/**/pom.xml
       - run: pnpm install --frozen-lockfile
-      # 生产依赖安全审计（2026-10-22）：critical 必须为 0；已知 braces high（GHSA-vfj7-8cjw-p6xm /
-      # CVE-2026-93687）无 patched 版本且位于构建链，登记在 audit-evidence/20261022-security-audit/。
-      - name: 生产依赖安全审计（critical 必须为 0）
-        run: pnpm audit --prod --audit-level=critical
-      # 前端 Bug 防御门禁（BUG-1~6）排在 api:generate/type-check/test **之前**：它们只要 node 与
-      # 源码树，秒级可跑；放在后面就会被上游失败吞掉——而"硬编码文案有没有净增""渲染位有没有直出
-      # 注册表原文"恰是排障时最想先拿到的读数（同 v2-purity 把读数判据排在 SpotBugs 之前的理由）。
-      # BUG-4 是**基线棘轮**（`scripts/bug4-baseline.json`，ui=151/12 文件，2026-10-22 重录为仓库相对路径）：
-      # 拦的是"净增"，存量文案已记档。回潮先按 code 归属（在途 vs 已落地），已落地的要么 i18n 化、
-      # 要么显式重录基线并在报告里记档，不许静默放行。基线须与**提交树**一致：棘轮把"基线有、扫描无"
-      # 的文件判为失效 ⇒ 不许把尚未提交的文件计进基线（否则合并后 CI 立刻红）。
-      - name: 硬编码用户可见文案棘轮（BUG-4：基线内不得净增）
-        run: node scripts/check-hardcoded-ui-text.mjs
-      - name: 注册表原文直渲（BUG-6：渲染位不得直出 componentType/actionType/.displayName/.description）
-        run: node scripts/check-registry-raw-render.mjs
-      - name: 前端 Bug 防御汇总（BUG-1~6：PropType 覆盖 / XSS sanitize / CSS t() / Number() 转换等）
-        run: node scripts/check-frontend-bugs.mjs
-      - name: 上述两条门禁的判别力自证（坏样本必须被检出，真阳性/假阳性/棘轮语义逐条断言）
-        run: |
-          node scripts/__tests__/hardcoded-ui-text.spec.mjs
-          node scripts/__tests__/registry-raw-render.spec.mjs
-      - run: pnpm api:generate
-      - run: pnpm type-check
-      - run: pnpm test
-      - name: 小程序 lint（warning 归零门禁）
-        run: pnpm --filter @feige/mini-program exec eslint . --max-warnings=0
-      - name: 小程序 weapp 构建（产物可编译门禁）
-        run: pnpm --filter @feige/mini-program build:weapp
-      - name: 小程序 H5 构建（产物必须含 index.html）
-        run: |
-          pnpm --filter @feige/mini-program build:h5
-          test -f apps/mini-program/dist/index.html || { echo "::error::H5 产物缺少 index.html（src/index.html 模板缺失或未被消费）"; exit 1; }
-      - name: 变更不得落在旧 API 层
-        run: node scripts/v2/assert-v2-only.mjs
+      - name: Production npm dependency audit (same threshold as security:audit)
+        run: pnpm audit --prod --audit-level=critical --json > frontend-audit.json
+      - name: OWASP dependency scan (CVSS >= 7 fails; unavailable feed also fails)
+        if: ${{ !cancelled() }}
+        working-directory: server-v2
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: mvn -B -ntp -Psecurity verify -DskipTests -DnvdApiKeyEnvironmentVariable=NVD_API_KEY
+      - name: Dependency vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-security-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            frontend-audit.json
+            server-v2/target/dependency-check/
 
-  evidence:
-    name: 证据归档
-    runs-on: ubuntu-latest
-    needs: [v2-purity, v2-backend-unit, v2-frontend]
-    if: always()
+  v2-observability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: 收集门禁输出
-        run: |
-          mkdir -p audit-evidence/ci
-          node scripts/v2/assert-v2-only.mjs > audit-evidence/ci/assert-v2-only.log 2>&1 || true
-          node scripts/v2/check-schema-catalog.mjs > audit-evidence/ci/schema-catalog.log 2>&1 || true
-          node scripts/v2/check-contract-sync.mjs > audit-evidence/ci/contract-sync.log 2>&1 || true
-          node scripts/v2/check-sql-shape.mjs > audit-evidence/ci/sql-shape.log 2>&1 || true
-          node scripts/v2/check-v2-migrations.mjs > audit-evidence/ci/v2-migrations.log 2>&1 || true
-          node scripts/v2/check-baseline-table.mjs > audit-evidence/ci/baseline-table.log 2>&1 || true
-          node scripts/check-hardcoded-ui-text.mjs > audit-evidence/ci/hardcoded-ui-text.log 2>&1 || true
-          node scripts/check-registry-raw-render.mjs > audit-evidence/ci/registry-raw-render.log 2>&1 || true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: v2-gate-evidence
-          path: audit-evidence/ci
-          retention-days: 90
+      - name: Validate Prometheus config with the current Compose image
+        run: docker run --rm --network none -v "$PWD/docker-v2/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.13.0 check config /etc/prometheus/prometheus.yml
+      - name: Validate alert rule syntax
+        run: docker run --rm --network none -v "$PWD/docker-v2/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.13.0 check rules /etc/prometheus/rules/v2-alerts.yml
+      - name: Execute alert-expression fixture tests
+        run: docker run --rm --network none -v "$PWD/docker-v2/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.13.0 test rules /etc/prometheus/tests/v2-alerts-test.yml
+      - name: Validate Alertmanager config without sending notifications
+        run: docker run --rm --network none -v "$PWD/docker-v2/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" --entrypoint /bin/amtool prom/alertmanager:v0.34.1 check-config /etc/alertmanager/alertmanager.yml

@@ -29,7 +29,18 @@ public record ContentListItem(PublicId contentId, ContentType type, ContentStatu
                               boolean pinned, long policyVersion,
                               ContentVisibilitySnapshot.Visibility visibility,
                               List<String> mediaIds, List<TopicRef> topics, ContentPartyState party,
-                              Long hotScore) {
+                              Long hotScore, Long actualReactionCount, Long reactionCount) {
+
+    public ContentListItem(PublicId contentId, ContentType type, ContentStatus status,
+                           OutletProjection excerpt, AuthorPresentation author, String title,
+                           PublicId boardId, Instant createdAt, Instant publishedAt,
+                           boolean pinned, long policyVersion,
+                           ContentVisibilitySnapshot.Visibility visibility,
+                           List<String> mediaIds, List<TopicRef> topics, ContentPartyState party,
+                           Long hotScore) {
+        this(contentId, type, status, excerpt, author, title, boardId, createdAt, publishedAt, pinned,
+                policyVersion, visibility, mediaIds, topics, party, hotScore, null, null);
+    }
 
     public ContentListItem {
         if (excerpt != null && !excerpt.allowed()) {
@@ -42,6 +53,7 @@ public record ContentListItem(PublicId contentId, ContentType type, ContentStatu
     /** 热门流出站专用：候选分页拿到实时分后按 ID 回填；其余出口不调用（恒保持 null）。 */
     public ContentListItem withHotScore(Long score) {
         return new ContentListItem(contentId, type, status, excerpt, author, title, boardId, createdAt,
-                publishedAt, pinned, policyVersion, visibility, mediaIds, topics, party, score);
+                publishedAt, pinned, policyVersion, visibility, mediaIds, topics, party, score,
+                actualReactionCount, reactionCount);
     }
 }

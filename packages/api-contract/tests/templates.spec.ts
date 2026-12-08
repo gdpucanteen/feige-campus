@@ -17,6 +17,7 @@ import {
   templateCatalog,
   validateLowcodeTemplates,
 } from '../src/lowcode/templates'
+import { LOWCODE_SCHEMA_LIMITS } from '../src/lowcode/page-schema-v3'
 
 describe('低代码模板集', () => {
   it('三十模板齐备且 key 冻结（首页/活动/商品 + 列表/图文/个人中心 + 论坛/跑腿/二手 + 信息流/搜索/发布/帖子详情/私信/会话 + 通知/设置/收藏/地址/话题/话题流 + 钱包/邀请/反馈/帮助/跑腿订单/二手订单/骑手入驻 + 访客主页 + 全站搜索）', () => {
@@ -31,12 +32,12 @@ describe('低代码模板集', () => {
     ])
   })
 
-  it('壳模板十二件齐备且 key/pageKey/shellFor 对齐原生页（不混进整页模板目录）', () => {
+  it('壳模板十三件齐备且 key/pageKey/shellFor 对齐原生页（不混进整页模板目录）', () => {
     expect(LOWCODE_SHELL_TEMPLATES.map((t) => t.templateKey)).toEqual([
       'content-detail-shell-v1', 'dm-list-shell-v1', 'chat-shell-v1',
       'search-shell-v1', 'user-profile-shell-v1',
       'wallet-shell-v1', 'invite-shell-v1', 'feedback-shell-v1', 'help-shell-v1',
-      'errand-order-shell-v1', 'secondhand-order-shell-v1', 'rider-onboarding-shell-v1',
+      'errand-order-shell-v1', 'secondhand-order-shell-v1', 'rider-onboarding-shell-v1', 'rider-invites-shell-v1',
     ])
     for (const shell of LOWCODE_SHELL_TEMPLATES) {
       expect(shell.schema.pageKey).toBe(`${shell.shellFor}-shell`)
@@ -45,17 +46,17 @@ describe('低代码模板集', () => {
       expect(report[shell.templateKey]).toEqual([])
     }
     const catalog = shellTemplateCatalog()
-    expect(catalog).toHaveLength(12)
+    expect(catalog).toHaveLength(13)
     for (const entry of catalog) expect(entry.shellFor).toBe(entry.pageKey.replace('-shell', ''))
   })
 
-  it('P2 七个壳模板的提示文案四语言都有真实译文（不是把 key 显示到界面上）', () => {
+  it('P2 八个壳模板的提示文案四语言都有真实译文（不是把 key 显示到界面上）', () => {
     const localeRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'packages', 'i18n', 'src', 'locales')
     const locales = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP']
     const p2 = LOWCODE_SHELL_TEMPLATES.filter((t) => t.templateKey.includes('-shell-v1') &&
-      ['wallet', 'invite', 'feedback', 'help', 'errand-order', 'secondhand-order', 'rider-onboarding']
+      ['wallet', 'invite', 'feedback', 'help', 'errand-order', 'secondhand-order', 'rider-onboarding', 'rider-invites']
         .includes(t.templateKey.replace('-shell-v1', '')))
-    expect(p2).toHaveLength(7)
+    expect(p2).toHaveLength(8)
     for (const shell of p2) {
       const node = shell.schema.regions[0].nodes[0]
       const key = (node.props as Record<string, unknown>).textI18nKey
@@ -175,14 +176,14 @@ describe('低代码模板集', () => {
     }
   })
 
-  it('12 套壳模板的页面标题也有四语言译文（预览页头不再只显示中文）', () => {
+  it('13 套壳模板的页面标题也有四语言译文（预览页头不再只显示中文）', () => {
     const localeRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'packages', 'i18n', 'src', 'locales')
     const locales = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP']
     const trees = Object.fromEntries(locales.map((locale) => [locale,
       JSON.parse(readFileSync(join(localeRoot, locale, 'mini.json'), 'utf8')).mini]))
     const keys = LOWCODE_SHELL_TEMPLATES.map((template) => template.schema.pageMeta.titleI18nKey)
-    expect(keys).toHaveLength(12)
-    expect(new Set(keys).size).toBe(12)
+    expect(keys).toHaveLength(13)
+    expect(new Set(keys).size).toBe(13)
     for (const template of LOWCODE_SHELL_TEMPLATES) {
       const key = template.schema.pageMeta.titleI18nKey
       expect(typeof key, template.templateKey).toBe('string')
@@ -263,6 +264,19 @@ describe('低代码模板集', () => {
     expect(seenKeys.size).toBeGreaterThan(160)
   })
 
+  it('模板节点上限与字节上限都不低于契约上限，运营从模板新建后能真正扩到 1000 节点', () => {
+    for (const template of LOWCODE_TEMPLATES) {
+      expect(
+        template.schema.compatibility.maxNodes,
+        `${template.templateKey} 的 maxNodes 低于契约上限，页面会在编辑中途被拦`,
+      ).toBe(LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL)
+      expect(
+        template.schema.compatibility.maxSchemaBytes,
+        `${template.templateKey} 的 maxSchemaBytes 低于契约上限，1000 节点带样式会在发布层被拦`,
+      ).toBe(LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES)
+    }
+  })
+
   it('templateCatalog 与 LOWCODE_TEMPLATES 一一对应且字段完整', () => {
     const catalog = templateCatalog()
     expect(catalog).toHaveLength(LOWCODE_TEMPLATES.length)
@@ -293,6 +307,10 @@ describe('低代码模板集', () => {
     expect(types).toContain('data-list')
     expect(t.schema.dataBindings?.length).toBeGreaterThan(0)
     expect(t.schema.pageMeta.templateKey).toBe('campus-home-v1')
+    // #16：校园入口走 internal-page（pageKey=campus，登记表按端解析），不再用 h5 短路径 h5-route。
+    const goCampus = t.schema.actions?.find((a) => a.id === 'go-campus')
+    expect(goCampus?.config).toMatchObject({ target: 'internal-page', pageKey: 'campus' })
+    expect((goCampus?.config as Record<string, unknown> | undefined)?.route).toBeUndefined()
   })
 
   it('settings-v1 是整页六区域模板，四个设置语义区块与保存写回全部在模板内', () => {
@@ -495,17 +513,22 @@ describe('低代码模板集', () => {
       expect((goFeed?.config as Record<string, unknown>)?.pageKey).toBe('feed')
     })
 
-    it('errand-publish-v1：取件/送货地址选择器 + 费用输入 + 价格标签 + 下单按钮（原生动作）', () => {
+    it('errand-publish-v1：保留地址/费用预填，未接本校报价时不承诺固定起价，交给原生页报价确认', () => {
       const t = LOWCODE_TEMPLATES.find((x) => x.templateKey === 'errand-publish-v1')!
       const collect = (nodes: readonly { componentType: string; nodes?: readonly unknown[] }[]): string[] =>
         nodes.flatMap((n) => [n.componentType, ...(n.nodes ? collect(n.nodes as never) : [])])
       const types = collect(t.schema.regions.flatMap((r) => r.nodes))
       expect(types.filter((x) => x === 'address-picker')).toHaveLength(2)
       expect(types).toContain('form-input')
-      expect(types).toContain('price-tag')
+      expect(types).not.toContain('price-tag')
+      expect(t.description).not.toContain('价格标签')
       expect(types).toContain('form-button')
       const goErrand = t.schema.actions?.find((a) => a.id === 'go-errand-form')
       expect((goErrand?.config as Record<string, unknown>)?.nativeActionKey).toBe('trade:errand:order-create')
+      expect((goErrand?.config as Record<string, unknown>)?.fieldMapping).toEqual({
+        pickupPoint: 'errandPickupPoint', deliverToPoint: 'errandDeliverToPoint',
+        itemDescription: 'errandItemDescription', tipYuanText: 'errandTipYuan',
+      })
     })
 
     it('secondhand-list-v1：闲置卡片流绑定真实数据源 + 分类选项卡 + 发布入口 + 详情跳转', () => {

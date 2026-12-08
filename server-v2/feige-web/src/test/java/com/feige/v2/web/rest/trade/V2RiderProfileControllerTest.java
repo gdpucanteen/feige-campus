@@ -2,11 +2,13 @@ package com.feige.v2.web.rest.trade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,7 +17,11 @@ import java.util.List;
 
 import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.application.RiderApplicationService.EligibilityView;
+import com.feige.v2.commerce.application.RiderApplicationService.EarningsBucketView;
+import com.feige.v2.commerce.application.RiderApplicationService.EarningsView;
 import com.feige.v2.commerce.application.RiderApplicationService.RiderProfileView;
+import com.feige.v2.commerce.application.RiderApplicationService.TrainingExamAnswer;
+import com.feige.v2.commerce.application.RiderApplicationService.TrainingExamResult;
 import com.feige.v2.commerce.application.RiderApplicationService.UpdateRiderProfile;
 import com.feige.v2.commerce.domain.errand.RiderDocument;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
@@ -68,6 +74,70 @@ class V2RiderProfileControllerTest {
     }
 
     @Test
+    @DisplayName("培训提交只接受版本与逐题答案，端上提交 score 不能决定考试通过")
+    void trainingExamReceivesAnswersInsteadOfClientScore() throws Exception {
+        String examVersion = "rider-training-2026-11-v1";
+        when(riders.trainingExamCatalog(any())).thenReturn(new RiderApplicationService.TrainingExamCatalog(
+                examVersion, 80, true, java.util.stream.IntStream.rangeClosed(1, 20)
+                        .mapToObj(index -> examVersion + "-q" + String.format("%02d", index)).toList()));
+        when(riders.submitTrainingExam(any(), eq(examVersion), any())).thenReturn(
+                new TrainingExamResult(true, 80, 16, examVersion, V2TradeEndpointHarness.T0));
+
+        mvc.perform(post("/api/v2/errand/riders/me/training-pass")
+                        .header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content(trainingExamRequest()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.passed").value(true))
+                .andExpect(jsonPath("$.score").value(80))
+                .andExpect(jsonPath("$.correctCount").value(16))
+                .andExpect(jsonPath("$.examVersion").value(examVersion));
+
+        mvc.perform(get("/api/v2/errand/riders/me/training-pass")
+                        .header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.examVersion").value(examVersion))
+                .andExpect(jsonPath("$.passScore").value(80))
+                .andExpect(jsonPath("$.passed").value(true))
+                .andExpect(jsonPath("$.questionIds.length()").value(20));
+        ArgumentCaptor<List<TrainingExamAnswer>> answers =
+                ArgumentCaptor.forClass((Class) List.class);
+        verify(riders).submitTrainingExam(any(), eq(examVersion), answers.capture());
+        assertThat(answers.getValue()).hasSize(20);
+    }
+
+    @Test
+    @DisplayName("培训考试拒绝客户端伪造 score/passed 字段，且不调用判分服务")
+    void trainingExamRejectsClientSuppliedResult() throws Exception {
+        String forged = trainingExamRequest().replace("{\"examVersion\":",
+                "{\"score\":100,\"passed\":true,\"examVersion\":");
+
+        mvc.perform(post("/api/v2/errand/riders/me/training-pass")
+                        .header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT)
+                        .contentType("application/json")
+                        .content(forged))
+                .andExpect(status().isBadRequest());
+
+        verify(riders, never()).submitTrainingExam(any(), any(), any());
+    }
+
+    private static String trainingExamRequest() {
+        StringBuilder answers = new StringBuilder();
+        for (int question = 1; question <= 20; question++) {
+            if (question > 1) answers.append(',');
+            int selectedOption = question <= 16 ? 1 : 0;
+            answers.append("{\"questionId\":\"rider-training-2026-11-v1-q")
+                    .append(String.format("%02d", question))
+                    .append("\",\"selectedOption\":")
+                    .append(selectedOption)
+                    .append('}');
+        }
+        return "{\"examVersion\":\"rider-training-2026-11-v1\",\"answers\":[" + answers + "]}";
+    }
+
+    @Test
     @DisplayName("响应不带没有事实源的字段：completedCount / positiveRateBps 整个键缺席而不是填 0")
     void responseOmitsUnbackedCounters() throws Exception {
         when(riders.myProfile(any())).thenReturn(pendingProfile());
@@ -76,6 +146,42 @@ class V2RiderProfileControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.completedCount").doesNotExist())
                 .andExpect(jsonPath("$.positiveRateBps").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /errand/riders/me/earnings：四个本人收益桶映射分单位、CNY，未结算口径不改写")
+    void readMyEarningsMapsAllBucketsInMinorCurrency() throws Exception {
+        when(riders.myEarnings(any())).thenReturn(new EarningsView(
+                new EarningsBucketView(2, 1_200),
+                new EarningsBucketView(5, 3_400),
+                new EarningsBucketView(8, 6_700),
+                new EarningsBucketView(21, 18_900)));
+
+        mvc.perform(get("/api/v2/errand/riders/me/earnings").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.today.completedCount").value(2))
+                .andExpect(jsonPath("$.today.incomeMinor").value(1_200))
+                .andExpect(jsonPath("$.today.currency").value("CNY"))
+                .andExpect(jsonPath("$.week.completedCount").value(5))
+                .andExpect(jsonPath("$.week.incomeMinor").value(3_400))
+                .andExpect(jsonPath("$.week.currency").value("CNY"))
+                .andExpect(jsonPath("$.month.completedCount").value(8))
+                .andExpect(jsonPath("$.month.incomeMinor").value(6_700))
+                .andExpect(jsonPath("$.month.currency").value("CNY"))
+                .andExpect(jsonPath("$.lifetime.completedCount").value(21))
+                .andExpect(jsonPath("$.lifetime.incomeMinor").value(18_900))
+                .andExpect(jsonPath("$.lifetime.currency").value("CNY"));
+
+        verify(riders).myEarnings(any());
+    }
+
+    @Test
+    @DisplayName("GET /errand/riders/me/earnings：匿名请求先拒绝，不调用本人收益用例")
+    void earningsRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/errand/riders/me/earnings"))
+                .andExpect(status().isUnauthorized());
+
+        verify(riders, never()).myEarnings(any());
     }
 
     @Test

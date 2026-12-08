@@ -202,6 +202,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_content_review_total` | Counter | `result`(approved/rejected) | 内容人工审核结论。发射点 `ContentApplicationService#reviewInTx`：状态迁移落库后按审核员结论计数；权限/CAS 冲突等"未下结论"路径在更新前抛错，不计入（与 `rider_approval` 同口径） |
 | `feige_v2_comment_create_total` | Counter | `result`(success/failure), `anonymous`(true/false) | 评论与楼中楼发表结果。发射点 `CommentApplicationService#writeInTx`：幂等占有后评论落库=success，事务内权限/媒体闸/持久化异常=failure；幂等重放早退不计新成功。`anonymous` 维度（V138）观测匿名评论占比，消费方与发帖侧同看板 |
 | `feige_v2_reaction_total` | Counter | `kind`(like/bookmark/other), `result`(success) | 表态成功次数。发射点 `ReactionApplicationService#reactInTx`：新事实插入与幂等重放都计 success；kind 只分 like/bookmark 两桶，其余档位（REPOST/AGREE/INSIGHTFUL 等）归 other。取消表态不计（写历史事实，无独立成功率面） |
+| `feige_v2_reaction_display_adjustment_total` | Counter | `target_type`(CONTENT/COMMENT), `outcome`(success/conflict/failure) | 校级管理员修改帖子/评论展示表态数的结果；不含目标 ID、租户 ID 或理由。发射点 `ReactionDisplayAdjustmentApplicationService#adjust` |
+| `feige_v2_comment_pin_total` | Counter | `source`(AUTHOR/ADMIN), `action`(PIN/UNPIN/DEACTIVATE), `outcome`(success/conflict/failure) | 评论作者或管理员置顶槽位操作结果；不含帖子/评论/账号 ID。发射点 `CommentPinApplicationService`，评论隐藏/删除/举报折叠时清理有效置顶也计 DEACTIVATE |
 | `feige_v2_refund_request_total` | Counter | `result`(success/failure) | 二手退款申请结果。发射点 `TradeApplicationService#requestRefundInTx`：状态机迁移+审计+通知同事务提交=success，订单不存在/状态拒绝/乐观锁冲突=failure |
 | `feige_v2_notification_send_total` | Counter | `type`(动作名 COMMENT/REPLY/LIKE/FOLLOW/SYSTEM…), `result`(success) | 通知落库成功次数。发射点 `NotificationApplicationService#issue`：仅真正插入新通知行（CREATED）计数；自发动作跳过（SELF_SKIPPED）与幂等重放（REPLAY）不是新事实，不计 |
 | `feige_v2_follow_total` | Counter | `action`(follow/unfollow), `result`(success) | 关注/取关成功次数。发射点 `FollowApplicationService#followInTx`（follow，含幂等重放）与 `#unfollowInTx`（unfollow，仅实际生效时计） |
@@ -417,12 +419,13 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 | 数 | 含义 |
 |---|---|
-| 69 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
-| 68 | 发射面名字（`src/main` 里 13 个类碰 Micrometer，另有 Pushgateway 脚本的时效与容量指标；其中 64 个被消费面点名、4 个"发射了但没人查"） |
+| 78 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
+| 77 | 发射面名字（`src/main` 里 17 个类碰 Micrometer，另有 Pushgateway 脚本的时效与容量指标；其中 72 个在契约表中登记，其余为内部发射面） |
 | 0 | 点名了但**没有任何发射点**的指标（`KNOWN_UNEMITTED` 已清空；边缘 6 个 nginx zone 是标识而非指标，见下方说明） |
 
-> 2026-11-02 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 69/68/0
-> ——O-02 卡新增 `feige_v2_durable_job_revive_total` 的契约行与发射点后，分子分母各 +1，缺口仍为 0。
+> 2026-11-30 现读（`node scripts/v2/check-metric-emission.mjs --dump`）：上表三个数为 78/77/0。
+> 本次新增帖子/评论表态展示数修正与评论置顶两条指标；低基数标签和值域由 §3.9 说明。
+> 2026-11-02 历史读数为 69/68/0 —— O-02 卡新增 `feige_v2_durable_job_revive_total` 后，分子分母各 +1，缺口仍为 0。
 > 2026-10-31 现读（同命令）：68/67/0。
 > 原 Java 侧 15 个缺口已全部接上真实打点：`ledger_entry`/`ledger_balance_negative`/
 > `reconciliation_difference`/`compensation_case_open`/`payment_callback_unresolved_count`/

@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 
@@ -118,14 +119,14 @@ function tierStateOf(tier: Tier): string {
 }
 
 function fontCss(value: number | string | undefined): string | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${rpxLength(value)} * var(--feige-font-scale, 1))` : undefined
   return value || undefined
 }
 
 const listStyle = computed<CSSProperties>(() => {
   const style: CSSProperties = {}
-  if (props.cardRadius !== undefined) style.borderRadius = `${props.cardRadius}rpx`
-  if (props.cardPadding !== undefined) style.padding = `${props.cardPadding}rpx`
+  if (props.cardRadius !== undefined) style.borderRadius = `${rpxLength(props.cardRadius)}`
+  if (props.cardPadding !== undefined) style.padding = `${rpxLength(props.cardPadding)}`
   if (props.cardBackground) style.background = props.cardBackground
   return style
 })

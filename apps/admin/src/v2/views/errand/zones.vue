@@ -1,11 +1,13 @@
 <template>
   <div class="v2-zones">
+    <ErrandSchoolPolicyPanel />
     <el-card>
       <template #header>
         <div class="v2-zones__bar">
           <span class="v2-zones__title">{{ t('admin.v2.errandZones.title') }}</span>
           <el-input v-model="campusIdFilter" class="v2-zones__campus" clearable
-                    :placeholder="t('admin.v2.errandZones.campusFilterPlaceholder')" />
+                    :placeholder="t('admin.v2.errandZones.campusFilterPlaceholder')"
+                    @keyup.enter="checkCampusFilter" @blur="checkCampusFilter" />
           <el-button :disabled="list.busy.value" @click="refresh">{{ t('admin.v2.common.refresh') }}</el-button>
           <el-button type="primary" :disabled="creating" @click="openCreateDialog">{{ t('admin.v2.errandZones.createZone') }}</el-button>
         </div>
@@ -64,7 +66,7 @@
     </el-card>
 
     <!-- 新建区域：campusId + 名称 + 服务窗口 + 可服务（契约 ErrandZoneUpsertRequest，新建/更新同形状） -->
-    <el-dialog v-model="createVisible" :title="t('admin.v2.errandZones.createDialogTitle')" width="560px" :close-on-click-modal="false" @closed="createFocus.restore()">
+    <el-dialog v-model="createVisible" :title="t('admin.v2.errandZones.createDialogTitle')" width="560px" :close-on-click-modal="false" :before-close="beforeCreateClose" @closed="createFocus.restore()">
       <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.errandZones.colCampusId')" required>
           <el-input v-if="createCampusLocked" :model-value="campusLockedText" data-test="create-campus-locked" disabled />
@@ -92,13 +94,13 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="creating" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="creating" @click="closeCreate">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :loading="creating" @click="submitCreate">{{ t('admin.v2.errandZones.create') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 编辑区域：请求形状与新建一致；行 version 由服务端并发裁决（冲突 409 → 刷新后重试） -->
-    <el-dialog v-model="editVisible" :title="t('admin.v2.errandZones.editDialogTitle')" width="560px" :close-on-click-modal="false" @closed="editFocus.restore()">
+    <el-dialog v-model="editVisible" :title="t('admin.v2.errandZones.editDialogTitle')" width="560px" :close-on-click-modal="false" :before-close="beforeEditClose" @closed="editFocus.restore()">
       <p v-if="editRow" class="v2-zones__fact">
         {{ t('admin.v2.errandZones.editFact', { name: editRow.name, id: editRow.id, version: editRow.version }) }}
       </p>
@@ -127,7 +129,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="submitting" @click="editVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="submitting" @click="closeEdit">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :loading="submitting" @click="submitEdit">{{ t('admin.v2.errandZones.save') }}</el-button>
       </template>
     </el-dialog>
@@ -140,7 +142,8 @@
  *
  * 服务端事实（出处 packages/api-contract/openapi.yaml，读码核对）：
  *  - GET /admin/errand/zones：keyset 游标分页；campusId（UUIDv7）可选，缺省 = 当前租户全部校区。
- *    形状不合法的 campusId 必然 400，本页在校验不过时拦下不发，并明说"过滤条件未生效"。
+ *    形状不合法的 campusId 必然 400，本页拦下不发；“过滤条件未生效”的提醒只在确认动作
+ *    （Enter/失焦/刷新）时给——逐字输入的半个 UUID 必然非法，逐键警告等于刷屏。
  *  - POST/PUT 共用 ErrandZoneUpsertRequest（campusId/name/openMinute/closeMinute/serviceable 全必填）；
  *    请求体**没有** expectedVersion —— 并发裁决完全在服务端（ErrandCampusZoneService:71-76 自己
  *    find 出当前 rowVersion 再 CAS，失败抛 CONFLICT/409）。**推论**：409 是"两次写入撞在同一窗口"的
@@ -161,7 +164,9 @@ import { V2ApiError } from '../../api/client'
 import { formatRfc3339, isUuidV7 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
 import { useDialogFocusReturn } from '../../shared/dialog-focus'
+import ErrandSchoolPolicyPanel from './SchoolPolicyPanel.vue'
 
 type ZoneRow = ErrandZoneRow
 type ZoneUpsertBody = Parameters<typeof createErrandZone>[0]
@@ -209,11 +214,19 @@ const list = useCursorList<ZoneRow, { campusId?: string }>({
 
 watch(campusIdFilter, (value) => {
   const raw = value.trim()
+  // 空串/合法 UUID 才自动重查；非法串不打服务端（必然 400），也不在每次按键上弹警告——
+  // 部分 UUID 逐字输入时每一拍都非法，逐键 toast 等于刷屏。形状反馈由确认动作承担。
   if (raw === '' || isUuidV7(raw)) void list.reload()
-  else ElMessage.warning(t('admin.v2.errandZones.campusIdFilterInvalid'))
 })
 
+/** Enter/失焦/手动刷新时的形状反馈：非法才说“过滤条件未生效”，打字过程不吵。 */
+function checkCampusFilter(): void {
+  const raw = campusIdFilter.value.trim()
+  if (raw !== '' && !isUuidV7(raw)) ElMessage.warning(t('admin.v2.errandZones.campusIdFilterInvalid'))
+}
+
 function refresh(): void {
+  checkCampusFilter()
   void list.reload()
 }
 
@@ -249,6 +262,25 @@ const createOpen = ref(480)
 const createClose = ref(1320)
 const createServiceable = ref(true)
 const creating = ref(false)
+const createBaseline = ref('')
+
+const createSnapshot = () => JSON.stringify({
+  campusId: createCampusId.value,
+  name: createName.value,
+  open: createOpen.value,
+  close: createClose.value,
+  serviceable: createServiceable.value,
+})
+const createDirty = computed(() => createVisible.value && createSnapshot() !== createBaseline.value)
+const { guardClose: guardCreateClose } = useUnsavedDialogGuard(() => createDirty.value)
+
+function beforeCreateClose(done: () => void): void {
+  guardCreateClose(done)
+}
+
+function closeCreate(): void {
+  guardCreateClose(() => { createVisible.value = false })
+}
 
 /**
  * 本校学校级校区（M2-2）：campusId 由服务端按租户派生，页面不再让管理员手抄 UUID。
@@ -285,6 +317,7 @@ function openCreateDialog(): void {
   createOpen.value = 480
   createClose.value = 1320
   createServiceable.value = true
+  createBaseline.value = createSnapshot()
   createVisible.value = true
 }
 
@@ -324,6 +357,25 @@ const editOpen = ref(480)
 const editClose = ref(1320)
 const editServiceable = ref(true)
 const submitting = ref(false)
+const editBaseline = ref('')
+
+const editSnapshot = () => JSON.stringify({
+  campusId: editCampusId.value,
+  name: editName.value,
+  open: editOpen.value,
+  close: editClose.value,
+  serviceable: editServiceable.value,
+})
+const editDirty = computed(() => editVisible.value && editSnapshot() !== editBaseline.value)
+const { guardClose: guardEditClose } = useUnsavedDialogGuard(() => editDirty.value)
+
+function beforeEditClose(done: () => void): void {
+  guardEditClose(done)
+}
+
+function closeEdit(): void {
+  guardEditClose(() => { editVisible.value = false })
+}
 
 function openEditDialog(row: ZoneRow): void {
   editFocus.remember()
@@ -334,6 +386,7 @@ function openEditDialog(row: ZoneRow): void {
   editOpen.value = row.openMinute
   editClose.value = row.closeMinute
   editServiceable.value = row.serviceable
+  editBaseline.value = editSnapshot()
   editVisible.value = true
 }
 
@@ -361,7 +414,25 @@ async function submitEdit(): Promise<void> {
       ElMessage.error(t('admin.v2.errandZones.conflictReloaded'))
       await list.reload()
       const fresh = list.rows.value.find((candidate) => candidate.id === row.id)
-      if (fresh) editRow.value = fresh
+      if (fresh) {
+        // 只把"用户没动过"的字段对齐到最新行；已改过的输入保留。
+        // 全量覆盖会把正在编辑的内容静默抹掉，全量保留又会让用户拿旧值再提交一次。
+        if (editName.value === row.name) editName.value = fresh.name
+        if (editOpen.value === row.openMinute) editOpen.value = fresh.openMinute
+        if (editClose.value === row.closeMinute) editClose.value = fresh.closeMinute
+        if (editServiceable.value === row.serviceable) editServiceable.value = fresh.serviceable
+        const rowCampus = row.campusId || schoolCampusId.value
+        if (editCampusId.value === rowCampus) editCampusId.value = fresh.campusId || schoolCampusId.value
+        editRow.value = fresh
+        // 没动过的字段已对齐最新行；基线同步换新，避免用户没输入却被离开守卫再问一次。
+        editBaseline.value = JSON.stringify({
+          campusId: fresh.campusId || schoolCampusId.value,
+          name: fresh.name,
+          open: fresh.openMinute,
+          close: fresh.closeMinute,
+          serviceable: fresh.serviceable,
+        })
+      }
       return
     }
     ElMessage.error(describeActionFailure(cause))
@@ -385,6 +456,7 @@ defineExpose({
   campusManualCreate,
   campusManualEdit,
   refresh,
+  checkCampusFilter,
   minuteText,
   windowText,
   crossesMidnight,
@@ -405,6 +477,12 @@ defineExpose({
   editClose,
   editServiceable,
   submitting,
+  createDirty,
+  closeCreate,
+  beforeCreateClose,
+  editDirty,
+  closeEdit,
+  beforeEditClose,
   openEditDialog,
   submitEdit,
   buildZoneBody,

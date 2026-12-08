@@ -6,6 +6,8 @@ import java.util.Map;
 import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.platform.operation.AgreementWithdrawn;
+import com.feige.v2.social.application.ConsultationRateLimited;
 import com.feige.v2.web.observability.V2MetricsFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -48,7 +50,20 @@ public class RestErrorHandler {
         } else {
             log.warn("V2 请求被拒 code={} path={} detail={}", code.code(), request.getRequestURI(), ex.detail());
         }
-        return envelope(code, ex.detail(), request, Map.of());
+        if (ex instanceof ConsultationRateLimited limited) {
+            return envelope(code, ex.detail(), request, limited.details(), limited.retryAfterSeconds());
+        }
+        if (ex instanceof AgreementWithdrawn withdrawn) {
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("agreementWithdrawn", true);
+            withdrawn.replacement().ifPresent(replacement -> {
+                details.put("replacementDocKey", replacement.docKey());
+                details.put("replacementTitle", replacement.title());
+            });
+            return envelope(code, ex.detail(), request, details);
+        }
+        return envelope(code, ex.detail(), request,
+                ex instanceof com.feige.v2.contracts.access.SchoolActionDenied denied ? denied.details() : Map.of());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -153,12 +168,16 @@ public class RestErrorHandler {
 
     private ResponseEntity<ApiErrorEnvelope> envelope(ErrorCode code, String detail, HttpServletRequest request,
                                                       Map<String, Object> extra) {
+        return envelope(code, detail, request, extra, retryAfterSeconds(code));
+    }
+
+    private ResponseEntity<ApiErrorEnvelope> envelope(ErrorCode code, String detail, HttpServletRequest request,
+                                                      Map<String, Object> extra, Long retryAfter) {
         // 交给请求外层的指标过滤器：errorCode 是本指标唯一有鉴别力的 label，
         // 而在过滤器里反解响应体既贵又看不到"还没写出响应就被拒"的那一批。
         V2MetricsFilter.recordErrorCode(request, code);
         ApiErrorEnvelope body = ApiErrorEnvelope.of(code, detail, TraceIdFilter.of(request), extra);
         ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.valueOf(code.httpStatus()));
-        Long retryAfter = retryAfterSeconds(code);
         if (retryAfter != null) {
             // P0-3：可重试的争用/限流类错误必须告诉客户端"等多久"，而不是让它立刻重打。
             // 携带同一 Idempotency-Key 的重放是安全的（同键收敛到首次结果），1 秒足够覆盖

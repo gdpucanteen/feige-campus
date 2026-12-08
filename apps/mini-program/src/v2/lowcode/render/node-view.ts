@@ -23,6 +23,7 @@ type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
 /** 阶段二已落地的运行时组件；其余登记组件按 manifest fallback 降级。 */
 export const IMPLEMENTED_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   'container', 'text', 'rich-text', 'image', 'icon', 'badge', 'button', 'divider', 'spacer',
+  'repeat-container',
   'stack', 'row', 'grid', 'card', 'tabs', 'collapse', 'swiper-banner',
   'data-list', 'data-card', 'empty-state', 'loading-state', 'error-state', 'load-more', 'wallet-ledger-list', 'feedback-thread-list', 'invite-tier-list', 'help-faq-list', 'errand-order-card', 'secondhand-order-card', 'rider-onboarding-card',
   'activity-entry', 'activity-countdown', 'signup-entry', 'product-info', 'product-gallery',
@@ -57,8 +58,14 @@ export interface LowcodeNodeView {
   rootLongPressActionId?: string
 }
 
-export function computeNodeView(node: LowcodeComponentNode, theme: LowcodeThemeTokens | undefined): LowcodeNodeView {
+/** 单个节点 props 的 JSON Schema 属性表；未登记/版本不符时返回 undefined。 */
+export function propSchemaForNode(node: LowcodeComponentNode): Record<string, unknown> | undefined {
   const resolution = resolveComponent(String(node.componentType), node.componentVersion)
+  if (resolution.status !== 'ok') return undefined
+  return resolution.manifest.propsSchema.properties as Record<string, unknown> | undefined
+}
+
+export function computeNodeView(node: LowcodeComponentNode, theme: LowcodeThemeTokens | undefined): LowcodeNodeView {  const resolution = resolveComponent(String(node.componentType), node.componentVersion)
   if (resolution.status === 'unknown-type') {
     return { status: 'unknown-type', propsIssues: [], style: {}, styleIssues: [] }
   }

@@ -2,7 +2,9 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-fav feige-page">
     <!-- ══════ 顶部壳（低代码可配区） start ══════ -->
-    <!-- 本页无独立顶栏/头部：页面级头部（标题/返回）后续低代码化时在此注入 -->
+    <!-- 本页无独立顶栏/头部：页面级头部（标题/返回）后续低代码化时在此注入。
+         2026-11-28 起改为顶部运营位槽 favorites-slot：未发布时槽位为空，页面与原实现一致。 -->
+    <LowcodeShell page-key="favorites-slot" />
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
@@ -13,8 +15,8 @@
     <view v-else class="v2-fav__body">
       <!-- 新建收藏夹 -->
       <view class="v2-fav__create">
-        <input
-          v-model="newFolderName"
+        <input v-model="newFolderName" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-fav__create-input"
           :placeholder="t('mini.favorites.newFolderPlaceholder')"
           :disabled="creating"
@@ -65,7 +67,8 @@
         <view v-else class="v2-fav__item-list">
           <view v-for="item in folderItems" :key="item.id" class="v2-fav__item">
             <view class="v2-fav__item-main feige-press" @tap="openItem(item)">
-              <text v-if="titlesMap[item.targetId]" class="v2-fav__item-title">{{ titlesMap[item.targetId] }}</text>
+              <text v-if="!item.targetId" class="v2-fav__item-title">{{ t('mini.shared.forbiddenTitle') }}</text>
+              <text v-else-if="titlesMap[item.targetId]" class="v2-fav__item-title">{{ titlesMap[item.targetId] }}</text>
               <template v-else>
                 <text class="v2-fav__item-type">{{ TARGET_TYPE_LABELS[item.targetType] ?? item.targetType }}</text>
                 <text class="v2-fav__item-id">{{ t('mini.tpl.target') }}{{ item.targetId }}</text>
@@ -86,6 +89,7 @@
       <view v-else-if="folders.length > 0" class="feige-more feige-more--end">{{ t('mini.tpl.no-more-folders') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
+    <LowcodeShell page-key="favorites-bottom-slot" />
   </view>
 </template>
 
@@ -105,12 +109,14 @@ import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
 import { createFavoriteFolder, deleteFavoriteFolder, getContent, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
+import { getListing } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
 import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
 import { contentDetailPath } from '../../pages/shared/content-status'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -156,23 +162,36 @@ const removingItemId = ref('')
 const titlesMap = ref<Record<string, string>>({})
 
 /**
- * 对 CONTENT 类型条目批量回查内容标题：收藏条目本身不带目标摘要字段（契约如此），
+ * 对 CONTENT / LISTING 类型条目批量回查目标标题：收藏条目本身不带目标摘要字段（契约如此），
  * 不回查就只能给用户看 UUID，不知道收藏了什么。单条失败静默跳过（那条仍显示类型标签）。
+ * 2026-11-15 补 LISTING：此前只回查 CONTENT——收藏二手商品的用户只见"闲置 + 一串 ULID"。
  */
 async function backfillContentTitles(items: FavoriteItem[]): Promise<void> {
-  const targets = items
-    .filter((item) => item.targetType === 'CONTENT' && !titlesMap.value[item.targetId])
-    .map((item) => item.targetId)
-  if (targets.length === 0) return
-  await Promise.allSettled(targets.map(async (targetId) => {
-    try {
-      const detail = await getContent(targetId, { skipCache: true })
-      const title = detail.title || detail.excerpt || detail.body || ''
-      if (title) titlesMap.value[targetId] = title.length > 40 ? `${title.slice(0, 40)}…` : title
-    } catch {
-      // 单条回查失败：保持无标题，模板退化为类型标签
-    }
-  }))
+  const contents = items
+    .flatMap(item => item.targetType === 'CONTENT' && item.targetId && !titlesMap.value[item.targetId] ? [item.targetId] : [])
+  const listings = items
+    .flatMap(item => item.targetType === 'LISTING' && item.targetId && !titlesMap.value[item.targetId] ? [item.targetId] : [])
+  if (contents.length === 0 && listings.length === 0) return
+  await Promise.allSettled([
+    ...contents.map(async (targetId) => {
+      try {
+        const detail = await getContent(targetId, { skipCache: true })
+        const title = detail.title || detail.excerpt || detail.body || ''
+        if (title) titlesMap.value[targetId] = title.length > 40 ? `${title.slice(0, 40)}…` : title
+      } catch {
+        // 单条回查失败：保持无标题，模板退化为类型标签
+      }
+    }),
+    ...listings.map(async (targetId) => {
+      try {
+        const detail = await getListing(targetId, { skipCache: true })
+        const title = detail.title || ''
+        if (title) titlesMap.value[targetId] = title.length > 40 ? `${title.slice(0, 40)}…` : title
+      } catch {
+        // 商品已删除/不可见：保持无标题
+      }
+    }),
+  ])
 }
 
 async function load(): Promise<void> {
@@ -261,16 +280,22 @@ async function loadMoreItems(): Promise<void> {
 }
 
 /**
- * 条目跳转：CONTENT 进内容详情；LISTING 进二手交易页的商品视图（?listingId= 直达）。
- * COURSE 等其他类型暂无消费出口，保持点击无动作（不假装跳转）。
+ * 条目跳转：CONTENT 进内容详情；LISTING 进二手交易页的商品视图（?listingId= 直达）；
+ * COURSE 进课程详情页（与校园页课程卡同参 ?id=，课程页 router.params.id 消费）。
+ * 其余类型仍无消费出口，保持点击无动作（不假装跳转）。
  */
 function openItem(item: FavoriteItem): void {
+  if (!item.targetId) return
   if (item.targetType === 'CONTENT') {
     void Taro.navigateTo?.({ url: contentDetailPath(item.targetId) })
     return
   }
   if (item.targetType === 'LISTING') {
     void Taro.navigateTo?.({ url: `/v2/pages-trade/secondhand-order/index?listingId=${item.targetId}` })
+    return
+  }
+  if (item.targetType === 'COURSE') {
+    void Taro.navigateTo?.({ url: `/v2/pages-trade/course/index?id=${item.targetId}` })
   }
 }
 
@@ -410,6 +435,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-fav {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 28rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));

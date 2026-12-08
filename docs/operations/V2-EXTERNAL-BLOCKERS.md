@@ -660,6 +660,20 @@ fixture 必须含 `search/messaging/tenant/verification` 全部布尔 + `provena
 8. **吊销与撤销**：旧 DB/Redis/Rabbit/ES 账号口令、旧 JWT 密钥、旧 API token、旧钉钉/飞书机器人 webhook
    （平台侧删除/停用）、旧证书；最后确认旧值全部不可用（负例测试）。
 
+### 6.3a 图片读取版本切换时废止旧对象存储签名 URL
+
+此步骤是部署到图片同源代理读取路径时的一次性切换工作。它用于撤销升级前已签发、仍可绕过学校 `forum.detail` 读权限的 S3 URL，**不在每次学校策略发布时轮换对象存储密钥**。V2 图片下载接口返回 `/api/v2/media/{id}/content`，每次下载请求会重新检查当前读者、媒体归属及论坛动作。
+
+1. **盘点并停旧签发方。** 记录旧对象存储 IAM user/access key 标识、所有使用该凭据的 backend/worker/导出服务，以及最长 GET/PUT 签名有效期。停止所有旧 backend、后台任务及仍可签发旧凭据 URL 的服务，排空请求和后台任务，确认旧实例无法重启或继续签发。若先让新实例上线但旧实例仍能运行，旧签名仍会被创建，不能继续切换。
+2. **准备新主体。** 在目标对象存储创建新 IAM user/access key，授予应用所需的桶级对象读写、删除和列举权限，按实际能力最小化权限。将新凭据写入 staging/production 各自的 Secret/KMS，不在仓库、命令输出或审计正文写 secret。目标 provider 若不能并存新旧用户，须先制定短维护窗口的存储端变更方案。
+3. **新凭据上线并验证。** 将所有应用和 worker 切到新凭据后启动。验证 ready、媒体上传/complete、同源图片 GET、认证材料存取、履约证据和导出所需路径。通过 `GET /api/v2/media/{id}/download-url` 检查图片 URL 为同源 `/api/v2/media/{id}/content`，读者权限拒绝时返回非 2xx 且响应不含图片字节，内容作者仍可读取。确认所有仍运行的实例都使用新凭据并且没有旧签发者。
+4. **禁用旧主体并验证失效。** 通过目标对象存储管理接口禁用/删除旧 user/access key，不只从 Secret 删除旧值。用切换前保存的旧 GET URL 和待上传 PUT URL 直接请求对象存储，分别确认失败且不返回/写入对象字节。provider 可返回非空 XML/JSON 错误信封，验收点是非成功状态、旧图片/对象字节不可读、旧 PUT 未写入对象。记录主体禁用回执、请求状态、对象读写验证与时间戳。
+5. **恢复学校策略写入。** 上述旧签名失败、新凭据应用读写成功、同源代理权限拒绝、作者读取均通过后，才解除策略写入维护闸并开放学校管理员的发布操作。后续策略变更仅依赖同源媒体代理逐请求授权，不触发全局对象存储凭据轮换。
+
+旧 URL 失效后的恢复入口：图片重新请求 `GET /api/v2/media/{id}/download-url`，调用方使用返回的代理 URL；本人待处理学生认证通过 `POST /api/v2/verifications/{id}/evidence-upload-url` 以当前 `expectedVersion`/`evidenceVersion` 重签上传位，再上传 `evidence-bytes` 并确认当前版本；管理员证据预览和履约证据通过对应业务 GET 重新授权、重新取得 URL；导出任务通过导出任务状态/下载入口重新生成或获取链接。待上传槽若已经过期或被清理，按认证业务的当前冲突响应新建证据版本，不复用旧 PUT URL。轮换会使旧认证预览、导出地址等所有由旧 IAM 凭据签出的链路同时失效，应通知仍持有这些 URL 的客户端重新读取。
+
+**适配器边界。** 本地 Testcontainers MinIO 以官方 `mc admin user disable` 实际停用 IAM user，验证旧 URL 返回 `403 InvalidAccessKeyId` 且不含原 PNG，证明该 provider 的用户撤销行为。AWS S3、兼容存储、CDN 缓存和经第三方转发的 URL 需在目标环境确认撤销传播和缓存行为；若 provider 无法即时撤销单个主体凭据，必须在发布计划中采用其支持的 access-key/user 撤销机制并实测旧 URL。未做生产/staging 凭据操作，不将本地 MinIO 结果记作目标环境证据。
+
 ### 6.4 兼容性注意（做错会丢数据/赶走用户）
 
 - **加密类密钥**（`PHONE_HMAC_SECRET`、`SCHOOL_ENCRYPT_AES_KEY`）不是"换掉就完"：存量密文/索引依赖旧密钥。

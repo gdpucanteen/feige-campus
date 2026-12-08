@@ -8,7 +8,7 @@
  * 历史采用结构共享（copy-on-write）：commit 只浅拷贝会被触碰的层级
  * （doc/pageMeta/route/regions/region/nodes 数组），节点对象在写路径整体替换、
  * 从不就地修改。撤销栈因此保存对象引用而非 JSON 串：undo/redo 是 O(1) 引用交换，
- * 大文档（Schema 上限 256KB/300 节点）不再随每次编辑做全量序列化。
+ * 大文档（Schema 上限 512KB/1000 节点）不再随每次编辑做全量序列化。
  */
 import { computed, ref, shallowRef } from 'vue'
 import type { components } from '@api-schema'
@@ -155,6 +155,24 @@ function stepLabel(code: string, text: string, params: Record<string, unknown>):
 
 function clonePage(page: LowcodePageSchemaV3): LowcodePageSchemaV3 {
   return JSON.parse(JSON.stringify(page)) as LowcodePageSchemaV3
+}
+
+/**
+ * 把旧草稿的 compatibility 抬到平台当前能力。
+ *
+ * compatibility.maxSchemaBytes 是页面自声明上限，校验时取它与平台上限的较小值。
+ * 历史模板写的是 300 / 262144；平台已抬到 1000 / 524288，若旧页面原样保留，
+ * 运营在旧页面继续加节点会撞上自己的旧上限——错误指向“页面太大”，实际是元数据过期。
+ */
+function raiseCompatibilityToPlatform(page: LowcodePageSchemaV3): void {
+  const compatibility = page.compatibility as unknown as Record<string, unknown>
+  if (!compatibility) return
+  if (typeof compatibility.maxNodes === 'number' && compatibility.maxNodes < LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL) {
+    compatibility.maxNodes = LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL
+  }
+  if (typeof compatibility.maxSchemaBytes === 'number' && compatibility.maxSchemaBytes < LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES) {
+    compatibility.maxSchemaBytes = LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES
+  }
 }
 
 function sameJsonValue(a: unknown, b: unknown): boolean {
@@ -394,7 +412,9 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     movedStates.push(page.value)
     future.value = movedStates.reverse()
     futureLabels.value = movedLabels.reverse()
-    page.value = history.value[index]!
+    // splice(index+1) 后 history = states[0..index]，目标状态在栈顶：pop 取走它当当前页，
+    // 维持 states = history + [page]（原 `history[index]` 只读不取，目标被复制成两份，撤销历史错乱）
+    page.value = history.value.pop()!
     lastCoalesceKey = null
     pruneSelection()
     syncDirtyFromHistory()
@@ -560,25 +580,41 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   // 粘贴时子树 id 全量重生成，若不带过来，粘出的副本就是"静默无数据"（渲染为空且无报错）。
   // 绑定快照的 id 域是**复制时**的文档；粘贴时由 idMap 逐条改写 targetNodeId。
   interface LowcodeClipboard {
-    node: LowcodeComponentNode
+    nodes: LowcodeComponentNode[]
     bindings: LowcodeDataBinding[]
   }
   const clipboard = shallowRef<LowcodeClipboard | null>(null)
 
-  /** 复制节点入内部剪贴板（深拷贝快照；跨 loadFromJson/保存保留——Figma 式剪贴板语义）。 */
-  function copyNode(nodeId: string): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
-    const located = locateNode(nodeId)
-    if (!located) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
+  /** 复制一批节点入内部剪贴板（深拷贝快照；跨 loadFromJson/保存保留——Figma 式剪贴板语义）。 */
+  function copyNodes(nodeIds: string[]): { ok: boolean; message: string; code?: string; params?: Record<string, unknown> } {
+    const uniqueIds = [...new Set(nodeIds.map(String))].filter(Boolean)
+    if (uniqueIds.length === 0) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
+    const snapshots: LowcodeComponentNode[] = []
     // 被复制子树（含嵌套后代）的全部 id：绑定只有 targetNodeId 落在其中才与本次复制相关
     const subtreeIds = new Set<string>()
-    forEachNodeDeep([located.node], (n) => subtreeIds.add(String(n.id)))
+    for (const nodeId of uniqueIds) {
+      const located = locateNode(nodeId)
+      if (!located) return { ok: false, message: '目标节点不存在', code: 'messages.nodeNotFound' }
+      snapshots.push(JSON.parse(JSON.stringify(located.node)) as LowcodeComponentNode)
+      forEachNodeDeep([located.node], (n) => subtreeIds.add(String(n.id)))
+    }
     clipboard.value = {
-      node: JSON.parse(JSON.stringify(located.node)) as LowcodeComponentNode,
+      nodes: snapshots,
       bindings: ((page.value?.dataBindings ?? []) as LowcodeDataBinding[])
         .filter((b) => subtreeIds.has(String(b.targetNodeId)))
         .map((b) => JSON.parse(JSON.stringify(b)) as LowcodeDataBinding),
     }
-    return { ok: true, message: '已复制', code: 'messages.nodeCopied' }
+    return {
+      ok: true,
+      message: snapshots.length > 1 ? `已复制 ${snapshots.length} 个节点` : '已复制',
+      code: 'messages.nodeCopied',
+      params: snapshots.length > 1 ? { count: snapshots.length } : undefined,
+    }
+  }
+
+  /** 单节点复制：多选复制的兼容入口。 */
+  function copyNode(nodeId: string) {
+    return copyNodes([nodeId])
   }
 
   /** 副本子树 id 全部重新生成：剪贴板可能来自另一文档，不得与现存 id 冲突。
@@ -601,9 +637,12 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     if (!clipboard.value) return { ok: false, message: '剪贴板为空：请先复制节点', code: 'messages.clipboardEmpty' }
     // 收窄落局部 const：ref.value 的属性收窄跨 commit 回调闭包失效（TS2345 的真实根因）
     const clipboardEntry: LowcodeClipboard = clipboard.value
-    const clipboardNode: LowcodeComponentNode = clipboardEntry.node
-    const resolution = resolveComponent(String(clipboardNode.componentType), clipboardNode.componentVersion)
-    if (resolution.status !== 'ok') return { ok: false, message: '剪贴板组件类型未在注册表登记', code: 'messages.clipboardTypeUnregistered' }
+    const clipboardNodes: LowcodeComponentNode[] = clipboardEntry.nodes
+    if (clipboardNodes.length === 0) return { ok: false, message: '剪贴板为空：请先复制节点', code: 'messages.clipboardEmpty' }
+    for (const clipboardNode of clipboardNodes) {
+      const resolution = resolveComponent(String(clipboardNode.componentType), clipboardNode.componentVersion)
+      if (resolution.status !== 'ok') return { ok: false, message: '剪贴板组件类型未在注册表登记', code: 'messages.clipboardTypeUnregistered' }
+    }
     const resolvedRegionId = targetRegionId ?? selectedRegionId.value ?? page.value.regions[0]?.id ?? null
     if (!resolvedRegionId && !targetParentId) return { ok: false, message: '没有可粘贴的区域', code: 'messages.noPasteRegion' }
 
@@ -625,16 +664,22 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
         if (!region) return
         targetArray = region.nodes
       }
-      const idMap = new Map<string, string>()
-      const pasted = pasteCloneTree(clipboardNode, draft, idMap)
-      const insertAt = beforeNodeId
-        ? targetArray.findIndex((candidate) => String(candidate.id) === beforeNodeId)
-        : -1
-      if (insertAt >= 0) targetArray.splice(insertAt, 0, pasted)
-      else targetArray.push(pasted)
-      pastedId = pasted.id
-      // 绑定随剪贴板搬运：targetNodeId 按 idMap 改写为新副本内的 id，否则副本静默无数据
-      const carried = cloneBindingsForSubtree(clipboardEntry.bindings, idMap)
+      const pastedIds: string[] = []
+      const carried: LowcodeDataBinding[] = []
+      for (const clipboardNode of clipboardNodes) {
+        const idMap = new Map<string, string>()
+        const pasted = pasteCloneTree(clipboardNode, draft, idMap)
+        // 每轮重算锚点：多节点按原选中顺序插在同一锚点前，不会互相顶到前面变成倒序
+        const insertAt = beforeNodeId
+          ? targetArray.findIndex((candidate) => String(candidate.id) === beforeNodeId)
+          : -1
+        if (insertAt >= 0) targetArray.splice(insertAt, 0, pasted)
+        else targetArray.push(pasted)
+        pastedIds.push(String(pasted.id))
+        // 绑定随剪贴板搬运：targetNodeId 按 idMap 改写为新副本内的 id，否则副本静默无数据
+        carried.push(...cloneBindingsForSubtree(clipboardEntry.bindings, idMap))
+      }
+      pastedId = pastedIds[pastedIds.length - 1] ?? ''
       if (carried.length > 0) draft.dataBindings = [...((draft.dataBindings ?? []) as LowcodeDataBinding[]), ...carried]
     }, undefined, STEP_LABEL.paste)
     if (pastedId) {
@@ -908,6 +953,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
   const VISIBLE_WHEN_OPERATORS: readonly string[] = ['eq', 'ne', 'exists', 'not_exists']
   /** fieldPath 形态与契约 FIELD_PATH pattern 同源（受限字段路径，`.` 分层）。 */
   const VISIBLE_WHEN_FIELD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+  /** 循环条目字段路径：只允许 `$item.` + 受限路径，且节点必须在循环子树内。 */
+  const VISIBLE_WHEN_ITEM_FIELD_RE = /^\$item\.[a-zA-Z0-9_][a-zA-Z0-9_.]{0,56}$/
   /**
    * 交易关键组件禁止条件显隐（与契约 TRANSACTION_CRITICAL_COMPONENT_TYPES / 服务端
    * LowcodeSchemaPrecheck 逐字同步）：报名/购买/登录/订单状态入口一旦被条件隐藏，
@@ -947,8 +994,16 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     }
     const fieldPath = String(condition.fieldPath ?? '').trim()
     const operator = String(condition.operator ?? '')
-    if (!VISIBLE_WHEN_FIELD_RE.test(fieldPath)) {
-      return { ok: false, message: '字段路径必须是受限形态（字母/数字开头，`.` 分层）', code: 'messages.conditionFieldInvalid' }
+    const itemPath = fieldPath.startsWith('$item.')
+    const insideRepeat = ancestorChain(nodeId).slice(0, -1).some((node) => node.componentType === 'repeat-container')
+    if (!VISIBLE_WHEN_FIELD_RE.test(fieldPath) && !(itemPath && insideRepeat && VISIBLE_WHEN_ITEM_FIELD_RE.test(fieldPath))) {
+      return {
+        ok: false,
+        message: itemPath && !insideRepeat
+          ? 'visibleWhen 的 $item. 字段只能出现在循环容器子树内'
+          : '字段路径必须是受限形态（字母/数字开头，`.` 分层）',
+        code: itemPath && !insideRepeat ? 'messages.conditionItemFieldOutsideRepeat' : 'messages.conditionFieldInvalid',
+      }
     }
     if (!VISIBLE_WHEN_OPERATORS.includes(operator)) {
       return { ok: false, message: `operator 只允许 ${VISIBLE_WHEN_OPERATORS.join('/')}`, code: 'messages.conditionOperatorInvalid', params: { ops: VISIBLE_WHEN_OPERATORS.join('/') } }
@@ -1408,6 +1463,25 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     return locateNode(selectedNodeId.value)?.node ?? null
   })
 
+  /** 选中节点到根（含自身）的节点链；用于判断它是否落在循环容器子树内。 */
+  function ancestorChain(nodeId: string): LowcodeComponentNode[] {
+    if (!page.value) return []
+    const chain: LowcodeComponentNode[] = []
+    const walk = (nodes: readonly LowcodeComponentNode[]): boolean => {
+      for (const node of nodes) {
+        chain.push(node)
+        if (String(node.id) === nodeId) return true
+        if (Array.isArray(node.nodes) && walk(node.nodes)) return true
+        chain.pop()
+      }
+      return false
+    }
+    for (const region of page.value.regions) {
+      if (walk(region.nodes ?? [])) return chain
+    }
+    return []
+  }
+
   // ---------- 多选、几何对齐/分布与批量操作（对标 Figma / Webflow 的多选动线） ----------
 
   /** 选中节点：additive=true 为加选（重复命中即反选，Figma 的 Ctrl/Shift 点选语义）。 */
@@ -1594,7 +1668,8 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     const eligible = selectionGeometry.value.entries.filter((entry) => entry.absolute)
     if (eligible.length === 0) return false
     const patches = new Map<string, { left?: number; top?: number }>()
-    for (const entry of eligible) patches.set(entry.id, { left: entry.left + dx, top: entry.top + dy })
+    // 负坐标会被发布校验放行，但运行时表现为溢出/裁切到画布外；键盘微调先在下界兜住（AD-5）。
+    for (const entry of eligible) patches.set(entry.id, { left: Math.max(0, entry.left + dx), top: Math.max(0, entry.top + dy) })
     return applyStylePatches(patches, stepLabel('historySteps.nudge', `微调 ${dx},${dy}`, { dx, dy }))
   }
 
@@ -1709,6 +1784,10 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
       return { ok: false, message: `草稿未通过 Schema 校验（${result.issues.length} 个问题），已拒绝载入`, code: 'messages.draftSchemaRejected', params: { n: result.issues.length } }
     }
     page.value = clonePage(result.value)
+    // 旧草稿可能仍声明 maxNodes:300 / maxSchemaBytes:262144（模板在 2026-11-29 之前的历史值）。
+    // 平台现在支持 1000 节点 / 512KB，若原样保留，运营在旧页面加节点后会被自己的
+    // compatibility 字段挡住保存——载入时抬到平台当前上限，下一次保存即完成迁移。
+    raiseCompatibilityToPlatform(page.value)
     history.value = []
     future.value = []
     stateLabels.value = [STEP_LABEL.loadDraft]
@@ -1728,6 +1807,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     selectedNodeId,
     selectedNodeIds,
     selectedNode,
+    ancestorChain,
     selectionGeometry,
     nodeSummaries,
     validationReport,
@@ -1752,6 +1832,7 @@ export function useLowcodeDocument(initial: LowcodePageSchemaV3 | null = null) {
     removeNode,
     duplicateNode,
     copyNode,
+    copyNodes,
     pasteNode,
     insertNodeSnapshot,
     moveNode,

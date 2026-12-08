@@ -20,7 +20,7 @@
 import { LruCache } from '@feige/api-core'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
 import type { components } from '@api-schema'
-import { FORBIDDEN_TENANT_FIELDS } from '../../../../../packages/api-contract/src/index'
+import { FORBIDDEN_PAGINATION_FIELDS, FORBIDDEN_TENANT_FIELDS } from '../../../../../packages/api-contract/src/index'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
 export type ErrorCode = components['schemas']['ErrorCode']
@@ -29,6 +29,7 @@ export type CursorPage<T> = {
   items: T[]
   nextCursor: string | null
   hasMore: boolean
+  serverNow?: string
 }
 
 export const API_V2_PREFIX = '/api/v2'
@@ -89,6 +90,8 @@ export class V2ApiError extends Error {
 
 /** 只有"访问令牌到期"这一种 401 该刷新后重放；会话已被服务端作废的两条要就地清干净。 */
 export const SESSION_EXPIRED_CODE = 'AUTH_TOKEN_EXPIRED'
+/** 新标签页/会话存储被清后首请求的形态：没带令牌（access 在 sessionStorage，按 tab 隔离）。 */
+export const TOKEN_MISSING_CODE = 'TENANT_CONTEXT_MISSING'
 export const SESSION_DEAD_CODES: readonly string[] = ['AUTH_TOKEN_REVOKED', 'AUTH_REFRESH_REPLAY']
 export type UnauthorizedAction = 'refresh' | 'clear' | 'surface'
 
@@ -96,10 +99,15 @@ export type UnauthorizedAction = 'refresh' | 'clear' | 'surface'
  * 401 分三类处置。把 {@code AUTH_MFA_INVALID}（校验码填错，会话完好）也当成"令牌过期"去刷新重放，
  * 会让一次输错的 MFA 码顺手清掉整条 V2 会话：真浏览器实测到第三个请求只剩
  * "缺少访问令牌（TENANT_CONTEXT_MISSING）"，管理员看不到真正的原因。
+ *
+ * <p>2026-11-28：{@code TENANT_CONTEXT_MISSING}（请求没带令牌）改判"刷新"——access 令牌在
+ * sessionStorage 按 tab 隔离，新开的标签页首请求必然处于这个形态；refreshToken 在 localStorage
+ * 共享且未死，单飞刷新一次就能自愈重放。此前它落进 surface，管理员在新标签页里点什么都
+ * "缺少访问令牌"，看起来像权限坏了一样。
  */
 export function classifyUnauthorized(error: Pick<V2ApiError, 'code' | 'envelope'>): UnauthorizedAction {
   if (!error.envelope) return 'refresh'
-  if (error.code === SESSION_EXPIRED_CODE) return 'refresh'
+  if (error.code === SESSION_EXPIRED_CODE || error.code === TOKEN_MISSING_CODE) return 'refresh'
   if (SESSION_DEAD_CODES.includes(error.code)) return 'clear'
   return 'surface'
 }
@@ -181,6 +189,8 @@ export interface TransportRequest {
   headers: Record<string, string>
   body?: string
   timeoutMs: number
+  /** 外部中止信号（RequestOptions.signal 透传）；与传输层超时 signal 合并，任一触发即中止。 */
+  signal?: AbortSignal
 }
 
 export interface TransportResponse {
@@ -214,6 +224,7 @@ export interface V2ClientOptions {
 }
 
 export interface RequestOptions {
+  assertCurrent?: () => void
   /** 显式幂等键；未提供时写操作自动生成，并在重试/重放中复用。 */
   idempotencyKey?: string
   /** 跳过响应缓存（下拉刷新、进入页面强制拉新）。 */
@@ -223,6 +234,8 @@ export interface RequestOptions {
   /** 不给该请求带 Authorization（公开路由）。 */
   anonymous?: boolean
   headers?: Record<string, string>
+  /** 外部中止信号：触发后请求立刻失败（不进退避重试——signal 已中止，重试只会再失败）。 */
+  signal?: AbortSignal
 }
 
 export type QueryParams = Record<string, string | number | boolean | null | undefined>
@@ -359,10 +372,17 @@ function buildQuery(query?: QueryParams): string {
 
 /** 规则 4 的客户端侧兜底：契约禁用租户字段（schoolId/school_id/targetSchoolId）出现在请求面里都直接失败。 */
 const FORBIDDEN_TENANT_KEYS: readonly string[] = FORBIDDEN_TENANT_FIELDS.map((field) => field.toLowerCase())
+/**
+ * V2 只支持游标分页（cursor/limit）：契约禁用的页码分页字段（page/pageNum/pageSize/size/offset/
+ * total/pageToken/nextPageToken）出现在请求面里同样直接失败——带着页码参数打 V2 端点，轻则参数
+ * 被服务端忽略返回"第一页"，重则被网关当成 V1 风格请求处理，调用方还以为分页成功了。
+ */
+const FORBIDDEN_PAGINATION_KEYS: readonly string[] = FORBIDDEN_PAGINATION_FIELDS.map((field) => field.toLowerCase())
 
 export function assertNoTenantField(query: QueryParams | undefined, body: unknown): void {
   for (const key of Object.keys(query ?? {})) {
     if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求不得携带租户字段查询参数（${key}）：租户上下文由 access token 决定`)
+    if (FORBIDDEN_PAGINATION_KEYS.includes(key.toLowerCase())) throw new Error(`V2 查询参数不得携带页码分页字段（${key}）：V2 只支持游标分页（cursor/limit）`)
   }
   const walk = (node: unknown, seen: Set<unknown>, trail: string): void => {
     if (Array.isArray(node)) {
@@ -373,6 +393,7 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
     seen.add(node)
     for (const [key, value] of Object.entries(node)) {
       if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求体不得携带租户字段（${trail}.${key}）：租户上下文由 access token 决定`)
+      if (FORBIDDEN_PAGINATION_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求体不得携带页码分页字段（${trail}.${key}）：V2 只支持游标分页（cursor/limit）`)
       walk(value, seen, `${trail}.${key}`)
     }
   }
@@ -384,7 +405,7 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
 // 密钥名与探针放在 session.ts：路由守卫只需要"有没有 V2 会话"，
 // 不该为了这一个问题把整个客户端（重试/刷新排队/幂等）拉进首屏 chunk。
 // 这里是"导入 + 转出"而不是纯 re-export：客户端自己要拿 createSessionTokenStore() 当缺省令牌库。
-import { createSessionTokenStore, hasV2SessionToken } from './session'
+import { createSessionTokenStore, hasV2SessionToken, stableTokenSession } from './session'
 
 export { createSessionTokenStore, hasV2SessionToken }
 
@@ -432,12 +453,25 @@ async function fetchTransport(request: TransportRequest): Promise<TransportRespo
   if (typeof fetch !== 'function') throw new NetworkError('当前环境没有 fetch，也无法注入自定义 transport')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), request.timeoutMs)
+  // 外部 signal 与超时 signal 合并：任一触发都中止。AbortSignal.any 在现代浏览器 / node ≥ 20 可用；
+  // 不可用时退化为"外部 abort 事件驱动内部 controller"，超时与外部中止两条语义都保留。
+  let signal: AbortSignal = controller.signal
+  const external = request.signal
+  if (external) {
+    const anyFn = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any
+    if (typeof anyFn === 'function') {
+      signal = anyFn([external, controller.signal])
+    } else {
+      if (external.aborted) controller.abort()
+      else external.addEventListener('abort', () => controller.abort(), { once: true })
+    }
+  }
   try {
     const response = await fetch(request.url, {
       method: request.method,
       headers: request.headers,
       body: request.body,
-      signal: controller.signal,
+      signal,
     })
     const headers: Record<string, string> = {}
     response.headers?.forEach?.((value: string, key: string) => {
@@ -509,7 +543,8 @@ class CursorPagerImpl<T> implements CursorPager<T> {
  * V1/V2 是两个会话域，源也不该共用一个变量。
  */
 export function resolveV2BaseUrl(env: Record<string, string | undefined>): string {
-  return env.VITE_V2_API_BASE ?? ''
+  // 去掉尾部斜杠：`https://host/` + `/api/v2/...` 会拼出双斜杠路径，部分网关按两个路径段处理直接 404。
+  return (env.VITE_V2_API_BASE ?? '').replace(/\/+$/, '')
 }
 
 export function currentV2BaseUrl(): string {
@@ -520,7 +555,8 @@ export function currentV2BaseUrl(): string {
 
 export function createV2Client(options: V2ClientOptions = {}): V2Client {
   const resolved = {
-    baseUrl: options.baseUrl ?? currentV2BaseUrl(),
+    // 注入的 baseUrl 同样剥尾斜杠（resolveV2BaseUrl 已处理 env 路径；这里对显式注入兜底）
+    baseUrl: (options.baseUrl ?? currentV2BaseUrl()).replace(/\/+$/, ''),
     clientVersion: options.clientVersion ?? '2.0.0',
     cacheTtlMs: options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS,
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -642,6 +678,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     anonymous?: boolean
     idempotencyKey?: string
     extra?: Record<string, string>
+    signal?: AbortSignal
   }): Promise<{ status: number; json: unknown | undefined; error?: V2ApiError; raw: string }> {
     const hasBody = spec.body !== undefined && spec.body !== null
     const response = await transport({
@@ -650,6 +687,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       headers: headersFor(spec.access, { method: spec.method, anonymous: spec.anonymous, idempotencyKey: spec.idempotencyKey, extra: spec.extra, json: hasBody }),
       body: hasBody ? JSON.stringify(spec.body) : undefined,
       timeoutMs: resolved.timeoutMs,
+      signal: spec.signal,
     })
     if (response.status >= 400) {
       return { status: response.status, json: undefined, error: toError(response.status, response.body, response.headers), raw: response.body }
@@ -664,10 +702,13 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   }
 
   /** 单飞刷新：并发 401 只会真正刷新一次，其余等待同一个 Promise；跨 tab 由 Web Locks 串行化（防重放撤族）。 */
-  async function refreshOnce(): Promise<string | null> {
+  async function refreshOnce(expectedSession: string): Promise<string | null> {
     if (refreshInFlight) return refreshInFlight
     refreshInFlight = withCrossTabRefreshLock(async () => {
       // refreshToken 必须在锁内重读：等锁期间别的 tab 可能已经轮换过。
+      // 轮换过就用新值继续这一轮刷新（旧值重放会被服务端判 AUTH_REFRESH_REPLAY 撤整族）；
+      // 这里不能 throw——throw 会让后到 tab 拿着自己那条 401 直接失败。
+      if (stableTokenSession(tokens.getAccessToken()) !== expectedSession) throw new NetworkError('Review session changed')
       const refreshToken = tokens.getRefreshToken()
       if (!refreshToken) {
         tokens.clear()
@@ -688,13 +729,23 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
           // 刷新端点自身也必须带幂等键（规则 3）；单飞保证同一轮刷新只发一次。
           idempotencyKey: idGenerator(),
         })
+        // 只有服务端明确判定会话已死才清令牌。429/5xx、裸 401、其它 401 信封都只表示
+        // “这一轮没刷成”，原样上抛；否则限流或网关故障会把仍可恢复的会话误判成登出。
+        if (stableTokenSession(tokens.getAccessToken()) !== expectedSession || tokens.getRefreshToken() !== refreshToken) {
+          throw new NetworkError('Review session changed')
+        }
+        if (result.error) {
+          if (result.status === 401 && classifyUnauthorized(result.error) === 'clear') {
+            tokens.clear()
+            return null
+          }
+          throw result.error
+        }
         const json = result.json
-        // tokenType 在契约里必填且取值固定为 Bearer：出现别的方案说明服务端换了鉴权口径，
-        // 兜底成 'Bearer' 只会让后续每个请求都 401，不如当场判定刷新失败并清干净令牌。
+        // 非 2xx 已在上面分流；2xx 但令牌形状不符是契约违约，不能据此推断会话已死。
         if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string'
           || json.tokenType !== 'Bearer') {
-          tokens.clear()
-          return null
+          throw new NetworkError('刷新响应缺少有效令牌')
         }
         const rotated: AuthTokens = {
           accessToken: json.accessToken,
@@ -709,7 +760,8 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       } catch (cause) {
         // 与小程序端同一口径（两处必须一起改）：传输层失败（弱网/超时）是"这次没刷成"，
         // 不是"会话已死"。保留令牌把 NetworkError 浮出；清会话只发生在服务端明确裁决的分支。
-        throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
+        if (cause instanceof NetworkError || cause instanceof V2ApiError) throw cause
+        throw new NetworkError('刷新请求失败', cause)
       }
     }).finally(() => {
       refreshInFlight = null
@@ -756,11 +808,13 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     const run = async (): Promise<T> => {
       let refreshedOnce = false
       let access = access0
+      let expectedSession = stableTokenSession(access0)
       const maxAttempts = resolved.maxRetries + 1
       let lastError: V2ApiError | NetworkError | undefined
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         let response: { status: number; json: unknown | undefined; error?: V2ApiError; raw: string }
         try {
+          spec.options?.assertCurrent?.()
           response = await rawCall({
             method: spec.method,
             path: spec.path,
@@ -770,11 +824,14 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
             anonymous: spec.options?.anonymous,
             idempotencyKey,
             extra: spec.options?.headers,
+            signal: spec.options?.signal,
           })
         } catch (cause) {
           // 传输层失败：写操作带幂等键，重试同一 key 不会二次提交
           lastError = cause instanceof NetworkError ? cause : new NetworkError('请求失败', cause)
           if (spec.options?.skipRetry || attempt === maxAttempts - 1) throw lastError
+          // 外部已中止的请求不进退避重试：signal 保持在 aborted，重试只会立刻再失败并白耗退避等待
+          if (spec.options?.signal?.aborted) throw lastError
           await sleep(backoff(attempt))
           continue
         }
@@ -788,21 +845,30 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
         if (response.status === 401) {
           const error = response.error ?? toError(401, response.raw)
+          spec.options?.assertCurrent?.()
+          if (stableTokenSession(tokens.getAccessToken()) !== expectedSession) throw error
           const action = classifyUnauthorized(error)
           if (action === 'surface') throw error
-          if (action === 'clear' || spec.path === REFRESH_PATH || spec.options?.anonymous || refreshedOnce) {
+          // 匿名请求（登录/验证码/找回密码）的 401 只说明"这一次匿名调用失败"（口令错、验证码过期、
+          // 或网关裸 401 抖动），与本地已存的会话无关：这里若清令牌/触发全局登出回调，会把其他标签页
+          // 的在用会话一起抹掉。裸 401 网关后面照常登录即可。刷新端点自身（REFRESH_PATH）除外——
+          // 会话确实被判死才走到那，保留"清 + 回调"的原行为。
+          if (spec.options?.anonymous && spec.path !== REFRESH_PATH) throw error
+          if (action === 'clear' || spec.path === REFRESH_PATH || refreshedOnce) {
             tokens.clear()
             options.onUnauthorized?.(error)
             throw error
           }
           // 单飞刷新；并发 401 的请求都 await 同一个 Promise
-          const next = await refreshOnce()
+          const next = await refreshOnce(expectedSession)
+          spec.options?.assertCurrent?.()
           if (!next) {
             options.onUnauthorized?.(error)
             throw error
           }
           refreshedOnce = true
           access = next
+          expectedSession = stableTokenSession(next)
           attempt -= 1 // 重放不计入退避重试次数（幂等键保持不变）
           continue
         }
@@ -823,7 +889,13 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         }
 
         const data = response.json as T
-        if (isWrite) invalidateScope(currentScope)
+        if (isWrite) {
+          invalidateScope(currentScope)
+          // 写请求经历 401 刷新后令牌已轮换：失效窗口内并发 GET 可能在新指纹作用域下写入缓存，
+          // 只清捕获时的旧作用域会漏掉它们（TTL 内读到旧事实）。重算当前作用域，新旧两把一起清。
+          const scopeNow = scope()
+          if (scopeNow !== currentScope) invalidateScope(scopeNow)
+        }
         if (cacheable && ttl > 0) {
           cache.set(cacheKey, { data, timestamp: Date.now() })
           remember(currentScope, cacheKey)
@@ -924,6 +996,7 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
     items: value.items as T[],
     nextCursor: typeof nextCursor === 'string' ? nextCursor : null,
     hasMore,
+    ...(typeof value.serverNow === 'string' ? { serverNow: value.serverNow } : {}),
   }
 }
 

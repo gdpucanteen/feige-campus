@@ -30,7 +30,12 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
 }))
 
 vi.mock('../shared/PrivacyAuthorizationSheet.vue', () => ({ default: { name: 'PrivacyAuthorizationSheetStub', render: () => null } }))
-vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages, useUnload: taro.useUnload }))
+const sessionClaims = vi.hoisted(() => ({ sub: 'user-a', tnl: 'school-a', sid: 'session-a' }))
+vi.mock('../../services/api/client', async (load) => ({
+  ...await load<typeof import('../../services/api/client')>(),
+  currentAccessToken: () => `test.${btoa(JSON.stringify(sessionClaims))}.test`,
+}))
+vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages, useDidShow: vi.fn(), useUnload: taro.useUnload }))
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/media', () => mediaApi)
 

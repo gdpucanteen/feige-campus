@@ -14,19 +14,31 @@
     </FeigeEmpty>
 
     <template v-else>
-      <view v-for="item in items" :key="item.id" class="v2-board__card feige-press" @tap="openDetail(item.id)">
-        <text v-if="item.title" class="v2-board__card-title">{{ item.title }}</text>
-        <text v-if="item.excerpt || item.body" class="v2-board__card-text">{{ item.excerpt || item.body }}</text>
-        <view class="v2-board__card-foot">
-          <text class="v2-board__card-author">{{ authorName(item) }}</text>
-          <view class="v2-board__card-meta">
-            <!-- 互动数按契约 Content.stats 下发；0 不显示，不拿"0 次浏览"占位 -->
-            <text v-if="statsLine(item)" class="v2-board__card-stat">{{ statsLine(item) }}</text>
-            <text v-if="statsLine(item)" class="v2-board__card-sep">·</text>
-            <text class="v2-board__card-time">{{ formatDateTime(item.createdAt) }}</text>
+      <!-- 帖子简卡收口（2026-11-15）：卡盒形制（shape=boxed）、标题/正文归 FeigePostCard；
+           board 无作者行在头部，作者名/统计行仍归本页（#foot 插槽）。
+           show-state-tag=false：board 原本就不渲染状态 pill，保持页面行为不变 -->
+      <FeigePostCard
+        v-for="item in items"
+        :key="item.id"
+        class="v2-board__card feige-press"
+        shape="boxed"
+        :item="item"
+        :body-clamp="3"
+        :show-state-tag="false"
+        @open="openDetail(item.id)"
+      >
+        <template #foot>
+          <view class="v2-board__card-foot">
+            <text class="v2-board__card-author">{{ authorName(item) }}</text>
+            <view class="v2-board__card-meta">
+              <!-- 互动数按契约 Content.stats 下发；0 不显示，不拿"0 次浏览"占位 -->
+              <text v-if="statsLine(item)" class="v2-board__card-stat">{{ statsLine(item) }}</text>
+              <text v-if="statsLine(item)" class="v2-board__card-sep">·</text>
+              <text class="v2-board__card-time">{{ formatDateTime(item.createdAt) }}</text>
+            </view>
           </view>
-        </view>
-      </view>
+        </template>
+      </FeigePostCard>
 
       <view v-if="loadingMore" class="feige-more">{{ t('mini.board.loadingMore') }}</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · {{ t('mini.board.retrySuffix') }}</view>
@@ -46,6 +58,7 @@ import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
 import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
 import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
+import FeigePostCard from '../../pages/shared/FeigePostCard.vue'
 import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
 
@@ -152,6 +165,7 @@ void load()
    统一到第 21 轮定下的口径：surface + 1PX border-strong + radius-md + card-pad。 */
 .v2-board {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx 80rpx;
@@ -170,26 +184,9 @@ void load()
 .v2-board__empty-glyph { width: 56rpx; height: 56rpx; }
 .v2-board__empty-note { margin-top: 8rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 
-.v2-board__card {
-  margin-bottom: 18rpx;
-  padding: var(--feige-card-pad);
-  border: 1PX solid var(--feige-border-strong);
-  border-radius: var(--feige-radius-md);
-  background: var(--feige-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 10rpx;
-}
-.v2-board__card-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; line-height: 1.4; }
-.v2-board__card-text {
-  font-size: calc(24rpx * var(--feige-font-scale, 1));
-  color: var(--feige-text-secondary);
-  line-height: 1.6;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+/* 卡盒形制（surface + 1PX border-strong + radius-md + card-pad）与标题/正文已归
+   pages/shared/FeigePostCard.vue（shape="boxed"）；页面只留卡距与 #foot 统计行样式。 */
+.v2-board__card { margin-bottom: 18rpx; }
 .v2-board__card-foot {
   display: flex;
   align-items: center;

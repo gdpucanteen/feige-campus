@@ -66,10 +66,12 @@ function scan(): Column[] {
       const tag = lines.slice(i, j + 1).join(' ')
       let k = j + 1
       const body: string[] = []
-      while (k < lines.length) {
-        body.push(lines[k])
-        if (lines[k].includes(COLUMN_END)) break
-        k += 1
+      if (!tag.trimEnd().endsWith('/>')) {
+        while (k < lines.length) {
+          body.push(lines[k])
+          if (lines[k].includes(COLUMN_END)) break
+          k += 1
+        }
       }
       out.push({
         file: rel,
@@ -86,7 +88,8 @@ function scan(): Column[] {
 
 describe('数值列必须 align="right"', () => {
   const columns = scan()
-  const numeric = columns.filter((c) => NUMERIC_CELL.test(c.body))
+  // Expand cells contain nested details; their arrow is not a numeric table column.
+  const numeric = columns.filter((c) => !/\btype="expand"/.test(c.tag) && NUMERIC_CELL.test(c.body))
   const allowed = new Set(NON_NUMERIC.map(([f, l]) => `${f}|${l}`))
 
   it('扫描口径有效：能扫到 ≥20 个数值列', () => {

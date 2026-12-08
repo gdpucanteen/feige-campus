@@ -8,6 +8,7 @@ import java.util.Base64;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandMeetingService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.config.CommerceConfiguration;
 import com.feige.v2.commerce.port.AuditTrailPort;
@@ -24,6 +25,7 @@ import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.commerce.domain.policy.SecondhandNotificationKeys;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
 import com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
@@ -44,6 +46,9 @@ import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /**
  * 交易竖切片装配验证（五上下文生产组装缺口之一）。
@@ -81,16 +86,48 @@ class CommerceContextWiringTest {
             return org.mockito.Mockito.mock(org.jooq.DSLContext.class);
         }
 
+        @Bean
+        tools.jackson.databind.json.JsonMapper jsonMapper() {
+            return tools.jackson.databind.json.JsonMapper.builder().build();
+        }
+
         /** commerceSettlementWorker 依赖 platform 的资金结算端口；装配测试不起 money 侧，替身即可。 */
         @Bean
         com.feige.v2.platform.port.SettlementGateway settlementGateway() {
             return org.mockito.Mockito.mock(com.feige.v2.platform.port.SettlementGateway.class);
         }
 
+        @Bean
+        com.feige.v2.money.application.LedgerApplicationService ledgerApplicationService() {
+            return org.mockito.Mockito.mock(com.feige.v2.money.application.LedgerApplicationService.class);
+        }
+
+        @Bean
+        com.feige.v2.platform.operation.AgreementService agreementService() {
+            return org.mockito.Mockito.mock(com.feige.v2.platform.operation.AgreementService.class);
+        }
+
         /** V41 二手准入策略的认证快照端口依赖身份应用服务；本测试不起 identity 装配，替身即可。 */
         @Bean
         com.feige.v2.identity.application.StudentVerificationApplicationService studentVerificationApplicationService() {
             return org.mockito.Mockito.mock(com.feige.v2.identity.application.StudentVerificationApplicationService.class);
+        }
+
+        /** 内容服务新增的租户归属依赖（V196 校规工作流）：本测试不起 identity 装配，替身即可。 */
+        @Bean
+        com.feige.v2.identity.application.TenantApplicationService tenantApplicationService() {
+            return org.mockito.Mockito.mock(com.feige.v2.identity.application.TenantApplicationService.class);
+        }
+
+        /** 校规工作流决策端口（V196）：生产由 identity 配置提供，切片测试用替身。 */
+        @Bean
+        com.feige.v2.contracts.access.ActionDecisionPort actionDecisionPort() {
+            return org.mockito.Mockito.mock(com.feige.v2.contracts.access.ActionDecisionPort.class);
+        }
+
+        @Bean
+        com.feige.v2.kernel.pagination.CursorCodec cursorCodec() {
+            return new com.feige.v2.kernel.pagination.CursorCodec(new byte[32], Duration.ofHours(1));
         }
 
         /** V46 观测端口：装配测试不起 Micrometer，noop 即语义事件零开销形态。 */
@@ -132,6 +169,15 @@ class CommerceContextWiringTest {
         }
     }
 
+    @Configuration(proxyBeanMethods = false)
+    static class PlatformNotificationSupportBeans {
+
+        @Bean
+        com.feige.v2.platform.notification.NotificationApplicationService platformNotificationApplicationService() {
+            return mock(com.feige.v2.platform.notification.NotificationApplicationService.class);
+        }
+    }
+
     private ApplicationContextRunner runner() {
         // V2InfrastructureConfiguration 一并入场：commerceEvents（OutboxAppenders.ForCommerce）、
         // AesGcmCipher 与 TimeProvider 都由它提供，单独测本配置会漏掉真实依赖边（照 EventTransportWiringTest）。
@@ -139,7 +185,9 @@ class CommerceContextWiringTest {
                 .withInitializer(context -> context.getBeanFactory()
                         .setConversionService(ApplicationConversionService.getSharedInstance()))
                 .withUserConfiguration(SupportBeans.class, V2InfrastructureConfiguration.class,
-                        V2ContentConfiguration.class, V2SocialConfiguration.class, V2CommerceConfiguration.class);
+                        V2ContentConfiguration.class, V2SocialConfiguration.class, V2CommerceConfiguration.class,
+                        V2SecondhandHandoffConfiguration.class, V2SecondhandMeetingConfiguration.class,
+                        SecondhandCampaignSubsidyConfiguration.class);
     }
 
     @Test
@@ -147,12 +195,41 @@ class CommerceContextWiringTest {
     void contextStartsWithCommerceServices() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(com.feige.v2.platform.notification.NotificationApplicationService.class);
             assertThat(context).hasSingleBean(TradeApplicationService.class);
             assertThat(context).hasSingleBean(ErrandApplicationService.class);
             assertThat(context).hasSingleBean(SecondhandListingApplicationService.class);
+            assertThat(context).hasSingleBean(SecondhandMeetingService.class);
+            assertThat(context).hasSingleBean(com.feige.v2.commerce.application.SecondhandHandoffService.class);
             assertThat(context).hasSingleBean(RiderApplicationService.class);
             assertThat(context).hasSingleBean(CommerceConfiguration.CommerceServices.class);
             assertThat(context).hasSingleBean(CommerceConfiguration.PortBundle.class);
+            assertThat(context).hasSingleBean(com.feige.v2.commerce.port.SecondhandCampaignSubsidyAccountingPort.class);
+            assertThat(context.getBean(com.feige.v2.commerce.port.SecondhandCampaignSubsidyAccountingPort.class))
+                    .isInstanceOf(com.feige.v2.infrastructure.db.commerce.LedgerSecondhandCampaignSubsidyAccounting.class);
+        });
+    }
+
+    @Test
+    @DisplayName("platform 通知服务存在时，commerce 可选商品提醒走统一通知编排")
+    void optionalSecondhandReminderUsesPlatformNotificationServiceWhenAvailable() {
+        runner().withUserConfiguration(PlatformNotificationSupportBeans.class).run(context -> {
+            assertThat(context).hasNotFailed();
+            var platformNotifications = context.getBean(
+                    com.feige.v2.platform.notification.NotificationApplicationService.class);
+            var listingId = com.feige.v2.kernel.id.PublicId.random();
+            context.getBean(NotificationPort.class).notify(NotificationPort.Notice.listing(
+                    1001L, com.feige.v2.kernel.id.PublicId.random(),
+                    SecondhandNotificationKeys.PRICE_DROP_SUBSCRIBED, listingId,
+                    java.util.Map.of("title", "教材", "priceLabel", "¥8.00"),
+                    java.time.Instant.parse("2026-12-07T02:00:00Z"))
+                    .withDedupeDiscriminator("subscription-id"));
+
+            verify(platformNotifications).notifyRecipient(argThat(command ->
+                    SecondhandNotificationKeys.PRICE_DROP_SUBSCRIBED.equals(command.kind())
+                            && "listing".equals(command.targetType())
+                            && listingId.equals(command.targetId())
+                            && "subscription-id".equals(command.dedupeToken())));
         });
     }
 

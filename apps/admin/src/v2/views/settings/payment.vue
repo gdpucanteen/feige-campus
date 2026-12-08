@@ -50,7 +50,7 @@
             :closable="false"
             show-icon
             class="v2-payment-settings__alert"
-            :title="t('admin.v2.paymentSettings.missingTitle', { count: channel.missingFields.length, fields: channel.missingFields.join('、') })"
+            :title="t('admin.v2.paymentSettings.missingTitle', { count: channel.missingFields.length, fields: listJoin(channel.missingFields) })"
             :description="t('admin.v2.paymentSettings.missingDesc')"
           />
 
@@ -135,6 +135,12 @@
           :title="t('admin.v2.paymentVault.noteTitle')"
         />
         <div v-if="runtimePhase === 'loading'" class="v2-payment-settings__phase">{{ t('admin.v2.common.loading') }}</div>
+        <!-- 拉取失败不再静默：给出失败原因 + 重试入口（写权限者可重试），否则管理区一片空白像没这功能 -->
+        <div v-else-if="runtimePhase === 'error'" class="v2-payment-settings__phase v2-payment-settings__phase--error" data-test="vault-runtime-error">
+          <p>{{ t('admin.v2.paymentVault.vaultRuntimeRetry') }}</p>
+          <p>{{ runtimeError }}</p>
+          <el-button v-if="canManageVault" @click="reloadRuntime">{{ t('admin.v2.common.retry') }}</el-button>
+        </div>
         <el-card
           v-for="row in runtime.items"
           v-else-if="runtime"
@@ -272,6 +278,7 @@ import {
   type PaymentChannelsView,
 } from '../../api/admin'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { listJoin } from '../shared/format'
 import { usePermissions } from '../../shared/permissions'
 
 type ChannelSettings = PaymentChannelsView['items'][number]
@@ -335,6 +342,8 @@ async function reload(): Promise<void> {
 
 const runtimePhase = ref<'loading' | 'ready' | 'error'>('loading')
 const runtime = ref<PaymentChannelRuntimeStatus | null>(null)
+/** 拉取失败的原因（describeLoadFailure 原话）：错误分支要显示它，不能只留一个裸"错误"相位。 */
+const runtimeError = ref('')
 const toggling = ref(false)
 const saving = ref(false)
 const uploadVisible = ref(false)
@@ -358,9 +367,12 @@ async function reloadRuntime(): Promise<void> {
   try {
     runtime.value = await getPaymentChannelRuntime()
     runtimePhase.value = 'ready'
-  } catch {
-    // 运行时状态拉不到（旧权限/旧版本）：管理区静默降级为 loading 占位，不影响上方只读区。
+    runtimeError.value = ''
+  } catch (cause) {
+    // 运行时状态拉不到（旧权限/旧版本）：不再静默降级——错误相位渲染失败原因与重试入口，
+    // 否则管理区一片空白，管理员会把"没权限/没加载出来"读成"没这个功能"。
     runtime.value = null
+    runtimeError.value = describeLoadFailure(cause)
     runtimePhase.value = 'error'
   }
 }

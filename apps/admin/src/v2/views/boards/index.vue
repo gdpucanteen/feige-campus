@@ -72,7 +72,8 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="createVisible" :title="t('admin.v2.boards.create')" width="560px">
+    <el-dialog v-model="createVisible" :title="t('admin.v2.boards.create')" width="560px"
+               :before-close="beforeCreateClose">
       <el-form>
         <el-form-item :label="t('admin.v2.boards.labelName')" required>
           <el-input v-model="createForm.name" maxlength="32" />
@@ -96,12 +97,13 @@
       <p v-if="createError" class="v2-boards__error">{{ createError }}</p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="list.busy.value" @click="closeCreate">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="list.busy.value" @click="submitCreate">{{ t('admin.v2.boards.create') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="editVisible" :title="t('admin.v2.boards.edit')" width="560px">
+    <el-dialog v-model="editVisible" :title="t('admin.v2.boards.edit')" width="560px"
+               :before-close="beforeEditClose">
       <el-form>
         <el-form-item :label="t('admin.v2.boards.labelName')" required>
           <el-input v-model="editForm.name" maxlength="32" data-test="board-edit-name" />
@@ -130,7 +132,7 @@
       <p v-if="editError" class="v2-boards__error">{{ editError }}</p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="editVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="list.busy.value" @click="closeEdit">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="list.busy.value" @click="submitEdit">{{ t('admin.v2.common.save') }}</el-button>
       </template>
     </el-dialog>
@@ -148,11 +150,13 @@
  * slug 是板块身份，编辑弹窗只读展示、不进请求体。
  * 建单/编辑分别落 operation_audit（BOARD_CREATE / BOARD_UPDATE），与订单强操作同一套留痕。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { createBoard, listBoards, updateBoard } from '../../api/admin'
 import { describeActionFailure } from '../shared/errors'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
+import { V2ApiError } from '../../api/client'
 import { maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
@@ -188,10 +192,24 @@ function shortId(value?: string): string {
 const createVisible = ref(false)
 const createError = ref('')
 const createForm = ref({ name: '', slug: '', description: '', requiresVerification: false, sortIndex: 0 })
+const createBaseline = ref('')
+
+const createDirty = computed(() => createVisible.value
+  && JSON.stringify(createForm.value) !== createBaseline.value)
+const { guardClose: guardCreateClose } = useUnsavedDialogGuard(() => createDirty.value)
+
+function beforeCreateClose(done: () => void): void {
+  guardCreateClose(done)
+}
+
+function closeCreate(): void {
+  guardCreateClose(() => { createVisible.value = false })
+}
 
 function openCreate(): void {
   createError.value = ''
   createForm.value = { name: '', slug: '', description: '', requiresVerification: false, sortIndex: 0 }
+  createBaseline.value = JSON.stringify(createForm.value)
   createVisible.value = true
 }
 
@@ -228,6 +246,7 @@ async function submitCreate(): Promise<void> {
 
 const editVisible = ref(false)
 const editError = ref('')
+const editBaseline = ref('')
 const editTargetId = ref('')
 const editTargetSlug = ref('')
 const editForm = ref({
@@ -250,7 +269,20 @@ function openEdit(row: BoardRow): void {
     sortIndex: row.sortIndex ?? 0,
     state: row.state === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
   }
+  editBaseline.value = JSON.stringify(editForm.value)
   editVisible.value = true
+}
+
+const editDirty = computed(() => editVisible.value
+  && JSON.stringify(editForm.value) !== editBaseline.value)
+const { guardClose: guardEditClose } = useUnsavedDialogGuard(() => editDirty.value)
+
+function beforeEditClose(done: () => void): void {
+  guardEditClose(done)
+}
+
+function closeEdit(): void {
+  guardEditClose(() => { editVisible.value = false })
 }
 
 async function submitEdit(): Promise<void> {
@@ -271,6 +303,14 @@ async function submitEdit(): Promise<void> {
   }
   const result = await list.runAction(() => updateBoard(editTargetId.value, body))
   if (!result.ok) {
+    if (result.cause instanceof V2ApiError && result.cause.httpStatus === 409) {
+      // 板块 PUT 的乐观锁由服务端按行当前版本做 CAS，请求体里没有版本可带；
+      // 所以冲突后拿旧表单重试会直接盖掉他人改动。这里关掉弹窗、刷新列表，让用户基于最新行重新编辑。
+      editVisible.value = false
+      await list.reload()
+      ElMessage.warning(t('admin.v2.boards.conflictRefreshed'))
+      return
+    }
     editError.value = describeActionFailure(result.cause)
     return
   }
@@ -280,7 +320,9 @@ async function submitEdit(): Promise<void> {
 }
 
 defineExpose({ list, nameFilter, optional, openCreate, submitCreate, createVisible, createError, createForm,
-  openEdit, submitEdit, editVisible, editError, editTargetId, editTargetSlug, editForm })
+  createDirty, closeCreate, beforeCreateClose,
+  openEdit, submitEdit, editVisible, editError, editTargetId, editTargetSlug, editForm,
+  editDirty, closeEdit, beforeEditClose })
 
 onMounted(() => {
   void list.reload()

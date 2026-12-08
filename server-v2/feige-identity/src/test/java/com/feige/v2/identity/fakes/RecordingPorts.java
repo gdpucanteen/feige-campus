@@ -116,7 +116,21 @@ public final class RecordingPorts {
         private final Map<String, Instant> purged = new LinkedHashMap<>();
         private final List<String> signed = new ArrayList<>();
         private final List<String> written = new ArrayList<>();
+        private final Map<String, byte[]> bytes = new LinkedHashMap<>();
         private int staged;
+
+        @Override public FrozenEvidence freeze(String staging, String destination, Instant now) {
+            byte[] image = bytes.get(staging);
+            if (image == null) throw ErrorCode.CONFLICT.of("材料尚未上传");
+            byte[] existing = bytes.putIfAbsent(destination, image.clone());
+            if (existing != null && !java.util.Arrays.equals(existing, image)) throw ErrorCode.CONFLICT.of("材料已经冻结");
+            sealed.put(destination, "frozen");
+            return new FrozenEvidence(image.length, "image/png", java.util.HexFormat.of().formatHex(image), now);
+        }
+        @Override public void purge(String key) {
+            bytes.remove(key);
+            sealed.remove(key);
+        }
 
         @Override
         public StagedEvidence stage(PublicId actorId, long schoolId, com.feige.v2.identity.domain.VerificationType type,
@@ -138,13 +152,6 @@ public final class RecordingPorts {
         }
 
         @Override
-        public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
-            if (sealed.putIfAbsent(evidenceRef, sealedBy.value()) != null) {
-                throw ErrorCode.CONFLICT.of("材料已被封存，不可重复封存或替换");
-            }
-        }
-
-        @Override
         public SignedEvidenceUrl signForRead(String evidenceRef, Instant now, Duration ttl) {
             if (!sealed.containsKey(evidenceRef)) {
                 throw ErrorCode.ACCESS_DENIED.of("未封存的材料不得签发读取 URL");
@@ -152,11 +159,6 @@ public final class RecordingPorts {
             signed.add(evidenceRef);
             return new SignedEvidenceUrl(evidenceRef, "https://read.test/" + evidenceRef + "?sig=" + signed.size(),
                     now.plus(ttl));
-        }
-
-        @Override
-        public void schedulePurge(String evidenceRef, Instant purgeAt, String reason) {
-            purged.put(evidenceRef, purgeAt);
         }
 
         @Override
@@ -168,6 +170,7 @@ public final class RecordingPorts {
                 throw ErrorCode.VALIDATION_FAILED.of("材料内容为空");
             }
             written.add(evidenceRef);
+            bytes.put(evidenceRef, payload.clone());
         }
 
         public List<String> writtenRefs() {

@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -26,6 +27,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -121,6 +123,15 @@ public class V2PaymentController {
     }
 
     // ------------------------------------------------------------------ 退款
+
+    /** 支付详情冷启动恢复：归属校验后返回最新退款；无退款是 204，不是“支付单不存在”。 */
+    @GetMapping("/payments/{id}/refunds/latest")
+    public ResponseEntity<RefundView> latestRefund(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        Optional<RefundOrder> refund = refunds.findLatestForOwner(actor.tenantId(), actor.actorId(), requireId(id));
+        return refund.map(item -> ResponseEntity.ok(refundViewOf(item)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
 
     /**
      * 发起退款（契约 {@code POST /api/v2/payments/{id}/refund}，202 + {@code RefundOrder}）。

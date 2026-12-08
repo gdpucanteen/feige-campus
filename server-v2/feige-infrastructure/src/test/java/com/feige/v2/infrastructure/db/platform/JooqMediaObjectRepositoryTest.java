@@ -52,7 +52,7 @@ class JooqMediaObjectRepositoryTest {
     /** 仓储投影里的列顺序。 */
     private static final Field<?>[] ROW = {ID, TENANT_ID, OWNER_ID, OBJECT_KEY, MIME_TYPE, BYTE_SIZE,
             SHA256, MAGIC_SNIFFED, MODERATION_STATE, QUARANTINE, RETENTION_UNTIL, CREATED_AT, DELETED_AT,
-            STRIP_EXIF, VERSION};
+            STRIP_EXIF, field(name("upload_purpose"), String.class), VERSION};
 
     private RecordingDatabase db;
     private JooqMediaObjectRepository repository;
@@ -83,7 +83,7 @@ class JooqMediaObjectRepositoryTest {
                         : LocalDateTime.ofInstant(object.retentionUntil(), ZoneOffset.UTC),
                 LocalDateTime.ofInstant(object.createdAt(), ZoneOffset.UTC),
                 object.deletedAt() == null ? null : LocalDateTime.ofInstant(object.deletedAt(), ZoneOffset.UTC),
-                object.stripExif(),
+                object.stripExif(), object.uploadPurpose(),
                 object.version()};
     }
 
@@ -92,6 +92,7 @@ class JooqMediaObjectRepositoryTest {
     void insertDuplicateObjectKey() {
         assertThat(repository.insert(fresh())).isTrue();
         assertThat(db.lastBindings()).contains("1/sha256key.jpg", "image/jpeg", 1L);
+        assertThat(db.lastSql()).contains("`dedupe_key`");
 
         db.enqueueDuplicateKey("uk_media_object_key");
         assertThat(repository.insert(fresh())).isFalse();
@@ -117,14 +118,23 @@ class JooqMediaObjectRepositoryTest {
     }
 
     @Test
+    @DisplayName("EXIF 清洗的逻辑键唯一冲突返回 false，调用方不得放行原件")
+    void rekeyDuplicateLogicalKey() {
+        db.enqueueDuplicateKey("uk_media_dedupe_key");
+        assertThat(repository.rekeyAfterCleanup(fresh(), "clean.jpg/generation/" + mediaId.value(),
+                512L, "bb".repeat(32))).isFalse();
+    }
+
+    @Test
     @DisplayName("purge：双保险谓词（deleted_at 非空 + retention_until <= notBefore），返回影响行数")
     void purgeGuards() {
         db.enqueueUpdateCount(1);
         assertThat(repository.purge(mediaId, T0)).isEqualTo(1);
-        String where = db.wherePart();
-        assertThat(where).contains("`deleted_at` is not null");
-        assertThat(where).contains("`retention_until` is not null");
-        assertThat(where).contains("`retention_until` <= ?");
+        String sql = db.lastSql();
+        assertThat(sql).contains("`deleted_at` is not null");
+        assertThat(sql).contains("`retention_until` is not null");
+        assertThat(sql).contains("`retention_until` <= ?");
+        assertThat(sql).contains("`secondhand_arbitration_evidence_media`");
         assertThat(db.lastBindings()).contains(UTC_T0);
 
         db.enqueueUpdateCount(0);
@@ -182,7 +192,7 @@ class JooqMediaObjectRepositoryTest {
     }
 
     @Test
-    @DisplayName("hasLiveReferences：九个引用面逐一 EXISTS，漏一面就会让删帖误杀仍在用的图")
+    @DisplayName("hasLiveReferences：活动封面也属于媒体引用，不能被删帖级联误杀")
     void referenceSurfacesAreAllChecked() {
         PublicId deletedContent = PublicId.random();
         db.enqueueRows(new Field<?>[] {field(name("one"), Integer.class)}, new Object[] {1});
@@ -192,16 +202,22 @@ class JooqMediaObjectRepositoryTest {
         String sql = db.lastSql();
         assertThat(sql).contains("`content_media`", "`comment_media`", "`direct_message`",
                         "`secondhand_listing`", "`errand_rider_document`", "`errand_evidence`",
-                        "`errand_handoff`", "`course_material`", "`platform_contact_config`")
+                        "`errand_handoff`", "`course_material`", "`platform_contact_config`", "`activity`",
+                        "`secondhand_arbitration_evidence_media`", "`secondhand_listing_appeal_media`")
                 .as("媒体 ID 是 UUIDv7，任何一面漏查都可能把别人仍在用的字节置入回收期");
+        assertThat(sql).contains("`activity`.`cover_media_id`");
         // 二手图存 CSV（V18:41 不为此建关联表）：按元素匹配，不用 LIKE（LIKE 会串门匹配子串）
         assertThat(sql).containsIgnoringCase("find_in_set");
         // 光是"字符串里有 find_in_set"抓不到 2026-11-07 真库 IT 抓到的那一发：裸函数调用引用了
         // secondhand_listing.media_ids 却没有该表的 FROM，MySQL prepare 期直接 Unknown column。
         // 判据必须打在"这一面真的被 EXISTS 包进自己的 FROM"上。
         assertThat(sql).containsIgnoringCase("from `secondhand_listing`");
+        assertThat(sql).contains("`secondhand_listing`.`id` <> ?")
+                .as("删除商品自己仍保留 media_ids 时，不应把自己的引用当作其他活引用");
         assertThat(db.lastBindings()).contains(mediaId.value());
         assertThat(sql).contains("`content_media`.`content_id` <> ?");
+        assertThat(sql).contains("`comment_media`.`comment_id` <> ?")
+                .as("当前被删评论自己的配图关联不能被当作另一条活引用");
         assertThat(db.lastBindings()).contains(
                 com.feige.v2.infrastructure.db.UuidBytes.toBytes(deletedContent.uuid()));
 
@@ -223,14 +239,17 @@ class JooqMediaObjectRepositoryTest {
     void reclaimAndOrphanScans() {
         db.enqueueRows(ROW);
         assertThat(repository.findReclaimable(T0, 5)).isEmpty();
-        assertThat(db.wherePart()).contains("`deleted_at` is not null")
+        assertThat(db.lastSql()).contains("`deleted_at` is not null")
                 .contains("`retention_until` is not null")
-                .contains("`retention_until` <= ?");
+                .contains("`retention_until` <= ?")
+                .containsIgnoringCase("not exists")
+                .contains("`comment_media`.`media_id` = `media_object`.`id`");
 
         db.enqueueRows(ROW);
         assertThat(repository.findOrphaned(T0, 5)).isEmpty();
         assertThat(db.wherePart()).contains("`retention_until` is null")
                 .contains("`deleted_at` is null")
+                .contains("`moderation_state` = ?")
                 .contains("`created_at` < ?");
     }
 
@@ -244,5 +263,9 @@ class JooqMediaObjectRepositoryTest {
         db.enqueueRows(ROW);
         assertThat(repository.findByObjectKey("1/sha256key.jpg")).isEmpty();
         assertThat(db.wherePart()).contains("`object_key` = ?");
+
+        db.enqueueRows(ROW);
+        assertThat(repository.findByLogicalKey("1/sha256key.jpg")).isEmpty();
+        assertThat(db.wherePart()).contains("`dedupe_key` = ?");
     }
 }

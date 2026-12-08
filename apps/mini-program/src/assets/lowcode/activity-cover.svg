@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="750" height="360" viewBox="0 0 750 360" role="img" aria-label="活动封面">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f59e0b"/>
+      <stop offset="0.6" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#ef4444"/>
+    </linearGradient>
+  </defs>
+  <rect width="750" height="360" fill="url(#bg)"/>
+  <g fill="#ffffff" opacity="0.16">
+    <circle cx="650" cy="70" r="120"/>
+    <circle cx="70" cy="320" r="90"/>
+  </g>
+  <g transform="translate(236 82)">
+    <rect x="0" y="0" width="278" height="196" rx="18" fill="#fff7ed"/>
+    <rect x="0" y="0" width="278" height="48" rx="18" fill="#b91c1c"/>
+    <rect x="0" y="30" width="278" height="18" fill="#b91c1c"/>
+    <g fill="#b91c1c">
+      <circle cx="62" cy="0" r="10"/>
+      <circle cx="216" cy="0" r="10"/>
+    </g>
+    <g fill="#fdba74">
+      <rect x="28" y="72" width="42" height="34" rx="6"/>
+      <rect x="84" y="72" width="42" height="34" rx="6"/>
+      <rect x="140" y="72" width="42" height="34" rx="6"/>
+      <rect x="196" y="72" width="42" height="34" rx="6"/>
+      <rect x="28" y="120" width="42" height="34" rx="6"/>
+      <rect x="84" y="120" width="42" height="34" rx="6"/>
+      <rect x="140" y="120" width="42" height="34" rx="6"/>
+    </g>
+    <rect x="196" y="120" width="42" height="34" rx="6" fill="#b91c1c"/>
+    <rect x="28" y="168" width="120" height="6" rx="3" fill="#fed7aa"/>
+  </g>
+  <g fill="#ffffff" opacity="0.85">
+    <path d="M172 86 l8 18 20 3 -14 14 4 20 -18 -9 -18 9 4 -20 -14 -14 20 -3 Z"/>
+    <circle cx="584" cy="284" r="18" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <path d="M578 284 l7 7 14 -16" stroke="#ffffff" stroke-width="6" fill="none" stroke-linecap="round"/>
+  </g>
+  <g fill="#fde68a">
+    <circle cx="94" cy="72" r="5"/>
+    <circle cx="128" cy="118" r="3"/>
+    <circle cx="660" cy="206" r="5"/>
+  </g>
+</svg>

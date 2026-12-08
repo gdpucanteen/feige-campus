@@ -437,6 +437,9 @@ async function refresh(): Promise<void> {
 }
 
 async function signIn(): Promise<void> {
+  // 函数内重入闸：Enter 键可以绕过禁用中的按钮（模板态挡不住键盘提交），锁定倒计时
+  // 里的提交也不能只靠按钮 disabled 拦——两个条件都在这里再判一次。
+  if (phase.value === 'submitting' || lockSecondsLeft.value > 0) return
   const id = identifier.value.trim()
   const secret = credential.value
   if (id === '' || secret === '') {
@@ -445,6 +448,12 @@ async function signIn(): Promise<void> {
   }
   if (captchaCode.value.trim() === '') {
     ElMessage.warning(t('admin.v2.login.captchaRequired'))
+    return
+  }
+  // 验证码对象没拉到（加载失败/还没回来）：空 captchaId 的登录必被服务端拒，
+  // 还会白耗一次口令尝试预算——先让用户点刷新拿新码，不发这条注定失败的请求。
+  if (captcha.value === null) {
+    ElMessage.warning(t('admin.v2.login.captchaUnavailable'))
     return
   }
   phase.value = 'submitting'

@@ -1,7 +1,7 @@
 package com.feige.v2.money.domain.ledger;
 
 /**
- * 账本科目。V2 只允许这 8 个科目，新增科目必须同步 DB 约束与对账口径，因此集中在此登记。
+ * 账本科目。新增科目必须同步 DB 元数据与对账口径，因此集中在此登记。
  *
  * <p>{@code defaultNature} 只是开户默认值：平台侧池账户（AI_TOKEN / SCORE）以 LIABILITY 开户，
  * 用户侧同科目以 ASSET 开户，两者靠性质区分。
@@ -14,6 +14,8 @@ public enum LedgerAccountType {
     PLATFORM_ESCROW(AccountNature.LIABILITY, false),
     /** 平台已确认收入。 */
     PLATFORM_REVENUE(AccountNature.REVENUE, false),
+    /** 已确认平台收入拨付的校园活动补贴负债池。 */
+    PLATFORM_SUBSIDY(AccountNature.LIABILITY, false),
     /** 骑手待结算收益：平台对骑手的负债。 */
     RIDER_EARNING(AccountNature.LIABILITY, true),
     /** 待退资金：已承诺退款但尚未完成回退的部分。 */

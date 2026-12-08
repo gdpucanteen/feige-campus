@@ -1,5 +1,19 @@
 {
   "errand": {
+    "candidateReason": {
+      "ELIGIBLE": "Available",
+      "RIDER_INACTIVE": "Not approved",
+      "RIDER_BANNED": "Suspended",
+      "RIDER_DENIED": "Application denied",
+      "RIDER_OFFLINE": "Offline",
+      "TIER_TOO_LOW": "Tier too low",
+      "CAMPUS_MISMATCH": "Different school",
+      "OUT_OF_SERVICE_WINDOW": "Outside service hours",
+      "ZONE_NOT_ALLOWED": "Outside service area",
+      "DISTANCE_EXCEEDED": "Distance limit exceeded",
+      "DAILY_QUOTA_EXCEEDED": "Daily quota reached",
+      "ORDER_PARTICIPANT": "Order participants cannot deliver"
+    },
     "create": "Post Errand",
     "accept": "Accept",
     "complete": "Complete",

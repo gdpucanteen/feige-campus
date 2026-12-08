@@ -13,6 +13,9 @@ type Schemas = components['schemas']
 type SlaRow = Schemas['AdminErrandSlaTaskRow']
 
 const mockAdminApi = {
+  claimErrandSlaTask: vi.fn(), transferErrandSlaTask: vi.fn(), followUpErrandSlaTask: vi.fn(), cancelErrandSlaTask: vi.fn(),
+  listErrandSlaHistory: vi.fn(),
+  listErrandSlaOwnerCandidates: vi.fn(),
   listErrandSlaTasks: vi.fn(),
   createErrandSlaTask: vi.fn(),
   closeErrandSlaTask: vi.fn(),
@@ -71,6 +74,63 @@ beforeEach(() => {
 })
 
 describe('跑腿救援队列（V2 SLA 任务）', () => {
+  it('按需读本轮关联的历史与订单当前阻断原因', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.listErrandSlaHistory).not.toHaveBeenCalled()
+    mockAdminApi.listErrandSlaHistory.mockResolvedValue({ items: [row({ result: '已联络' })], blockReason: 'MANUAL_HOLD', hasMore: false })
+    await wrapper.vm.showHistory(row())
+    expect(wrapper.vm.historyRows[0]?.result).toBe('已联络')
+    expect(wrapper.vm.historyReason).toBe('MANUAL_HOLD')
+  })
+
+  it('接手人按姓名查询，保留返回的账号以区分同名', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.listErrandSlaOwnerCandidates.mockResolvedValue({ items: [{ id: TASK_ID, displayName: '小林' }], hasMore: false })
+    await wrapper.vm.searchOwners('小林')
+    expect(mockAdminApi.listErrandSlaOwnerCandidates).toHaveBeenCalledWith({ q: '小林', limit: 20 })
+    expect(wrapper.vm.ownerOptions).toEqual([{ id: TASK_ID, displayName: '小林' }])
+  })
+
+  it('人工建任务丢响应后重试保留同一意图的请求键，原轮已关闭也回读原记录', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.createOrderId = ORDER_ID
+    wrapper.vm.createKind = 'CUSTOM'
+    mockAdminApi.createErrandSlaTask.mockRejectedValueOnce(failure(503, 'result unknown'))
+    await wrapper.vm.submitCreate()
+    expect(wrapper.vm.createOrderId).toBe(ORDER_ID)
+    mockAdminApi.createErrandSlaTask.mockResolvedValueOnce(row({ status: 'DONE', result: '已联系骑手' }))
+    await wrapper.vm.submitCreate()
+    const [first, retry] = mockAdminApi.createErrandSlaTask.mock.calls
+    expect(first[2]?.idempotencyKey).toEqual(expect.any(String))
+    expect(retry).toEqual(first)
+    expect(mockElMessage.success).toHaveBeenLastCalledWith(expect.stringContaining('已处置'))
+    expect(mockAdminApi.createErrandSlaTask).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.createOrderId).toBe('')
+    wrapper.vm.createOrderId = ORDER_ID
+    mockAdminApi.createErrandSlaTask.mockResolvedValueOnce(row())
+    await wrapper.vm.submitCreate()
+    expect(mockAdminApi.createErrandSlaTask.mock.calls[2][2].idempotencyKey).not.toBe(first[2].idempotencyKey)
+    wrapper.unmount()
+  })
+
+  it('认领失败保留理由，旧版本冲突重载且不自动重放写操作', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm
+    vm.beginHandling(row())
+    vm.handlingReason = '联系骑手'
+    mockAdminApi.claimErrandSlaTask.mockRejectedValueOnce(failure(503, 'unavailable'))
+    await vm.submitHandling()
+    expect(vm.handlingVisible).toBe(true)
+    expect(vm.handlingReason).toBe('联系骑手')
+    mockAdminApi.claimErrandSlaTask.mockRejectedValueOnce(failure(409, 'version'))
+    await vm.submitHandling()
+    expect(vm.handlingVisible).toBe(false)
+    expect(mockAdminApi.claimErrandSlaTask).toHaveBeenCalledTimes(2)
+    expect(mockAdminApi.claimErrandSlaTask).toHaveBeenLastCalledWith(TASK_ID, { expectedVersion: 1, reason: '联系骑手' })
+    expect(mockAdminApi.listErrandSlaTasks).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('首屏拉任务队列（游标页）；处置按钮只对 OPEN 行可用', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listErrandSlaTasks).toHaveBeenCalledTimes(1)
@@ -136,7 +196,7 @@ describe('跑腿救援队列（V2 SLA 任务）', () => {
     await flushPromises()
 
     expect(mockPrompt).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('关单'), expect.anything())
-    expect(mockAdminApi.closeErrandSlaTask).toHaveBeenCalledWith(TASK_ID, { result: '已联系骑手补交证据，任务解除' })
+    expect(mockAdminApi.closeErrandSlaTask).toHaveBeenCalledWith(TASK_ID, { expectedVersion: 1, result: '已联系骑手补交证据，任务解除' })
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('审计'))
     expect(mockAdminApi.listErrandSlaTasks).toHaveBeenCalledTimes(2)
     expect(wrapper.vm.submitting).toBe(false)
@@ -176,7 +236,7 @@ describe('跑腿救援队列（V2 SLA 任务）', () => {
     mockAdminApi.createErrandSlaTask.mockResolvedValueOnce(row({ kind: 'LOCATION_STALE', layer: 'BREACH' }))
     await wrapper.vm.submitCreate()
     await flushPromises()
-    expect(mockAdminApi.createErrandSlaTask).toHaveBeenCalledWith(ORDER_ID, { kind: 'LOCATION_STALE', layer: 'BREACH' })
+    expect(mockAdminApi.createErrandSlaTask).toHaveBeenCalledWith(ORDER_ID, { kind: 'LOCATION_STALE', layer: 'BREACH' }, { idempotencyKey: expect.any(String) })
 
     // 合法：带 RFC3339 到期时刻
     mockAdminApi.createErrandSlaTask.mockClear()
@@ -189,7 +249,7 @@ describe('跑腿救援队列（V2 SLA 任务）', () => {
       kind: wrapper.vm.createKind,
       layer: wrapper.vm.createLayer,
       dueAt: '2026-10-09T18:00:00+08:00',
-    })
+    }, { idempotencyKey: expect.any(String) })
     expect(mockAdminApi.listErrandSlaTasks).toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -203,6 +263,22 @@ describe('跑腿救援队列（V2 SLA 任务）', () => {
     await wrapper.vm.list.loadMore()
     expect(mockAdminApi.listErrandSlaTasks).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'cursor-sla' }))
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('退款回执待核支持独立筛选，重试保留筛选值与可读标签', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.listErrandSlaTasks.mockRejectedValueOnce(failure(503, '暂时无法读取'))
+    wrapper.vm.kindFilter = 'REFUND_UNCONFIRMED'
+    await flushPromises()
+    expect(wrapper.vm.list.phase.value).toBe('error')
+    expect(wrapper.vm.list.errorText.value).toContain('tr-sla')
+    mockAdminApi.listErrandSlaTasks.mockResolvedValueOnce(pageBody([row({ kind: 'REFUND_UNCONFIRMED' })]))
+    wrapper.vm.refresh()
+    await flushPromises()
+    expect(mockAdminApi.listErrandSlaTasks).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'REFUND_UNCONFIRMED' }))
+    expect(wrapper.vm.slaKindText('REFUND_UNCONFIRMED')).toBe('退款回执待核')
+    expect(wrapper.vm.list.phase.value).toBe('success')
     wrapper.unmount()
   })
 

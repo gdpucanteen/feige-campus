@@ -127,13 +127,18 @@ describe('PageEditorV3 深层 · 快捷键与缩放', () => {
     wrapper.unmount()
   })
 
-  it('Ctrl+A 全选节点 → 批量面板出现', async () => {
+  it('Ctrl+A 全选节点 → 多选计数与批量样式面板出现', async () => {
     const wrapper = await mountEditor()
     await wrapper.find('[data-template="campus-home-v1"]').trigger('click')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
     await flushPromises()
-    // 批量工具条出现（选中 >1 节点时）
-    expect(wrapper.find('[data-test="batch-toolbar"]').exists() || wrapper.text()).toContain('')
+    // 全选后多选态生效：工具条出现"已选 N 项"计数（N>1），属性面板出现批量样式区。
+    // （旧断言 `exists() || text()).toContain('')` 恒真，且 [data-test="batch-toolbar"]
+    //  这个钩子在组件里根本不存在——改为钉住真实渲染的多选 UI。）
+    const countText = wrapper.find('[data-test="selection-count"]').text()
+    expect(countText).toMatch(/已选 \d+ 项/)
+    expect(Number(countText.match(/已选 (\d+) 项/)?.[1])).toBeGreaterThan(1)
+    expect(wrapper.find('[data-test="batch-style-key"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

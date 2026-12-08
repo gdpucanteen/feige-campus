@@ -214,6 +214,27 @@ describe('taroActionPlatform', () => {
     warnSpy.mockRestore()
   })
 
+  it('track：空/空白事件名不上报只 warn；上报器抛错不外溢到调用方（W-8）', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { taroActionPlatform } = await loadTransports()
+    const platform = taroActionPlatform()
+
+    const reporter = vi.fn()
+    taro.reportEvent = reporter
+    platform.track('   ')
+    platform.track('')
+    expect(reporter).not.toHaveBeenCalled()
+    expect(warnSpy).toHaveBeenCalledWith('[lowcode.track] 空事件名，已丢弃')
+
+    // 上报器同步抛错：只落 warn，不把异常抛给业务调用方
+    taro.reportEvent = (() => { throw new Error('reporter boom') }) as never
+    expect(() => platform.track('banner_click', { nodeId: 'n-3' })).not.toThrow()
+    expect(warnSpy).toHaveBeenCalledWith('[lowcode.track] 上报失败', 'banner_click', expect.any(Error))
+
+    taro.reportEvent = undefined
+    warnSpy.mockRestore()
+  })
+
   it('toast：直出 showToast', async () => {
     const { taroActionPlatform } = await loadTransports()
     const platform = taroActionPlatform()

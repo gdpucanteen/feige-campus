@@ -1,6 +1,7 @@
 package com.feige.v2.bootstrap.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import java.nio.ByteBuffer;
 import java.time.Instant;
@@ -26,19 +27,29 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.domain.errand.RiderDocument;
 import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.commerce.domain.errand.RiderSelfService;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandEvidenceMediaPort;
+import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
+import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.testutil.V2TestSchemas;
 
 /**
@@ -454,6 +465,87 @@ class CommerceV18AdaptersIT {
         RiderProfile notDenied = riderProfiles.findByRider(tenant2, approvedRider).orElseThrow();
         assertThat(notDenied.qualification().deniedAt()).as("审批后驳回不得落库").isNull();
         assertThat(notDenied.qualification().approvedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("考试尝试在 MySQL 持久化题版与作答：旧通过时间有效，首次通过事实不可被重考覆盖")
+    void riderTrainingAttemptPersistsAndPreservesLegacyPass() {
+        long tenant = 9531L;
+        PublicId rider = PublicId.random();
+        Instant firstAttemptAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        assertThat(riderProfiles.insert(RiderSelfService.enroll(rider, tenant, List.of("东门"),
+                null, false, null, firstAttemptAt))).isTrue();
+
+        String failedAnswers = "{\"rider-training-v1-q01\":3}";
+        assertThat(riderProfiles.recordTrainingAttempt(tenant, rider, "rider-training-v1", 75,
+                failedAnswers, firstAttemptAt, false)).isEmpty();
+        assertThat(riderProfiles.findTrainingPassedAt(tenant, rider)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT training_exam_score FROM errand_rider_profile WHERE account_id = ?",
+                Integer.class, bytes(rider))).isEqualTo(75);
+        assertThat(jdbc.queryForObject("SELECT CAST(training_exam_answers_json AS CHAR)"
+                        + " FROM errand_rider_profile WHERE account_id = ?", String.class, bytes(rider)))
+                .contains("\"rider-training-v1-q01\": 3");
+
+        Instant passedAt = firstAttemptAt.plusSeconds(30);
+        String passingAnswers = "{\"rider-training-v1-q01\":1}";
+        assertThat(riderProfiles.recordTrainingAttempt(tenant, rider, "rider-training-v1", 80,
+                passingAnswers, passedAt, true)).contains(passedAt);
+        assertThat(riderProfiles.findTrainingPassedAt(tenant, rider)).contains(passedAt);
+
+        // 首次通过后，较低的重考成绩不能清除准入时间或覆盖通过凭据。
+        assertThat(riderProfiles.recordTrainingAttempt(tenant, rider, "rider-training-v1", 60,
+                failedAnswers, passedAt.plusSeconds(30), false)).contains(passedAt);
+        assertThat(jdbc.queryForObject("SELECT training_exam_score FROM errand_rider_profile WHERE account_id = ?",
+                Integer.class, bytes(rider))).isEqualTo(80);
+        assertThat(jdbc.queryForObject("SELECT CAST(training_exam_answers_json AS CHAR)"
+                        + " FROM errand_rider_profile WHERE account_id = ?", String.class, bytes(rider)))
+                .contains("\"rider-training-v1-q01\": 1");
+
+        // 旧数据只有 training_passed_at；没有题版快照也仍是有效通过事实。
+        PublicId legacyRider = PublicId.random();
+        Instant legacyPassAt = firstAttemptAt.minusSeconds(86_400);
+        assertThat(riderProfiles.insert(RiderSelfService.enroll(legacyRider, tenant, List.of("西门"),
+                null, false, null, firstAttemptAt))).isTrue();
+        jdbc.update("UPDATE errand_rider_profile SET training_passed_at = ? WHERE account_id = ? AND tenant_id = ?",
+                utc(legacyPassAt), bytes(legacyRider), tenant);
+        assertThat(riderProfiles.findTrainingPassedAt(tenant, legacyRider)).contains(legacyPassAt);
+        assertThat(jdbc.queryForObject("SELECT training_exam_version FROM errand_rider_profile WHERE account_id = ?",
+                String.class, bytes(legacyRider))).isNull();
+        assertThat(riderProfiles.findTrainingPassedAt(tenant + 1, legacyRider)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("首次考试服务在 MySQL 建最小待审档案并落判分，不代替材料与条款同意")
+    void firstTrainingAttemptCreatesMinimalProfileInMySql() {
+        long tenant = 9532L;
+        PublicId rider = PublicId.random();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var service = new RiderApplicationService(riderProfiles,
+                mock(RiderDocumentRepository.class), mock(RiderEligibilityPort.class),
+                mock(ErrandOrderRepository.class), mock(ErrandEvidenceMediaPort.class),
+                mock(DomainEventPublisher.class), mock(OrderNumberGenerator.class),
+                TimeProvider.mutable(now), "rider-terms-v1");
+        ActiveTenant actor = new ActiveTenant(rider, tenant, tenant, ActorRole.STUDENT, 1L, null);
+        var exam = service.trainingExamCatalog(actor);
+        int[] correctOptions = {1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1};
+        List<RiderApplicationService.TrainingExamAnswer> answers = IntStream.range(0, 20)
+                .mapToObj(index -> new RiderApplicationService.TrainingExamAnswer(exam.questionIds().get(index),
+                        correctOptions[index]))
+                .toList();
+
+        assertThat(riderProfiles.findByRider(tenant, rider)).isEmpty();
+        RiderApplicationService.TrainingExamResult result = service.submitTrainingExam(actor, exam.examVersion(),
+                answers);
+
+        assertThat(result.passed()).isTrue();
+        assertThat(riderProfiles.findTrainingPassedAt(tenant, rider)).contains(now);
+        RiderProfile created = riderProfiles.findByRider(tenant, rider).orElseThrow();
+        assertThat(created.stateAt(now)).isEqualTo(RiderProfile.State.PENDING);
+        assertThat(created.selfService().acceptedTermsVersion()).isNull();
+        assertThat(created.selfService().serviceAreas()).isEmpty();
+        assertThat(created.selfService().online()).isFalse();
+        assertThat(created.qualification().level()).isEqualTo(RiderQualification.Level.BASIC);
+        assertThat(created.qualification().approved()).isFalse();
     }
 
     // ------------------------------------------------------------------ 工具

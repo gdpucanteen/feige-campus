@@ -63,9 +63,10 @@ public final class JooqConversationRepository implements ConversationRepository 
     private static final Field<Boolean> REQUEST_HIDDEN =
             field(name("conversation", "request_hidden"), Boolean.class);
     private static final Field<byte[]> OPENER_ID = field(name("conversation", "opener_id"), byte[].class);
+    private static final Field<byte[]> LISTING_ID = field(name("conversation", "listing_id"), byte[].class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, PARTICIPANT_A, PARTICIPANT_B, LAST_MESSAGE_AT,
-            CREATED_AT, VERSION, PENDING_REQUEST, REQUEST_HIDDEN, OPENER_ID};
+            CREATED_AT, VERSION, PENDING_REQUEST, REQUEST_HIDDEN, OPENER_ID, LISTING_ID};
 
     private final DSLContext dsl;
 
@@ -91,6 +92,7 @@ public final class JooqConversationRepository implements ConversationRepository 
                     .set(PENDING_REQUEST, conversation.pendingRequest())
                     .set(REQUEST_HIDDEN, conversation.requestHidden())
                     .set(OPENER_ID, conversation.openerId() == null ? null : bytes(conversation.openerId()))
+                    .set(LISTING_ID, conversation.listingId() == null ? null : bytes(conversation.listingId()))
                     .execute();
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
@@ -149,6 +151,12 @@ public final class JooqConversationRepository implements ConversationRepository 
     }
 
     @Override
+    public Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId, PublicId listingId) {
+        Objects.requireNonNull(listingId, "listingId");
+        return findBetween(first, second, tenantId, false, listingId);
+    }
+
+    @Override
     public Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId) {
         // 行锁收口两处竞态（端口契约见 ConversationRepository#findBetweenForUpdate）：
         // 请求态 3 条闸的 COUNT-then-INSERT 与并发首开的 get-or-create。锁读必须发生在
@@ -156,7 +164,18 @@ public final class JooqConversationRepository implements ConversationRepository 
         return findBetween(first, second, tenantId, true);
     }
 
+    @Override
+    public Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId,
+                                                       PublicId listingId) {
+        return findBetween(first, second, tenantId, true, listingId);
+    }
+
     private Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId, boolean forUpdate) {
+        return findBetween(first, second, tenantId, forUpdate, null);
+    }
+
+    private Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId,
+                                               boolean forUpdate, PublicId listingId) {
         Objects.requireNonNull(first, "first");
         Objects.requireNonNull(second, "second");
         byte[] left = UuidBytes.toBytes(first.uuid());
@@ -164,7 +183,8 @@ public final class JooqConversationRepository implements ConversationRepository 
         // 写入已按 (小, 大) 规范化；OR 另一个方向是防御历史/外部写入的行。
         Condition pair = PARTICIPANT_A.eq(left).and(PARTICIPANT_B.eq(right))
                 .or(PARTICIPANT_A.eq(right).and(PARTICIPANT_B.eq(left)));
-        Condition condition = TENANT_ID.eq(tenantId).and(pair);
+        Condition condition = TENANT_ID.eq(tenantId).and(pair)
+                .and(listingId == null ? LISTING_ID.isNull() : LISTING_ID.eq(bytes(listingId)));
         if (!forUpdate) {
             return fetchOne(condition);
         }
@@ -373,7 +393,8 @@ public final class JooqConversationRepository implements ConversationRepository 
                 requireColumn(row.get(VERSION), "version", "会话", conversationId),
                 Boolean.TRUE.equals(row.get(PENDING_REQUEST)),
                 Boolean.TRUE.equals(row.get(REQUEST_HIDDEN)),
-                row.get(OPENER_ID) == null ? null : id(row.get(OPENER_ID)));
+                row.get(OPENER_ID) == null ? null : id(row.get(OPENER_ID)),
+                row.get(LISTING_ID) == null ? null : id(row.get(LISTING_ID)));
     }
 
     private static byte[] canonicalFirst(Conversation conversation) {

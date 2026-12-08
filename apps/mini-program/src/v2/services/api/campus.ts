@@ -26,6 +26,8 @@ export type Feedback = Schemas['Feedback']
 export type FeedbackCreateRequest = Schemas['FeedbackCreateRequest']
 /** 反馈分类枚举，来源：schema FeedbackCreateRequest.category（BUG/SUGGESTION/ABUSE/PAYMENT/OTHER）。 */
 export type FeedbackCategory = FeedbackCreateRequest['category']
+export type FeedbackSecondhandSource = Schemas['FeedbackSecondhandSource']
+export type FeedbackFollowUp = Schemas['FeedbackFollowUp']
 /** V94 活动报名事实（一人一活动一行；取消后复用同一行，state=CANCELLED）。 */
 export type ActivitySignupItem = Schemas['ActivitySignupItem']
 export type ActivitySignupReceipt = Schemas['ActivitySignupReceipt']
@@ -45,16 +47,26 @@ export const CAMPUS_PATHS = {
   courseRatings: (courseId: string) => `/api/v2/courses/${courseId}/ratings`,
   courseRating: (ratingId: string) => `/api/v2/ratings/${ratingId}`,
   feedback: '/api/v2/feedback',
+  secondhandFeedback: '/api/v2/feedback/secondhand',
+  feedbackFollowUp: (id: string) => `/api/v2/feedback/${encodeURIComponent(id)}/follow-up`,
   campuses: '/api/v2/campuses',
   // M2 账号封禁申诉（公开写：封禁账号无法登录，申诉须在拿令牌之前提交）
   accountAppeals: '/api/v2/account-appeals',
   // V109 公开协议/政策文档（免登录，只回 PUBLISHED；DRAFT/OFFLINE/未登记 docKey 一律 404）
   agreement: (docKey: string) => `/api/v2/agreements/${docKey}`,
+  agreements: '/api/v2/agreements',
 } as const
 
 // ---------- 公开协议/政策文档（V109，注册页与登录弹窗在拿到令牌前就要展示） ----------
 
 export type PublicAgreement = Schemas['AgreementDocument']
+export type PublicAgreementList = Schemas['PublicAgreementListResponse']
+
+/** 已发布协议/规则目录；游标分页。 */
+export function listPublicAgreements(cursor?: string, category?: string, options?: RequestOptions): Promise<PublicAgreementList> {
+  return apiClient.get<PublicAgreementList>(CAMPUS_PATHS.agreements,
+    { limit: 50, ...(cursor ? { cursor } : {}), ...(category ? { category } : {}) }, { anonymous: true, ...options })
+}
 
 /**
  * 公开协议文档（GET /api/v2/agreements/{docKey}）：免登录，只回 PUBLISHED。
@@ -191,6 +203,18 @@ export function listBoards(query: { cursor?: string; limit?: number } = {}): Pro
  */
 export function submitFeedback(body: FeedbackCreateRequest, options?: RequestOptions): Promise<Feedback> {
   return apiClient.post<Feedback>(CAMPUS_PATHS.feedback, body, options)
+}
+
+export function submitSecondhandFeedback(body: Schemas['LinkedFeedbackCreateRequest']): Promise<Feedback> {
+  return apiClient.post<Feedback>(CAMPUS_PATHS.secondhandFeedback, body)
+}
+
+export function getFeedbackFollowUp(id: string): Promise<FeedbackFollowUp> {
+  return apiClient.get<FeedbackFollowUp>(CAMPUS_PATHS.feedbackFollowUp(id), undefined, { skipCache: true })
+}
+
+export function supplementFeedback(id: string, body: Schemas['FeedbackSupplementRequest'], options?: RequestOptions): Promise<Schemas['FeedbackSupplement']> {
+  return apiClient.post<Schemas['FeedbackSupplement']>(CAMPUS_PATHS.feedbackFollowUp(id), body, options)
 }
 
 /** 账号封禁申诉回执（M2）：只回工单号/状态/时间，不透露账号是否存在。 */

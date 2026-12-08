@@ -125,7 +125,7 @@
       <el-form label-width="128px">
         <el-form-item :label="t('admin.v2.approvals.formAction')">
           <el-select v-model="createForm.action" class="v2-approvals__wide" data-testid="approval-create-action">
-            <el-option v-for="value in APPROVAL_ACTION_DOMAIN" :key="value" :value="value" :label="approvalActionText(value)" />
+            <el-option v-for="value in createActions" :key="value" :value="value" :label="approvalActionText(value)" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('admin.v2.approvals.formTargetType')">
@@ -167,6 +167,8 @@
                 data-testid="approval-decision-comment"
                 :placeholder="t('admin.v2.approvals.commentPlaceholder')" />
       <p v-if="decisionError" class="v2-approvals__phase--error">{{ decisionError }}</p>
+      <p v-if="decisionLoading">{{ t('admin.v2.common.loading') }}</p>
+      <ApprovalImpact v-else-if="decisionRow && isErrandApproval(decisionRow)" :commitment="decisionRow.errandCommitment" :action-label="approvalActionText" />
       <template #footer>
         <el-button :disabled="decisionSubmitting" @click="decisionVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button :type="decisionKind === 'APPROVE' ? 'success' : 'danger'" :loading="decisionSubmitting"
@@ -178,6 +180,7 @@
 
     <el-drawer v-model="detailVisible" :title="t('admin.v2.approvals.detailTitle')" size="560px">
       <template v-if="detail">
+        <ApprovalImpact v-if="isErrandApproval(detail)" :commitment="detail.errandCommitment" :action-label="approvalActionText" />
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item :label="t('admin.v2.approvals.colAction')">{{ approvalActionText(detail.action) }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.approvals.colState')">{{ approvalStateText(detail.state) }}</el-descriptions-item>
@@ -224,7 +227,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
@@ -232,6 +235,8 @@ import {
   type AdminApproval, type AdminApprovalCreateRequest, type AdminApprovalState, type AdminApprovalSummary,
 } from '../../api/admin'
 import { APPROVAL_ACTION_DOMAIN, APPROVAL_STATE_DOMAIN, formatMoneyMinor, formatRfc3339 } from '../shared/format'
+import { verificationSession } from '../../api/session'
+import { ApprovalImpact } from './impact'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 
@@ -250,6 +255,10 @@ const list = useCursorList<AdminApproval, {
     ...(actionFilter.value ? { action: actionFilter.value } : {}),
   }),
 })
+
+/** 筛选进了服务端查询 ⇒ 改条件必须重打服务端并丢弃旧游标（与 withdrawals 同款）：
+ *  否则列表还停在旧条件的行上，而"加载更多"会用新条件拼旧游标，翻页错乱。 */
+watch([stateFilter, actionFilter], () => void list.reload())
 
 /**
  * 待复核存量汇总（GET /admin/approvals/summary）：与侧栏角标同口径（只数未过期的 PENDING）。
@@ -328,6 +337,10 @@ function targetTypeText(value: string | undefined): string {
   }
 }
 
+function isErrandApproval(row: AdminApproval): boolean {
+  return row.targetType.toLowerCase() === 'errand_order'
+}
+
 function approvalActionText(value: string): string {
   switch (value) {
     case 'FORCE_REFUND':
@@ -344,6 +357,14 @@ function approvalActionText(value: string): string {
       return t('admin.v2.approvals.actionArbitrate')
     case 'ARBITRATION_EXECUTE':
       return t('admin.v2.approvals.actionEnforce')
+    case 'ERRAND_CONFIRM_DISPUTE_UPHOLD':
+      return t('admin.v2.approvals.confirmUphold')
+    case 'ERRAND_CONFIRM_DISPUTE_REJECT':
+      return t('admin.v2.approvals.confirmReject')
+    case 'ERRAND_POSTSALE_DISPUTE_UPHOLD':
+      return t('admin.v2.approvals.postSaleUphold')
+    case 'ERRAND_POSTSALE_DISPUTE_REJECT':
+      return t('admin.v2.approvals.postSaleReject')
     case 'ERRAND_DISPUTE_RESOLVE':
       return t('admin.v2.approvals.actionErrandDisputeResolve')
     case 'ERRAND_RIDER_DEFAULT':
@@ -389,6 +410,22 @@ const createForm = reactive<{
   reason: '',
 })
 
+const errandCreateActions = new Set<string>([
+  'FORCE_REFUND', 'ESCROW_RELEASE', 'ORDER_FORCE_COMPLETE', 'ORDER_FORCE_CANCEL', 'ERRAND_RIDER_DEFAULT',
+  'ERRAND_CONFIRM_DISPUTE_UPHOLD', 'ERRAND_CONFIRM_DISPUTE_REJECT',
+  'ERRAND_POSTSALE_DISPUTE_UPHOLD', 'ERRAND_POSTSALE_DISPUTE_REJECT',
+])
+const createActions = computed(() => APPROVAL_ACTION_DOMAIN.filter((action) =>
+  createForm.targetType === 'ERRAND_ORDER' ? errandCreateActions.has(action) : !action.startsWith('ERRAND_'),
+))
+
+watch(createActions, (actions) => {
+  if (!actions.includes(createForm.action)) {
+    createForm.action = 'FORCE_REFUND'
+    createForm.amountMinor = ''
+  }
+})
+
 /**
  * 审批金额与动作的对应关系必须与订单页一致，否则建出来的单永远对不上执行请求：
  * 强制退款恒带金额（必填）；仲裁裁决只有退款类结论带金额（可选，按裁决结论决定）；
@@ -408,6 +445,7 @@ watch(() => createForm.action, (action) => {
 })
 
 const createValid = computed(() => {
+  if (!createActions.value.includes(createForm.action)) return false
   if (!createForm.targetId.trim() || createForm.reason.trim().length < 2) return false
   const amount = createForm.amountMinor.trim()
   if (createForm.action === 'FORCE_REFUND' && amount === '') return false
@@ -460,40 +498,84 @@ const decisionError = ref('')
 const decisionKind = ref<'APPROVE' | 'REJECT'>('APPROVE')
 const decisionRow = ref<AdminApproval | null>(null)
 const decisionComment = ref('')
+const decisionLoading = ref(false)
+let decisionGeneration = 0
+let decisionSession = ''
+let decisionApprovalId = ''
+
+function decisionCurrent(generation: number, id: string): boolean {
+  return decisionVisible.value && generation === decisionGeneration
+    && id === decisionApprovalId && decisionSession === verificationSession()
+}
 
 const decisionTitle = computed(() => decisionKind.value === 'APPROVE'
   ? t('admin.v2.approvals.approveTitle')
   : t('admin.v2.approvals.rejectTitle'))
 
-const decisionValid = computed(() => decisionKind.value === 'APPROVE'
-  ? true
-  : decisionComment.value.trim().length >= 2)
+const decisionValid = computed(() => !!decisionRow.value && !decisionLoading.value
+  && (decisionKind.value === 'APPROVE' || decisionComment.value.trim().length >= 2))
 
-function openDecision(row: AdminApproval, kind: 'APPROVE' | 'REJECT'): void {
+async function openDecision(row: AdminApproval, kind: 'APPROVE' | 'REJECT'): Promise<void> {
+  const generation = ++decisionGeneration
+  decisionSession = verificationSession()
+  decisionApprovalId = row.id
+  decisionSubmitting.value = false
   decisionRow.value = row
   decisionKind.value = kind
   decisionComment.value = ''
   decisionError.value = ''
   decisionVisible.value = true
+  decisionLoading.value = isErrandApproval(row)
+  if (!decisionLoading.value) return
+  decisionRow.value = null
+  try {
+    const loaded = await getApproval(row.id, {
+      skipCache: true,
+      assertCurrent() {
+        if (!decisionCurrent(generation, row.id)) throw new Error('Approval review changed')
+      },
+    })
+    if (!decisionCurrent(generation, row.id)) return
+    if (loaded.id !== row.id || !isErrandApproval(loaded) || !isPending(loaded)) {
+      decisionError.value = t('admin.v2.approvals.reviewUnavailable')
+      return
+    }
+    decisionRow.value = loaded
+  } catch (cause) {
+    if (decisionCurrent(generation, row.id)) {
+      decisionError.value = describeActionFailure(cause)
+    }
+  } finally {
+    if (decisionCurrent(generation, row.id)) decisionLoading.value = false
+  }
 }
 
 async function submitDecision(): Promise<void> {
   if (!decisionRow.value || !decisionValid.value || decisionSubmitting.value) return
+  const generation = decisionGeneration
+  const id = decisionRow.value.id
+  if (!decisionCurrent(generation, id)) return
   decisionSubmitting.value = true
   decisionError.value = ''
   try {
-    await decideApproval(decisionRow.value.id, {
+    await decideApproval(id, {
       decision: decisionKind.value,
       ...(decisionComment.value.trim() === '' ? {} : { comment: decisionComment.value.trim() }),
+    }, {
+      assertCurrent() {
+        if (!decisionCurrent(generation, id)) throw new Error('Approval review changed')
+      },
     })
+    if (!decisionCurrent(generation, id)) return
+    decisionSubmitting.value = false
     decisionVisible.value = false
     ElMessage.success(t('admin.v2.approvals.decided'))
     await list.reload()
     await loadSummary()
   } catch (cause) {
-    decisionError.value = describeActionFailure(cause)
+    if (decisionCurrent(generation, id)) decisionError.value = describeActionFailure(cause)
   } finally {
-    decisionSubmitting.value = false
+    if (decisionCurrent(generation, id)) decisionSubmitting.value = false
   }
 }
 
@@ -506,18 +588,39 @@ let detailGeneration = 0
 
 async function openDetail(row: AdminApproval): Promise<void> {
   const generation = ++detailGeneration
+  const session = verificationSession()
+  const current = () => detailVisible.value && generation === detailGeneration && session === verificationSession()
   detail.value = null
   detailVisible.value = true
   try {
-    const loaded = await getApproval(row.id)
-    if (generation !== detailGeneration) return
+    const loaded = await getApproval(row.id, {
+      skipCache: true,
+      assertCurrent() {
+        if (!current()) throw new Error('Approval detail changed')
+      },
+    })
+    if (!current()) return
+    if (loaded.id !== row.id) throw new Error(t('admin.v2.approvals.reviewUnavailable'))
     detail.value = loaded
   } catch (cause) {
-    if (generation !== detailGeneration) return
+    if (!current()) return
     detailVisible.value = false
     ElMessage.error(describeActionFailure(cause))
   }
 }
+function closeApprovalWindows(): void {
+  decisionGeneration++
+  detailGeneration++
+  decisionVisible.value = false
+  detailVisible.value = false
+  decisionRow.value = null
+  detail.value = null
+  decisionLoading.value = false
+  decisionSubmitting.value = false
+}
+
+onDeactivated(closeApprovalWindows)
+onUnmounted(closeApprovalWindows)
 </script>
 
 <style scoped>

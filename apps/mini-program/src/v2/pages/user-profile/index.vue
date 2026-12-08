@@ -22,11 +22,12 @@
               <view v-if="isVerified" class="feige-i feige-i-verified-blue v2-user__verified" />
             </view>
             <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
-            <!-- Threads 式计数行：关注/粉丝可点进列表页；好评率外显（无评价不显示数字） -->
+            <!-- 关注/粉丝可点进列表页；二手来源只展示完成卖单数。 -->
             <view class="v2-user__counts">
               <text class="v2-user__count" @tap="openFollows('FOLLOWING')"><text class="v2-user__count-num">{{ followingCount }}</text> {{ t('mini.common.followingLabel') }}</text>
               <text class="v2-user__count" @tap="openFollows('FOLLOWERS')"><text class="v2-user__count-num">{{ followersCount }}</text> {{ t('mini.common.followersLabel') }}</text>
-              <text v-if="ratingSummary" class="v2-user__count v2-user__count--rating">
+              <text v-if="secondhandSource && sellerSummary" class="v2-user__count">{{ t('mini.secondhandOrder.soldCountLine', { count: sellerSummary.soldCount }) }}</text>
+              <text v-else-if="ratingSummary" class="v2-user__count v2-user__count--rating">
                 {{ ratingSummary.totalCount > 0
                   ? t('mini.growth.ratingValue', { rate: Math.round(ratingSummary.rate), n: ratingSummary.totalCount })
                   : t('mini.growth.noRating') }}
@@ -89,32 +90,40 @@
         :copy="t('mini.userProfile.emptyFeedCopy')"
       />
       <view v-else class="v2-user__list">
-        <view v-for="item in items" :key="item.id" class="v2-user__item" @tap="openDetail(item.id)">
-          <view class="v2-user__item-head">
-            <text class="v2-user__item-author">{{ item.author?.handle ?? t('mini.tpl.campus-classmate') }}</text>
-            <text class="v2-user__item-time">{{ item.boardName || t('mini.tpl.campus-square') }} · {{ relativeTimeCn(item.createdAt) }}</text>
-            <!-- 非公开态（审核中/已下架）只对作者可见：服务端 statusGate 放行作者、其余读者一律拒，
-                 故他人视角这一枚永不出现，模板无需再判身份 -->
-            <text v-if="!isPublicContentState(item.state)" class="v2-user__item-state">{{ contentStateLabel(item.state) }}</text>
-          </view>
-          <text v-if="item.title" class="v2-user__item-title">{{ item.title }}</text>
-          <text class="v2-user__item-body">{{ bodyOf(item) }}</text>
-          <!-- 操作行：与 feed 同一图标语言（Threads 线性图标 + 计数，0 计数隐藏） -->
-          <view class="v2-user__item-stats">
-            <view class="v2-user__item-act">
-              <view class="feige-i feige-i-heart-gray v2-user__item-act-icon" />
-              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.reactionCount) }}</text>
+        <!-- 帖子简卡收口（2026-11-15）：标题/正文/状态 pill 归 FeigePostCard；
+             handle+板块·相对时间行与互动行仍归本页（#head/#foot 插槽） -->
+        <FeigePostCard
+          v-for="item in items"
+          :key="item.id"
+          class="v2-user__item"
+          :item="item"
+          :body-clamp="3"
+          @open="openDetail(item.id)"
+        >
+          <template #head>
+            <view class="v2-user__item-head">
+              <text class="v2-user__item-author">{{ item.author?.handle ?? t('mini.tpl.campus-classmate') }}</text>
+              <text class="v2-user__item-time">{{ item.boardName || t('mini.tpl.campus-square') }} · {{ relativeTimeCn(item.createdAt) }}</text>
             </view>
-            <view class="v2-user__item-act">
-              <view class="feige-i feige-i-comment-gray v2-user__item-act-icon" />
-              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.commentCount) }}</text>
+          </template>
+          <template #foot>
+            <!-- 操作行：与 feed 同一图标语言（Threads 线性图标 + 计数，0 计数隐藏） -->
+            <view class="v2-user__item-stats">
+              <view class="v2-user__item-act">
+                <view class="feige-i feige-i-heart-gray v2-user__item-act-icon" />
+                <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.reactionCount) }}</text>
+              </view>
+              <view class="v2-user__item-act">
+                <view class="feige-i feige-i-comment-gray v2-user__item-act-icon" />
+                <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.commentCount) }}</text>
+              </view>
+              <view class="v2-user__item-act">
+                <view class="feige-i feige-i-repost-gray v2-user__item-act-icon" />
+                <text v-if="(item.stats?.repostCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.repostCount) }}</text>
+              </view>
             </view>
-            <view class="v2-user__item-act">
-              <view class="feige-i feige-i-repost-gray v2-user__item-act-icon" />
-              <text v-if="(item.stats?.repostCount ?? 0) > 0" class="v2-user__item-act-count">{{ formatCount(item.stats?.repostCount) }}</text>
-            </view>
-          </view>
-        </view>
+          </template>
+        </FeigePostCard>
       </view>
 
       <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
@@ -145,6 +154,7 @@
       @select="handleReportAction"
       @close="reportSheetOpen = false"
     />
+    <LowcodeShell page-key="user-profile-bottom-slot" />
   </view>
 </template>
 
@@ -168,15 +178,16 @@ import { feigeToast } from '../../shared/toast'
 import { createDmConversation, getMediaDownloadUrl, getPublicUserProfile, getUserRelationship, listBlockedUsers, listFollows, reportUser, setFollow, setUserBlocked, userContentsPager } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
-import { listUserListings, getUserRating } from '../../services/api/trade'
-import type { SecondhandListing, UserRatingSummary } from '../../services/api/trade'
+import { listUserListings, getUserRating, getSellerSummary } from '../../services/api/trade'
+import type { SecondhandListing, SecondhandSellerSummary, UserRatingSummary } from '../../services/api/trade'
 import { me } from '../../services/api/identity'
 // R-15 第三刀：当前 viewer 只读消费 session store（有缓存则不重复拉 me()；无缓存保持原逻辑）。
 import { useSessionStore } from '../../stores/session'
-import { errorTextOf, formatCount, relativeTimeCn, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatCount, relativeTimeCn, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromProfile } from '../shared/account-restriction'
-import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
+import { contentDetailPath } from '../shared/content-status'
 import { REPORT_REASONS, reportReasonLabel, type ReportReasonValue } from '../shared/report-reasons'
+import { isReportInCooldown, markReportSubmitted } from '../shared/report-guard'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../shared/FeigeEmpty.vue'
 import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
@@ -184,6 +195,7 @@ import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 import FeigeImage from '../shared/FeigeImage.vue'
 import FeigeAvatar from '../shared/FeigeAvatar.vue'
+import FeigePostCard from '../shared/FeigePostCard.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -233,6 +245,11 @@ async function openBlockSheet(): Promise<void> {
 async function handleBlockAction(key: string): Promise<void> {
   if (key === 'report') {
     // 举报走独立向导（原因枚举与内容/评论举报同源），不套用拉黑那条确认框
+    // 与内容/信息流/聊天入口同口径：60s 本地冷却窗内先提示，服务端 429 由信封文案兜底（AJ2-02 / LD-07）。
+    if (isReportInCooldown()) {
+      feigeToast(t('mini.feed.reportCooldownHint'))
+      return
+    }
     reportSheetOpen.value = true
     return
   }
@@ -278,6 +295,7 @@ async function handleReportAction(reasonKey: string): Promise<void> {
   reportSubmitting.value = true
   try {
     const receipt = await reportUser(userId.value, { reason: picked.value as ReportReasonValue })
+    markReportSubmitted()
     feigeToast(receipt.status === 'RECEIVED' ? t('mini.tpl.report-accepted') : t('mini.common.reportSubmitted'))
   } catch (cause) {
     feigeToast(errorTextOf(cause, t('mini.common.reportFailed')))
@@ -292,6 +310,10 @@ let loadGeneration = 0
 const userId = computed(() => {
   const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
   return params?.userId ?? ''
+})
+const secondhandSource = computed(() => {
+  const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
+  return params?.source === 'SECONDHAND'
 })
 
 const isSelf = computed(() => Boolean(selfUserId.value) && selfUserId.value === userId.value)
@@ -338,6 +360,7 @@ const followersCount = ref('0')
 // 好评率外显（GET /users/{id}/rating，契约已登记 UserRatingSummary）。
 // 失败/无评价都不渲染数字行：loading 期为 null，有响应但 totalCount=0 显示"暂无评价"。
 const ratingSummary = ref<UserRatingSummary | null>(null)
+const sellerSummary = ref<SecondhandSellerSummary | null>(null)
 
 /** 精确计数展示：0 显示 "0"（不能像 formatCount 那样返回空串，否则" 粉丝"前面没有数字）。 */
 function exactCount(value: unknown): string {
@@ -347,11 +370,10 @@ function exactCount(value: unknown): string {
 
 async function loadCounts(): Promise<void> {
   if (!userId.value) return
-  const [relationship, followingPage, ratingPage] = await Promise.allSettled([
+  const [relationship, followingPage] = await Promise.allSettled([
     getUserRelationship(userId.value),
     // limit 取 1：只为拿 total 计数，不需要真的拉一页条目（契约 total 与分页无关）
     listFollows({ userId: userId.value, relation: 'FOLLOWING', limit: 1 }),
-    getUserRating(userId.value),
   ])
   // 关注态同样只认服务端关系聚合：它决定按钮文案与点击后的动作方向，
   // 漏读会让已关注用户永远看到"关注"（点一次是重复关注，取消要按两次）。
@@ -365,18 +387,26 @@ async function loadCounts(): Promise<void> {
   followingCount.value = followingPage.status === 'fulfilled'
     ? exactCount(followingPage.value?.total)
     : '0'
-  // 好评率：失败静默降级为不展示（null），不拖垮主页；有响应但无评价则显示"暂无评价"
-  ratingSummary.value = ratingPage.status === 'fulfilled' ? ratingPage.value : null
+  if (secondhandSource.value) {
+    ratingSummary.value = null
+    try {
+      sellerSummary.value = await getSellerSummary(userId.value)
+    } catch {
+      sellerSummary.value = null
+    }
+  } else {
+    sellerSummary.value = null
+    try {
+      ratingSummary.value = await getUserRating(userId.value)
+    } catch {
+      ratingSummary.value = null
+    }
+  }
 }
 
 function openFollows(relation: 'FOLLOWING' | 'FOLLOWERS'): void {
   if (!userId.value) return
   void Taro.navigateTo?.({ url: `/v2/pages-trade/follows/index?userId=${userId.value}&relation=${relation}` })
-}
-
-function bodyOf(item: Content): string {
-  if (item.accessGranted === false) return studentVerifyGuideText()
-  return item.excerpt || item.body || ''
 }
 
 // ---------- 在售橱窗（#3）：与帖子流互不阻塞，失败降级为不展示 ----------
@@ -551,7 +581,6 @@ defineExpose({
   openDetail,
   toggleFollow,
   startDm,
-  bodyOf,
   reportSheetOpen,
   reportActions,
   reportSubmitting,
@@ -576,6 +605,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-user {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 0;
   box-sizing: border-box;
@@ -654,7 +684,15 @@ onMounted(() => {
   &__showcase-head { display: flex; align-items: baseline; gap: 12rpx; padding: 0 28rpx 14rpx; }
   &__showcase-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__showcase-count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-  &__showcase-scroll { width: 100%; white-space: nowrap; }
+  &__showcase-scroll {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
   &__showcase-track { display: inline-flex; gap: 14rpx; padding: 4rpx 28rpx 12rpx; }
   &__goods {
     display: inline-flex; flex-direction: column; gap: 8rpx;
@@ -669,27 +707,20 @@ onMounted(() => {
   &__goods-title {
     width: 100%;
     font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.4;
+    word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
     white-space: normal; box-sizing: border-box;
   }
   &__goods-price { font-size: calc(26rpx * var(--feige-font-scale, 1)); }
-  /* 帖子流：Threads 式分隔线列表 */
+  /* 帖子流：Threads 式分隔线列表。条目容器形制与标题/正文/状态徽标已归
+     pages/shared/FeigePostCard.vue；通栏内边距是本页列表的上下文版式，
+     经外壳类 v2-user__item（class fallthrough 落在组件根上）以后代选择器覆盖
+     组件 flat 形制的默认 padding（两条类名的特异性压过组件单类，与样式注入顺序无关）。 */
   &__list { display: flex; flex-direction: column; border-top: var(--feige-divider-width) solid var(--feige-divider-color); }
-  &__item { padding: 24rpx 28rpx; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); display: flex; flex-direction: column; gap: 10rpx; }
+  &__list .v2-user__item { padding: 24rpx 28rpx; gap: 10rpx; }
   &__item-head { display: flex; align-items: center; gap: 12rpx; }
   &__item-author { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__item-time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-  /* 非公开态徽标（仅作者可见）：推到行尾，与时间区分开 */
-  &__item-state {
-    margin-left: auto; padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
-    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-    font-size: calc(24rpx * var(--feige-font-scale, 1));
-  }
-  &__item-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-  &__item-body {
-    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
-  }
   /* 操作行：与 feed 同一图标语言（Threads 线性图标 + 计数） */
   &__item-stats { display: flex; align-items: center; gap: 44rpx; }
   &__item-act { display: inline-flex; align-items: center; gap: 10rpx; }

@@ -187,3 +187,6 @@ export function canRetryOn401(method: string, url: string): boolean {
   if (url.includes('/v2/auth/')) return false
   return true
 }
+
+// ============ 我的页菜单跨端契约 ============
+export * from './profile-menu'

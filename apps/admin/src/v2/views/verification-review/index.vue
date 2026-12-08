@@ -12,6 +12,12 @@
             <el-option :label="t('admin.v2.verification.revoked')" value="REVOKED" />
             <el-option :label="t('admin.v2.verification.all')" value="" />
           </el-select>
+          <el-select v-model="materialFilter" clearable :placeholder="t('admin.v2.verification.colEvidence')" class="v2-verification-review__select" @change="reload">
+            <el-option :label="t('admin.v2.verification.missingMaterial')" value="MISSING" />
+            <el-option :label="t('admin.v2.verification.viewEvidence')" value="READY" />
+            <el-option :label="t('admin.v2.verification.purgedMaterial')" value="PURGED" />
+            <el-option :label="t('admin.v2.verification.legacyMaterial')" value="LEGACY_UNCONFIRMED" />
+          </el-select>
           <el-button :disabled="phase === 'loading' || phase === 'submitting'" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
@@ -28,29 +34,29 @@
           <!-- 2026-11-13：11 列 1740 压进 1082 会把「审核时限 / 结论」整块切在固定列底下。
                不删事实，改合并同义列：版本并入学号、审核结论并入状态、认证有效期并入审核时限。
                结果 8 列 1075，全部单行可读。 -->
-          <el-table-column :label="t('admin.v2.verification.colStudentNumber')" min-width="130">
+          <el-table-column :label="t('admin.v2.verification.colStudentNumber')" min-width="112">
             <template #default="{ row }">
               <div class="v2-verification-review__stack">
                 <span>{{ asRow(row).studentNumberMasked ?? '—' }}</span>
                 <span class="v2-verification-review__sub" :title="t('admin.v2.verification.colVersion')">
-                  v{{ asRow(row).version ?? '—' }}
+                  v{{ asRow(row).version ?? '—' }} · {{ t('admin.v2.verification.colEvidence') }} v{{ asRow(row).evidenceVersion ?? 0 }}
                 </span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colType')" width="168" show-overflow-tooltip>
+          <el-table-column :label="t('admin.v2.verification.colType')" width="112" show-overflow-tooltip>
             <template #default="{ row }">{{ verificationTypeText(asRow(row).verificationType) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.verification.colEvidence')" width="80">
             <!-- V69：hasEvidence=true 才有可读的凭证材料（一次性上传槽）；免材料通道与 V69 之前的历史行
                  恒为 false——显示 '—' 是事实，不是缺功能。 -->
             <template #default="{ row }">
-              <el-button v-if="asRow(row).hasEvidence" link type="primary" size="small"
+              <el-button v-if="asRow(row).hasEvidence && asRow(row).evidenceProgress === 'READY'" link type="primary" size="small"
                          :disabled="phase === 'submitting'" @click="openEvidence(asRow(row))">{{ t('admin.v2.verification.viewEvidence') }}</el-button>
-              <span v-else class="v2-verification-review__noop">—</span>
+              <span v-else class="v2-verification-review__sub">{{ materialLabel(asRow(row)) }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colState')" min-width="156">
+          <el-table-column :label="t('admin.v2.common.colState')" min-width="112">
             <template #default="{ row }">
               <div class="v2-verification-review__stack">
                 <el-tag :type="verificationStatusTag(asRow(row).status)">{{ verificationStatusText(asRow(row).status) }}</el-tag>
@@ -62,11 +68,11 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="110">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="104">
             <!-- 跨校可见性由服务端决定，本页不下发任何租户入参，只呈现响应里的 tenantId -->
             <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.verification.colSubmittedAt')" min-width="135">
+          <el-table-column :label="t('admin.v2.verification.colSubmittedAt')" min-width="110">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.verification.colDeadline')" min-width="132">
@@ -85,11 +91,11 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="150" fixed="right"
+          <el-table-column :label="t('admin.v2.common.colActions')" width="120" fixed="right"
                            class-name="v2-verification-review__actions-col">
             <template #default="{ row }">
               <template v-if="asRow(row).status === 'PENDING'">
-                <el-button link type="success" size="small" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'APPROVE')">{{ t('admin.v2.contentReview.approve') }}</el-button>
+                <el-button link type="success" size="small" :disabled="phase === 'submitting' || !canApprove(asRow(row))" @click="openAction(asRow(row), 'APPROVE')">{{ t('admin.v2.contentReview.approve') }}</el-button>
                 <el-button link type="warning" size="small" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'REJECT')">{{ t('admin.v2.contentReview.reject') }}</el-button>
               </template>
               <el-button
@@ -127,6 +133,9 @@
         </el-form-item>
 
 
+        <el-form-item v-if="activeAction === 'REJECT' && (activeRow?.evidenceProgress === 'READY' || form.byEvidence)">
+          <el-checkbox v-model="form.byEvidence">{{ t('admin.v2.verificationReview.rejectByEvidence') }}</el-checkbox>
+        </el-form-item>
         <el-form-item v-if="activeAction === 'REJECT'" :label="t('admin.v2.verification.labelRejectReason')">
           <el-select v-model="form.reason" class="v2-verification-review__reason">
             <el-option v-for="item in REJECT_REASONS" :key="item.value" :label="item.label" :value="item.value" />
@@ -154,7 +163,7 @@
 
       <template #footer>
         <el-button :disabled="phase === 'submitting'" @click="cancelAction">{{ t('admin.v2.common.cancel') }}</el-button>
-        <el-button type="primary" :disabled="phase === 'submitting'" @click="confirmAction">{{ confirmButtonText }}</el-button>
+        <el-button type="primary" :disabled="phase === 'submitting' || ((activeAction === 'APPROVE' || (activeAction === 'REJECT' && form.byEvidence)) && (!activeRow || !canApprove(activeRow)))" @click="confirmAction">{{ confirmButtonText }}</el-button>
       </template>
     </el-dialog>
 
@@ -162,8 +171,12 @@
     <el-dialog v-model="evidenceVisible" :title="t('admin.v2.verification.evidenceTitle')" width="560px">
       <p v-if="evidenceLoading" class="v2-verification-review__note">{{ t('admin.v2.common.loading') }}</p>
       <template v-else-if="evidenceUrl">
-        <el-image :src="evidenceUrl" fit="contain" :preview-src-list="[evidenceUrl]" hide-on-click-modal
-                  class="v2-verification-review__evidence" />
+        <el-image :key="evidenceUrl" :src="evidenceUrl" fit="contain" :preview-src-list="[evidenceUrl]" hide-on-click-modal class="v2-verification-review__evidence" @load="evidenceLoaded"
+                  @error="clearPreview">
+          <template #error>
+            <div class="v2-verification-review__evidence-error">{{ t('admin.v2.contentReview.mediaLoadFailed') }}</div>
+          </template>
+        </el-image>
         <p class="v2-verification-review__dialog-note">{{ t('admin.v2.verification.evidenceExpiresHint', { time: formatRfc3339(evidenceExpiresAt) }) }}</p>
       </template>
       <template #footer>
@@ -192,12 +205,13 @@
  * 租户上下文取会话（access token），本页不接受任何 schoolId 入参（客户端会直接拒绝）；
  * 幂等键由 V2 客户端生成并在重试中复用，同一动作不会二次提交。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { approveVerification, getVerificationEvidenceUrl, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
 import type { StudentVerification } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
+import { verificationSession } from '../../api/session'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
 import type { TagType } from '../shared/format'
 import { describeFailure, describeLoadFailure, presentError } from '../shared/errors'
@@ -260,7 +274,8 @@ let deadlineTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   deadlineTimer = setInterval(() => {
     now.value = Date.now()
-  }, 60_000)
+    if (!currentSession()) void reload()
+  }, 500)
 })
 
 onBeforeUnmount(() => {
@@ -289,21 +304,74 @@ function deadlineCell(row: StudentVerification): { text: string; type: TagType }
 
 // ---------- 凭证原图（V69）：短时签名 URL 按请求签发，绝不进日志 ----------
 
+let alive = true
+let listEpoch = 0
+let previewEpoch = 0
+let activeSession = verificationSession()
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+const preview = ref<{ id: string; app: number; version: number; token: string; loaded: boolean; session: string } | null>(null)
+let pendingDraft: { id: string; action: ReviewAction; reason: string; byEvidence: boolean; note: string; expiresAt: string } | null = null
+function currentSession() { return alive && activeSession === verificationSession() }
+function writeGuard() {
+  const captured = activeSession
+  return { assertCurrent() {
+    if (!currentSession() || captured !== activeSession) throw new Error('Review session changed')
+  } }
+}
+function clearPreview() {
+  previewEpoch++
+  clearTimeout(expiryTimer)
+  preview.value = null
+  evidenceUrl.value = ''
+  evidenceExpiresAt.value = ''
+  evidenceLoading.value = false
+}
+function evidenceLoaded(event: Event) {
+  if (evidenceVisible.value && preview.value && currentSession() && (event.target as HTMLImageElement)?.getAttribute('src') === evidenceUrl.value) {
+    preview.value.loaded = true
+  }
+}
+function canApprove(row: StudentVerification) {
+  const seen = preview.value
+  return !!seen?.loaded && currentSession() && seen.session === activeSession && seen.id === row.id
+    && row.evidenceProgress === 'READY' && row.version === seen.app && row.currentEvidenceVersion === seen.version
+    && row.evidenceVersion === seen.version && Date.parse(evidenceExpiresAt.value) > Date.now()
+}
+function materialLabel(row: StudentVerification) {
+  if (row.evidenceProgress === 'PURGED') return t('admin.v2.verification.purgedMaterial')
+  if (row.evidenceProgress === 'NOT_REQUIRED') return '—'
+  return row.evidenceProgress === 'LEGACY_UNCONFIRMED' ? t('admin.v2.verification.legacyMaterial') : t('admin.v2.verification.missingMaterial')
+}
+onBeforeUnmount(() => { alive = false; clearPreview() })
+
 const evidenceVisible = ref(false)
+watch(evidenceVisible, visible => {
+  if (!visible && !preview.value?.loaded) clearPreview()
+}, { flush: 'sync' })
 const evidenceLoading = ref(false)
 const evidenceUrl = ref('')
 const evidenceExpiresAt = ref('')
 
 async function openEvidence(row: StudentVerification): Promise<void> {
+  if (!currentSession() || row.evidenceProgress !== 'READY' || !row.currentEvidenceVersion) return
+  clearPreview()
+  const epoch = previewEpoch
+  const current = () => currentSession() && epoch === previewEpoch
   evidenceVisible.value = true
   evidenceLoading.value = true
   evidenceUrl.value = ''
   evidenceExpiresAt.value = ''
   try {
-    const view = await getVerificationEvidenceUrl(row.id, { skipCache: true })
+    const view = await getVerificationEvidenceUrl(row.id, row.currentEvidenceVersion, { skipCache: true, ...writeGuard() })
+    if (!current() || view.applicationVersion !== row.version || view.evidenceVersion !== row.currentEvidenceVersion) return
+    const delay = Date.parse(view.expiresAt) - Date.now()
+    if (!(delay > 0)) return
+    preview.value = { id: row.id, app: view.applicationVersion, version: view.evidenceVersion, token: view.reviewEvidenceToken, loaded: false, session: activeSession }
+    expiryTimer = setTimeout(clearPreview, delay)
     evidenceUrl.value = view.url
     evidenceExpiresAt.value = view.expiresAt
   } catch (cause) {
+    if (!current()) return
     evidenceVisible.value = false
     if (presentError(cause).kind === 'capability') {
       // 503 说的是这套房没有对象存储出口（默认部署 OSS_ENABLED=false 就落在这一格），
@@ -314,7 +382,7 @@ async function openEvidence(row: StudentVerification): Promise<void> {
       ElMessage.error(t('admin.v2.verificationReview.evidenceMissing'))
     }
   } finally {
-    evidenceLoading.value = false
+    if (current()) evidenceLoading.value = false
   }
 }
 
@@ -335,6 +403,7 @@ const hasMore = ref(false)
 const nextCursor = ref<string | null>(null)
 /** '' 表示不过滤（契约里 status 是可选查询参数）。 */
 const statusFilter = ref('PENDING')
+const materialFilter = ref('')
 
 /** 行内缺 version 的拦截计数：契约保证下发 version，出现该计数即服务端违约，必须暴露。 */
 const blockedMissingVersionCount = ref(0)
@@ -346,6 +415,7 @@ const activeAction = ref<ReviewAction | null>(null)
 /** 打开弹窗那一刻的行快照：expectedVersion 与之绑定，列表刷新不影响已打开的提交语义。 */
 const activeRow = ref<StudentVerification | null>(null)
 const form = ref({
+  byEvidence: false,
   note: '',
   reason: '',
   expiresAt: '',
@@ -370,33 +440,51 @@ const confirmButtonText = computed(() => {
 })
 
 async function reload(): Promise<void> {
+  if (!currentSession()) {
+    activeSession = verificationSession()
+    pendingDraft = null
+    cancelAction()
+    rows.value = []
+  }
+  clearPreview()
+  const requestEpoch = ++listEpoch
   phase.value = 'loading'
   errorText.value = ''
   nextCursor.value = null
   try {
-    const page = await listAdminVerifications({ status: statusFilter.value || undefined, limit: 20 })
+    const page = await listAdminVerifications({ status: statusFilter.value || undefined, evidenceProgress: materialFilter.value || undefined, limit: 20 })
+    if (!currentSession() || requestEpoch !== listEpoch) return
     rows.value = page.items
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
     phase.value = page.items.length === 0 ? 'empty' : 'success'
   } catch (cause) {
+    if (!currentSession() || requestEpoch !== listEpoch) return
     errorText.value = describeLoadFailure(cause)
     phase.value = 'error'
   }
 }
 
 async function loadMore(): Promise<void> {
-  if (!nextCursor.value || phase.value === 'submitting') return
+  const cursor = nextCursor.value
+  if (!cursor || phase.value === 'submitting' || !currentSession()) return
+  const epoch = listEpoch
+  const status = statusFilter.value
+  const progress = materialFilter.value
+  const current = () => currentSession() && epoch === listEpoch && status === statusFilter.value && progress === materialFilter.value
   phase.value = 'submitting'
   try {
-    const page = await listAdminVerifications({ status: statusFilter.value || undefined, limit: 20, cursor: nextCursor.value })
+    const page = await listAdminVerifications({ status: status || undefined, evidenceProgress: progress || undefined, limit: 20, cursor }, {
+      assertCurrent() { if (!current() || cursor !== nextCursor.value) throw new Error('Review list changed') },
+    })
+    if (!current() || cursor !== nextCursor.value) return
     rows.value = [...rows.value, ...page.items]
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    ElMessage.error(describeLoadFailure(cause))
+    if (current()) ElMessage.error(describeLoadFailure(cause))
   } finally {
-    phase.value = rows.value.length > 0 ? 'success' : 'empty'
+    if (current()) phase.value = rows.value.length > 0 ? 'success' : 'empty'
   }
 }
 
@@ -414,9 +502,11 @@ function openAction(row: StudentVerification, action: ReviewAction): void {
     ElMessage.warning(t('admin.v2.verificationReview.stateNotActionable'))
     return
   }
+  if (action === 'APPROVE' && !canApprove(row)) return
   activeRow.value = row
   activeAction.value = action
-  form.value = { note: '', reason: '', expiresAt: '', otpCode: '' }
+  const saved = pendingDraft?.id === row.id && pendingDraft.action === action ? pendingDraft : null
+  form.value = { byEvidence: saved?.byEvidence ?? false, note: saved?.note ?? '', reason: saved?.reason ?? '', expiresAt: saved?.expiresAt ?? '', otpCode: '' }
   dialogVisible.value = true
 }
 
@@ -436,7 +526,7 @@ function isRevokeReason(value: string): value is RevokeReason {
 
 /** 校验通过后待提交的请求体：三个动作的契约类型互不相同，用可辨识联合逐一钉死。 */
 type PreparedRequest =
-  | { kind: 'APPROVE'; body: Schemas['AdminReviewRequest'] }
+  | { kind: 'APPROVE'; body: Schemas['VerificationApprovalRequest'] }
   | { kind: 'REJECT'; body: Schemas['AdminRejectRequest'] }
   | { kind: 'REVOKE'; body: Schemas['AdminRevokeRequest'] }
 
@@ -470,7 +560,8 @@ function prepareRequest(): PreparedRequest | null {
   }
 
   if (action === 'APPROVE') {
-    // AdminReviewRequest：note 必填（契约 minLength 2，进审计）
+    if (!canApprove(row) || !preview.value) return null
+    // VerificationApprovalRequest：note 必填（契约 minLength 2，进审计）
     if (note.length < 2) {
       ElMessage.warning(t('admin.v2.verificationReview.noteTooShort'))
       return null
@@ -484,6 +575,8 @@ function prepareRequest(): PreparedRequest | null {
       kind: 'APPROVE',
       body: {
         note,
+        expectedEvidenceVersion: preview.value.version,
+        reviewEvidenceToken: preview.value.token,
         expectedVersion: version,
         ...(expiresAt !== '' ? { expiresAt } : {}),
         ...(otpCode !== '' ? { otpCode } : {}),
@@ -498,9 +591,12 @@ function prepareRequest(): PreparedRequest | null {
       ElMessage.warning(t('admin.v2.verificationReview.rejectReasonRequired'))
       return null
     }
+    const seen = form.value.byEvidence && canApprove(row) ? preview.value : null
+    if (form.value.byEvidence && !seen) return null
     return {
       kind: 'REJECT',
       body: {
+        ...(seen ? { expectedEvidenceVersion: seen.version, reviewEvidenceToken: seen.token } : {}),
         reason,
         expectedVersion: version,
         ...(note !== '' ? { note } : {}),
@@ -533,14 +629,18 @@ async function confirmAction(): Promise<void> {
 
   phase.value = 'submitting'
   try {
+    const guard = writeGuard()
+    guard.assertCurrent()
     if (prepared.kind === 'APPROVE') {
-      await approveVerification(row.id, prepared.body)
+      await approveVerification(row.id, prepared.body, guard)
     } else if (prepared.kind === 'REJECT') {
-      await rejectVerification(row.id, prepared.body)
+      await rejectVerification(row.id, prepared.body, guard)
     } else {
-      await revokeVerification(row.id, prepared.body)
+      await revokeVerification(row.id, prepared.body, guard)
     }
 
+    guard.assertCurrent()
+    pendingDraft = null
     ElMessage.success(t('admin.v2.verificationReview.submittedToast', { action: confirmButtonText.value, version: String(prepared.body.expectedVersion) }))
     dialogVisible.value = false
     activeAction.value = null
@@ -548,7 +648,10 @@ async function confirmAction(): Promise<void> {
     await reload()
   } catch (cause) {
     phase.value = rows.value.length > 0 ? 'success' : 'empty'
-    if (cause instanceof V2ApiError && cause.code === OPTIMISTIC_LOCK_CONFLICT_CODE) {
+    if (!currentSession()) return
+    if (cause instanceof V2ApiError && (cause.code === OPTIMISTIC_LOCK_CONFLICT_CODE || (cause.httpStatus === 409 && (prepared.kind === 'APPROVE' || (prepared.kind === 'REJECT' && form.value.byEvidence))) || (cause.httpStatus === 403 && cause.code === 'ACCESS_DENIED'))) {
+      pendingDraft = { id: row.id, action: prepared.kind, byEvidence: form.value.byEvidence, reason: form.value.reason, note: form.value.note, expiresAt: form.value.expiresAt }
+      clearPreview()
       // 乐观锁冲突：别人的审核结论先落库了。明确告知、关掉弹窗、拉最新列表，
       // 绝不带着旧版本静默重试（那正是乐观锁要防的覆盖写）。
       conflictCount.value += 1
@@ -559,6 +662,7 @@ async function confirmAction(): Promise<void> {
       await reload()
       return
     }
+    if (cause instanceof V2ApiError && cause.httpStatus === 403) clearPreview()
     // 只呈现码与 trace：这条分支没刷新过列表，不能说"已刷新"那种话
     ElMessage.error(describeFailure(cause))
   }
@@ -660,5 +764,16 @@ onMounted(() => {
   width: 100%;
   max-height: 420px;
   border-radius: 8px;
+}
+.v2-verification-review__evidence-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 120px;
+  padding: 16px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 </style>

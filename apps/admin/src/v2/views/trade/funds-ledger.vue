@@ -93,7 +93,7 @@
         <el-table-column :label="t('admin.v2.exportDrawer.state')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
-              {{ row.state }}
+              {{ exportStateText(row.state) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -126,6 +126,7 @@ import { listAdminFundsLedger } from '../../api/admin'
 import {
   LEDGER_DIRECTION_DOMAIN,
   LEDGER_SOURCE_TYPE_DOMAIN,
+  exportStateText,
   formatMoneyMinor,
   formatRfc3339,
 } from '../shared/format'

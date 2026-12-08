@@ -239,7 +239,7 @@ class JooqContentRepositoryTest {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L), publishedRow(world, 8L, 4L));
         PublicId viewerId = PublicId.random();
         String cursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FOLLOWING,
-                true, PublicId.random());
+                true, false, PublicId.random());
 
         CursorPage<Content> page = repository.list(ContentListQuery.following(TENANT, viewerId, cursor, 1));
 
@@ -276,7 +276,7 @@ class JooqContentRepositoryTest {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
         PublicId cursorId = PublicId.random();
         String cursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FEED,
-                true, cursorId);
+                true, false, cursorId);
 
         repository.list(ContentListQuery.feed(TENANT, cursor, 10));
 
@@ -332,7 +332,7 @@ class JooqContentRepositoryTest {
     void hotCursorKeysetAndCrossStreamRejection() {
         db.enqueueRows(hotRow(42L), hotTuple(publishedRow(world, 7L, 3L), 42L));
         PublicId cursorId = PublicId.random();
-        String cursor = ContentValues.encodeHotCursor(TENANT, ContentListQuery.Scope.HOT, 42L, cursorId);
+        String cursor = ContentValues.encodeHotCursor(TENANT, ContentListQuery.Scope.HOT, 42L, false, cursorId);
 
         repository.hotList(ContentListQuery.hot(TENANT, cursor, 10));
 
@@ -341,7 +341,8 @@ class JooqContentRepositoryTest {
         assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), cursorId)).isTrue();
 
         // 时间线（pinned/id）游标翻热门流：流键不同，解码即拒，进不了 SQL。
-        String feedCursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FEED, true, cursorId);
+        String feedCursor = ContentValues.encodePinnedCursor(TENANT, ContentListQuery.Scope.FEED, true, false,
+                cursorId);
         assertRejected(ErrorCode.VALIDATION_FAILED, "游标与当前查询不匹配",
                 () -> repository.hotList(ContentListQuery.hot(TENANT, feedCursor, 10)));
     }

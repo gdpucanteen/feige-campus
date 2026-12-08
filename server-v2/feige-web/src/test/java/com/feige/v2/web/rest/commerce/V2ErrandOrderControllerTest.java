@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -77,6 +78,9 @@ class V2ErrandOrderControllerTest {
     private com.feige.v2.money.application.PaymentApplicationService payments;
     private com.feige.v2.money.application.WalletApplicationService wallets;
     private com.feige.v2.money.application.LedgerApplicationService ledger;
+    private com.feige.v2.content.port.AuthorQueryPort authors;
+    private com.feige.v2.web.rest.commerce.V2ErrandOrderController controller;
+    private com.feige.v2.commerce.application.ErrandRiderInviteService riderInvites;
     private MockMvc mvc;
 
     @BeforeEach
@@ -92,10 +96,16 @@ class V2ErrandOrderControllerTest {
         payments = mock(com.feige.v2.money.application.PaymentApplicationService.class);
         wallets = mock(com.feige.v2.money.application.WalletApplicationService.class);
         ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
-        mvc = V2CommerceEndpointHarness.mvc(
-                new V2ErrandOrderController(errands, evidence, locations, receiptCodes, fulfillmentConfigs,
-                        payments, wallets, ledger, authors(),
-                        com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L)),
+        authors = mock(com.feige.v2.content.port.AuthorQueryPort.class);
+        riderInvites = mock(com.feige.v2.commerce.application.ErrandRiderInviteService.class);
+        controller = new V2ErrandOrderController(errands, evidence, locations, receiptCodes, fulfillmentConfigs,
+                payments, wallets, ledger, authors,
+                com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L));
+        controller.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE,
+                com.feige.v2.contracts.access.BusinessAction.Baseline.CONDITIONAL, 1L));
+        controller.setRiderInvites(riderInvites);
+        mvc = V2CommerceEndpointHarness.mvc(controller,
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -116,6 +126,10 @@ class V2ErrandOrderControllerTest {
                 .andExpect(jsonPath("$.items[0].rider").doesNotExist())
                 .andExpect(jsonPath("$.items[0].serviceType").doesNotExist())
                 .andExpect(jsonPath("$.items[0].pickupCode").doesNotExist())
+                .andExpect(jsonPath("$.items[0].evidencePolicy.pickup.requirement").value("OPTIONAL"))
+                .andExpect(jsonPath("$.items[0].evidencePolicy.pickup.minCount").value(0))
+                .andExpect(jsonPath("$.items[0].evidencePolicy.delivery.requirement").value("REQUIRED"))
+                .andExpect(jsonPath("$.items[0].evidencePolicy.delivery.minCount").value(1))
                 .andExpect(jsonPath("$.items[0].rewardAmountMinor").value(2000))
                 .andExpect(jsonPath("$.items[0].currency").value("CNY"))
                 .andExpect(jsonPath("$.items[0].pickupLocation").value("一号宿舍楼"))
@@ -129,6 +143,40 @@ class V2ErrandOrderControllerTest {
         assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
         assertThat(query.getValue().role()).isEqualTo(PartyRole.PUBLISHER);
         assertThat(query.getValue().limit()).isEqualTo(20);
+    }
+
+    @Test
+    @DisplayName("GET /errand/orders：20 条本人订单批量读取唯一参与者资料，不逐单查询作者")
+    void listMineLoadsPartyProfilesInOneBatch() throws Exception {
+        List<ErrandOrder> orders = java.util.stream.IntStream.range(0, 19)
+                .mapToObj(ignored -> V2CommerceEndpointHarness.publishedErrand())
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+        orders.add(V2CommerceEndpointHarness.acceptedErrand());
+        List<PublicId> partyIds = List.of(V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.RIDER);
+        when(authors.findAuthors(partyIds)).thenReturn(List.of(
+                new com.feige.v2.contracts.identity.AuthorSnapshot(V2CommerceEndpointHarness.STUDENT,
+                        "发单同学", V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false),
+                new com.feige.v2.contracts.identity.AuthorSnapshot(V2CommerceEndpointHarness.COUNTERPARTY,
+                        "对方同学", V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, false),
+                new com.feige.v2.contracts.identity.AuthorSnapshot(V2CommerceEndpointHarness.RIDER,
+                        "接单同学", V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, false)));
+        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(orders, null, false));
+
+        mvc.perform(get("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.items[0].publisher.handle").value("发单同学"))
+                .andExpect(jsonPath("$.items[19].publisher.handle").value("对方同学"))
+                .andExpect(jsonPath("$.items[19].rider.handle").value("接单同学"))
+                .andExpect(jsonPath("$.items[19].rider.verification").value("UNVERIFIED"));
+
+        verify(authors).findAuthors(partyIds);
+        verify(authors, never()).findAuthor(any());
     }
 
     @Test
@@ -221,6 +269,16 @@ class V2ErrandOrderControllerTest {
                         .param("state", "DELIVERED_AWAITING_CONFIRMATION"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
+
+        ArgumentCaptor<ListErrands> stateQuery = ArgumentCaptor.forClass(ListErrands.class);
+        verify(errands).listMine(any(), stateQuery.capture());
+        assertThat(stateQuery.getValue().state()).isEqualTo(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION);
+
+        mvc.perform(get("/api/v2/errand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("state", "NOT_A_STATE"))
+                .andExpect(status().isBadRequest());
+
         mvc.perform(get("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
                         .param("role", "ADMIN"))
@@ -463,6 +521,8 @@ class V2ErrandOrderControllerTest {
                 V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.RIDER,
                 V2CommerceEndpointHarness.T0.plusSeconds(600));
         when(completed.riderEarning()).thenReturn(Money.ofCnyMinor(1_940L));
+        when(completed.settlementState()).thenReturn(
+                com.feige.v2.commerce.domain.support.SettlementState.SETTLEMENT_REQUESTED);
         CompletionResult result = new CompletionResult(completed,
                 new SettlementSubmission(mock(SettlementCommand.class), Outcome.ACCEPTED));
         when(errands.finishReceiptCodeCompletion(anyLong(), any(), any(), any(), any(), any()))
@@ -476,6 +536,7 @@ class V2ErrandOrderControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("COMPLETED_MANUAL"))
                 .andExpect(jsonPath("$.riderEarningAmountMinor").value(1_940))
+                .andExpect(jsonPath("$.riderEarningSettlementState").value("SETTLEMENT_REQUESTED"))
                 .andExpect(jsonPath("$.settlementId").doesNotExist());
 
         verify(errands).finishReceiptCodeCompletion(eq(V2CommerceEndpointHarness.TENANT_A),
@@ -849,6 +910,64 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
+    @DisplayName("接单准入来源由当前有效邀请事实决定；无邀请走大厅动作，客户端不传来源")
+    void acceptanceActionComesFromServerSideInviteLookup() throws Exception {
+        when(locations.buildConsentForAccept(anyLong(), any(), anyInt(), any(), anyDouble(), anyDouble(), anyInt(), any()))
+                .thenReturn(new com.feige.v2.commerce.domain.errand.ErrandOrder.LocationConsent(1,
+                        "rider-terms-2026-09", V2CommerceEndpointHarness.T0, 30.6586D, 104.0634D, 20,
+                        V2CommerceEndpointHarness.T0));
+        when(errands.acceptOwnOrder(any(), any(), any(), any())).thenReturn(V2CommerceEndpointHarness.acceptedErrand());
+        var selected = new java.util.ArrayList<com.feige.v2.contracts.access.BusinessAction>();
+        controller.setActionDecisions(request -> {
+            selected.add(request.action());
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.CONTINUE,
+                    com.feige.v2.contracts.access.BusinessAction.Baseline.CONDITIONAL, 1L);
+        });
+        when(riderInvites.hasActiveInvite(V2CommerceEndpointHarness.TENANT_A,
+                V2CommerceEndpointHarness.ORDER, V2CommerceEndpointHarness.STUDENT)).thenReturn(true, false);
+        String body = acceptBody();
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk());
+
+        assertThat(selected).containsExactly(
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_ACCEPT_INVITE,
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_ACCEPT_POOL);
+        verify(riderInvites, times(2)).hasActiveInvite(V2CommerceEndpointHarness.TENANT_A,
+                V2CommerceEndpointHarness.ORDER, V2CommerceEndpointHarness.STUDENT);
+    }
+
+    @Test
+    @DisplayName("跑腿支付被学校动作拒绝时不会查渠道、开户或创建支付意图")
+    void errandPayDeniedBySchoolActionCreatesNoPaymentIntent() throws Exception {
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(
+                V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
+                        V2CommerceEndpointHarness.STUDENT, null, null));
+        controller.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                com.feige.v2.contracts.access.BusinessAction.Baseline.CONDITIONAL, 2L));
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SCHOOL_ACTION_DENIED"));
+
+        verify(payments).completedTradePayment(org.mockito.ArgumentMatchers.anyLong(), any(), any(), any(), any());
+        org.mockito.Mockito.verifyNoMoreInteractions(payments);
+        verifyNoInteractions(wallets, ledger);
+    }
+
+    @Test
     @DisplayName("POST /{id}/pay：非发布者 403；已支付/已接单 409（仅 UNPAID 可发起）")
     void payGuardsPartyAndState() throws Exception {
         when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(
@@ -964,14 +1083,4 @@ class V2ErrandOrderControllerTest {
         return disputed;
     }
 
-    private static com.feige.v2.content.port.AuthorQueryPort authors() {
-        return new com.feige.v2.content.port.AuthorQueryPort() {
-            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
-                    com.feige.v2.kernel.id.PublicId authorId) { return java.util.Optional.empty(); }
-            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(com.feige.v2.kernel.id.PublicId authorId,
-                    long schoolId) { return com.feige.v2.kernel.id.PublicId.random(); }
-            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
-                    com.feige.v2.kernel.id.PublicId right) { return false; }
-        };
-    }
 }

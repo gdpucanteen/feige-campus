@@ -6,6 +6,7 @@
  */
 import type { LowcodeThemeTokens } from '../../../../../../packages/api-contract/src/lowcode/theme-registry'
 import { t } from '../../i18n'
+import { tokenCssVar } from './theme-style'
 
 // 类型上移到契约层（与 theme.ts 同源），此处转出以保持既有导入路径稳定。
 export type { LowcodeThemeTokens }
@@ -19,8 +20,10 @@ export function resolveTokenValue(reference: string, theme: LowcodeThemeTokens |
   if (!reference.startsWith('token:')) return { value: reference }
   const name = reference.slice('token:'.length)
   const value = theme?.[name]
-  if (value === undefined || value === '') {
-    return { issue: t('mini.misc.tokenUndefined', { name }) }
-  }
-  return { value }
+  if (value !== undefined && value !== '') return { value }
+  // 「跟随小程序皮肤」的页面没有主题表：显式 token 回落成全局变量引用，
+  // 皮肤换色它跟着换，也不把"没主题"误报成"token 未定义"。
+  const fromSkin = tokenCssVar(name)
+  if (fromSkin) return { value: fromSkin }
+  return { issue: t('mini.misc.tokenUndefined', { name }) }
 }

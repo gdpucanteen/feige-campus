@@ -49,13 +49,28 @@ class FeatureSwitchCheckinTest {
     }
 
     @Test
+    void schoolSignInDenialPrecedesEveryPointsAndSignInFact() {
+        GrowthApplicationService service = new GrowthApplicationService(mustNotBeCalled());
+        var actor = com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ALICE);
+        service.setActionDecisions(request -> {
+            org.assertj.core.api.Assertions.assertThat(request.actor()).isEqualTo(actor);
+            org.assertj.core.api.Assertions.assertThat(request.action())
+                    .isEqualTo(com.feige.v2.contracts.access.BusinessAction.GROWTH_SIGNIN);
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().unverified, 1);
+        });
+        assertThatThrownBy(() -> service.signIn(actor))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+    }
+
+    @Test
     @DisplayName("0=签到被拒且不触仓储；1=放行到仓储")
     void checkinToggleGuardsSignIn() {
         GrowthApplicationService service = new GrowthApplicationService(mustNotBeCalled());
 
         // 关闭 → 如实拒绝，且不触仓储
         service.setCheckinEnabled(() -> false);
-        assertThatThrownBy(() -> service.signIn(ALICE))
+        assertThatThrownBy(() -> service.signIn(com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ALICE)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.CONFLICT);
@@ -82,7 +97,7 @@ class FeatureSwitchCheckinTest {
         };
         GrowthApplicationService open = new GrowthApplicationService(recording);
         open.setCheckinEnabled(() -> true);
-        GrowthApplicationService.SignInView view = open.signIn(ALICE);
+        GrowthApplicationService.SignInView view = open.signIn(com.feige.v2.contracts.tenant.ActiveTenant.of(101L, ALICE));
         assertThat(view).isNotNull();
     }
 }

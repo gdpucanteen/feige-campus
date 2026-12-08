@@ -28,6 +28,19 @@ public interface FeedbackTicketRepository {
 
     Optional<FeedbackTicket> findById(PublicId id);
 
+    default Optional<FeedbackTicket> findByIdInTenant(long tenantId, PublicId id) {
+        return findById(id).filter(ticket -> ticket.tenantId() == tenantId);
+    }
+
+    default Optional<FeedbackTicket> findByIdInTenantForUpdate(long tenantId, PublicId id) {
+        return findByIdForUpdate(tenantId, id);
+    }
+
+    /**
+     * 按主键读取并锁定工单，调用方必须处于事务内。用于与结案更新共享工单行锁。
+     */
+    Optional<FeedbackTicket> findByIdForUpdate(long tenantId, PublicId id);
+
     boolean update(FeedbackTicket ticket, long expectedVersion);
 
     CursorPage<FeedbackTicket> listByState(long tenantId, String state, PublicId cursor, int limit);

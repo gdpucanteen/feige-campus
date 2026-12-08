@@ -5,8 +5,8 @@
     <!-- Threads 新消息页头（2026-10-08 实测）：返回在原生导航，页内 = 收件人搜索 + 推荐列表 -->
     <view class="v2-dm-new__search">
       <text class="v2-dm-new__label">{{ t('mini.dmNew.recipient') }}</text>
-      <input
-        v-model="keyword"
+      <input v-model="keyword" placeholder-class="feige-ph"
+        cursor-spacing="20"
         class="v2-dm-new__input"
         :placeholder="t('mini.dmList.searchPlaceholder')"
         confirm-type="search"
@@ -54,7 +54,7 @@
  * （POST /dm/conversations 复用既有会话；source=SEARCH）。会话能否真的互发由服务端
  * 准入（私信策略 + 陌生请求）强制，本页不预判。
  */
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
@@ -153,6 +153,10 @@ onMounted(() => {
   state.value = 'empty'
 })
 
+onUnmounted(() => {
+  if (searchTimer !== null) { clearTimeout(searchTimer); searchTimer = null }
+})
+
 defineExpose({
   state,
   errorText,
@@ -169,6 +173,7 @@ defineExpose({
 <style lang="scss">
 .v2-dm-new {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   box-sizing: border-box;

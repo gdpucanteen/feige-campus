@@ -75,6 +75,12 @@ final class ErrandReadModelService extends ErrandServiceSupport {
 
     // ------------------------------------------------------------------ 只读用例
 
+    /** 管理端工作台状态计数：只读快照，不锁定后续状态变化。 */
+    public java.util.Map<com.feige.v2.commerce.domain.errand.ErrandOrderState, Integer> countsByStates(
+            long tenantId, java.util.Set<com.feige.v2.commerce.domain.errand.ErrandOrderState> states) {
+        return orders.countByStates(tenantId, states);
+    }
+
     /** 参与方读取单个订单（发布者/骑手本人；管理员也可读）。跨校/非参与方一律拒绝。 */
     public ErrandOrder findForParticipant(long tenantId, PublicId orderId, ActiveTenant viewer) {
         ErrandOrder order = load(tenantId, orderId);
@@ -118,9 +124,14 @@ final class ErrandReadModelService extends ErrandServiceSupport {
     }
 
 
-    /** 后台救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后）。 */
+    /** 后台救援队列：本校存在持久风险或 OPEN 跟进任务的订单，按自动完结截止升序（NULL 最后）。 */
     public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit) {
-        return orders.findRescueQueue(tenantId, blockReason, cursor, ListErrands.pageSize(limit));
+        return rescueQueue(tenantId, blockReason, cursor, limit, time.now());
+    }
+
+    public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit, Instant now) {
+        return orders.findRescueQueue(tenantId, blockReason, cursor, ListErrands.pageSize(limit),
+                now, policy.settlementRetryDelay());
     }
 
 
@@ -186,13 +197,16 @@ final class ErrandReadModelService extends ErrandServiceSupport {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(query, "query");
         return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(),
-                query.limit());
+                query.limit(), query.state());
     }
 
 
     /** 骑手接单广场（{@code GET /errand/orders/open}）：本校 {@code PAID 且无骑手} 的订单池。 */
     public CursorPage<ErrandOrder> openPool(ActiveTenant actor, String cursor, int limit) {
         Objects.requireNonNull(actor, "actor");
+        if (!owner.isAcceptEnabled()) return emptyPage();
+        if (owner.campusZones != null
+                && !owner.campusZones.schoolPolicy(actor.tenantId()).acceptEnabled()) return emptyPage();
         return orders.findOpenPool(actor.tenantId(), cursor, ListErrands.pageSize(limit));
     }
 
@@ -205,6 +219,14 @@ final class ErrandReadModelService extends ErrandServiceSupport {
                                                        int limit) {
         Objects.requireNonNull(actor, "actor");
         String normalized = keyword == null ? null : keyword.trim();
-        return orders.findVisibleTasks(actor.tenantId(), normalized, cursor, ListErrands.pageSize(limit));
+        boolean includeAwaitingAcceptance = owner.isAcceptEnabled()
+                && (owner.campusZones == null
+                || owner.campusZones.schoolPolicy(actor.tenantId()).acceptEnabled());
+        return orders.findVisibleTasks(actor.tenantId(), normalized, cursor, ListErrands.pageSize(limit),
+                includeAwaitingAcceptance);
+    }
+
+    private static CursorPage<ErrandOrder> emptyPage() {
+        return new CursorPage<>(List.of(), null, false);
     }
 }

@@ -43,19 +43,8 @@ public final class UnconfiguredVerificationEvidenceAdapter implements Verificati
     }
 
     @Override
-    public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
-        throw refuse("seal");
-    }
-
-    @Override
     public SignedEvidenceUrl signForRead(String evidenceRef, Instant now, Duration ttl) {
         throw refuse("signForRead");
-    }
-
-    @Override
-    public void schedulePurge(String evidenceRef, Instant purgeAt, String reason) {
-        // 清除排程失败不阻断业务：材料继续留在保留期内是安全的，误删才是不可逆的。
-        log.warn("跳过认证材料清除排程（对象存储未配置）: evidenceRef={}, reason={}", evidenceRef, reason);
     }
 
     private com.feige.v2.kernel.error.V2Exception refuse(String operation) {

@@ -33,10 +33,13 @@ public interface ErrandCampusZoneRepository {
     Optional<ZoneRow> find(long tenantId, PublicId id);
 
     /**
-     * 一个校园的全部区域行（含 {@code serviceable=0} 的停用行——闸要能区分
-     * "没配置"与"配置了但全停用"，两者都放行，但管理端要能看到差别）。
+     * 一个校园的全部区域行（含 {@code serviceable=0} 的停用行——无区域时为兼容不限制，
+     * 有区域但全部停用时必须阻断，管理端也要能看到两者差别）。
      */
     List<ZoneRow> findByCampus(long tenantId, PublicId campusId);
+
+    /** 后台时区切换预览需要的本校全部区域事实；实现必须在 SQL 中带租户谓词。 */
+    List<ZoneRow> findAllByTenant(long tenantId, int limit);
 
     /**
      * 管理端区域列表翻页：{@code campusId=null} = 本租户全部校园；按 {@code (campus_id, id)}

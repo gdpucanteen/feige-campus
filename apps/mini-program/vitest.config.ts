@@ -8,8 +8,10 @@ const projectRoot = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   root: projectRoot,
+  cacheDir: resolve(projectRoot, 'node_modules/.vitest-cache'),
   plugins: [vue()],
   test: {
+    fsModuleCachePath: resolve(projectRoot, 'node_modules/.vitest-cache'),
     environment: 'jsdom',
     globals: true,
     // Keep mocks isolated between tests, matching the admin test environment.

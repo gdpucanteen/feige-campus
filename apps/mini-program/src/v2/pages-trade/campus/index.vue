@@ -2,7 +2,7 @@
   <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <!-- ══════════════════════════════════════════════════════════════════
        页面三层结构（壳低代码 + 芯硬编码）· 校园公告页 = 整页低代码渲染试点：
-         低代码分支：pageKey=campus-index 的 Schema 已发布且通过校验时，
+         低代码分支：pageKey=campus 的 Schema 已发布且通过校验时，
                      顶部壳（PageHeader/NoticeBar）+ 业务芯 + 底部壳（OperationSlot/Footer）
                      整页由低代码渲染器（LowcodeNode）驱动。
          硬编码 fallback：未发布 / 拉取失败 / 校验未过（regions 为空）时整页回退下方既有布局，
@@ -30,6 +30,7 @@
         @action="onLowcodeAction"
         @render-issue="onLowcodeRenderIssue"
         @form-field="onLowcodeFormField"
+        @navigate="onLowcodeNavigate"
       />
     </view>
   </view>
@@ -154,7 +155,7 @@ import { useFontScale } from '../../shared/theme'
  *  - GET /api/v2/boards 只出 ACTIVE 板块；description 自 V156 起是 board 表真实列（可空），有值才渲染。
  * 三个 Tab 复用同一套五态加载状态机，切换即重建游标（旧响应按 generation 丢弃，不覆盖新列表）。
  */
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { onUnmounted, computed, nextTick, onMounted, provide, reactive, ref } from 'vue'
 import Taro, { useReachBottom, useRouter } from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
 import {
@@ -172,7 +173,8 @@ import {
   type UserActivity,
   type UserAnnouncement,
 } from '../../services/api/campus'
-import { runPaymentFlow } from '../../payments/payment-flow'
+import { onTokensLifecycle, currentIdentityGeneration, V2ApiError } from '../../services/api/client'
+import { signupPaymentScope, recoverLatestPayment, paymentOutcomeText, runPaymentFlow } from '../../payments/payment-flow'
 import { getMediaDownloadUrls } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
@@ -185,7 +187,9 @@ import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
 import { regionStyle } from '../../lowcode/render/region-style'
 import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../../lowcode/render/transports'
 import { resolveLowcodeAsset } from '../../services/api/lowcode'
+import { LOWCODE_PENDING_ACTIONS_KEY } from '../../lowcode/render/pending-actions'
 import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
+import { reportRenderError } from '../../shared/error-reporter'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -193,14 +197,17 @@ const { t } = useMiniI18n()
 usePageTitle('mini.profile.campusFeed')
 const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
-// ── 低代码壳：整页渲染试点（pageKey=campus-index）。
+// ── 低代码壳：整页渲染试点（pageKey=campus，必须用已登记 key，否则发布被 PAGE_KEY 拒）。
 // regions 非空（已发布且通过校验，或最近一次有效版本）时整页由低代码接管；
 // 未发布 / 拉取失败 / 校验未过 → regions 为空，页面完全走硬编码 fallback，现有功能零变化、不白屏。
-const lowcode = useLowcodePage('campus-index', {
+const lowcode = useLowcodePage('campus', {
   transport: taroRuntimeTransport(),
   dataTransport: taroDataSourceTransport(),
   platform: taroActionPlatform(),
+  onRenderIssue: (issue, context) => reportRenderError(context.pageKey, context.releaseId, issue),
 })
+// 整页接管时也直接渲染 LowcodeNode，不经过 LowcodeShell；进行中集合在这里 provide。
+provide(LOWCODE_PENDING_ACTIONS_KEY, lowcode.pendingActionIds)
 const { status: lowcodeStatus, regions: lowcodeRegions, theme: lowcodeTheme } = lowcode
 const router = useRouter()
 /**
@@ -228,6 +235,9 @@ function onLowcodeRenderIssue(issue: { kind: string; message: string }): void {
 
 function onLowcodeFormField(payload: { key: string; value: string }): void {
   lowcode.setFormField(payload.key, payload.value)
+}
+function onLowcodeNavigate(payload: { url: string }): void {
+  void Taro.navigateTo({ url: payload.url })
 }
 
 const TABS = [
@@ -300,10 +310,26 @@ async function loadActivityCovers(items: UserActivity[]): Promise<void> {
 const mySignups = reactive<Record<string, ActivitySignupItem>>({})
 const signupBusyId = ref('')
 
+let pageGeneration = currentIdentityGeneration()
+onUnmounted(onTokensLifecycle(() => {
+  const current = currentIdentityGeneration()
+  if (current !== pageGeneration) {
+    pageGeneration = current
+    for (const id of Object.keys(mySignups)) delete mySignups[id]
+    signupBusyId.value = ''
+  }
+}))
+
 async function loadMySignups(): Promise<void> {
   try {
+    const generation = currentIdentityGeneration()
+    const scope = await signupPaymentScope()
     const page = await listMyActivitySignups({ limit: 100 })
-    for (const row of page.items) mySignups[row.activityId] = row
+    if (generation !== currentIdentityGeneration()) return
+    for (const row of page.items) {
+      if (scope.bind(row.activityId, row.id, row.paymentOrderId) === false) continue
+      mySignups[row.activityId] = row
+    }
   } catch {
     // 静默：报名状态是列表增强信息，失败不打断活动浏览
   }
@@ -357,33 +383,111 @@ function replaceActivity(next: UserActivity): void {
   if (index >= 0) activities.value[index] = next
 }
 
+async function recoverPayment(): Promise<void> {
+  const generation = currentIdentityGeneration()
+  try {
+    const attempt = await recoverLatestPayment('activity')
+    if (!attempt || generation !== currentIdentityGeneration()) return
+    const message = paymentOutcomeText(attempt.outcome, t)
+    feigeToast(message)
+
+  } catch {
+    if (generation !== currentIdentityGeneration()) return
+    feigeToast(t('mini.payments.status.paying'))
+  }
+}
+
 async function signUp(item: UserActivity): Promise<void> {
   if (signupBusyId.value !== '') return
+  const generation = currentIdentityGeneration()
   signupBusyId.value = item.id
   try {
-    const receipt = await signUpForActivity(item.id)
+    let existing: ActivitySignupItem | undefined = mySignups[item.id]
+    const scope = isPaidActivity(item) ? await signupPaymentScope() : undefined
+    if (generation !== currentIdentityGeneration()) return
+    if (scope) {
+      existing = undefined
+      const remembered = scope.read(item.id)
+      if (generation !== currentIdentityGeneration()) return
+      try {
+        existing = await getMyActivitySignup(item.id, { skipCache: true })
+      } catch (error) {
+        if (generation !== currentIdentityGeneration()) return
+        if (remembered?.paymentId && remembered.signupId) {
+          const result = await runPaymentFlow({ bizKey: `activity:${remembered.signupId}:${remembered.paymentId}`,
+            knownPaymentId: remembered.paymentId, h5: process.env.TARO_ENV === 'h5' })
+          if (generation === currentIdentityGeneration()) feigeToast(paymentOutcomeText(result.outcome, t))
+          return
+        }
+        if (!(error instanceof V2ApiError && error.httpStatus === 404)) throw error
+      }
+      if (generation !== currentIdentityGeneration()) return
+      if (existing) {
+        if (scope.bind(item.id, existing.id, existing.paymentOrderId) === false) {
+          // A saved replacement may not have reached the server yet. The old
+          // cancelled row permits an explicit retry of that saved key only.
+          if (remembered?.signupId || !remembered
+            || !['CANCELLED', 'EXPIRED'].includes(existing.state)
+            || !remembered.supersededPaymentIds?.includes(existing.paymentOrderId)) return
+        } else {
+          mySignups[item.id] = existing
+        }
+      }
+    }
+    if (existing && ['SIGNED_UP', 'WAITLISTED', 'CHECKED_IN'].includes(existing.state)) {
+      feigeToast(signupLabelOf(item.id))
+      return
+    }
+    if (existing?.state === 'PENDING_PAYMENT') {
+      const current = existing.paymentOrderId ? existing : await getMyActivitySignup(item.id, { skipCache: true })
+      const paymentId = current.paymentOrderId
+      if (generation !== currentIdentityGeneration()) return
+      if (scope?.bind(item.id, current.id, paymentId) === false) return
+      if (!paymentId) {
+        feigeToast(t('mini.campus.paymentConfirming'))
+        return
+      }
+      const result = await runPaymentFlow({
+        bizKey: `activity:${current.id}:${paymentId}`,
+        knownPaymentId: paymentId,
+        h5: process.env.TARO_ENV === 'h5',
+      })
+      if (generation !== currentIdentityGeneration()) return
+      await settlePayment(item, result.outcome)
+      return
+    }
+    const attempt = scope?.prepare(item.id, existing?.state)
+    if (generation !== currentIdentityGeneration()) return
+    if (attempt?.confirmRetry) {
+      const answer = await Taro.showModal({ title: t('mini.campus.signup'), content: t('mini.common.retry') })
+      if (generation !== currentIdentityGeneration() || !answer.confirm) return
+    }
+    const receipt = attempt
+      ? await signUpForActivity(attempt.activityId, { idempotencyKey: attempt.key, skipRetry: true })
+      : await signUpForActivity(item.id)
+    if (generation !== currentIdentityGeneration()) return
+    if (attempt?.remember(receipt.signup.id, receipt.payment?.id ?? receipt.signup.paymentOrderId) === false) return
+    if (generation !== currentIdentityGeneration()) return
     mySignups[item.id] = receipt.signup
     replaceActivity(receipt.activity)
     if (receipt.payment) {
       const intent = receipt.payment
       const result = await runPaymentFlow({
-        bizKey: `activity:${receipt.signup.id}`,
-        createIntent: async () => ({
-          paymentId: intent.id,
-          status: intent.status,
-          channel: intent.channel,
-          gatewayParams: intent.gatewayParams,
-        }),
+        bizKey: `activity:${receipt.signup.id}:${intent.id}`,
+        knownPaymentId: intent.id,
+        h5: process.env.TARO_ENV === 'h5',
       })
+      if (generation !== currentIdentityGeneration()) return
       await settlePayment(item, result.outcome)
     } else {
       feigeToast(receipt.signup.state === 'WAITLISTED'
         ? t('mini.campus.waitlistSucceeded') : t('mini.campus.signupSucceeded'))
     }
   } catch (cause) {
+    if (generation !== currentIdentityGeneration()) return
     feigeToast(errorTextOf(cause, t('mini.campus.signupFailed')))
   } finally {
-    signupBusyId.value = ''
+    if (generation === currentIdentityGeneration()) signupBusyId.value = ''
   }
 }
 
@@ -392,11 +496,19 @@ async function signUp(item: UserActivity): Promise<void> {
  * 轮询「我的报名」直到离开 PENDING_PAYMENT；超时如实提示确认中，不把待确认说成已报名。
  */
 async function settlePayment(item: UserActivity, outcome: string): Promise<void> {
+  if (outcome === 'refunded' || outcome === 'partial-refunded' || outcome === 'closed') {
+    feigeToast(outcome === 'refunded' ? t('mini.payments.status.refunded') : outcome === 'partial-refunded' ? t('mini.payments.status.partialRefunded') : t('mini.payments.status.closed'))
+    return
+  }
   if (outcome === 'cancelled') {
     feigeToast(t('mini.campus.paymentCancelled'))
     return
   }
-  const settled = await waitForSignup(item.id)
+  const generation = currentIdentityGeneration()
+  const scope = await signupPaymentScope()
+  if (generation !== currentIdentityGeneration()) return
+  const settled = await waitForSignup(item.id, scope)
+  if (generation !== currentIdentityGeneration()) return
   if (settled) {
     mySignups[item.id] = settled
     if (settled.state === 'SIGNED_UP') {
@@ -407,10 +519,11 @@ async function settlePayment(item: UserActivity, outcome: string): Promise<void>
   feigeToast(outcome === 'paid' ? t('mini.campus.paymentConfirming') : t('mini.campus.paymentPending'))
 }
 
-async function waitForSignup(activityId: string): Promise<ActivitySignupItem | null> {
+async function waitForSignup(activityId: string, scope: Awaited<ReturnType<typeof signupPaymentScope>>): Promise<ActivitySignupItem | null> {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     try {
       const row = await getMyActivitySignup(activityId)
+      if (scope.bind(activityId, row.id, row.paymentOrderId) === false) return null
       if (row.state !== 'PENDING_PAYMENT') return row
     } catch {
       // 轮询失败不打断：支付结果页已经给出，下一次刷新仍可收敛
@@ -418,7 +531,9 @@ async function waitForSignup(activityId: string): Promise<ActivitySignupItem | n
     await new Promise<void>((resolve) => setTimeout(resolve, 1000))
   }
   try {
-    return await getMyActivitySignup(activityId)
+    const row = await getMyActivitySignup(activityId)
+    if (scope.bind(activityId, row.id, row.paymentOrderId) === false) return null
+    return row
   } catch {
     return null
   }
@@ -426,17 +541,23 @@ async function waitForSignup(activityId: string): Promise<ActivitySignupItem | n
 
 async function cancelSignup(item: UserActivity): Promise<void> {
   if (signupBusyId.value !== '') return
+  const generation = currentIdentityGeneration()
   signupBusyId.value = item.id
   try {
+    const scope = await signupPaymentScope()
+    if (generation !== currentIdentityGeneration()) return
     const receipt = await cancelMyActivitySignup(item.id)
+    if (generation !== currentIdentityGeneration()) return
+    if (scope.bind(item.id, receipt.signup.id, receipt.signup.paymentOrderId) === false) return
     mySignups[item.id] = receipt.signup
     replaceActivity(receipt.activity)
     feigeToast(receipt.refund
       ? t('mini.campus.refundAccepted') : t('mini.campus.cancelSignupSucceeded'))
   } catch (cause) {
+    if (generation !== currentIdentityGeneration()) return
     feigeToast(errorTextOf(cause, t('mini.campus.cancelSignupFailed')))
   } finally {
-    signupBusyId.value = ''
+    if (generation === currentIdentityGeneration()) signupBusyId.value = ''
   }
 }
 
@@ -601,7 +722,9 @@ async function revealDeepLinkActivity(): Promise<void> {
   void Taro.pageScrollTo({ selector: `#activity-${deepLinkActivityId}`, duration: 250 }).catch(() => undefined)
 }
 
+Taro.useDidShow?.(() => { void recoverPayment() })
 onMounted(() => {
+  void recoverPayment()
   void load().then(revealDeepLinkActivity)
   void loadMySignups()
   // 低代码壳：启动即拉取页面配置；失败/未发布静默回退硬编码布局，不打断业务加载
@@ -612,6 +735,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-campus {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 28rpx;
   padding-bottom: calc(28rpx + env(safe-area-inset-bottom));

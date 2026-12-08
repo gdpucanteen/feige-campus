@@ -22,6 +22,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, ref, watch } from 'vue'
 
 const props = withDefaults(defineProps<{
@@ -63,9 +64,9 @@ const rowStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.bgColor) style.backgroundColor = props.bgColor
   if (props.borderColor && props.borderWidth > 0) {
-    style.border = `${props.borderWidth}rpx solid ${props.borderColor}`
+    style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor}`
   }
-  if (props.radius > 0) style.borderRadius = `${props.radius}rpx`
+  if (props.radius > 0) style.borderRadius = `${rpxLength(props.radius)}`
   if (props.textColor) style.color = props.textColor
   return style
 })
@@ -77,7 +78,9 @@ const trackStyle = computed<Record<string, string>>(() => {
 })
 
 const knobStyle = computed<Record<string, string>>(() => ({
-  transform: inner.value ? 'translateX(36rpx)' : 'translateX(0)',
+  // 轨道 76rpx、滑块 36rpx、左右各留 4rpx：最大位移只能是 76-36-4-4=32rpx。
+  // 这里原写 36rpx，滑块右缘会越出轨道 4rpx（768 宽实测页面横向溢出 2px）。
+  transform: inner.value ? `translateX(${rpxLength(32)})` : 'translateX(0)',
 }))
 </script>
 
@@ -114,7 +117,8 @@ const knobStyle = computed<Record<string, string>>(() => ({
   width: 36rpx;
   height: 36rpx;
   border-radius: 18rpx;
-  background: var(--feige-on-cta);
+  background: var(--feige-switch-knob);
   transition: transform 0.18s ease;
 }
+.lowcode-switch-row__track.is-on .lowcode-switch-row__knob { background: var(--feige-primary-contrast); }
 </style>

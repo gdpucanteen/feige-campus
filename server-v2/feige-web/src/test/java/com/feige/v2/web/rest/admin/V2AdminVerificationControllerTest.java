@@ -19,6 +19,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.identity.domain.SchoolAccessPolicy;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
@@ -57,6 +58,15 @@ class V2AdminVerificationControllerTest {
                 V2AdminEndpointHarness.adminAudit(audit)), tenants);
     }
 
+    private void stubReviewDecision(VerificationStatus status) {
+        var decision = V2AdminEndpointHarness.verification(VERIFICATION, V2AdminEndpointHarness.TENANT_A, status, 5L);
+        when(profiles.review(any(), any(), any(), any())).thenAnswer(call -> {
+            java.util.function.Consumer<com.feige.v2.identity.domain.StudentVerification> operation = call.getArgument(3);
+            operation.accept(decision);
+            return decision;
+        });
+    }
+
     @Test
     @DisplayName("GET /verifications：管理员拉到本校 PENDING 队列，服务收到的 schoolId 谓词来自服务端上下文")
     void listsReviewQueue() throws Exception {
@@ -83,13 +93,12 @@ class V2AdminVerificationControllerTest {
     @Test
     @DisplayName("POST /verifications/{id}/approve：通过审核返回 VERIFIED 全字段")
     void approvesVerification() throws Exception {
-        when(profiles.review(any(), any(), any())).thenReturn(V2AdminEndpointHarness.verification(VERIFICATION,
-                V2AdminEndpointHarness.TENANT_A, VerificationStatus.VERIFIED, 5L));
+        stubReviewDecision(VerificationStatus.VERIFIED);
 
         mvc.perform(post("/api/v2/admin/verifications/" + VERIFICATION.value() + "/approve")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"note\":\"材料齐全\",\"expectedVersion\":4,\"expiresAt\":\"2027-06-30\"}"))
+                        .content("{\"note\":\"材料齐全\",\"expectedEvidenceVersion\":1,\"reviewEvidenceToken\":\"fixture\",\"expectedVersion\":4,\"expiresAt\":\"2027-06-30\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(VERIFICATION.value()))
                 .andExpect(jsonPath("$.status").value("VERIFIED"))
@@ -97,7 +106,7 @@ class V2AdminVerificationControllerTest {
                 .andExpect(jsonPath("$.version").value(5));
 
         ArgumentCaptor<ReviewCommand> command = ArgumentCaptor.forClass(ReviewCommand.class);
-        org.mockito.Mockito.verify(profiles).review(any(), any(), command.capture());
+        org.mockito.Mockito.verify(profiles).review(any(), any(), command.capture(), any());
         assertThat(command.getValue().expectedVersion()).isEqualTo(4L);
         assertThat(command.getValue().expiresAt())
                 .as("DateOnly 按 UTC 日末换算后进入 ReviewCommand，不在 Web 边界被丢弃")
@@ -121,15 +130,14 @@ class V2AdminVerificationControllerTest {
     @Test
     @DisplayName("POST /verifications/{id}/reject 与 /revoke：驳回与撤销同样落在 identity 的强制入口")
     void rejectsAndRevokes() throws Exception {
-        when(profiles.review(any(), any(), any())).thenReturn(V2AdminEndpointHarness.verification(VERIFICATION,
-                V2AdminEndpointHarness.TENANT_A, VerificationStatus.REJECTED, 5L));
+        stubReviewDecision(VerificationStatus.REJECTED);
         when(profiles.revoke(any(), any(), any())).thenReturn(V2AdminEndpointHarness.verification(VERIFICATION,
                 V2AdminEndpointHarness.TENANT_A, VerificationStatus.REVOKED, 6L));
 
         mvc.perform(post("/api/v2/admin/verifications/" + VERIFICATION.value() + "/reject")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"reason\":\"MATERIAL_UNCLEAR\",\"note\":\"学号截图看不清\",\"expectedVersion\":4}"))
+                        .content("{\"reason\":\"MATERIAL_UNCLEAR\",\"note\":\"学号截图看不清\",\"expectedVersion\":4,\"expectedEvidenceVersion\":2,\"reviewEvidenceToken\":\"receipt\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REJECTED"));
 
@@ -141,7 +149,9 @@ class V2AdminVerificationControllerTest {
                 .andExpect(jsonPath("$.status").value("REVOKED"));
 
         ArgumentCaptor<ReviewCommand> rejected = ArgumentCaptor.forClass(ReviewCommand.class);
-        org.mockito.Mockito.verify(profiles).review(any(), any(), rejected.capture());
+        org.mockito.Mockito.verify(profiles).review(any(), any(), rejected.capture(), any());
+        assertThat(rejected.getValue().expectedEvidenceVersion()).isEqualTo(2L);
+        assertThat(rejected.getValue().reviewEvidenceToken()).isEqualTo("receipt");
         ArgumentCaptor<RevokeCommand> revoked = ArgumentCaptor.forClass(RevokeCommand.class);
         org.mockito.Mockito.verify(profiles).revoke(any(), any(), revoked.capture());
 
@@ -177,9 +187,12 @@ class V2AdminVerificationControllerTest {
     @Test
     @DisplayName("PUT /schools/{id}/access-policy：变更经 changePolicy（服务内二次因子 + 审计 + 版本递增）")
     void updatesAccessPolicy() throws Exception {
-        when(profiles.changePolicy(any(), any(), any())).thenReturn(
-                V2AdminEndpointHarness.policy(V2AdminEndpointHarness.TENANT_A,
-                        SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL, 4L));
+        when(profiles.changePolicy(any(), any(), any(), any())).thenAnswer(invocation -> {
+            SchoolAccessPolicy saved = V2AdminEndpointHarness.policy(V2AdminEndpointHarness.TENANT_A,
+                        SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL, 4L);
+            invocation.<java.util.function.Consumer<SchoolAccessPolicy>>getArgument(3).accept(saved);
+            return saved;
+        });
 
         mvc.perform(put("/api/v2/admin/schools/101/access-policy")
                         .header("Authorization", "Bearer admin-token")

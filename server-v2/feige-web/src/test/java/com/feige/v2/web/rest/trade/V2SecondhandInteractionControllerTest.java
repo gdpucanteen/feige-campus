@@ -180,6 +180,48 @@ class V2SecondhandInteractionControllerTest {
     }
 
     @Test
+    @DisplayName("留言读取不消费发表动作准入")
+    void commentListDoesNotRequireCommentCreateAction() throws Exception {
+        var controller = new V2SecondhandInteractionController(wants, comments, sellerSummaries, listings, authors);
+        mvc = V2TradeEndpointHarness.mvc(controller);
+        when(comments.list(any(), any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new CursorPage<>(List.of(), null, false));
+
+        mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/comments")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    @DisplayName("作者历史匿名留言自助列表只用当前可信身份查询，并返回可供本人处置的原文")
+    void ownLegacyAnonymousCommentsAreScopedToAuthenticatedActor() throws Exception {
+        var ownLegacy = comment(V2TradeEndpointHarness.STRANGER, "旧匿名留言", true, V2TradeEndpointHarness.T0);
+        when(comments.myLegacyAnonymousComments(any(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(20)))
+                .thenReturn(new CursorPage<>(List.of(ownLegacy), null, false));
+        when(authors.findAuthor(V2TradeEndpointHarness.STRANGER)).thenReturn(Optional.of(new AuthorSnapshot(
+                V2TradeEndpointHarness.STRANGER, "本人昵称", (long) V2TradeEndpointHarness.TENANT,
+                VerificationStatus.VERIFIED, false)));
+
+        mvc.perform(get("/api/v2/secondhand/me/legacy-anonymous-comments")
+                        .header("Authorization", "Bearer stranger-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(ownLegacy.id().value()))
+                .andExpect(jsonPath("$.items[0].listingId").value(ownLegacy.listingId().value()))
+                .andExpect(jsonPath("$.items[0].body").value("旧匿名留言"))
+                .andExpect(jsonPath("$.items[0].anonymous").value(true))
+                .andExpect(jsonPath("$.items[0].author.authorId").value(V2TradeEndpointHarness.STRANGER.value()))
+                .andExpect(jsonPath("$.items[0].author.handle").value("本人昵称"));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(comments).myLegacyAnonymousComments(actor.capture(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(20));
+        assertThat(actor.getValue().actorId()).isEqualTo(V2TradeEndpointHarness.STRANGER);
+        assertThat(actor.getValue().tenantId()).isEqualTo(V2TradeEndpointHarness.TENANT);
+    }
+
+    @Test
     @DisplayName("POST 留言：201 + 契约形状；缺 Idempotency-Key 400")
     void createCommentReturns201AndRequiresKey() throws Exception {
         when(comments.post(any(), any(), org.mockito.ArgumentMatchers.eq("还能再便宜吗"),
@@ -231,28 +273,28 @@ class V2SecondhandInteractionControllerTest {
     }
 
     @Test
-    @DisplayName("卖家概览：SecondhandSellerSummary 形状；无评分时 ratingAverage 键缺席")
+    @DisplayName("卖家公开概览仅返回账号与完成卖单数")
     void sellerSummaryShape() throws Exception {
         when(sellerSummaries.summaryOf(any(), any())).thenReturn(
                 new SecondhandSellerSummaryApplicationService.SellerSummary(V2TradeEndpointHarness.SELLER,
-                        7L, 88, 2L));
+                        7L));
 
         mvc.perform(get("/api/v2/secondhand/sellers/" + V2TradeEndpointHarness.SELLER.value() + "/summary")
                         .header("Authorization", "Bearer stranger-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sellerUserId").value(V2TradeEndpointHarness.SELLER.value()))
                 .andExpect(jsonPath("$.soldCount").value(7))
-                .andExpect(jsonPath("$.ratingAverage").value(88))
-                .andExpect(jsonPath("$.ratingCount").value(2));
+                .andExpect(jsonPath("$.ratingAverage").doesNotExist())
+                .andExpect(jsonPath("$.ratingCount").doesNotExist());
 
         when(sellerSummaries.summaryOf(any(), any())).thenReturn(
                 new SecondhandSellerSummaryApplicationService.SellerSummary(V2TradeEndpointHarness.SELLER,
-                        0L, null, 0L));
+                        0L));
         mvc.perform(get("/api/v2/secondhand/sellers/" + V2TradeEndpointHarness.SELLER.value() + "/summary")
                         .header("Authorization", "Bearer stranger-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ratingAverage").doesNotExist())
-                .andExpect(jsonPath("$.ratingCount").value(0));
+                .andExpect(jsonPath("$.ratingCount").doesNotExist());
     }
 
     @Test

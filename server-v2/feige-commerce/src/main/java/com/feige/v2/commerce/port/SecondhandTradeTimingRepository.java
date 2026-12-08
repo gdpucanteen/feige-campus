@@ -15,6 +15,20 @@ public interface SecondhandTradeTimingRepository {
 
     Optional<SecondhandTradeTiming> find(long tenantId);
 
+    default Optional<Snapshot> findVersioned(long tenantId) {
+        return find(tenantId).map(value -> new Snapshot(value, 0));
+    }
+
+    default boolean saveVersioned(long tenantId, SecondhandTradeTiming timing, PublicId updatedBy,
+                                  Instant at, long expectedVersion) {
+        Optional<Snapshot> current = findVersioned(tenantId);
+        if ((current.map(Snapshot::revision).orElse(0L)) != expectedVersion) { return false; }
+        save(tenantId, timing, updatedBy, at);
+        return true;
+    }
+
+    record Snapshot(SecondhandTradeTiming timing, long revision) { }
+
     void save(long tenantId, SecondhandTradeTiming timing, PublicId updatedBy, Instant at);
 }
 

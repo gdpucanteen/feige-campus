@@ -179,6 +179,17 @@ describe('文档核心 · 对齐与分布', () => {
     expect(styleOf(editor, ids[0]!).left).toBe(10)
   })
 
+  it('nudgeSelected：负方向微调在下界 0 兜住，不写负坐标（AD-5）', () => {
+    const editor = freshEditor()
+    const { ids } = absoluteContainer(editor, 1)
+    editor.updateNodeStyle(ids[0]!, 'left', 3)
+    editor.updateNodeStyle(ids[0]!, 'top', 2)
+    editor.selectNode(ids[0]!)
+    expect(editor.nudgeSelected(-10, -10)).toBe(true)
+    expect(styleOf(editor, ids[0]!).left).toBe(0)
+    expect(styleOf(editor, ids[0]!).top).toBe(0)
+  })
+
   it('nudgeSelected：零位移不产生变更', () => {
     const editor = freshEditor()
     const { ids } = absoluteContainer(editor, 1)

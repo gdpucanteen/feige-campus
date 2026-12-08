@@ -38,9 +38,24 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.errandSla.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-sla-tasks__table">
-          <el-table-column :label="t('admin.v2.errandSla.colOrderId')" min-width="150">
-            <template #default="{ row }">{{ asRow(row).orderId }}</template>
+        <el-table scrollbar-always-on :data="list.rows.value" class="v2-sla-tasks__table">
+          <el-table-column :label="t('admin.v2.errandSla.colOrderId')" fixed="left" width="165">
+            <template #default="{ row }"><router-link :title="asRow(row).orderId" :to="{ name: 'V2Errand', query: { orderId: asRow(row).orderId } }">{{ asRow(row).orderId?.slice(-12) ?? '—' }}</router-link></template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errandSla.colDueAt')" min-width="170">
+            <template #default="{ row }">
+              <span :class="dueTone(asRow(row), nowTick)">
+                {{ formatRfc3339(asRow(row).dueAt) || '—' }}
+                <template v-if="asRow(row).status === 'OPEN' && asRow(row).dueAt">
+                  （{{ remainingText(asRow(row).dueAt, nowTick) }}）
+                </template>
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.errandSla.colOwner')" min-width="175">
+            <template #default="{ row }"><div :title="asRow(row).owner ?? undefined">{{ asRow(row).ownerDisplayName ?? asRow(row).owner?.slice(-12) ?? '—' }}</div>
+              <small>{{ t('admin.v2.slaTasks.firstResponse') }}: {{ formatRfc3339(asRow(row).firstRespondedAt) || '—' }}</small><br>
+              <small>{{ t('admin.v2.slaTasks.nextFollowUp') }}: {{ formatRfc3339(asRow(row).nextFollowUpAt) || '—' }}</small></template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.errandSla.colKind')" width="150">
             <template #default="{ row }">{{ slaKindText(asRow(row).kind) }}</template>
@@ -55,27 +70,17 @@
               <el-tag :type="slaStatusTag(asRow(row).status)">{{ slaStatusText(asRow(row).status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.errandSla.colDueAt')" min-width="170">
-            <template #default="{ row }">
-              <span :class="dueTone(asRow(row), nowTick)">
-                {{ formatRfc3339(asRow(row).dueAt) || '—' }}
-                <template v-if="asRow(row).status === 'OPEN' && asRow(row).dueAt">
-                  （{{ remainingText(asRow(row).dueAt, nowTick) }}）
-                </template>
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.errandSla.colOwner')" min-width="130">
-            <template #default="{ row }">{{ asRow(row).owner ?? '—' }}</template>
-          </el-table-column>
           <el-table-column :label="t('admin.v2.errandSla.colResult')" min-width="150">
             <template #default="{ row }">{{ asRow(row).result ?? '—' }}</template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="130">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="100" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="195" fixed="right">
             <template #default="{ row }">
+              <el-button link @click="showHistory(asRow(row))">{{ t('admin.v2.slaTasks.history') }}</el-button>
+              <el-button v-if="asRow(row).status === 'OPEN'" size="small" :disabled="submitting"
+                         @click="beginHandling(asRow(row))">{{ t(asRow(row).owner ? 'admin.v2.slaTasks.followUp' : 'admin.v2.slaTasks.claim') }}</el-button>
               <el-button size="small" type="warning"
                          :disabled="submitting || asRow(row).status !== 'OPEN'"
                          @click="closeTask(asRow(row))">{{ t('admin.v2.errandSla.closeTaskBtn') }}</el-button>
@@ -92,26 +97,62 @@
       <el-collapse class="v2-sla-tasks__create">
         <el-collapse-item name="create" :title="t('admin.v2.errandSla.createPanelTitle')">
           <div class="v2-sla-tasks__create-form">
-            <el-input v-model="createOrderId" class="v2-sla-tasks__order"
+            <el-input v-model="createOrderId" class="v2-sla-tasks__order" :disabled="creating || !!pendingCreate"
                       :placeholder="t('admin.v2.errandSla.orderIdPlaceholder')" />
-            <el-select v-model="createKind" class="v2-sla-tasks__select">
+            <el-select v-model="createKind" class="v2-sla-tasks__select" :disabled="creating || !!pendingCreate">
               <el-option v-for="value in ERRAND_SLA_KIND_DOMAIN" :key="value" :value="value"
                          :label="slaKindText(value)" />
             </el-select>
-            <el-select v-model="createLayer" class="v2-sla-tasks__select">
+            <el-select v-model="createLayer" class="v2-sla-tasks__select" :disabled="creating || !!pendingCreate">
               <el-option v-for="value in ERRAND_SLA_LAYER_DOMAIN" :key="value" :value="value"
                          :label="slaLayerText(value)" />
             </el-select>
-            <el-date-picker v-model="createDueAt" class="v2-sla-tasks__due"
+            <el-date-picker v-model="createDueAt" class="v2-sla-tasks__due" :disabled="creating || !!pendingCreate"
                             type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ"
                             :placeholder="t('admin.v2.errandSla.dueAtPlaceholder')" />
-            <el-button type="primary" :loading="creating" @click="submitCreate">{{ t('admin.v2.errandSla.createTaskBtn') }}</el-button>
+            <el-button type="primary" :loading="creating" @click="submitCreate">{{ t(pendingCreate ? 'admin.v2.common.retry' : 'admin.v2.errandSla.createTaskBtn') }}</el-button>
           </div>
+          <p v-if="pendingCreate && !creating" class="v2-sla-tasks__note" role="status">{{ t('admin.v2.slaTasks.createUnconfirmed') }}</p>
           <p class="v2-sla-tasks__note">
             {{ t('admin.v2.errandSla.createNote') }}
           </p>
         </el-collapse-item>
       </el-collapse>
+      <el-drawer v-model="historyOpen" :title="t('admin.v2.slaTasks.history')" size="min(640px, 95vw)">
+        <p>{{ historyTask?.orderId }}</p>
+        <p v-if="historyReason">{{ t('admin.v2.slaTasks.currentReason') }}: {{ blockReasonText(historyReason) }}</p>
+        <article v-for="round in historyRows" :key="round.id" class="v2-sla-round">
+          <strong>{{ slaStatusText(round.status) }} · v{{ round.version }}</strong>
+          <p>{{ t('admin.v2.errandSla.colOwner') }}: {{ round.ownerDisplayName ?? '—' }} {{ round.owner }}</p>
+          <p>{{ t('admin.v2.slaTasks.firstResponse') }}: {{ formatRfc3339(round.firstRespondedAt) || '—' }}</p>
+          <p>{{ t('admin.v2.slaTasks.nextFollowUp') }}: {{ formatRfc3339(round.nextFollowUpAt) || '—' }}</p>
+          <p>{{ t('admin.v2.errandSla.colDueAt') }}: {{ formatRfc3339(round.dueAt) || '—' }}</p>
+          <p>{{ t('admin.v2.errandSla.colResult') }}: {{ round.result ?? '—' }}</p>
+        </article>
+        <el-button v-if="historyTask && (historyBusy || historyFailed || historyCursor)" :loading="historyBusy"
+          @click="showHistory(historyTask, !!historyCursor)">{{ t(historyFailed ? 'admin.v2.common.retry' : 'admin.v2.common.loadMore') }}</el-button>
+      </el-drawer>
+      <el-dialog v-model="handlingVisible" :title="t('admin.v2.slaTasks.handling')" width="560px" :close-on-click-modal="false" @closed="handlingFocus.restore()">
+        <el-form label-position="top">
+          <el-radio-group v-model="handlingAction" :disabled="submitting">
+            <el-radio-button v-if="!handlingRow?.owner" value="claim">{{ t('admin.v2.slaTasks.claim') }}</el-radio-button>
+            <el-radio-button v-if="handlingRow?.owner" value="transfer">{{ t('admin.v2.slaTasks.transfer') }}</el-radio-button>
+            <el-radio-button v-if="handlingRow?.owner" value="followUp">{{ t('admin.v2.slaTasks.followUp') }}</el-radio-button>
+            <el-radio-button value="cancelRound">{{ t('admin.v2.slaTasks.cancelRound') }}</el-radio-button>
+          </el-radio-group>
+          <el-form-item v-if="handlingAction === 'transfer'" :label="t('admin.v2.slaTasks.target')">
+            <el-select v-model="targetOwner" filterable remote clearable :loading="ownersBusy" :remote-method="searchOwners"
+                       :placeholder="t('admin.v2.slaTasks.target')">
+              <el-option v-for="owner in ownerOptions" :key="owner.id" :value="owner.id"
+                         :label="`${owner.displayName ?? '—'} · ${owner.id}`" />
+              <template v-if="ownerCursor || ownersFailed" #footer><el-button :loading="ownersBusy"
+                @click.stop="searchOwners(ownerQuery, !!ownerCursor)">{{ t(ownersFailed ? 'admin.v2.common.retry' : 'admin.v2.common.loadMore') }}</el-button></template>
+            </el-select></el-form-item>
+          <el-form-item v-if="handlingAction === 'followUp'" :label="t('admin.v2.slaTasks.nextFollowUp')"><el-date-picker v-model="nextFollowUp" type="datetime" /></el-form-item>
+          <el-form-item :label="t('admin.v2.slaTasks.reason')"><el-input v-model="handlingReason" type="textarea" maxlength="500" show-word-limit /></el-form-item>
+        </el-form>
+        <template #footer><el-button type="primary" :disabled="!validHandling" :loading="submitting" @click="submitHandling">{{ t('admin.v2.slaTasks.save') }}</el-button></template>
+      </el-dialog>
     </el-card>
   </div>
 </template>
@@ -130,17 +171,19 @@
  *  - 到期着色只对 OPEN 行有意义：已过期红、1 小时内橙；"现在"取浏览器时钟（60s 一跳），
  *    列表行没有 serverTime，页面顶部已声明仅供参考。
  */
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  claimErrandSlaTask, transferErrandSlaTask, followUpErrandSlaTask, cancelErrandSlaTask,
   closeErrandSlaTask,
   createErrandSlaTask,
-  listErrandSlaTasks,
+  listErrandSlaHistory, listErrandSlaOwnerCandidates, type ErrandOwnerCandidate, listErrandSlaTasks,
 } from '../../api/admin'
-import { V2ApiError } from '../../api/client'
+import { generateIdempotencyKey, V2ApiError } from '../../api/client'
 import {
-  ERRAND_SLA_KIND_DOMAIN,
+  blockReasonText, ERRAND_SLA_KIND_DOMAIN,
   ERRAND_SLA_LAYER_DOMAIN,
   ERRAND_SLA_STATUS_DOMAIN,
   formatRfc3339,
@@ -150,6 +193,7 @@ import {
   type TagType,
 } from '../shared/format'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
@@ -168,6 +212,13 @@ const SLA_KIND_KEY: Record<SlaKind, string> = {
   LOCATION_STALE: 'kindLocationStale',
   RECEIPT_LOCKED: 'kindReceiptLocked',
   DISPUTE_IDLE: 'kindDisputeIdle',
+  ACCEPT_DUE_SOON: 'kindAcceptDueSoon',
+  PICKUP_OVERDUE: 'kindPickupOverdue',
+  PAYMENT_UNCONFIRMED: 'kindPaymentUnconfirmed',
+  REFUND_UNCONFIRMED: 'kindRefundUnconfirmed',
+  HANDOFF_INTERRUPTED: 'kindHandoffInterrupted',
+  SOURCE_ABNORMAL: 'kindSourceAbnormal',
+  DISPUTE_OPEN: 'kindDisputeOpen',
   CUSTOM: 'kindCustom',
 }
 const SLA_LAYER_KEY: Record<SlaLayer, string> = { WARN: 'layerWarn', BREACH: 'layerBreach', CRITICAL: 'layerCritical' }
@@ -287,7 +338,7 @@ async function closeTask(row: SlaRow): Promise<void> {
   }
   submitting.value = true
   try {
-    const receipt = await closeErrandSlaTask(row.id, { result })
+    const receipt = await closeErrandSlaTask(row.id, { expectedVersion: row.version, result })
     ElMessage.success(receipt.state === 'NO_OP'
       ? t('admin.v2.slaTasks.closeNoop')
       : t('admin.v2.slaTasks.closed', { auditId: receipt.auditLogId }))
@@ -306,11 +357,110 @@ async function closeTask(row: SlaRow): Promise<void> {
 
 // ---------------------------------------------------------------- 按订单开任务（折叠入口）
 
+const handlingFocus = useDialogFocusReturn()
+const handlingVisible = ref(false)
+const handlingRow = ref<SlaRow>()
+const handlingAction = ref<'claim' | 'transfer' | 'followUp' | 'cancelRound'>('claim')
+const historyOpen = ref(false)
+type HistoryTarget = Pick<SlaRow, 'id' | 'orderId'>
+const historyTask = ref<HistoryTarget>()
+const historyRows = ref<SlaRow[]>([])
+const historyReason = ref('')
+const historyCursor = ref<string | null>(null)
+const historyBusy = ref(false)
+const historyFailed = ref(false)
+let historyRequest = 0
+async function showHistory(row: HistoryTarget, more = false) {
+  const sequence = ++historyRequest
+  historyTask.value = row
+  historyOpen.value = historyBusy.value = true
+  historyFailed.value = false
+  if (!more) { historyRows.value = []; historyReason.value = ''; historyCursor.value = null }
+  try {
+    const page = await listErrandSlaHistory(row.id, { limit: 20, ...(more && historyCursor.value ? { cursor: historyCursor.value } : {}) })
+    if (sequence !== historyRequest) return
+    historyReason.value = page.blockReason
+    historyRows.value = more ? [...historyRows.value, ...page.items] : page.items
+    historyCursor.value = page.nextCursor ?? null
+  } catch { if (sequence === historyRequest) historyFailed.value = true }
+  finally { if (sequence === historyRequest) historyBusy.value = false }
+}
+const route = useRoute()
+const pageActive = ref(true)
+onActivated(() => { pageActive.value = true })
+onDeactivated(() => { pageActive.value = false })
+watch(() => pageActive.value && route?.name === 'V2ErrandSlaTasks'
+  ? [route.query.taskId, route.query.orderId] : [], ([taskId, orderId]) => {
+  if (typeof taskId === 'string' && isUuidV7(taskId) && typeof orderId === 'string' && isUuidV7(orderId))
+    void showHistory({ id: taskId, orderId })
+}, { immediate: true, flush: 'post' })
+const ownerOptions = ref<ErrandOwnerCandidate[]>([])
+const ownerQuery = ref('')
+const ownerCursor = ref<string | null>(null)
+const ownersBusy = ref(false)
+const ownersFailed = ref(false)
+let ownerRequest = 0
+async function searchOwners(q: string, more = false) {
+  const sequence = ++ownerRequest
+  ownerQuery.value = q
+  if (!more) { ownerOptions.value = []; ownerCursor.value = null }
+  ownersBusy.value = true
+  ownersFailed.value = false
+  try {
+    const page = await listErrandSlaOwnerCandidates({ q, limit: 20, ...(more && ownerCursor.value ? { cursor: ownerCursor.value } : {}) })
+    if (sequence !== ownerRequest) return
+    ownerOptions.value = more ? [...ownerOptions.value, ...page.items] : page.items
+    ownerCursor.value = page.nextCursor ?? null
+  } catch { if (sequence === ownerRequest) ownersFailed.value = true }
+  finally { if (sequence === ownerRequest) ownersBusy.value = false }
+}
+const targetOwner = ref('')
+const handlingReason = ref('')
+const nextFollowUp = ref<Date>()
+const validHandling = computed(() => handlingReason.value.trim().length >= 2 &&
+  (handlingAction.value !== 'transfer' || isUuidV7(targetOwner.value.trim())) &&
+  (handlingAction.value !== 'followUp' || !!nextFollowUp.value))
+function beginHandling(row: SlaRow) {
+  handlingFocus.remember()
+  handlingRow.value = row
+  handlingAction.value = row.owner ? 'followUp' : 'claim'
+  targetOwner.value = handlingReason.value = ''
+  nextFollowUp.value = undefined
+  handlingVisible.value = true
+}
+async function submitHandling() {
+  const row = handlingRow.value
+  if (!row || !validHandling.value || submitting.value) return
+  const body = { expectedVersion: row.version, reason: handlingReason.value.trim() }
+  submitting.value = true
+  try {
+    switch (handlingAction.value) {
+      case 'claim': await claimErrandSlaTask(row.id, body); break
+      case 'transfer': await transferErrandSlaTask(row.id, { ...body, targetOwner: targetOwner.value.trim() }); break
+      case 'followUp': await followUpErrandSlaTask(row.id, { ...body, nextFollowUpAt: nextFollowUp.value!.toISOString() }); break
+      case 'cancelRound': await cancelErrandSlaTask(row.id, body); break
+    }
+    handlingVisible.value = false
+    await list.reload()
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+      handlingVisible.value = false
+      ElMessage.error(t('admin.v2.slaTasks.closeConflict'))
+      await list.reload()
+    } else ElMessage.error(describeActionFailure(cause))
+  } finally { submitting.value = false }
+}
+
 const createOrderId = ref('')
 const createKind = ref<SlaKind>('CUSTOM')
 const createLayer = ref<SlaLayer>('WARN')
 const createDueAt = ref('')
 const creating = ref(false)
+const pendingCreate = ref<{
+  orderId: string
+  body: Schemas['ErrandSlaTaskCreateRequest']
+  idempotencyKey: string
+}>()
 
 function prepareCreate(): { ok: true; orderId: string; body: Schemas['ErrandSlaTaskCreateRequest'] }
   | { ok: false; warning: string } {
@@ -329,20 +479,28 @@ function prepareCreate(): { ok: true; orderId: string; body: Schemas['ErrandSlaT
 
 async function submitCreate(): Promise<void> {
   if (creating.value) return
-  const prepared = prepareCreate()
-  if (!prepared.ok) {
-    ElMessage.warning(prepared.warning)
-    return
+  if (!pendingCreate.value) {
+    const prepared = prepareCreate()
+    if (!prepared.ok) {
+      ElMessage.warning(prepared.warning)
+      return
+    }
+    pendingCreate.value = { orderId: prepared.orderId, body: prepared.body, idempotencyKey: generateIdempotencyKey() }
   }
+  const intent = pendingCreate.value
   creating.value = true
   try {
-    const row = await createErrandSlaTask(prepared.orderId, prepared.body)
+    const row = await createErrandSlaTask(intent.orderId, intent.body, { idempotencyKey: intent.idempotencyKey })
+    pendingCreate.value = undefined
     // 去重旗标（X-Errand-Task-Deduped）在响应头里，客户端读不到：如实说"服务端幂等去重"，不承诺新建
-    ElMessage.success(t('admin.v2.slaTasks.created', { kind: slaKindText(row.kind), layer: slaLayerText(row.layer) }))
+    ElMessage.success(t('admin.v2.slaTasks.createConfirmed', { status: slaStatusText(row.status) }))
     createOrderId.value = ''
     createDueAt.value = ''
     await list.reload()
   } catch (cause) {
+    if (cause instanceof V2ApiError && (cause.httpStatus === 400 || cause.httpStatus === 422)) {
+      pendingCreate.value = undefined
+    }
     ElMessage.error(describeActionFailure(cause))
   } finally {
     creating.value = false
@@ -363,7 +521,7 @@ defineExpose({
   slaStatusText,
   slaStatusTag,
   submitting,
-  closeTask,
+  historyRows, showHistory, historyReason, ownerOptions, searchOwners, closeTask, beginHandling, submitHandling, handlingReason, handlingVisible, handlingAction, targetOwner, nextFollowUp,
   createOrderId,
   createKind,
   createLayer,

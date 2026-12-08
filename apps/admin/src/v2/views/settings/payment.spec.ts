@@ -249,4 +249,26 @@ describe('支付渠道配置页（V2）', () => {
     expect(wrapper.vm.view.items[1].callbacks).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('运行时区块拉取失败不再静默：错误相位渲染失败原因与重试按钮，重试成功后恢复', async () => {
+    getPaymentChannelRuntime.mockRejectedValue(new Error('保险柜不可读'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.vm.runtimePhase).toBe('error')
+    expect(wrapper.vm.runtimeError).toContain('保险柜不可读')
+    const errorBlock = wrapper.find('[data-test="vault-runtime-error"]')
+    expect(errorBlock.exists()).toBe(true)
+    expect(errorBlock.text()).toContain('保险柜不可读')
+
+    // 重试成功：回到 ready，错误块消失
+    getPaymentChannelRuntime.mockResolvedValue(RUNTIME)
+    const retryButton = errorBlock.findAll('button').find((b) => b.text().includes('重试'))
+    expect(retryButton, '写权限者应能看到重试入口').toBeDefined()
+    await retryButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.runtimePhase).toBe('ready')
+    expect(wrapper.vm.runtimeError).toBe('')
+    expect(wrapper.find('[data-test="vault-runtime-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

@@ -80,7 +80,9 @@ function check(what, ok, detail) {
   const items = blocks(src, "componentType: '([^']+)'")
   for (const item of items) set(`componentNames.${item.id}`, field(item.text, 'displayName'))
   // 2026-11-11 钱包账本/反馈会话/邀请阶梯/帮助 FAQ/跑腿订单卡片/二手订单卡片/骑手入驻卡片入册（52 → 59）。
-  check('组件 displayName', items.length === 59, `抽到 ${items.length} 条（期望 59）`)
+  // 2026-11-28 低代码「循环容器」repeat-container 入册（59 → 60）；计数是"解析器真的读到注册表"的钉子，
+  //            注册表加组件必须同步这里，否则少读一条也会静默通过。
+  check('组件 displayName', items.length === 60, `抽到 ${items.length} 条（期望 60）`)
 }
 
 // ---------- 2. 动作：actionNames.<type> / actionDescs.<type> / actionFieldLabels.<type>.<key> ----------
@@ -126,8 +128,9 @@ function check(what, ok, detail) {
     counted += 1
   }
   // 2026-11-10 七页补顶部运营位壳：28 → 35（23 整页 + 12 壳）；
-  // 2026-11-11 钱包/邀请/反馈/帮助/跑腿订单/二手订单/骑手入驻七套整页模板入册：28 → 42（30 整页 + 12 壳）。
-  check('模板 displayName/description', counted === 42, `抽到 ${counted} 条（期望 42）`)
+  // 2026-11-11 钱包/邀请/反馈/帮助/跑腿订单/二手订单/骑手入驻七套整页模板入册：28 → 42（30 整页 + 12 壳）；
+  // 2026-12-01 跑腿骑手邀约页顶部提示壳入册：42 → 43。
+  check('模板 displayName/description', counted === 43, `抽到 ${counted} 条（期望 43）`)
 }
 
 // ---------- 5. 样式：styleLabels.<key> / styleHints.<key>（有 hint 的才要 hint 键） ----------
@@ -164,12 +167,16 @@ function check(what, ok, detail) {
 {
   const src = read(path.join(lowcodeDir, 'theme-registry.ts'))
   // 只匹配主题定义对象里的 `ref: '…'`；DEFAULT_THEME_REF / def.ref 等不带 `ref: ` 前缀，天然被跳过。
-  const items = blocks(src, "ref: '([^']+)'")
+  // 「跟随小程序皮肤」的 ref 走常量（INHERIT_THEME_REF），这里先把它摊成字面量再切块，
+  // 免得"常量引用"被当成解析失败、分母自检静默放过。
+  const flattened = src.replaceAll('ref: INHERIT_THEME_REF', "ref: 'theme-inherit-skin'")
+  const items = blocks(flattened, "ref: '([^']+)'")
   for (const item of items) {
     set(`themeNames.${item.id}`, field(item.text, 'displayName'))
     set(`themeDescs.${item.id}`, field(item.text, 'description'))
   }
-  check('主题 displayName/description', items.length === 7, `抽到 ${items.length} 条（期望 7）`)
+  // 2026-12-01 「跟随小程序皮肤」(theme-inherit-skin) 入册：7 → 8（七套配色 + 一套继承皮肤）。
+  check('主题 displayName/description', items.length === 8, `抽到 ${items.length} 条（期望 8）`)
 }
 
 // ---------- 分母自检：任何一类抽不到条目都说明解析规则失效 ----------

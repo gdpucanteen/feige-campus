@@ -1,5 +1,8 @@
 package com.feige.v2.web.rest.content;
 
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,14 +43,28 @@ class V2TopicControllerTest {
 
     private TopicQueryService topics;
     private MockMvc mvc;
+    private final ActionDecisionPort actions = mock(ActionDecisionPort.class);
 
     @BeforeEach
     void setUp() {
         topics = mock(TopicQueryService.class);
         StudentVerificationApplicationService profiles = mock(StudentVerificationApplicationService.class);
         when(profiles.snapshotFor(any(), anyLong())).thenReturn(V2ContentEndpointHarness.snapshot());
-        mvc = V2ContentEndpointHarness.mvc(new V2TopicController(topics, profiles),
+        mvc = V2ContentEndpointHarness.mvc(new V2TopicController(topics, profiles, actions),
                 V2ContentEndpointHarness.tenants());
+    }
+
+    @Test
+    void schoolRuleProtectsNavigation() throws Exception {
+        when(topics.listTopics(eq(V2ContentEndpointHarness.TENANT_A), org.mockito.ArgumentMatchers.isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(), null, false));
+        org.mockito.Mockito.doThrow(com.feige.v2.kernel.error.ErrorCode.SCHOOL_ACTION_DENIED.of("school rule"))
+                .when(actions).require(any(), org.mockito.ArgumentMatchers.isNull(),
+                        org.mockito.ArgumentMatchers.isNull(), eq(BusinessAction.FORUM_TOPIC_READ));
+        mvc.perform(get("/api/v2/topics").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SCHOOL_ACTION_DENIED"));
+        verifyNoInteractions(topics);
     }
 
     @Test

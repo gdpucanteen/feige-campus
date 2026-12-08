@@ -34,6 +34,11 @@ public interface ErrandRiskAppealRepository {
      */
     List<AppealRow> list(long tenantId, AppealStatus status);
 
+    record AppealSummary(PublicId id, PublicId orderId, PublicId appealedBy, AppealStatus status,
+            PublicId resolvedBy, Instant resolvedAt, Instant createdAt, Instant updatedAt, long rowVersion) {}
+
+    List<AppealSummary> summaries(long tenantId, AppealStatus status);
+
     /** 申诉行（与表列一一对应）。 */
     record AppealRow(PublicId id, long tenantId, PublicId orderId, PublicId appealedBy, String reason,
                      AppealStatus status, String resolution, PublicId resolvedBy, Instant resolvedAt,

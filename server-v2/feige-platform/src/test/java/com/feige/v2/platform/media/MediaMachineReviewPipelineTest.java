@@ -395,6 +395,8 @@ class MediaMachineReviewPipelineTest {
         @Override public void contentReview(String result) { }
         @Override public void commentCreate(String result, boolean anonymous) { }
         @Override public void reaction(String kind, String result) { }
+        @Override public void reactionDisplayAdjustment(String targetType, String outcome) { }
+        @Override public void commentPin(String source, String action, String outcome) { }
         @Override public void refundRequest(String result) { }
         @Override public void notificationSend(String type, String result) { }
         @Override public void followAction(String action, String result) { }
@@ -422,7 +424,8 @@ class MediaMachineReviewPipelineTest {
         @Override
         public boolean insert(MediaObject object) {
             boolean duplicate = rows.values().stream()
-                    .anyMatch(row -> row.objectKey().equals(object.objectKey()));
+                    .anyMatch(row -> MediaObject.logicalKeyOf(row.objectKey())
+                            .equals(MediaObject.logicalKeyOf(object.objectKey())));
             if (duplicate) {
                 return false;
             }
@@ -436,8 +439,19 @@ class MediaMachineReviewPipelineTest {
         }
 
         @Override
+        public Optional<MediaObject> findByIdForUpdate(PublicId id) {
+            return findById(id);
+        }
+
+        @Override
         public Optional<MediaObject> findByObjectKey(String objectKey) {
             return rows.values().stream().filter(row -> row.objectKey().equals(objectKey)).findFirst();
+        }
+
+        @Override
+        public Optional<MediaObject> findByLogicalKey(String logicalKey) {
+            return rows.values().stream()
+                    .filter(row -> MediaObject.logicalKeyOf(row.objectKey()).equals(logicalKey)).findFirst();
         }
 
         @Override
@@ -457,6 +471,9 @@ class MediaMachineReviewPipelineTest {
             if (current == null || current.version() != object.version()) {
                 return false;
             }
+            if (rows.values().stream().anyMatch(row -> !row.id().equals(object.id())
+                    && MediaObject.logicalKeyOf(row.objectKey())
+                            .equals(MediaObject.logicalKeyOf(newObjectKey)))) return false;
             rows.put(object.id(), current.rekeyedAfterCleanup(newObjectKey, newByteSize, newSha256));
             return true;
         }

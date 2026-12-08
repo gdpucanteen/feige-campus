@@ -15,6 +15,10 @@ public interface ErrandReceiptCodeRepository {
 
     Optional<ReceiptCode> find(long tenantId, PublicId orderId);
 
+    record Status(int attempts, int maxAttempts, Instant lockedUntil, int resetCount) {}
+
+    Optional<Status> status(long tenantId, PublicId orderId);
+
     boolean exists(long tenantId, PublicId orderId);
 
     /**
@@ -31,7 +35,7 @@ public interface ErrandReceiptCodeRepository {
     boolean markVerified(long tenantId, PublicId orderId, int expectedAttempts, Instant at, long expectVersion);
 
     /** 重置：生成新哈希、清零计数（用户重生成或管理员重置），递增 reset_count。 */
-    boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion, int maxAttempts,
+    boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion, byte[] displayCiphertext, int maxAttempts,
                   Instant at, long expectVersion);
 
     /**

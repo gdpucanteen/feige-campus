@@ -18,11 +18,13 @@ const { taro, theme, crash, clientApi, vueHarness } = vi.hoisted(() => ({
     onUnhandledRejection: vi.fn(),
     onPageNotFound: vi.fn(),
   },
-  theme: { initTheme: vi.fn(), initFontScale: vi.fn() },
+  theme: { initTheme: vi.fn(), initFontScale: vi.fn(), applySkinPolicy: vi.fn() },
   crash: { recordCrash: vi.fn() },
   clientApi: {
     apiClient: { onUnauthorized: vi.fn() },
     onTokensLifecycle: vi.fn(() => () => undefined),
+    // 外壳启动拉取按"已登录"跑（未登录跳过逻辑另有用例覆盖），这里给一个非空令牌。
+    currentAccessToken: vi.fn(() => 'spec-token'),
     // 登录优化批次：app.ts → silent-login → identity.ts 在模块求值期调 createTaroTokenStore
     createTaroTokenStore: vi.fn(() => ({ getAccessToken: vi.fn(() => null), saveTokens: vi.fn(), clear: vi.fn() })),
   },
@@ -40,6 +42,7 @@ vi.mock('./v2/services/api/client', () => clientApi)
 vi.mock('./v2/services/realtime-notify', () => ({
   startRealtimeNotifications: vi.fn(),
   stopRealtimeNotifications: vi.fn(),
+  subscribeRealtimeChat: vi.fn(() => vi.fn()),
   onRealtimeNotification: vi.fn(() => vi.fn()),
 }))
 vi.mock('./app.scss', () => ({}))

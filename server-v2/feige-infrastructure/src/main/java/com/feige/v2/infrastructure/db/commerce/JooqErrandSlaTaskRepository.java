@@ -61,10 +61,22 @@ public final class JooqErrandSlaTaskRepository implements ErrandSlaTaskRepositor
             field(name("errand_sla_task", "updated_at"), LocalDateTime.class);
     private static final Field<Long> ROW_VERSION = field(name("errand_sla_task", "row_version"), Long.class);
 
+    private static final Field<LocalDateTime> FIRST_RESPONSE = field(name("errand_sla_task", "first_responded_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> FOLLOW_UP = field(name("errand_sla_task", "next_follow_up_at"), LocalDateTime.class);
+
+    private static final Table<?> ACCOUNT = table(name("account"));
+    private static final Field<String> OWNER_NAME = field(name("account", "display_name"), String.class);
+    private static final Table<?> TASKS_WITH_OWNER = TASKS.leftJoin(ACCOUNT)
+            .on(OWNER.eq(field(name("account", "id"), byte[].class)))
+            .and(TENANT_ID.eq(field(name("account", "home_school_id"), Long.class)));
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_ID, KIND, LAYER, OWNER, DUE_AT, STATUS,
-            RESULT, CREATED_BY, CREATED_AT, UPDATED_AT, ROW_VERSION};
+            RESULT, CREATED_BY, CREATED_AT, UPDATED_AT, ROW_VERSION, FIRST_RESPONSE, FOLLOW_UP, OWNER_NAME};
 
     private final DSLContext dsl;
+
+    private static final Field<?>[] SUMMARY_COLUMNS = java.util.Arrays.stream(COLUMNS)
+            .map(field -> field == RESULT ? org.jooq.impl.DSL.inline((String) null).as(RESULT.getName()) : field)
+            .toArray(Field<?>[]::new);
 
     public JooqErrandSlaTaskRepository(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -108,6 +120,8 @@ public final class JooqErrandSlaTaskRepository implements ErrandSlaTaskRepositor
                 .set(STATUS, next.status().name())
                 .set(RESULT, truncate(next.result(), 500))
                 .set(UPDATED_AT, utc(next.updatedAt()))
+                .set(FIRST_RESPONSE, utc(next.firstRespondedAt()))
+                .set(FOLLOW_UP, utc(next.nextFollowUpAt()))
                 .set(ROW_VERSION, expectRowVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.id().uuid())))
                 .and(TENANT_ID.eq(next.tenantId()))
@@ -121,16 +135,44 @@ public final class JooqErrandSlaTaskRepository implements ErrandSlaTaskRepositor
     }
 
     @Override
+    public Optional<SlaTaskRow> findSummary(long tenantId, PublicId id) {
+        return dsl.select(SUMMARY_COLUMNS).from(TASKS_WITH_OWNER)
+                .where(TENANT_ID.eq(tenantId).and(ID.eq(UuidBytes.toBytes(id.uuid())))).fetchOptional(this::map);
+    }
+
+    @Override
     public Optional<SlaTaskRow> findByDedupe(long tenantId, PublicId orderId, ErrandSlaTaskKind kind) {
         Objects.requireNonNull(kind, "kind");
-        return fetchOne(TENANT_ID.eq(tenantId)
+        return dsl.select(COLUMNS).from(TASKS_WITH_OWNER).where(TENANT_ID.eq(tenantId)
                 .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))
-                .and(KIND.eq(kind.name())));
+                .and(KIND.eq(kind.name())))
+                .orderBy(STATUS.eq(SlaTaskStatus.OPEN.name()).desc(), CREATED_AT.desc(), ID.desc())
+                .limit(1).fetchOptional(this::map);
+    }
+
+    @Override
+    public CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit) {
+        return history(anchor, before, limit, true);
+    }
+
+    @Override
+    public CursorPage<SlaTaskRow> history(SlaTaskRow anchor, PublicId before, int limit, boolean includeResult) {
+        var scope = TENANT_ID.eq(anchor.tenantId()).and(ORDER_ID.eq(UuidBytes.toBytes(anchor.orderId().uuid())))
+                .and(KIND.eq(anchor.kind().name()));
+        if (before != null) scope = scope.and(ID.lt(UuidBytes.toBytes(before.uuid())));
+        return pageOf(dsl.select(includeResult ? COLUMNS : SUMMARY_COLUMNS).from(TASKS_WITH_OWNER).where(scope).orderBy(ID.desc())
+                .limit(limit + 1).fetch(this::map), limit, row -> row.id().value());
     }
 
     @Override
     public CursorPage<SlaTaskRow> page(long tenantId, SlaTaskStatus status, ErrandSlaLayer layer,
                                        ErrandSlaTaskKind kind, String cursor, int limit) {
+        return page(tenantId, status, layer, kind, cursor, limit, true);
+    }
+
+    @Override
+    public CursorPage<SlaTaskRow> page(long tenantId, SlaTaskStatus status, ErrandSlaLayer layer,
+                                       ErrandSlaTaskKind kind, String cursor, int limit, boolean includeResult) {
         Condition predicate = TENANT_ID.eq(tenantId);
         if (status != null) {
             predicate = predicate.and(STATUS.eq(status.name()));
@@ -145,12 +187,20 @@ public final class JooqErrandSlaTaskRepository implements ErrandSlaTaskRepositor
                 ? predicate
                 : predicate.and(afterCursor(cursor));
         // limit+1 探测式翻页：排序在库里完成，截断与 hasMore 判定交给 pageOf。
-        return pageOf(dsl.select(COLUMNS)
-                .from(TASKS)
+        return pageOf(dsl.select(includeResult ? COLUMNS : SUMMARY_COLUMNS)
+                .from(TASKS_WITH_OWNER)
                 .where(condition)
                 .orderBy(DUE_AT.asc().nullsLast(), ID.asc())
                 .limit(limit + 1)
                 .fetch(this::map), limit, JooqErrandSlaTaskRepository::cursorOf);
+    }
+
+    @Override
+    public java.util.List<SlaTaskRow> openForOrders(long tenantId, java.util.List<PublicId> orderIds) {
+        if (orderIds.isEmpty()) return java.util.List.of();
+        var ids = orderIds.stream().map(order -> UuidBytes.toBytes(order.uuid())).toList();
+        return dsl.select(SUMMARY_COLUMNS).from(TASKS_WITH_OWNER).where(TENANT_ID.eq(tenantId)).and(STATUS.eq("OPEN"))
+                .and(ORDER_ID.in(ids)).orderBy(DUE_AT.asc().nullsLast(), ID.asc()).fetch(this::map);
     }
 
     // ---------------------------------------------------------------- 内部
@@ -174,23 +224,23 @@ public final class JooqErrandSlaTaskRepository implements ErrandSlaTaskRepositor
         }
         LocalDateTime cursorDue;
         try {
-            cursorDue = utc(Instant.ofEpochMilli(Long.parseLong(duePart)));
-        } catch (NumberFormatException malformed) {
+            cursorDue = utc(Instant.parse(duePart));
+        } catch (java.time.DateTimeException malformed) {
             throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的 SLA 队列游标");
         }
         return DUE_AT.isNotNull().and(DUE_AT.gt(cursorDue))
                 .or(DUE_AT.eq(cursorDue).and(ID.gt(cursorBytes)))
-                .or(DUE_AT.isNull().and(ID.gt(cursorBytes)));
+                .or(DUE_AT.isNull());
     }
 
     private static String cursorOf(SlaTaskRow row) {
-        return (row.dueAt() == null ? "n" : String.valueOf(row.dueAt().toEpochMilli()))
+        return (row.dueAt() == null ? "n" : row.dueAt().toString())
                 + "|" + row.id().value();
     }
 
     private Optional<SlaTaskRow> fetchOne(Condition condition) {
         return dsl.select(COLUMNS)
-                .from(TASKS)
+                .from(TASKS_WITH_OWNER)
                 .where(condition)
                 .limit(1)
                 .fetch(this::map)
@@ -213,6 +263,7 @@ public final class JooqErrandSlaTaskRepository implements ErrandSlaTaskRepositor
                 requireColumn(id(row.get(CREATED_BY)), "created_by", "SLA 任务", taskId),
                 requireInstant(row.get(CREATED_AT), "created_at", "SLA 任务", taskId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "SLA 任务", taskId),
-                requireColumn(row.get(ROW_VERSION), "row_version", "SLA 任务", taskId));
+                requireColumn(row.get(ROW_VERSION), "row_version", "SLA 任务", taskId),
+                instant(row.get(FIRST_RESPONSE)), instant(row.get(FOLLOW_UP)), row.get(OWNER_NAME));
     }
 }

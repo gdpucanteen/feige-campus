@@ -86,6 +86,28 @@ class MicrometerV2MetricsExpositionTest {
     }
 
     @Test
+    @DisplayName("论坛互动治理按低基数目标/来源/动作标签暴露")
+    void exposesForumEngagementGovernanceCounters() {
+        metrics.reactionDisplayAdjustment("CONTENT", "success");
+        metrics.reactionDisplayAdjustment("COMMENT", "conflict");
+        metrics.commentPin("AUTHOR", "PIN", "success");
+        metrics.commentPin("ADMIN", "UNPIN", "conflict");
+
+        String scraped = registry.scrape();
+        assertThat(scraped)
+                .contains("feige_v2_reaction_display_adjustment_total{")
+                .contains("target_type=\"CONTENT\"")
+                .contains("outcome=\"success\"")
+                .contains("target_type=\"COMMENT\"")
+                .contains("outcome=\"conflict\"")
+                .contains("feige_v2_comment_pin_total{")
+                .contains("source=\"AUTHOR\"")
+                .contains("action=\"PIN\"")
+                .contains("source=\"ADMIN\"")
+                .contains("action=\"UNPIN\"");
+    }
+
+    @Test
     @DisplayName("熔断 Gauge 是 0/1 状态而非累加计数")
     void circuitGaugeReflectsOpenAndClosed() {
         metrics.externalCallCircuitOpen("wechat", true);

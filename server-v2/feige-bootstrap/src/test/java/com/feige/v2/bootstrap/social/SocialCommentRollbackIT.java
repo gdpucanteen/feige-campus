@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -149,13 +150,174 @@ class SocialCommentRollbackIT {
         seedParent(contentId, parentId);
         CommentApplicationService service = service(plainComments);
 
-        service.replyTo(ctx(), parentId, "回复正文", false);
+        PublicId created = service.replyTo(ctx(), parentId, "回复正文", false).commentId();
+        assertThat(plainComments.findById(parentId).orElseThrow().replyToCommentId()).isNull();
+        assertThat(plainComments.findById(created).orElseThrow().replyToCommentId()).isEqualTo(parentId);
 
         assertThat(countComments()).isEqualTo(2);
         assertThat(replyCountOf(parentId)).isEqualTo(1);
         assertThat(countTable("idempotency_record")).isEqualTo(1);
-        // notifyAuthors 发两条独立事实：内容作者一条、被回复者一条（幂等键不同，互不吞并）。
-        assertThat(countTable("notification")).isEqualTo(2);
+        // 原帖作者同时是回复对象，只保留 REPLY。
+        assertThat(countTable("notification")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("历史匿名评论实名重发在真库持久建立永久来源映射，换幂等键返回同一新一级评论")
+    void legacyAnonymousRepublishMappingSurvivesDifferentIdempotencyKeys() {
+        PublicId contentId = PublicId.random();
+        PublicId parentId = PublicId.random();
+        seedParent(contentId, parentId);
+        PublicId sourceId = PublicId.random();
+        plainComments.insert(Comment.post(sourceId, contentId, TENANT, authorId, true, PublicId.random(),
+                VerificationStatus.UNVERIFIED, "旧匿名回复", Instant.now().minus(Duration.ofMinutes(1))));
+        CommentApplicationService service = service(plainComments);
+
+        String commandKey = "it-legacy-republish-expiry-" + System.nanoTime();
+        PublicId first = service.republishLegacyAnonymous(ctx(commandKey), sourceId).commentId();
+        jdbc.update("DELETE FROM idempotency_record WHERE scoped_key LIKE 'social-cmd:%'");
+        PublicId afterIdempotencyExpiry = service.republishLegacyAnonymous(ctx(commandKey), sourceId).commentId();
+        PublicId afterDifferentKey = service.republishLegacyAnonymous(ctx(commandKey + "-new"), sourceId).commentId();
+
+        assertThat(afterIdempotencyExpiry).isEqualTo(first);
+        assertThat(afterDifferentKey).isEqualTo(first);
+        assertThat(countComments()).isEqualTo(3);
+        assertThat(plainComments.findById(first).orElseThrow().anonymous()).isFalse();
+        assertThat(plainComments.findById(first).orElseThrow().parentId()).isNull();
+        assertThat(plainComments.legacyRepublishTarget(TENANT, authorId, sourceId)).contains(first);
+        assertThat(countTable("idempotency_record")).isZero();
+    }
+
+    @Test
+    @DisplayName("并发且使用不同幂等键重发同一历史评论时，源行锁和唯一映射只提交一条实名评论")
+    void concurrentLegacyRepublishWithDifferentKeysCreatesOnePublicComment() throws Exception {
+        PublicId contentId = PublicId.random();
+        PublicId parentId = PublicId.random();
+        seedParent(contentId, parentId);
+        PublicId sourceId = PublicId.random();
+        plainComments.insert(Comment.post(sourceId, contentId, TENANT, authorId, true, PublicId.random(),
+                VerificationStatus.UNVERIFIED, "旧匿名回复", Instant.now().minus(Duration.ofMinutes(1))));
+        CommentApplicationService service = service(plainComments);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<PublicId> submit = () -> {
+                start.await();
+                return service.republishLegacyAnonymous(ctx(), sourceId).commentId();
+            };
+            var first = executor.submit(submit);
+            var second = executor.submit(submit);
+            start.countDown();
+            assertThat(first.get(30, java.util.concurrent.TimeUnit.SECONDS))
+                    .isEqualTo(second.get(30, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        assertThat(countComments()).isEqualTo(3);
+        assertThat(countTable("notification")).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentSameKeyProducesOneReplyThenChangedTargetConflicts() throws Exception {
+        PublicId content = PublicId.random();
+        PublicId root = PublicId.random();
+        seedParent(content, root);
+        var service = service(plainComments);
+        var command = ctx();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<PublicId> submit = () -> {
+                start.await();
+                try {
+                    return service.replyTo(command, root, "once", false).commentId();
+                } catch (com.feige.v2.kernel.error.V2Exception conflict) {
+                    // An in-flight command may request a retry; the committed result must replay.
+                    if (conflict.errorCode() != com.feige.v2.kernel.error.ErrorCode.IDEMPOTENT_REPLAY) throw conflict;
+                    return null;
+                }
+            };
+            var first = executor.submit(submit);
+            var second = executor.submit(submit);
+            start.countDown();
+            var firstId = first.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            var secondId = second.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            PublicId committed = service.replyTo(command, root, "once", false).commentId();
+            assertThat(firstId == null || firstId.equals(committed)).isTrue();
+            assertThat(secondId == null || secondId.equals(committed)).isTrue();
+            assertThatThrownBy(() -> service.replyTo(command, root, "once", false, List.of(), committed))
+                    .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+            assertThat(countComments()).isEqualTo(2);
+            assertThat(countTable("notification")).isOne();
+            assertThat(plainComments.findById(committed).orElseThrow().replyToCommentId()).isEqualTo(root);
+        }
+    }
+
+    @Test
+    void deepContextAndEncryptedMentionsUseRealRows() {
+        PublicId content = PublicId.random();
+        PublicId root = PublicId.random();
+        seedParent(content, root);
+        var parent = plainComments.findById(root).orElseThrow();
+        var ids = new java.util.ArrayList<PublicId>();
+        for (int i = 0; i < 26; i++) {
+            PublicId id = PublicId.random();
+            plainComments.insert(Comment.reply(parent, id, authorId, false, null, VerificationStatus.VERIFIED,
+                    "child" + i, Instant.now(), List.of(), null, null, null, root));
+            ids.add(id);
+        }
+        ids.sort(java.util.Comparator.comparing(PublicId::value));
+        var service = service(plainComments);
+        var page = service.context(ctx().viewerAccess(), ids.get(20), null, 2, 2);
+        assertThat(page.items()).extracting(CommentApplicationService.CommentView::commentId)
+                .containsExactly(ids.get(22), ids.get(21), ids.get(20), ids.get(19), ids.get(18));
+        assertThat(service.context(ctx().viewerAccess(), ids.get(20), page.newerCursor(), 2, 2).items())
+                .extracting(CommentApplicationService.CommentView::commentId).containsExactly(ids.get(24), ids.get(23));
+        assertThat(service.context(ctx().viewerAccess(), ids.get(20), page.olderCursor(), 2, 2).items())
+                .extracting(CommentApplicationService.CommentView::commentId).containsExactly(ids.get(17), ids.get(16));
+        var mentions = List.of(new com.feige.v2.social.domain.CommentMention(authorId, 0, 3));
+        plainComments.storeMentions(root, mentions);
+        assertThat(plainComments.readMentions(root)).isEqualTo(mentions);
+        jdbc.update("UPDATE content_comment SET mention_ciphertext = ? WHERE id = UNHEX(REPLACE(?, '-', ''))",
+                new byte[]{2, 3, 4}, root.value());
+        assertThat(plainComments.readMentions(root)).isEmpty();
+    }
+
+    @Test
+    void displayedMemberIdsAndCategoryReadLeaveOtherFactsUnread() {
+        var repo = new JooqNotificationRepository(dsl);
+        var facts = new java.util.ArrayList<com.feige.v2.social.domain.Notification>();
+        for (var action : List.of("LIKE", "LIKE", "LIKE", "COMMENT", "REPLY", "DIRECT_MESSAGE")) {
+            PublicId id = PublicId.random();
+            var fact = com.feige.v2.social.domain.Notification.of(id, id.value(), OWNER, PublicId.random(),
+                    com.feige.v2.social.domain.Notification.NotificationAction.valueOf(action),
+                    com.feige.v2.social.domain.Notification.NotificationTargetType.COMMENT,
+                    PublicId.random(), PublicId.random(), TENANT, null, Instant.now());
+            repo.insertIfNew(fact);
+            facts.add(fact);
+        }
+        var ids = facts.stream().map(com.feige.v2.social.domain.Notification::notificationId).toList();
+        assertThatThrownBy(() -> repo.markBatchRead(OWNER, TENANT, List.of(ids.get(0), PublicId.random()), Instant.now()))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThat(repo.unreadCount(OWNER, TENANT)).isEqualTo(6);
+        assertThat(repo.markBatchRead(OWNER, TENANT, ids.subList(0, 2), Instant.now())).isEqualTo(2);
+        assertThat(repo.markAllRead(OWNER, TENANT, Instant.now(), NotificationApplicationService.actionsOfCategory("COMMENT")))
+                .isEqualTo(1);
+        assertThat(repo.pageOf(OWNER, TENANT, true, null, 10).items())
+                .extracting(com.feige.v2.social.domain.Notification::notificationId)
+                .containsExactlyInAnyOrder(ids.get(2), ids.get(4), ids.get(5));
+    }
+
+    @Test
+    void platformTradeCategoryLeavesSystemAndOtherSchoolUnread() {
+        var repo = new com.feige.v2.infrastructure.db.platform.JooqNotificationFactGateway(dsl, new AesGcmCipher(CIPHER_KEY));
+        var data = List.of("TRADE_ORDER", "ERRAND_RIDER_INVITE", "ANNOUNCEMENT", "RIDER_CERT");
+        for (String kind : data) {
+            PublicId id = PublicId.random();
+            repo.appendIfAbsent(new com.feige.v2.platform.notification.NotificationFact(id, TENANT, OWNER,
+                    id.value(), kind, "title", null, null, false, null, null, id.value(), null, Instant.now()));
+        }
+        PublicId other = PublicId.random();
+        repo.appendIfAbsent(new com.feige.v2.platform.notification.NotificationFact(other, TENANT + 1, OWNER,
+                other.value(), "TRADE_ORDER", "title", null, null, false, null, null, other.value(), null, Instant.now()));
+        assertThat(repo.markAllInboxRead(OWNER, TENANT, Instant.now(), "TRADE")).isEqualTo(2);
+        assertThat(repo.unreadInboxCountsByKind(OWNER, TENANT)).containsOnlyKeys("ANNOUNCEMENT", "RIDER_CERT");
+        assertThat(repo.unreadInboxCount(OWNER, TENANT + 1)).isOne();
     }
 
     // ------------------------------------------------------------------ 装配
@@ -181,10 +343,14 @@ class SocialCommentRollbackIT {
     }
 
     private SocialCommandContext ctx() {
+        return ctx("it-comment-" + System.nanoTime());
+    }
+
+    private SocialCommandContext ctx(String idempotencyValue) {
         return new SocialCommandContext(
                 new ActiveTenant(authorId, TENANT, TENANT, ActorRole.STUDENT, 1L, java.util.Set.of()),
                 VerificationStatus.UNVERIFIED, null,
-                IdempotencyKey.of("it-comment-" + System.nanoTime()), 1L, "trace-it");
+                IdempotencyKey.of(idempotencyValue), 1L, "trace-it");
     }
 
     private int countComments() {
@@ -358,10 +524,10 @@ class SocialCommentRollbackIT {
 
         @Override
         public void insert(Comment comment) {
+            delegate.insert(comment);
             if (failOnInsert) {
                 throw new IllegalStateException("IT 注入的子评论落库故障");
             }
-            delegate.insert(comment);
         }
 
         @Override

@@ -168,6 +168,9 @@ class GatewayGateAndTraceFilterTest {
     void publicPathsMatchExactlyOrByDirectory() {
         List<String> paths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null, null).publicPaths();
 
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/agreements")).isTrue();
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/agreements-private")).isFalse();
+
         assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/login")).isTrue();
         assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/refresh")).isTrue();
         assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/callbacks/wechat/pay"))

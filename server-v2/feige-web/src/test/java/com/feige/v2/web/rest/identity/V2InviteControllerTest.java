@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.identity;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -110,7 +111,7 @@ class V2InviteControllerTest {
     @Test
     @DisplayName("POST /invites/me/code：200 返回契约形状（code/state/maxUses/usedCount）")
     void ensureCode() throws Exception {
-        when(invites.ensureCode(TENANT, ACCOUNT)).thenReturn(new InviteApplicationService.InviteCodeView(
+        when(invites.ensureCode(STUDENT)).thenReturn(new InviteApplicationService.InviteCodeView(
                 "ABCD2345", "ACTIVE", 20, 3, T0.plusSeconds(3600), T0));
 
         mvc.perform(post("/api/v2/invites/me/code").header("Authorization", "Bearer student-token"))
@@ -125,7 +126,7 @@ class V2InviteControllerTest {
     @Test
     @DisplayName("POST /invites/redeem：原样下传邀请码；返回首次奖励、是否重放与本次阶梯奖")
     void redeem() throws Exception {
-        when(invites.redeem(TENANT, ACCOUNT, "abcd2345")).thenReturn(
+        when(invites.redeem(eq(STUDENT), eq("abcd2345"))).thenReturn(
                 new InviteApplicationService.RedeemResult("ABCD2345", 30, 10, false, T0, 90, List.of(1, 2)));
 
         mvc.perform(post("/api/v2/invites/redeem")
@@ -143,13 +144,13 @@ class V2InviteControllerTest {
                 .andExpect(jsonPath("$.tiersAchieved[0]").value(1))
                 .andExpect(jsonPath("$.tiersAchieved[1]").value(2));
 
-        verify(invites).redeem(TENANT, ACCOUNT, "abcd2345");
+        verify(invites).redeem(eq(STUDENT), eq("abcd2345"));
     }
 
     @Test
     @DisplayName("POST /invites/redeem 重放：阶梯字段仍发得出来（0 与空数组，不是缺席）")
     void redeemReplayCarriesZeroTier() throws Exception {
-        when(invites.redeem(TENANT, ACCOUNT, "ABCD2345")).thenReturn(
+        when(invites.redeem(eq(STUDENT), eq("ABCD2345"))).thenReturn(
                 new InviteApplicationService.RedeemResult("ABCD2345", 30, 10, true, T0, 0, List.of()));
 
         mvc.perform(post("/api/v2/invites/redeem")
@@ -177,7 +178,7 @@ class V2InviteControllerTest {
                         .contentType("application/json")
                         .content("{\"code\":\"ABCD2345ABCD2345X\"}"))
                 .andExpect(status().isBadRequest());
-        verify(invites, never()).redeem(anyLong(), any(), any());
+        verify(invites, never()).redeem(any(), any());
     }
 
     @Test

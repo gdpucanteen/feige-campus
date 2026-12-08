@@ -23,7 +23,9 @@ function flattenKeys(obj, prefix = '') {
 }
 
 const langs = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP']
-const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin', 'mini']
+// page-editor 是 admin.v2.pageEditor 的按需子集（编辑器首屏）；不参与 aggregate，
+// 但必须与四语 admin 保持 key 一致，避免子集漂移导致编辑器显示原始 key。
+const modules = ['common', 'content', 'user', 'errand', 'trade', 'social', 'payment', 'course', 'ai', 'validation', 'admin', 'mini', 'page-editor']
 
 let hasMissing = false
 
@@ -67,6 +69,28 @@ for (const mod of modules) {
     if (!('@review' in content[rootKey])) {
       console.warn(`⚠️ ja-JP/${mod}.json 缺少 @review 标记`)
     }
+  }
+}
+
+// 编辑器子集不能与整包 admin 漂移：逐语言比较 page-editor.json 的每个叶子值。
+for (const lang of langs) {
+  const subFile = join(localesDir, lang, 'page-editor.json')
+  const fullFile = join(localesDir, lang, 'admin.json')
+  if (!existsSync(subFile) || !existsSync(fullFile)) {
+    console.error(`❌ ${lang} 缺少 page-editor.json 或 admin.json，无法校验编辑器子集`)
+    hasMissing = true
+    continue
+  }
+  const sub = JSON.parse(readFileSync(subFile, 'utf-8'))
+  const full = JSON.parse(readFileSync(fullFile, 'utf-8'))
+  const read = (obj, key) => key.split('.').reduce((acc, part) => (
+    acc === null || acc === undefined ? undefined : acc[part]
+  ), obj)
+  const drifted = flattenKeys(sub).filter((key) => read(sub, key) !== read(full, key))
+  if (drifted.length > 0) {
+    console.error(`❌ ${lang}/page-editor.json 与 admin.json 漂移 ${drifted.length} 个 key:`)
+    drifted.slice(0, 10).forEach(k => console.error(`   - ${k}`))
+    hasMissing = true
   }
 }
 

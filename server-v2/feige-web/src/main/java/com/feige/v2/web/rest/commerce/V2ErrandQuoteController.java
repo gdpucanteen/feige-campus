@@ -47,7 +47,7 @@ public class V2ErrandQuoteController {
                     "distanceMeters 必须落在 0~" + MAX_DISTANCE_METERS + ": " + distanceMeters);
         }
         ActiveTenant actor = V2Requests.tenant(request);
-        ErrandFulfillmentConfigService.QuoteView view = fulfillmentConfigs.quote(actor.tenantId(), distanceMeters)
+        ErrandFulfillmentConfigService.QuoteView view = fulfillmentConfigs.quote(actor, distanceMeters)
                 .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("本校尚未发布跑腿履约策略，暂不能报价"));
         return new ErrandQuoteView(view.suggestedFeeMinor(), view.minFeeMinor(), view.maxFeeMinor(),
                 view.distanceKmBilled(), view.formulaVersion(), view.etaMinutes(), "CNY",

@@ -23,6 +23,7 @@ import com.feige.v2.social.port.ContentSummaryQueryPort;
 import com.feige.v2.social.port.ConversationParticipantPrefRepository;
 import com.feige.v2.social.port.ConversationRepository;
 import com.feige.v2.social.port.DirectMessageRepository;
+import com.feige.v2.social.port.DirectMessageReportAccessPort;
 import com.feige.v2.social.port.DomainEventPublisher;
 import com.feige.v2.social.port.FavoriteRepository;
 import com.feige.v2.social.port.FollowRepository;
@@ -89,6 +90,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
                 ports.actors(), ports.idempotency(), notifications, ports.commentMedia(), settings, ports.time(),
                 unitOfWork, userBlocks);
+        comments.setMentionFollows(ports.follows());
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
                 ports.contentAccess(), ports.actors(), ports.listingVisibility(), notifications,
                 ports.time(), unitOfWork);
@@ -97,7 +99,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                 ports.listingVisibility(), reactions, settings, ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
                 ports.contentAccess(), ports.moderation(), ports.actors(), notifications, settings, ports.time(),
-                unitOfWork, ports.listingVisibility());
+                unitOfWork, ports.listingVisibility(), ports.directMessageReportAccess());
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
                 ports.profilePrivacy(), ports.actors(), notifications, ports.time(), unitOfWork);
         // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，
@@ -112,6 +114,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
                 notifications, ports.events(), settings, ports.time(), privacySettings, userBlocks,
                 userRestricts, ports.follows(), ports.prefs(), unitOfWork);
+        reports.setDirectMessageReportAuthorizer(messages::requireReportableMessage);
         return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
                 privacySettings, userBlocks, userRestricts);
     }
@@ -139,6 +142,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
                              com.feige.v2.social.port.DomainEventPublisher events,
                              com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
                              SecondhandListingVisibilityPort listingVisibility,
+                             DirectMessageReportAccessPort directMessageReportAccess,
                              CommentMediaPort commentMedia,
                              TimeProvider time) {
 
@@ -164,6 +168,7 @@ public record SocialConfiguration(java.util.function.Supplier<SocialOperationSet
             Objects.requireNonNull(realtime, "realtime");
             Objects.requireNonNull(events, "events");
             Objects.requireNonNull(listingVisibility, "listingVisibility");
+            Objects.requireNonNull(directMessageReportAccess, "directMessageReportAccess");
             Objects.requireNonNull(commentMedia, "commentMedia");
             Objects.requireNonNull(time, "time");
         }

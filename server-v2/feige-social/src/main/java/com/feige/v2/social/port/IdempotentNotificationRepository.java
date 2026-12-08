@@ -18,6 +18,10 @@ import com.feige.v2.social.domain.Notification;
  */
 public interface IdempotentNotificationRepository {
 
+    /** 按会话聚合当前收件人的未读私信通知；不读取通知正文，供会话级权限批量过滤。 */
+    record UnreadDirectMessageTarget(PublicId conversationId, PublicId peerId, boolean consultation,
+                                     boolean validParticipantScope, long count) { }
+
     /** @return empty 表示幂等键已存在（重复事件），调用方按首次结果返回 */
     Optional<Notification> insertIfNew(Notification notification);
 
@@ -35,7 +39,21 @@ public interface IdempotentNotificationRepository {
     /** 按动作分组的未读数（P2-10）：一次 GROUP BY，不按类目逐条扫表。 */
     java.util.Map<Notification.NotificationAction, Long> unreadCountsByAction(PublicId recipientId, long tenantId);
 
+    java.util.List<UnreadDirectMessageTarget> unreadDirectMessageTargets(PublicId recipientId, long tenantId);
+
     void markRead(PublicId notificationId, Notification read);
 
+    default int markBatchRead(PublicId recipient, long tenant, java.util.List<PublicId> ids, java.time.Instant at) {
+        throw new UnsupportedOperationException("batch read unavailable");
+    }
+
+    int markDirectMessageReadThrough(PublicId recipient, long tenant, PublicId conversation, PublicId anchor,
+                                     java.time.Instant at);
+
     int markAllRead(PublicId recipientId, long tenantId, java.time.Instant readAt);
+
+    default int markAllRead(PublicId recipientId, long tenantId, java.time.Instant readAt,
+                            java.util.Set<Notification.NotificationAction> actions) {
+        throw new UnsupportedOperationException("category read-all unavailable");
+    }
 }

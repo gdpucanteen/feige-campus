@@ -34,9 +34,10 @@ class DirectMessageApplicationServiceReadStatusTest {
 
         assertThat(DirectMessageApplicationService.readStatus(recipientView, sent)).isEqualTo("UNREAD");
         assertThat(DirectMessageApplicationService.readStatus(recipientView, read)).isEqualTo("READ");
-        assertThat(DirectMessageApplicationService.readStatus(senderView, sent)).isEqualTo("READ");
-        assertThat(DirectMessageApplicationService.readStatus(recipientView, revoked)).isEqualTo("READ");
-        assertThat(DirectMessageApplicationService.readStatus(senderView, revoked)).isEqualTo("READ");
+        assertThat(DirectMessageApplicationService.readStatus(senderView, sent)).isEqualTo("UNREAD");
+        assertThat(DirectMessageApplicationService.readStatus(senderView, read)).isEqualTo("READ");
+        assertThat(DirectMessageApplicationService.readStatus(recipientView, revoked)).isEqualTo("UNREAD");
+        assertThat(DirectMessageApplicationService.readStatus(senderView, revoked)).isEqualTo("UNREAD");
     }
 
     @Test
@@ -47,7 +48,7 @@ class DirectMessageApplicationServiceReadStatusTest {
                 "[消息已撤回]", true, CREATED_AT, READ_AT, null, null, false);
 
         assertThat(view.readStatus()).isIn("UNREAD", "READ");
-        assertThat(view.readStatus()).isEqualTo("READ");
+        assertThat(view.readStatus()).isEqualTo("UNREAD");
     }
 
     @Test

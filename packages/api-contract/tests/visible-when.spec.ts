@@ -20,6 +20,8 @@ describe('isConditionMet', () => {
     expect(isConditionMet({ fieldPath: 'count', operator: 'eq', value: 0 }, context)).toBe(true)
     expect(isConditionMet({ fieldPath: 'flag', operator: 'eq', value: false }, context)).toBe(true)
     expect(isConditionMet({ fieldPath: 'empty', operator: 'eq', value: '' }, context)).toBe(true)
+    // 字段缺失：eq 不成立（与 ne 缺失恒真互反，见下一条）
+    expect(isConditionMet({ fieldPath: 'ghost', operator: 'eq', value: 'x' }, context)).toBe(false)
   })
 
   it('ne：字段缺失时恒真（缺席视为"不等于任何值"）', () => {

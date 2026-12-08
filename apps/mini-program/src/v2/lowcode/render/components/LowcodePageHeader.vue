@@ -17,6 +17,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 页面顶栏：左侧返回、居中标题、右侧操作区。
  * 返回/右侧点击均上抛事件，由分发器按 node.events(tap) 供给 actionId；
@@ -49,13 +50,13 @@ const backGlyph = props.backIcon === 'close' ? '×' : '‹'
 const rightGlyph = '›'
 
 const rootStyle = computed(() => ({
-  height: `${height}rpx`,
+  height: `${rpxLength(height)}`,
   backgroundColor: props.bgColor || 'var(--feige-bg)',
-  borderBottom: showBorder ? '1rpx solid var(--feige-hairline)' : '0',
+  borderBottom: showBorder ? `${rpxLength(1)} solid var(--feige-hairline)` : '0',
 }))
 const titleStyle = computed(() => ({
   color: props.titleColor || 'var(--feige-text)',
-  fontSize: `calc(${(props.titleSize ?? 32)}rpx * var(--feige-font-scale, 1))`,
+  fontSize: `calc(${rpxLength((props.titleSize ?? 32))} * var(--feige-font-scale, 1))`,
 }))
 
 function onBack(): void { emit('back') }

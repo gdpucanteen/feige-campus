@@ -24,6 +24,13 @@ import com.feige.v2.kernel.id.PublicId;
  */
 public interface AdminRoleRepository {
 
+    record Candidate(String id, String displayName) { }
+
+    default List<Candidate> eligibleMembers(long school, String permission, List<String> builtIns,
+            String query, PublicId after, PublicId exact, int limit) {
+        throw new UnsupportedOperationException("eligibleMembers");
+    }
+
     Optional<AdminRole> findById(PublicId roleId);
 
     /** 本租户的角色列表（自定义角色；内置角色不入库）。 */

@@ -50,8 +50,7 @@ public final class DirectMessageGovernanceService {
     public CursorPage<GovernanceConversation> conversationsOf(long tenantId, PublicId accountId,
                                                               String cursor, int limit) {
         Objects.requireNonNull(accountId, "accountId");
-        actors.findActor(accountId)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在: " + accountId.value()));
+        requireAccountInTenant(tenantId, accountId);
         int bounded = Math.max(1, Math.min(limit, MAX_CONVERSATION_PAGE));
         CursorPage<Conversation> page = conversations.adminPageOfParticipant(tenantId, accountId, cursor, bounded);
         List<GovernanceConversation> items = page.items().stream()
@@ -68,8 +67,7 @@ public final class DirectMessageGovernanceService {
                                                                PublicId conversationId, int limit) {
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(conversationId, "conversationId");
-        actors.findActor(accountId)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在: " + accountId.value()));
+        requireAccountInTenant(tenantId, accountId);
         Conversation conversation = conversations.findById(conversationId)
                 .filter(existing -> existing.tenantId() == tenantId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("会话不存在: " + conversationId.value()));
@@ -77,6 +75,12 @@ public final class DirectMessageGovernanceService {
             throw ErrorCode.ACCESS_DENIED.of("该用户不是此会话的参与者");
         }
         return messages.pageOf(tenantId, conversationId, Math.max(1, Math.min(limit, MAX_MESSAGE_PAGE)));
+    }
+
+    private void requireAccountInTenant(long tenantId, PublicId accountId) {
+        actors.findActor(accountId)
+                .filter(actor -> actor.homeSchoolId() != null && actor.homeSchoolId() == tenantId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在"));
     }
 
     /**

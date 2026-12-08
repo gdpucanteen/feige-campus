@@ -27,22 +27,49 @@ function isStorage(value: unknown): value is Storage {
   return typeof value === 'object' && value !== null && typeof (value as Storage).getItem === 'function'
 }
 
+/** Stable across a token refresh, distinct across actor, school, device or permission changes. */
+export function verificationSession(): string {
+  return stableTokenSession(webStorage('sessionStorage')?.getItem(V2_ACCESS_STORAGE_KEY))
+}
+
+export function stableTokenSession(token: string | null | undefined): string {
+  if (!token) return ''
+  try {
+    const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const claims = JSON.parse(atob(encoded))
+    return JSON.stringify([claims.sub, claims.tnl ?? claims.tenantId, claims.sid, claims.tnv ?? claims.tenantVersion, claims.pv, claims.role, claims.dev])
+  } catch { return token }
+}
+
 /** accessToken 只落 sessionStorage（关闭标签即失效），refreshToken 落 localStorage。 */
-export function createSessionTokenStore(): TokenStore {
+export function createSessionTokenStore(tab = webStorage('sessionStorage'), shared = webStorage('localStorage')): TokenStore {
+  function boundRefresh(): string | null {
+    const raw = shared?.getItem(V2_REFRESH_STORAGE_KEY)
+    if (!raw) return null
+    let record
+    try { record = JSON.parse(raw) } catch { throw new Error('Refresh session requires sign-in') }
+    const owner = stableTokenSession(tab?.getItem(V2_ACCESS_STORAGE_KEY))
+    if (!record || !owner || record.owner !== owner || typeof record.token !== 'string' || !record.token) {
+      throw new Error('Refresh session changed')
+    }
+    return record.token
+  }
   return {
     getAccessToken() {
-      return webStorage('sessionStorage')?.getItem(V2_ACCESS_STORAGE_KEY) ?? null
+      return tab?.getItem(V2_ACCESS_STORAGE_KEY) ?? null
     },
     getRefreshToken() {
-      return webStorage('localStorage')?.getItem(V2_REFRESH_STORAGE_KEY) ?? null
+      return boundRefresh()
     },
     saveTokens(tokens: AuthTokens) {
-      webStorage('sessionStorage')?.setItem(V2_ACCESS_STORAGE_KEY, tokens.accessToken)
-      webStorage('localStorage')?.setItem(V2_REFRESH_STORAGE_KEY, tokens.refreshToken)
+      tab?.setItem(V2_ACCESS_STORAGE_KEY, tokens.accessToken)
+      shared?.setItem(V2_REFRESH_STORAGE_KEY, JSON.stringify({ owner: stableTokenSession(tokens.accessToken), token: tokens.refreshToken }))
     },
     clear() {
-      webStorage('sessionStorage')?.removeItem(V2_ACCESS_STORAGE_KEY)
-      webStorage('localStorage')?.removeItem(V2_REFRESH_STORAGE_KEY)
+      try {
+        if (boundRefresh()) shared?.removeItem(V2_REFRESH_STORAGE_KEY)
+      } catch { /* 其他标签拥有共享记录，当前标签只退出自己的会话。 */ }
+      tab?.removeItem(V2_ACCESS_STORAGE_KEY)
     },
   }
 }

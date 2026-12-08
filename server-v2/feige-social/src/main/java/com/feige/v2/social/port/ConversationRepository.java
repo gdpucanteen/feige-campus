@@ -30,6 +30,12 @@ public interface ConversationRepository {
 
     Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId);
 
+    /** 只读查询指定商品咨询会话，不回退到普通私信或其他商品。 */
+    default Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId, PublicId listingId) {
+        return findBetween(first, second, tenantId)
+                .filter(conversation -> java.util.Objects.equals(conversation.listingId(), listingId));
+    }
+
     /**
      * 悲观锁读取（IM 打磨 2026-10-24）：{@code SELECT ... FOR UPDATE} 语义，必须的事务内调用。
      * 两个用途：
@@ -43,6 +49,13 @@ public interface ConversationRepository {
      * 实现方必须带 tenant 谓词（与 {@link #findBetween} 同口径）。
      */
     Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId);
+
+    /** null 商品 ID 只匹配普通会话；非空只匹配该商品的咨询会话。 */
+    default Optional<Conversation> findBetweenForUpdate(PublicId first, PublicId second, long tenantId,
+                                                        PublicId listingId) {
+        return findBetweenForUpdate(first, second, tenantId)
+                .filter(conversation -> java.util.Objects.equals(conversation.listingId(), listingId));
+    }
 
     /**
      * 参与者视角的会话分页（{@code scope} 语义见 {@link ConversationListScope}）：

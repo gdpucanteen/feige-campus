@@ -76,24 +76,15 @@ const GAPS: CapabilityGap[] = [
   // 页面因此可以同时给出「结单（已解决）」与「驳回」两个按钮，各自传真实 state。
   // users#keyword 已摘除（第三十二节）：服务端 `GET /admin/users` 真把 keyword 穿进查询，
   // 只搜 account.display_name 这一列明文；phone_hmac_index 是 HMAC 掩码列，可搜列里永远没有它。
-  {
-    key: 'POST /api/v2/admin/exports#downloadUrl',
-    kind: 'field',
-    notice: '建单受理只回 QUEUED，downloadUrl 为空是事实：导出 worker 已装配（CSV 产物进对象存储、'
-      + '签名地址带 30 分钟 TTL、过期任务自动转 EXPIRED），但契约只有 POST /admin/exports 一条路由，'
-      + '没有任何取件路由能把已完成任务的签名地址交还客户端——取件路由属于契约侧（Agent A）的缺口',
-    evidence: 'AdminExportJobWorker#download（已装配，待路由接线）+ openapi.yaml 只有 POST /admin/exports',
-  },
-  {
-    key: 'POST /api/v2/admin/activities#coverMediaId',
-    kind: 'field',
-    notice: '活动封面没有落点（activity 表没有封面列）：服务端对非空值 400 响亮拒绝，'
-      + '建单表单因此不提供该输入框',
-    evidence: 'ActivityApplicationService#create（非空 coverMediaId → VALIDATION_FAILED）+ V7 迁移 activity 列集',
-  },
   // announcements#Idempotency-Key 已摘除（第二十六节）：创建公告在服务端按
   // 操作者 + 本校 + announcements.create + 键值落幂等记录，同键同体重放返回首次公告、
   // 同键不同体 409 IDEMPOTENT_KEY_REUSED；创建/发布/完成标记同事务提交。
+  {
+    key: 'GET /api/v2/admin/secondhand/listings#homePlacement',
+    kind: 'field',
+    notice: '首页推荐标签取决于学生端当前推荐页的顺序，审核队列不展示该标签。',
+    evidence: 'V2ListingController#listListings 的 home 分支与 V2AdminSecondhandReviewController 的审核视图',
+  },
   {
     key: 'GET /api/v2/admin/ratings#appealState',
     kind: 'field',
@@ -122,12 +113,12 @@ const GAPS: CapabilityGap[] = [
   },
 ]
 
-// Export retrieval is implemented by GET /api/v2/admin/exports/{jobId}; keep
-// the historical key out of the active capability surface even if an older
-// generated copy of this registry still contains the record.
+// 已装配并退役的历史键：条目已从上面的 GAPS 登记表移除，本集合仅作防回归守卫——
+// 万一旧生成副本或后续改动把键加回 GAPS，filter 仍会把它剔出活跃缺口面。
+//  - exports#downloadUrl：取件路由已由 GET /api/v2/admin/exports/{jobId} 实现；
+//  - activities#coverMediaId：V161 已补 cover_media_id 真列 + 媒体门禁 + 三步上传/换图/清空 + 用户端现签渲染。
 const RETIRED_KEYS = new Set([
   'POST /api/v2/admin/exports#downloadUrl',
-  // V161 已补：activity.cover_media_id 真列 + 媒体门禁 + 管理端三步上传/换图/清空 + 用户端现签渲染。
   'POST /api/v2/admin/activities#coverMediaId',
 ])
 const ACTIVE_GAPS = GAPS.filter((gap) => !RETIRED_KEYS.has(gap.key))

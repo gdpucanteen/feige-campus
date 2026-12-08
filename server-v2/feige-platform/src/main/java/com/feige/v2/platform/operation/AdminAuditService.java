@@ -156,6 +156,12 @@ public final class AdminAuditService {
         CONTENT_UNFOLD(false),
         /** 内容强制删除 */
         CONTENT_FORCE_DELETE(false),
+        /**
+         * 内容治理隐藏（可恢复）：管理端单条 DELETE 动作实际执行的是 {@code Moderation.HIDE}
+         * （状态进 HIDDEN、RESTORE 可回），与批量 delete（真软删终态）语义不同——审计码必须
+         * 名实相符，否则按"强制删除"检索的历史会把可恢复隐藏误读成终态删除（A6）。
+         */
+        CONTENT_HIDE(false),
         /** 内容恢复可见 */
         CONTENT_RESTORE(false),
         /** 内容加精（标记为精华，只影响分发权重） */
@@ -166,6 +172,14 @@ public final class AdminAuditService {
         CONTENT_AUTHOR_REVEAL(false),
         /** 管理员删除评论（终态 DELETED，不冒充作者自删） */
         COMMENT_DELETE(false),
+        /** 帖子/评论公开表态展示数的运营修正（不改变 reaction 事实）。 */
+        REACTION_DISPLAY_ADJUST(false),
+        /** 管理员置顶评论。 */
+        COMMENT_PIN(false),
+        /** 管理员取消评论置顶。 */
+        COMMENT_UNPIN(false),
+        /** 内容治理申诉裁决（成立反转/维持原判；W2-I-P1-002 收口） */
+        CONTENT_APPEAL_DECIDE(false),
         /** 平台级跨校读取 */
         CROSS_TENANT_READ(false),
         /** 平台级跨校读模型派生重算（写 cross_tenant_analytics_view） */
@@ -222,23 +236,36 @@ public final class AdminAuditService {
         ACTIVITY_CHECK_IN(false),
         /** 管理员敏感查看跑腿订单联系方式（真实手机号；理由必填，响应不含收货码） */
         ERRAND_CONTACT_VIEW(false),
+        ERRAND_SENSITIVE_ORDER_VIEW(false),
+        /** 管理员查看跑腿中转历史的授权/人员/时段元数据（无精确坐标；每次读取留审计） */
+        ERRAND_HANDOFF_HISTORY_VIEW(false),
         /** 管理员重置跑腿收货码（旧码作废，新明文只经发布者端点可见） */
         RECEIPT_CODE_RESET(false),
         /** 管理员敏感查看用户跑腿档案（用户维度的骑手状态/订单计数/最近订单聚合；理由必填） */
         ERRAND_PROFILE_VIEW(false),
-        /** 管理员发布跑腿履约配置版本（DRAFT→PUBLISHED，旧版本置 SUPERSEDED；审批引用必带） */
+        /** 管理员保存跑腿履约配置草稿（整份 payload；理由、版本与前后值进审计） */
+        CONFIG_DRAFT_SAVE(false),
+        /** 管理员发布跑腿履约配置版本（DRAFT→PUBLISHED，外部参考号备注不构成审批授权） */
         CONFIG_PUBLISH(false),
-        /** 管理员回滚跑腿履约配置到历史版本（回滚即新发布，不覆盖旧行；审批引用必带） */
+        /** 管理员回滚跑腿履约配置到历史版本（回滚即新发布，不覆盖旧行；外部参考号备注不构成审批授权） */
         CONFIG_ROLLBACK(false),
         /** 管理员撤销跑腿配置的定时生效（SCHEDULED→SUPERSEDED；当前发布不受影响，审批引用不强制——
          *  撤销只是让"尚未生效的变更"作废，不改变任何已生效行为） */
         CONFIG_SCHEDULE_CANCEL(false),
         /** 管理员关闭分层 SLA 救援任务（OPEN→DONE，处置结论即审计理由） */
+        SLA_TASK_CLAIM(false),
+        SLA_TASK_TRANSFER(false),
+        SLA_TASK_FOLLOW_UP(false),
+        SLA_TASK_CANCEL(false),
         SLA_TASK_CLOSE(false),
         /** 管理员裁决风险误判申诉（UPHELD=维持高风险 / OVERTURNED=误判翻案，结论即审计理由） */
         RISK_APPEAL_RESOLVE(false),
         /** 管理员裁决跑腿待确认期异议 / 售后期争议（upholdUser 决定是否支持用户；结论即审计理由，审批引用必带） */
         ERRAND_DISPUTE_RESOLVE(true),
+        ERRAND_CONFIRM_DISPUTE_UPHOLD(true),
+        ERRAND_CONFIRM_DISPUTE_REJECT(true),
+        ERRAND_POSTSALE_DISPUTE_UPHOLD(true),
+        ERRAND_POSTSALE_DISPUTE_REJECT(true),
         /** 管理员登记跑腿订单风险等级（中高风险阻断自动完结；原因即审计理由，审批引用必带） */
         ERRAND_RISK_MARK(false),
         /** 管理员判定骑手违约回退（订单过期 + 用户全额退款 + 对骑手投递扣款；原因即审计理由，审批引用必带） */
@@ -278,12 +305,26 @@ public final class AdminAuditService {
         ERRAND_RIDER_DOCUMENTS_VIEW(false),
         /** 管理员更新二手闲置全局设置（额度/会员/毕业季/IM 保留口径；变更理由必填，随行落 before/after 摘要） */
         SECONDHAND_SETTINGS_UPDATE(false),
+        SECONDHAND_CHANNEL_COMPLAINT_REGISTER(false),
+        SECONDHAND_CHANNEL_COMPLAINT_UPDATE(false),
+        SECONDHAND_CHANNEL_COMPLAINT_ESCALATE(false),
+        SECONDHAND_CHANNEL_COMPLAINT_POLICY_UPDATE(false),
         /** 管理员审核二手商品（APPROVE=上架 / REJECT=驳回；审核说明必填，审批引用=商品 ID） */
         SECONDHAND_LISTING_REVIEW(false),
+        /** 管理员裁决商品申诉（维持原判或送回审核队列；不直接恢复公开销售） */
+        SECONDHAND_LISTING_APPEAL_DECIDE(false),
         /** 管理员敏感查看用户二手 360° 档案（认证/统计/信用/最近商品；理由必填，随访问审计双轨落库） */
         SECONDHAND_PROFILE_VIEW(false),
         /** 管理员查看二手订单买卖双方私信沟通记录（只读；理由必填，一次查看一行审计） */
         SECONDHAND_ORDER_CHAT_VIEW(false),
+        SECONDHAND_ORDER_REPORT_CLASSIFICATION(false),
+        SECONDHAND_ORDER_TERMS_VIEW(false),
+        /** 管理员查看历史匿名商品实名重发的作者同意凭证（只读；理由必填） */
+        SECONDHAND_LEGACY_REPUBLISH_VIEW(false),
+        /** 历史匿名内容 SOFT_DELETE 策略的申请、复核审计。 */
+        SECONDHAND_LEGACY_RETENTION_APPROVAL(false),
+        /** 管理员按理由查询逐条匿名内容逾期处置元数据。 */
+        SECONDHAND_LEGACY_OVERDUE_AUDIT_VIEW(false),
         /** 平台管理员新建校区（租户本身；名称与切校策略随审计落库） */
         SCHOOL_CREATE(false),
         /** 校区信息/切校策略变更（名称、启停、会员切校锁定；变更摘要落 after_summary） */
@@ -318,10 +359,16 @@ public final class AdminAuditService {
         DM_CONVERSATIONS_VIEW(false),
         /** 管理员查看指定会话的私信正文（PII；理由必填，一次查看一行审计，销毁消息只回元数据） */
         DM_CHAT_VIEW(false),
-        /** 管理员改写协议/政策文档标题/正文/版本（V109；仅 DRAFT/OFFLINE 态允许，理由必填） */
+        /** 客服工单关联到已授权的私信举报案件；不等同于读取消息正文 */
+        DM_EVIDENCE_LINK(false),
+        /** 管理员改写协议/政策文档标题/正文/版本（线上版生成独立草稿，理由必填） */
+        AGREEMENT_CREATE(false),
         AGREEMENT_UPDATE(false),
+        AGREEMENT_ACTION_POLICY_UPDATE(false),
         /** 管理员发布协议/政策文档（V109；DRAFT 或 OFFLINE → PUBLISHED，C 端立即可见，理由必填） */
         AGREEMENT_PUBLISH(false),
+        AGREEMENT_SCHEDULE(false),
+        AGREEMENT_SCHEDULE_CANCEL(false),
         /** 管理员下线协议/政策文档（V109；PUBLISHED → OFFLINE，C 端立即 404，理由必填） */
         AGREEMENT_OFFLINE(false),
         /** 平台管理员保存支付渠道凭据（V119 保险柜；审计只记渠道与版本，绝不记材料本体） */
@@ -412,6 +459,31 @@ public final class AdminAuditService {
             return audit.listVisibleToPlatformAdmin(actorId, tenant.tenantId(), cursor, limit, effective);
         }
         return audit.listByActor(tenant.tenantId(), actorId, cursor, limit, effective);
+    }
+
+    /**
+     * 按目标查审计（2026-11-28）：帖子/账号/订单的处置历史——"这条内容被谁、何时、以什么理由动过"。
+     *
+     * <p>可见性与 {@link #listForActor} 同一条规则（校级=本校行；平台级=本人租户 ∪ 平台级行），
+     * 差别只在收窄维度从操作者换成目标。{@code targetType} 形状在这里校（长度与列同宽），
+     * {@code targetId} 的 UUID 形状由控制器先行校验后传入。
+     */
+    public CursorPage<OperationAuditGateway.OperationAuditEntry> listForTarget(ActiveTenant tenant, String targetType,
+                                                                              PublicId targetId, PublicId cursor,
+                                                                              int limit,
+                                                                              OperationAuditGateway.AuditFilter filter) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(targetType, "targetType");
+        Objects.requireNonNull(targetId, "targetId");
+        requirePaging(limit);
+        require(targetType.length() <= 32, ErrorCode.VALIDATION_FAILED, "目标类型最长 32 字符");
+        OperationAuditGateway.AuditFilter effective = requireFilterShape(filter == null
+                ? OperationAuditGateway.AuditFilter.NONE : filter);
+        if (tenant.isPlatformAdmin()) {
+            return audit.listByTargetVisibleToPlatformAdmin(tenant.tenantId(), targetType, targetId, cursor,
+                    limit, effective);
+        }
+        return audit.listByTarget(tenant.tenantId(), targetType, targetId, cursor, limit, effective);
     }
 
     /**

@@ -60,6 +60,17 @@ class AdminStateVocabularyTest {
     }
 
     @Test
+    @DisplayName("二手渠道投诉响应状态与人工工作流封闭词表一致")
+    void secondhandChannelComplaintsUseClosedWorkflowVocabularies() {
+        assertThat(AdminStateVocabulary.SECONDHAND_COMPLAINT_CHANNEL)
+                .containsExactlyInAnyOrder("WECHAT", "TIANQUE");
+        assertThat(AdminStateVocabulary.SECONDHAND_COMPLAINT_LOCAL)
+                .containsExactlyInAnyOrder("OPEN", "IN_PROGRESS", "CLOSED");
+        assertThat(AdminStateVocabulary.SECONDHAND_COMPLAINT_CHANNEL_STATUS)
+                .containsExactlyInAnyOrder("RECEIVED", "ACTION_REQUIRED", "PROCESSING", "CLOSED");
+    }
+
+    @Test
     @DisplayName("order：值域 = 两台状态机的并集（同名态只出现一次），两台的独有值都必须在内")
     void orderIsUnionOfBothMachines() {
         Set<String> union = new LinkedHashSet<>(names(TradeOrderState.values()));
@@ -268,6 +279,26 @@ class AdminStateVocabularyTest {
         // 发布单：领域侧是字符串常量而不是枚举，所以走反射那条helper
         assertThat(AdminStateVocabulary.PAGE_RELEASE_STATE).containsExactlyInAnyOrderElementsOf(
                 stateConstants(com.feige.v2.platform.operation.PageModel.Release.class));
+    }
+
+    @Test
+    void reportTargetsIncludeMessageReportsAndDmEvidenceStateIsRegistered() {
+        assertThat(AdminStateVocabulary.REPORT_TARGET_TYPE).containsExactly(
+                "CONTENT", "COMMENT", "USER", "LISTING", "DIRECT_MESSAGE");
+        var row = com.feige.v2.kernel.id.PublicId.random();
+        for (String value : List.of("CONTENT", "COMMENT", "USER", "LISTING", "DIRECT_MESSAGE")) {
+            assertThat(AdminStateVocabulary.requireEmitted("AdminReport.targetType", value, row)).isEqualTo(value);
+        }
+        for (String invalid : java.util.Arrays.asList("COURSE", "UNKNOWN", null)) {
+            assertThatThrownBy(() -> AdminStateVocabulary.requireEmitted("AdminReport.targetType", invalid, row))
+                    .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
+        }
+        assertThat(AdminStateVocabulary.requireEmitted("AdminDmReportEvidence.contentState", "AVAILABLE", row))
+                .isEqualTo("AVAILABLE");
+        assertThat(AdminStateVocabulary.requireEmitted("AdminDmReportEvidence.contentState", "REVOKED", row))
+                .isEqualTo("REVOKED");
+        assertThat(AdminStateVocabulary.requireEmitted("AdminDmReportEvidence.contentState", "DESTROYED", row))
+                .isEqualTo("DESTROYED");
     }
 
     private static List<String> names(Enum<?>[] values) {

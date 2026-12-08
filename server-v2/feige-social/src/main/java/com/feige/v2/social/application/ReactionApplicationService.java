@@ -31,6 +31,11 @@ import com.feige.v2.social.port.SecondhandListingVisibilityPort;
  * <p>反应必须"读得到才做得到"：允许对被策略隐藏的内容点赞，等于把计数当内容存在性探针。
  */
 public final class ReactionApplicationService {
+    private com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort decisions) {
+        actionDecisions = java.util.Objects.requireNonNull(decisions);
+    }
 
     private final ReactionRepository reactions;
     private final CommentRepository comments;
@@ -106,6 +111,11 @@ public final class ReactionApplicationService {
      */
     public Result react(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
                         ReactionKind kind, PublicId folderId) {
+        if (actionDecisions != null && (targetType == ReactionTargetType.CONTENT || targetType == ReactionTargetType.COMMENT)) {
+            actionDecisions.require(ctx.tenant(), targetId, null, kind == ReactionKind.FAVORITE
+                    ? com.feige.v2.contracts.access.BusinessAction.FORUM_FAVORITE
+                    : com.feige.v2.contracts.access.BusinessAction.FORUM_REACT);
+        }
         return unitOfWork.inTransaction(() -> reactInTx(ctx, targetId, targetType, kind, folderId));
     }
 
@@ -118,6 +128,17 @@ public final class ReactionApplicationService {
         }
         if (actor.mutedNow(time.now())) {
             throw new V2Exception(ErrorCode.ACCOUNT_MUTED, actor.mutedMessage(time.now()));
+        }
+        if (targetType == ReactionTargetType.CONTENT || targetType == ReactionTargetType.COMMENT) {
+            Comment comment = targetType == ReactionTargetType.COMMENT ? comments.findById(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")) : null;
+            if (comment != null && (!comment.status().visibleToReaders() || comment.anonymous()
+                    || comment.parentId() != null && comments.findById(comment.rootId())
+                            .filter(root -> root.status() != com.feige.v2.social.domain.CommentStatus.DELETED
+                                    && !root.anonymous()).isEmpty())) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("评论不可见");
+            }
+            requireReadTarget(readerFor(ctx.viewerAccess()), comment == null ? targetId : comment.contentId(), comment);
         }
         Facts facts = resolve(ctx, targetId, targetType, kind);
         facts.requireAllowed("当前身份不能对该目标作出反应");
@@ -257,7 +278,7 @@ public final class ReactionApplicationService {
             case COMMENT -> comments.findById(targetId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")).tenantId();
             // LISTING/COURSE/USER 目标不提供互动明细（契约路径值域已限 CONTENT/COMMENT）；此处防御性收口
-            case LISTING, COURSE, USER -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
+            case LISTING, COURSE, USER, DIRECT_MESSAGE -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
         };
     }
 
@@ -267,7 +288,7 @@ public final class ReactionApplicationService {
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在或已删除"));
             case COMMENT -> comments.findById(targetId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")).authorId();
-            case LISTING, COURSE, USER -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
+            case LISTING, COURSE, USER, DIRECT_MESSAGE -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
         };
     }
 
@@ -304,6 +325,7 @@ public final class ReactionApplicationService {
             }
             // 课程目标（收藏目录值域）：课程域尚未落地，fail-closed 拒绝而不是零校验放行。
             case COURSE -> throw ErrorCode.VALIDATION_FAILED.of("该目标类型不提供互动明细");
+            case DIRECT_MESSAGE -> throw ErrorCode.VALIDATION_FAILED.of("私信消息不能点赞、收藏或举报为普通内容");
         };
     }
 
@@ -313,6 +335,20 @@ public final class ReactionApplicationService {
         AccessDecision decision = contentAccess.decideInteract(ctx.viewerAccess(), contentId, verbOf(kind));
         return new Facts(tenantId, decision.allowed(), decision.errorCodeOrDefault(),
                 decision.allowed() ? contentAccess.ownerForNotification(contentId).orElse(null) : null, contentId);
+    }
+
+    com.feige.v2.contracts.access.ActionDecisionPort.Reader readerFor(com.feige.v2.contracts.access.ViewerAccess viewer) {
+        return actionDecisions == null ? (object, peer, actions) -> {} : actionDecisions.forReadPage(viewer.actionActor());
+    }
+
+    static void requireReadTarget(com.feige.v2.contracts.access.ActionDecisionPort.Reader reader,
+                                  PublicId contentId, Comment comment) {
+        reader.require(contentId, null, com.feige.v2.contracts.access.BusinessAction.FORUM_DETAIL);
+        if (comment == null) return;
+        reader.require(comment.rootId(), null, com.feige.v2.contracts.access.BusinessAction.FORUM_COMMENTS_READ);
+        if (comment.parentId() != null) {
+            reader.require(comment.id(), null, com.feige.v2.contracts.access.BusinessAction.FORUM_REPLIES_READ);
+        }
     }
 
     private Facts commentFacts(SocialCommandContext ctx, PublicId commentId, ReactionKind kind) {

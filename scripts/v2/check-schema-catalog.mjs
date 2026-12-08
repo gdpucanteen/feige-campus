@@ -17,7 +17,7 @@
  *
  * `--selftest`（2026-09-21 补，此前该旗标不被解析、带等于不带 = 空旗标，登记于 X-15②）：
  * 把**真实迁移集**复制到 Temp，逐条做定向破坏，端到端跑本门禁并断言"退码非 0 且点名该规则"。
- * 15 个用例 = 1 个对照（真实集必须 0 违规，否则所有破坏都无从归因）+ 14 类破坏。
+ * 16 个用例 = 1 个对照（真实集必须 0 违规，否则所有破坏都无从归因）+ 15 类破坏。
  * 门禁共有 **23 条规则，本自证覆盖 14 条**：APPEND_ONLY / CATALOG_CLASS / CATALOG_DUP /
  * CATALOG_MISSING / CATALOG_ORPHAN / CATALOG_SOURCE / FLYWAY_SEQUENCE / MONEY_IMMUTABLE /
  * OWNER_TEAM / PII_PHANTOM / PII_UNDECLARED / ROLLBACK_MISSING / TENANT_COLUMN / TENANT_OVERNARROW。
@@ -116,6 +116,9 @@ INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_col
     phone_ciphertext VARBINARY(256)
 ) ENGINE = InnoDB;
 INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_pii', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    add('既有表新增密文列未登记', 'PII_UNDECLARED', (f) => {
+        f('ALTER TABLE secondhand_listing ADD COLUMN selftest_ciphertext MEDIUMBLOB NULL;\n');
     });
     // 登记了表里没有的 pii 列 → PII_PHANTOM
     add('登记不存在的密文列', 'PII_PHANTOM', (f) => {
@@ -359,6 +362,25 @@ function unquote(cell) {
     return cell === 'NULL' ? null : cell;
 }
 
+function applyColumnChanges(sql, columnsByTable) {
+    const alters = stripSqlComments(sql).matchAll(/ALTER TABLE\s+`?([a-z0-9_]+)`?\s+([^;]+);/gi);
+    for (const [, table, operations] of alters) {
+        const columns = columnsByTable.get(table.toLowerCase());
+        if (!columns) continue;
+        for (const operation of splitTopLevel(operations)) {
+            const add = /^ADD\s+COLUMN\s+`?([a-z0-9_]+)`?/i.exec(operation.trim());
+            const drop = /^DROP\s+COLUMN\s+`?([a-z0-9_]+)`?/i.exec(operation.trim());
+            const rename = /^(?:RENAME|CHANGE)\s+COLUMN\s+`?([a-z0-9_]+)`?\s+(?:TO\s+)?`?([a-z0-9_]+)`?/i.exec(operation.trim());
+            if (add) columns.add(add[1].toLowerCase());
+            if (drop) columns.delete(drop[1].toLowerCase());
+            if (rename) {
+                columns.delete(rename[1].toLowerCase());
+                columns.add(rename[2].toLowerCase());
+            }
+        }
+    }
+}
+
 function parseCatalog(sql, file) {
     const body = stripSqlComments(sql);
     const entries = [];
@@ -379,10 +401,10 @@ function parseCatalog(sql, file) {
     // 登记订正建模（2026-10-06）：V58 起允许用 UPDATE 订正已应用迁移的登记行（数据订正不动
     // 物理结构、不破 Flyway 校验和）。UPDATE 只改白名单列，静态解析按"覆盖同名行字段"计。
     const updatePattern = new RegExp(
-        `UPDATE\\s+${CATALOG_TABLE}\\s+SET([^;]+?)\\s+WHERE\\s+table_name\\s+IN\\s*\\(([^)]*)\\)\\s*;`, 'gi');
+        `UPDATE\\s+${CATALOG_TABLE}\\s+SET([^;]+?)\\s+WHERE\\s+table_name\\s*(?:IN\\s*\\(([^)]*)\\)|=\\s*('[^']+'))\\s*;`, 'gi');
     for (const statement of body.matchAll(updatePattern)) {
         const assignments = {};
-        for (const pair of statement[1].split(',').map((part) => part.trim()).filter(Boolean)) {
+        for (const pair of splitValues(statement[1]).filter(Boolean)) {
             const match = /^(\w+)\s*=\s*(.+)$/.exec(pair);
             if (!match) {
                 fail('PARSE', file, `schema_catalog UPDATE 赋值无法解析：${pair.slice(0, 60)}`);
@@ -390,7 +412,7 @@ function parseCatalog(sql, file) {
             }
             assignments[match[1]] = unquote(match[2].trim());
         }
-        for (const target of statement[2].match(/'[^']+'/g) ?? []) {
+        for (const target of (statement[2] ?? statement[3]).match(/'[^']+'/g) ?? []) {
             entries.push({ table_name: target.slice(1, -1), ...assignments, isUpdate: true, file });
         }
     }
@@ -468,12 +490,15 @@ function findRetiredTables(files, tables) {
 }
 
 const tables = new Map();
+const currentColumnsByTable = new Map();
 const catalog = [];
 for (const name of files) {
     const sql = readFileSync(join(MIGRATION_DIR, name), 'utf8');
     for (const [table, meta] of parseCreateTables(sql, name)) {
         tables.set(table, meta);
+        currentColumnsByTable.set(table, new Set(meta.columns.map((column) => column.name)));
     }
+    applyColumnChanges(sql, currentColumnsByTable);
     catalog.push(...parseCatalog(sql, name));
 }
 
@@ -578,7 +603,8 @@ for (const [table, entry] of byTable) {
         fail('MONEY_IMMUTABLE', table, '资金事实表必须登记为 append_only');
     }
 
-    const actualPii = columns.filter((column) => column.name.endsWith(CIPHERTEXT_SUFFIX)).map((column) => column.name);
+    const currentColumns = currentColumnsByTable.get(table);
+    const actualPii = [...currentColumns].filter((column) => column.endsWith(CIPHERTEXT_SUFFIX));
     const declared = (entry.pii_columns ?? '').split(',').map((token) => token.trim()).filter(Boolean);
     for (const column of actualPii) {
         if (!declared.includes(column)) {
@@ -586,7 +612,7 @@ for (const [table, entry] of byTable) {
         }
     }
     for (const column of declared) {
-        if (!columns.some((existing) => existing.name === column)) {
+        if (!currentColumns.has(column)) {
             fail('PII_PHANTOM', table, `pii_columns 登记的 ${column} 在表中不存在`);
         }
     }

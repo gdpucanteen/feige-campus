@@ -20,9 +20,8 @@ import org.springframework.test.context.DynamicPropertySource;
  * 竞态 bug 的典型表征恰恰是 HTTP 全 200、库里多出双份行（或资金多记一次分录）。
  * 所以每个场景都是"发压 → 直接 SELECT 数数"，并且额外盯住 5xx（5xx 说明竞态翻成了未预期异常）。
  *
- * <p>池子比默认宽（64）并把 connection-timeout 放宽到 10s：这台机器上 100 并发打 20 条连接
- * 会先撞上"拿不到连接"而不是被测语义；容量口径单独由
- * {@code V2PerformanceBaselineIT} 与基线文档负责，不混进正确性用例。
+ * <p>正确性台架以 100 并发运行，连接池上限 128，借连接超时 30 秒，为同一上下文的后台工作留余量。
+ * 容量口径由 {@code V2PerformanceBaselineIT} 与基线文档负责。
  *
  * <p><b>资金统一锁顺序</b>（充值/回调/退款/提现共用，完整论证见
  * {@code MoneyLockContentionGuard} 的类注释与 {@code audit-evidence/parallel/agent-c/lock-order.md}）：
@@ -51,8 +50,10 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
         registerMiddleware(props, Map.of(
                 "feige.v2.payment.wechat.merchant-tenants[" + MERCHANT_ID + "]", String.valueOf(SCHOOL_A),
                 "feige.v2.payment.wechat.tenant-merchants[" + SCHOOL_A + "]", MERCHANT_ID,
-                "spring.datasource.hikari.maximum-pool-size", "64",
-                "spring.datasource.hikari.connection-timeout", "10000"));
+                // 100 个并发请求会在注册/幂等分支短暂交错数据库事务；池按并发数等额配置会
+                // 让测试台架自身争连接并把少量请求变成 500。留 28 条余量只影响该测试上下文。
+                "spring.datasource.hikari.maximum-pool-size", "128",
+                "spring.datasource.hikari.connection-timeout", "30000"));
     }
 
     @Test

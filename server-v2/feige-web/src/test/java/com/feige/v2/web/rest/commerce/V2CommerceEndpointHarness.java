@@ -10,6 +10,9 @@ import java.util.Map;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
@@ -172,6 +175,7 @@ final class V2CommerceEndpointHarness {
                 "shippingState", TradeShippingState.SHIPPED,
                 "settlementState", SettlementState.NOT_SETTLED,
                 "price", PRICE,
+                "paymentRequired", PRICE.isPositive(),
                 "refundedAmount", refunded,
                 "arbitrations", arbitrations,
                 "version", 3L,
@@ -248,6 +252,10 @@ final class V2CommerceEndpointHarness {
                 "publisherId", publisherId,
                 "riderId", riderId,
                 "orderState", orderState,
+                "policy", new ErrandFulfillmentPolicy(1,
+                        new ErrandEvidencePolicy(ErrandEvidenceRequirement.OPTIONAL, 0, 3),
+                        new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+                        30, 48, 5, 180, 7, false),
                 "paymentState", PaymentState.PAID,
                 "settlementState", SettlementState.NOT_SETTLED,
                 "aggregateType", ErrandOrder.AGGREGATE_TYPE,

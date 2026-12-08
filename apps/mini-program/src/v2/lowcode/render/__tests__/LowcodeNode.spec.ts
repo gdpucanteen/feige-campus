@@ -37,7 +37,7 @@ describe('LowcodeNode', () => {
     expect(wrapper.text()).toContain('校园首页')
     // jsdom 会丢弃 rpx 单位的样式值，归一化结果经 defineExpose(view) 断言
     const exposed = wrapper.vm as unknown as { view: { style: Record<string, string> } }
-    expect(exposed.view.style.height).toBe('120rpx')
+    expect(exposed.view.style.height).toBe('calc(120 * var(--feige-rpx))')
   })
 
   it('文案语言键优先取当前语言，缺键回退字面值', () => {
@@ -168,6 +168,48 @@ describe('LowcodeNode', () => {
     expect(resizes).toEqual([{ nodeId: 'box', width: '250px', height: '130px' }])
     // 松手后草稿清理：DOM 回到文档声明样式
     expect((parentRoot.element as HTMLElement).style.width).toBe('200px')
+  })
+
+  it('拖拽中途卸载：document 上的 mousemove/mouseup 监听被兜底摘除，不攥住已卸载实例（I-6）', async () => {
+    const addSpy = vi.spyOn(document, 'addEventListener')
+    const removeSpy = vi.spyOn(document, 'removeEventListener')
+    const wrapper = mountNode(
+      {
+        id: 'box', componentType: 'container', componentVersion: '1.0.0',
+        props: { direction: 'vertical' },
+        style: { width: '200px', height: '100px' },
+        nodes: [],
+      },
+      { editorShell: true, parentNodeId: 'region-1', selectedId: 'box' },
+    )
+    const parentRoot = wrapper.find('[data-node-id="box"]')
+    const handleEl = Array.from(parentRoot.element.children)
+      .find((el) => el.classList.contains('preview-node-resize')) as HTMLElement
+
+    const mouseAt = (type: string, x: number, y: number): void => {
+      const target = type === 'mousedown' ? handleEl : document
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clientX', { value: x })
+      Object.defineProperty(event, 'clientY', { value: y })
+      target.dispatchEvent(event)
+    }
+
+    mouseAt('mousedown', 0, 0)
+    // 会话已建立：document 上挂了两枚监听
+    expect(addSpy.mock.calls.filter((call) => call[0] === 'mousemove' || call[0] === 'mouseup')).toHaveLength(2)
+
+    // 松手之前卸载（编辑器关停 / 节点被删），mouseup 永远不会到达
+    wrapper.unmount()
+
+    const removed = removeSpy.mock.calls.filter((call) => call[0] === 'mousemove' || call[0] === 'mouseup')
+    expect(removed).toHaveLength(2)
+    // 再派发也不会写回已卸载实例
+    mouseAt('mousemove', 30, 30)
+    mouseAt('mouseup', 30, 30)
+    expect((wrapper.emitted('shell-resize') ?? [])).toHaveLength(0)
+
+    addSpy.mockRestore()
+    removeSpy.mockRestore()
   })
 
   it('editorShell 壳层：dragover 解析落点（上半=行前插入，容器下半=入容器末尾），选中高亮', async () => {
@@ -341,6 +383,46 @@ describe('LowcodeNode', () => {
     expect(actions![0][0]).toMatchObject({ nodeId: 'b1', actionId: 'go-activity', event: 'tap' })
   })
 
+  it('button 带 confirmText 时把确认文案随 action 上抛（执行仍由宿主决定）', async () => {
+    const wrapper = mountNode({
+      id: 'b3', componentType: 'button', componentVersion: '1.0.0',
+      props: { label: '删除', confirmText: '确定删除这条内容吗？' },
+      events: [{ event: 'tap', actionId: 'delete-content' }],
+    })
+    await wrapper.find('.lowcode-button').trigger('tap')
+    const actions = wrapper.emitted('action')
+    expect(actions).toHaveLength(1)
+    expect(actions![0][0]).toMatchObject({
+      nodeId: 'b3', actionId: 'delete-content', event: 'tap', confirmText: '确定删除这条内容吗？',
+    })
+  })
+  it('post-card：节点 style 的背景落到真实卡面，而不是被卡片盖住的外层', () => {
+    const wrapper = mountNode({
+      id: 'pc1', componentType: 'post-card', componentVersion: '1.0.0',
+      props: { authorName: '楼主' },
+      style: { backgroundColor: '#ffffff', borderWidth: 2, borderColor: '#ff0000', borderRadius: 20 },
+    })
+    const cardStyle = wrapper.find('.lowcode-post-card').attributes('style') ?? ''
+    expect(cardStyle).toContain('rgb(255, 255, 255)')
+  })
+
+  it('post-card：逐边边框/阴影下沉到卡面 surfaceStyle，外层不重复画边框', () => {
+    const wrapper = mountNode({
+      id: 'pc2', componentType: 'post-card', componentVersion: '1.0.0',
+      props: { authorName: '楼主' },
+      style: { backgroundColor: '#ffffff', borderWidth: 2, borderColor: '#ff0000', borderStyle: 'dashed', borderTopWidth: 4, borderTopColor: '#00ff00', boxShadow: '0 2rpx 4rpx rgba(0,0,0,0.2)' },
+    })
+    const card = wrapper.findComponent({ name: 'LowcodePostCard' })
+    const surface = card.props('surfaceStyle') as Record<string, string>
+    expect(surface['border-style']).toBe('dashed')
+    expect(surface['border-top']).toContain('calc(4 * var(--feige-rpx))')
+    expect(surface['box-shadow']).toContain('2rpx')
+    // 外层节点不再重复背景/边框/圆角，避免内层卡面外再套一圈双边框。
+    const rootStyle = wrapper.find('.lowcode-node').attributes('style') ?? ''
+    expect(rootStyle).not.toContain('border')
+    expect(rootStyle).not.toContain('rgb(255, 255, 255)')
+  })
+
   it('disabled button 不产生 action', async () => {
     const wrapper = mountNode({
       id: 'b2', componentType: 'button', componentVersion: '1.0.0',
@@ -423,7 +505,7 @@ describe('LowcodeNode 布局族真实渲染（3.1 起 stack/row/grid/card 承载
     expect(stack.element.children).toHaveLength(2)
     expect(wrapper.text()).toContain('第一行')
     expect(wrapper.text()).toContain('第二行')
-    expect(layoutStyleOf(wrapper)).toEqual({ gap: '16rpx', 'align-items': 'center' })
+    expect(layoutStyleOf(wrapper)).toEqual({ gap: 'calc(16 * var(--feige-rpx))', 'align-items': 'center' })
   })
 
   it('row：水平 flex 渲染子节点，justify/wrap 按 props 内联', () => {
@@ -439,7 +521,7 @@ describe('LowcodeNode 布局族真实渲染（3.1 起 stack/row/grid/card 承载
     expect(row.exists()).toBe(true)
     expect(row.element.children).toHaveLength(2)
     expect(wrapper.text()).toContain('左侧')
-    expect(layoutStyleOf(wrapper)).toEqual({ gap: '8rpx', 'justify-content': 'space-between', 'flex-wrap': 'wrap' })
+    expect(layoutStyleOf(wrapper)).toEqual({ gap: 'calc(8 * var(--feige-rpx))', 'justify-content': 'space-between', 'flex-wrap': 'wrap' })
   })
 
   it('grid：列数跟随 props.columns（回归：不再固定 2 列），子节点平铺为网格直接子元素', () => {
@@ -681,6 +763,21 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
     expect(wrapper.text()).toContain('食堂')
   })
 
+  it('quick-entry-grid：每格站内 link 上抛 navigate，不再触发整块 tap', async () => {
+    const wrapper = mountNode({
+      id: 'qe2', componentType: 'quick-entry-grid', componentVersion: '1.0.0',
+      props: {
+        entries: [{ icon: '📚', label: '图书馆' }, { icon: '🍜', label: '食堂', link: '/v2/pages/canteen' }],
+        columns: 4, iconSize: 48,
+      },
+      events: [{ event: 'tap', actionId: 'open-grid' }],
+    })
+    const items = wrapper.findAll('.lowcode-quick-grid__item')
+    await items[1].trigger('tap')
+    expect(wrapper.emitted('navigate')![0][0]).toEqual({ nodeId: 'qe2', url: '/v2/pages/canteen' })
+    expect(wrapper.emitted('action')).toBeUndefined()
+  })
+
   it('operation-slot / notice-bar：文案渲染，点击走 node tap action', async () => {
     const slot = mountNode({
       id: 'os1', componentType: 'operation-slot', componentVersion: '1.0.0',
@@ -751,7 +848,7 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
       nodeId: 'hf1', actionId: 'open-feedback-about', event: 'tap',
       item: { category: 'OTHER' },
     })
-    expect((actions[0][0] as { item: { question: string } }).item.question).not.toBe('')
+    expect((actions[0][0] as unknown as { item: { question: string } }).item.question).not.toBe('')
   })
 
   it('errand-order-card：真实订单行挂载，点卡片把 nodeId + 订单 id 冒泡给页面执行器', async () => {
@@ -1087,7 +1184,7 @@ describe('LowcodeNode 组件族真实挂载（分发器补充分派）', () => {
       props: { direction: 'vertical', minHeight: 240 },
     })
     const containerEl = container.find('.lowcode-layout--container')
-    expect(containerEl.attributes('style')).toContain('240rpx')
+    expect(containerEl.attributes('style')).toContain('calc(240 * var(--feige-rpx))')
 
     const divider = mountNode({
       id: 'd1', componentType: 'divider', componentVersion: '1.0.0',
@@ -1224,6 +1321,26 @@ describe('LowcodeNode 编辑器壳层交互补充分派', () => {
     shell.element.dispatchEvent(startEvent)
     await flushPromises()
     expect(wrapper.emitted('shell-dragstart')![0][0]).toEqual({ nodeId: 'box' })
+  })
+
+  it('按住 Ctrl/Meta/Shift 点选 → shell-tap 携带 additive（普通点选不带，保持消息形状）', async () => {
+    const wrapper = mountNode(
+      { id: 'box', componentType: 'container', componentVersion: '1.0.0', props: { direction: 'vertical' } },
+      { editorShell: true, parentNodeId: 'region-1' },
+    )
+    const shell = wrapper.find('.preview-node-shell')
+
+    shell.element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))
+    await flushPromises()
+    expect(wrapper.emitted('shell-tap')![0][0]).toEqual({ nodeId: 'box', parentNodeId: 'region-1', additive: true })
+
+    shell.element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    await flushPromises()
+    expect(wrapper.emitted('shell-tap')![1][0]).toEqual({ nodeId: 'box', parentNodeId: 'region-1', additive: true })
+
+    shell.element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(wrapper.emitted('shell-tap')![2][0]).toEqual({ nodeId: 'box', parentNodeId: 'region-1' })
   })
 
   it('非容器节点 dragover 下半部：落到父级之后（beforeNodeId 取 nextSiblingId）', async () => {
@@ -1625,5 +1742,91 @@ describe('LowcodeNode props 缺省回落与壳层空值分支补测', () => {
     expect(
       (heightOnly.emitted('shell-resize') ?? []).map((args) => args[0])[0],
     ).toEqual({ nodeId: 'ho', width: null, height: '30px' })
+  })
+
+  it('循环容器：按条目解析 $item. props，缺字段按 schema 回退不报配置错', () => {
+    const wrapper = mountNode({
+      id: 'repeat', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: [{ title: '校园公告' }, { title: '失物招领' }, {}] },
+      nodes: [
+        { id: 'rt', componentType: 'text', componentVersion: '1.0.0', props: { content: '$item.title' } },
+      ],
+    })
+    const texts = wrapper.findAll('text')
+    expect(texts).toHaveLength(3)
+    expect(texts[0]!.text()).toContain('校园公告')
+    expect(texts[1]!.text()).toContain('失物招领')
+    expect(texts[2]!.text().trim()).toBe('')
+  })
+
+  it('循环容器：$item. 条件显隐按条目求值，未命中的条目不渲染子模板', () => {
+    const wrapper = mountNode({
+      id: 'repeat-visible', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: [{ state: 'OPEN', title: '开放' }, { state: 'CLOSED', title: '关闭' }] },
+      nodes: [{
+        id: 'rv-text', componentType: 'text', componentVersion: '1.0.0',
+        props: { content: '$item.title' },
+        visibleWhen: { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' },
+      }],
+    })
+    expect(wrapper.findAll('text')).toHaveLength(1)
+    expect(wrapper.text()).toContain('开放')
+    expect(wrapper.text()).not.toContain('关闭')
+  })
+
+  it('循环外出现 $item. 条件：运行时兜底为不渲染（发布预检之外的存量脏文档）', () => {
+    const wrapper = mountNode({
+      id: 'orphan', componentType: 'text', componentVersion: '1.0.0',
+      props: { content: '不该出现' },
+      visibleWhen: { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' },
+    })
+    expect(wrapper.find('.lowcode-node').exists()).toBe(false)
+  })
+
+  it('循环容器：运行时对第三层嵌套兜底，不再继续铺子模板', () => {
+    const wrapper = mountNode({
+      id: 'r1', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: [{ children: [{ name: '内层' }] }] },
+      nodes: [{
+        id: 'r2', componentType: 'repeat-container', componentVersion: '1.0.0',
+        props: { items: '$item.children' },
+        nodes: [{
+          id: 'r3', componentType: 'repeat-container', componentVersion: '1.0.0',
+          props: { items: [] },
+          nodes: [{ id: 'deep', componentType: 'text', componentVersion: '1.0.0', props: { content: '$item.name' } }],
+        }],
+      }],
+    })
+    expect(wrapper.text()).toContain('组件暂时无法显示')
+    expect(wrapper.findAll('text')).toHaveLength(1)
+  })
+
+  it('循环容器：编辑器里有真实条目时也按条目求值，预览不再显示原始 $item', () => {
+    const wrapper = mountNode({
+      id: 'repeat-preview-data', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: [{ title: '校园公告' }, { title: '失物招领' }] },
+      nodes: [{ id: 'rpd-text', componentType: 'text', componentVersion: '1.0.0', props: { content: '$item.title' } }],
+    }, { editorShell: true, parentNodeId: 'region-1' })
+    expect(wrapper.findAll('text')).toHaveLength(2)
+    expect(wrapper.text()).toContain('校园公告')
+    expect(wrapper.text()).toContain('失物招领')
+    expect(wrapper.text()).not.toContain('$item.title')
+  })
+
+  it('循环容器：运行时把渲染条数夹到 50，编辑器无数据也露出模板', () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ title: `条目${i}` }))
+    const runtime = mountNode({
+      id: 'repeat-many', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: many, limit: 50 },
+      nodes: [{ id: 'rmt', componentType: 'text', componentVersion: '1.0.0', props: { content: '$item.title' } }],
+    })
+    expect(runtime.findAll('text')).toHaveLength(50)
+
+    const editor = mountNode({
+      id: 'repeat-edit', componentType: 'repeat-container', componentVersion: '1.0.0',
+      props: { items: [] },
+      nodes: [{ id: 'ret', componentType: 'text', componentVersion: '1.0.0', props: { content: '$item.title' } }],
+    }, { editorShell: true, parentNodeId: 'region-1' })
+    expect(editor.find('[data-node-id="ret"]').exists()).toBe(true)
   })
 })

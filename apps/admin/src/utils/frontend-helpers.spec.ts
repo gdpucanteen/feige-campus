@@ -296,16 +296,26 @@ describe('frontend-helpers 工具函数', () => {
     })
   })
 
-  it('网络监听器应为 offline/online 注册对应提示', async () => {
+  it('网络监听器应为 offline/online 注册对应提示，并在清理时摘除', async () => {
     const addEventListener = vi.spyOn(window, 'addEventListener')
-    setupNetworkMonitor()
+    const removeEventListener = vi.spyOn(window, 'removeEventListener')
+    const { ElMessage } = await import('element-plus')
+    const dispose = setupNetworkMonitor()
     expect(addEventListener).toHaveBeenCalledWith('offline', expect.any(Function))
     expect(addEventListener).toHaveBeenCalledWith('online', expect.any(Function))
     const offline = addEventListener.mock.calls.filter(([name]) => name === 'offline').at(-1)?.[1] as EventListener
     const online = addEventListener.mock.calls.filter(([name]) => name === 'online').at(-1)?.[1] as EventListener
+    vi.useRealTimers()
     offline(new Event('offline'))
     online(new Event('online'))
-    expect(offline).toEqual(expect.any(Function))
-    expect(online).toEqual(expect.any(Function))
+    // 动态 import element-plus 是真实微任务链，假时钟下 await 两次不足以落地
+    await vi.waitFor(() => {
+      expect(ElMessage.warning).toHaveBeenCalledWith('网络已断开，请检查网络连接')
+      expect(ElMessage.success).toHaveBeenCalledWith('网络已恢复')
+    })
+
+    dispose()
+    expect(removeEventListener).toHaveBeenCalledWith('offline', offline)
+    expect(removeEventListener).toHaveBeenCalledWith('online', online)
   })
 })

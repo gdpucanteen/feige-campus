@@ -8,11 +8,12 @@ import {
 } from './payment-flow'
 
 const { taro, moneyApi } = vi.hoisted(() => ({
-  taro: { requestPayment: vi.fn() },
+  taro: { requestPayment: vi.fn(), getStorageSync: vi.fn(), setStorageSync: vi.fn() },
   moneyApi: { getPayment: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../services/api/identity', () => ({ me: async () => ({ userId: 'payer', tenantId: 'school' }) }))
 vi.mock('../services/api/money', () => moneyApi)
 
 const CASHIER: CashierParams = {
@@ -38,6 +39,9 @@ function order(overrides: Record<string, unknown> = {}): PaymentOrder {
 }
 
 beforeEach(() => {
+  const store = new Map<string, string>()
+  taro.getStorageSync.mockImplementation(key => store.get(key))
+  taro.setStorageSync.mockImplementation((key, value) => store.set(key, value))
   vi.clearAllMocks()
   resetPaymentFlowCache()
   taro.requestPayment.mockResolvedValue(undefined)
@@ -45,7 +49,7 @@ beforeEach(() => {
 
 describe('payment-flow', () => {
   it('首响无收银台参数：轮询到 AUTHORIZED 后调起 requestPayment', async () => {
-    moneyApi.getPayment.mockResolvedValueOnce(order({ status: 'PAYING', gatewayParams: CASHIER }))
+    moneyApi.getPayment.mockResolvedValueOnce(order({ status: 'PAYING', gatewayParams: CASHIER })).mockResolvedValueOnce(order({ status: 'SUCCEEDED' }))
 
     const result = await runPaymentFlow({
       bizKey: 'secondhand:o-1',
@@ -71,7 +75,7 @@ describe('payment-flow', () => {
     })
     expect(first.outcome).toBe('pending')
 
-    moneyApi.getPayment.mockResolvedValueOnce(order({ status: 'PAYING', gatewayParams: CASHIER }))
+    moneyApi.getPayment.mockResolvedValueOnce(order({ status: 'PAYING', gatewayParams: CASHIER })).mockResolvedValueOnce(order({ status: 'SUCCEEDED' }))
     const second = await runPaymentFlow({
       bizKey: 'secondhand:o-2',
       createIntent,

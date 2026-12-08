@@ -6,12 +6,12 @@ import com.feige.v2.content.application.ContentAccessPolicy;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
-import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
 import com.feige.v2.infrastructure.db.social.JooqContentSummaryQuery;
 import com.feige.v2.infrastructure.db.social.JooqConversationParticipantPrefRepository;
 import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageAdminReadPort;
+import com.feige.v2.infrastructure.db.social.JooqDirectMessageFeedbackEvidenceRepository;
 import com.feige.v2.infrastructure.db.social.JooqFavoriteFolderRepository;
 import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
 import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
@@ -30,6 +30,8 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.CommentPinApplicationService;
+import com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
@@ -42,6 +44,9 @@ import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.port.CommentRepository;
+import com.feige.v2.social.port.CommentPinRepository;
+import com.feige.v2.social.port.CommentReactionStatsQueryPort;
+import com.feige.v2.social.port.ReactionDisplayAdjustmentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
@@ -84,6 +89,43 @@ public class V2SocialConfiguration {
     @Bean
     CommentRepository socialCommentRepository(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqCommentRepository(dsl, cipher);
+    }
+
+    @Bean
+    CommentPinRepository socialCommentPinRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqCommentPinRepository(dsl);
+    }
+
+    @Bean
+    ReactionDisplayAdjustmentRepository socialReactionDisplayAdjustmentRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqReactionDisplayAdjustmentRepository(dsl);
+    }
+
+    @Bean
+    CommentReactionStatsQueryPort socialCommentReactionStatsQuery(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqCommentReactionStatsQuery(dsl);
+    }
+
+    @Bean
+    CommentPinApplicationService socialCommentPinApplicationService(CommentPinRepository pins,
+            CommentRepository comments, ContentAccessQueryPort contents,
+            IdempotentCommandRepository idempotency, UnitOfWork unitOfWork, TimeProvider time,
+            org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
+        CommentPinApplicationService service = new CommentPinApplicationService(
+                pins, comments, contents, idempotency, unitOfWork, time);
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
+    }
+
+    @Bean
+    ReactionDisplayAdjustmentApplicationService socialReactionDisplayAdjustmentApplicationService(
+            ReactionDisplayAdjustmentRepository adjustments, ReactionRepository reactions,
+            CommentRepository comments, ContentAccessQueryPort contents, UnitOfWork unitOfWork, TimeProvider time,
+            org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
+        ReactionDisplayAdjustmentApplicationService service = new ReactionDisplayAdjustmentApplicationService(
+                adjustments, reactions, comments, contents, unitOfWork, time);
+        service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
+        return service;
     }
 
     /**
@@ -140,6 +182,29 @@ public class V2SocialConfiguration {
     }
 
     @Bean
+    com.feige.v2.social.port.DirectMessageFeedbackEvidencePort socialDirectMessageFeedbackEvidencePort(DSLContext dsl) {
+        return new JooqDirectMessageFeedbackEvidenceRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.social.application.DirectMessageFeedbackEvidenceService directMessageFeedbackEvidenceService(
+            ReportRepository reports, DirectMessageAdminReadPort messages,
+            com.feige.v2.social.port.DirectMessageFeedbackEvidencePort links) {
+        return new com.feige.v2.social.application.DirectMessageFeedbackEvidenceService(reports, messages, links);
+    }
+
+    @Bean
+    com.feige.v2.social.application.DirectMessageReportEvidenceService directMessageReportEvidenceService(
+            ReportRepository reports, DirectMessageAdminReadPort messages) {
+        return new com.feige.v2.social.application.DirectMessageReportEvidenceService(reports, messages);
+    }
+
+    @Bean
+    com.feige.v2.social.port.DirectMessageReportAccessPort socialDirectMessageReportAccess(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqDirectMessageReportAccess(dsl);
+    }
+
+    @Bean
     DirectMessageRepository socialDirectMessageRepository(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqDirectMessageRepository(dsl, cipher);
     }
@@ -184,16 +249,24 @@ public class V2SocialConfiguration {
     }
 
     /**
-     * 举报→折叠的治理通道：折叠事实入 moderation 队列，安全事件经 {@link JooqAuditTrail} 落
-     * {@code security_event}。这里内联构造 {@code JooqAuditTrail}：{@link V2InfrastructureConfiguration}
-     * 的 {@code auditTrail} Bean 以 {@code AuditTrailPort} 接口类型声明，按具体类注入命中不了它；
-     * 而再注册一个 {@code JooqAuditTrail} 类型的 Bean 会让 identity 侧按 {@code AuditTrailPort}
-     * 注入出现两个候选（NoUniqueBeanDefinitionException）。JooqAuditTrail 无状态（仅 dsl+cipher），
-     * 两个实例只是两份相同的指针，不构成第二事实源。
+     * 举报→内容治理的聚合链桥（A7b，2026-11-15）：治理请求委托 {@code ContentApplicationService.moderate}
+     * ——走聚合状态机（CAS + 版本）与完整写侧同步链（缓存失效/搜索镜像/状态事件/作者通知），
+     * 替换此前 SQL 直改 {@code content.state} 的 JooqContentModerationAdapter（F10c 旁路缺口）。
+     * "同一举报链路"校验保留在桥内；安全事件审计码与旧适配器同一字符串（对账口径不变）。
+     * 这里内联构造 {@code JooqAuditTrail}：{@link V2InfrastructureConfiguration} 的 {@code auditTrail}
+     * Bean 以 {@code AuditTrailPort} 接口类型声明，按具体类注入命中不了它；而再注册一个
+     * {@code JooqAuditTrail} 类型的 Bean 会让 identity 侧按 {@code AuditTrailPort} 注入出现两个候选
+     * （NoUniqueBeanDefinitionException）。JooqAuditTrail 无状态（仅 dsl+cipher），两个实例只是
+     * 两份相同的指针，不构成第二事实源。
      */
     @Bean
-    ContentModerationPort socialContentModeration(DSLContext dsl, AesGcmCipher cipher, TimeProvider time) {
-        return new JooqContentModerationAdapter(dsl, new JooqAuditTrail(dsl, cipher), time);
+    ContentModerationPort socialContentModeration(
+            org.springframework.beans.factory.ObjectProvider<com.feige.v2.content.application.ContentApplicationService> contents,
+            ReportRepository reports, DSLContext dsl, AesGcmCipher cipher,
+            TimeProvider time) {
+        // ObjectProvider 存句柄、调用期解析：构造期注入会与 content 装配的 social 通知依赖
+        // （getIfAvailable）构成循环引用（E2E IT 实测），延迟解析即断环。
+        return new ReportModerationBridge(contents, reports, new JooqAuditTrail(dsl, cipher), time);
     }
 
     /**
@@ -230,6 +303,7 @@ public class V2SocialConfiguration {
                 128, metrics.getIfAvailable(V2Metrics::noop));
         // 写失败补发登记（D-B26-004）：连接死亡时投递层回调此口，补记与离线同一条
         // recordUndelivered 补偿。经 ObjectProvider 延迟解析，规避与 DM 服务的环状构造依赖。
+        delivery.onDelivered(receipt -> directMessages.ifAvailable(service -> service.markDeliveredFromFanout(receipt)));
         delivery.onUndelivered(receipt -> directMessages.ifAvailable(
                 service -> service.recordUndeliveredFromDelivery(receipt)));
         return delivery;
@@ -278,13 +352,11 @@ public class V2SocialConfiguration {
     org.springframework.data.redis.listener.RedisMessageListenerContainer redisChatFanoutListenerContainer(
             org.springframework.data.redis.connection.RedisConnectionFactory connectionFactory,
             InMemoryRealtimeDelivery local,
-            org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.DirectMessageApplicationService> directMessages,
             org.springframework.beans.factory.ObjectProvider<V2Metrics> metrics) {
         org.springframework.data.redis.listener.RedisMessageListenerContainer container =
                 new org.springframework.data.redis.listener.RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
-        var subscriber = new com.feige.v2.infrastructure.realtime.RedisChatFanoutSubscriber(local,
-                receipt -> directMessages.ifAvailable(service -> service.markDeliveredFromFanout(receipt)));
+        var subscriber = new com.feige.v2.infrastructure.realtime.RedisChatFanoutSubscriber(local);
         subscriber.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         container.addMessageListener(subscriber,
                 new org.springframework.data.redis.listener.ChannelTopic(
@@ -356,12 +428,13 @@ public class V2SocialConfiguration {
                                                 com.feige.v2.social.port.DomainEventPublisher events,
                                                 com.feige.v2.social.port.NotificationMuteQueryPort muteQuery,
                                                 com.feige.v2.social.port.SecondhandListingVisibilityPort listingVisibility,
+                                                com.feige.v2.social.port.DirectMessageReportAccessPort directMessageReportAccess,
                                                 com.feige.v2.social.port.CommentMediaPort commentMedia,
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
                 conversations, prefs, messages, contentAccess, contentSummaries, moderation, actors, privacy,
                 profilePrivacy, userBlocks, userRestricts, idempotency, realtime, events, muteQuery,
-                listingVisibility, commentMedia, time);
+                listingVisibility, directMessageReportAccess, commentMedia, time);
     }
 
     /**
@@ -449,23 +522,78 @@ public class V2SocialConfiguration {
         return configuration.compose(ports, unitOfWork);
     }
 
+    /**
+     * 内容治理申诉用例（W2-I-P1-002 收口）：仓储 + 治理事实端口一次 compose。
+     * 裁决后的内容反转编排走 Web 层（social 域不 import feige-content）。
+     */
+    @Bean
+    com.feige.v2.social.application.AppealApplicationService appealApplicationService(
+            com.feige.v2.social.port.AppealRepository appealRepository,
+            com.feige.v2.social.port.CommentRepository comments,
+            com.feige.v2.social.port.ContentAccessQueryPort contentAccess,
+            com.feige.v2.social.application.NotificationApplicationService notifications,
+            UnitOfWork unitOfWork, TimeProvider time) {
+        return new com.feige.v2.social.application.AppealApplicationService(appealRepository, comments,
+                contentAccess, notifications, time, unitOfWork);
+    }
+
+    @Bean
+    com.feige.v2.social.port.AppealRepository appealRepository(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqAppealRepository(dsl);
+    }
+
     @Bean
     NotificationApplicationService socialNotificationApplicationService(
-            SocialConfiguration.SocialServices services, ObjectProvider<V2Metrics> metrics) {
+            SocialConfiguration.SocialServices services, ObjectProvider<V2Metrics> metrics,
+            com.feige.v2.contracts.access.ActionDecisionPort actions, SocialActorQueryPort actors) {
         NotificationApplicationService service = services.notifications();
+        service.setActionDecisions(actions);
+        service.setReferenceAccess(viewer -> {
+            var reader = actions.forReadPage(viewer.actionActor());
+            return notice -> {
+                switch (notice.targetType()) {
+                    case CONVERSATION -> services.messages().requireHistoryReference(viewer, notice.targetId(), reader);
+                    case COMMENT -> {
+                        var comment = services.comments().single(viewer, notice.targetId(), reader);
+                        if (comment.denied() || !comment.status().visibleToReaders()) {
+                            throw com.feige.v2.kernel.error.ErrorCode.CONTENT_VISIBILITY_DENIED.of("评论不可见");
+                        }
+                    }
+                    case USER -> {
+                        reader.require(notice.targetId(), null, com.feige.v2.contracts.access.BusinessAction.PROFILE_PUBLIC_READ);
+                        if (services.userBlocks().blockedBetween(viewer.activeTenantId(), viewer.actorId(), notice.targetId())
+                                || actors.findActor(notice.targetId()).filter(target ->
+                                Long.valueOf(viewer.activeTenantId()).equals(target.homeSchoolId())).isEmpty()) {
+                            throw com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在");
+                        }
+                    }
+                    default -> {
+                        var post = notice.contentId() != null ? notice.contentId()
+                                : notice.targetType() == com.feige.v2.social.domain.Notification.NotificationTargetType.CONTENT
+                                ? notice.targetId() : null;
+                        if (post != null) reader.require(post, null, com.feige.v2.contracts.access.BusinessAction.FORUM_DETAIL);
+                    }
+                }
+            };
+        });
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         return service;
     }
 
     @Bean
     CommentApplicationService socialCommentApplicationService(SocialConfiguration.SocialServices services,
+                                                              CommentPinApplicationService commentPins,
+                                                              CommentReactionStatsQueryPort reactionStats,
+                                                              com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
                                                               ObjectProvider<V2Metrics> metrics,
                                                               ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords,
                                                               com.feige.v2.kernel.growth.GrowthEventPort growthEventPort,
-                                                              com.feige.v2.platform.operation.ForumSettingsService forumSettings,
                                                               @Value("${feige.v2.security.anon.persona-secret:}")
                                                               String personaSecret) {
         CommentApplicationService service = services.comments();
+        service.setCommentPinLifecycle(commentPins);
+        service.setCommentReactionStatsQuery(reactionStats);
+        service.setActionDecisions(actionDecisions);
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         // 评论机审（2026-10-24 防注水）：与私信共用同一只 JooqSensitiveWordRepository Bean；
         // 未装配（词表能力缺失）时跳过扫描，与内容/私信链降级语义一致。
@@ -473,10 +601,6 @@ public class V2SocialConfiguration {
         service.setGrowthEventPort(growthEventPort);
         // 评论匿名 persona（V138，D9）：与内容侧同一配置键同源，派生全走 kernel 静态口径。
         wireAnonymousPersonaSecret(service, personaSecret);
-        // 匿名发布租户开关（V138）：与匿名发帖同一键 content.anonymousPostingEnabled，每次现读热生效。
-        service.setAnonymousPostingEnabled(() -> com.feige.v2.platform.operation.ForumSettingRegistry.intValue(
-                forumSettings.current().values(),
-                com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_ANONYMOUS_POSTING_ENABLED));
         return service;
     }
 
@@ -502,9 +626,11 @@ public class V2SocialConfiguration {
 
     @Bean
     ReactionApplicationService socialReactionApplicationService(SocialConfiguration.SocialServices services,
+                                                                com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
                                                                 ObjectProvider<V2Metrics> metrics,
                                                                 com.feige.v2.kernel.growth.GrowthEventPort growthEventPort) {
         ReactionApplicationService service = services.reactions();
+        service.setActionDecisions(actionDecisions);
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         service.setGrowthEventPort(growthEventPort);
         return service;
@@ -522,8 +648,10 @@ public class V2SocialConfiguration {
 
     @Bean
     FollowApplicationService socialFollowApplicationService(SocialConfiguration.SocialServices services,
+                                                            com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
                                                             ObjectProvider<V2Metrics> metrics) {
         FollowApplicationService service = services.follows();
+        service.setActionDecisions(actionDecisions);
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         return service;
     }
@@ -536,10 +664,27 @@ public class V2SocialConfiguration {
     @Bean
     DirectMessageApplicationService socialDirectMessageApplicationService(
             SocialConfiguration.SocialServices services,
-            ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords) {
+            com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
+            ObjectProvider<com.feige.v2.social.port.SensitiveWordScanPort> sensitiveWords,
+            com.feige.v2.social.port.ConversationListingLinkPort links,
+            com.feige.v2.commerce.application.SecondhandSettingsApplicationService secondhandSettings,
+            com.feige.v2.social.port.ConsultationFirstContactRepository firstContactUsage) {
         DirectMessageApplicationService service = services.messages();
+        service.setActionDecisions(actionDecisions);
+        service.setListingLinks(links);
         service.setSensitiveWordScanPort(sensitiveWords.getIfAvailable());
+        var defaults = new DirectMessageApplicationService.ConsultationRatePolicy(0, 0);
+        service.setConsultationRates(school -> secondhandSettings.find(school)
+                .map(saved -> saved.settings().imRetention())
+                .map(im -> new DirectMessageApplicationService.ConsultationRatePolicy(
+                        im.consultationFollowUpCooldownSeconds(), im.consultationFirstContactDailyLimit()))
+                .orElse(defaults), firstContactUsage);
         return service;
+    }
+
+    @Bean
+    com.feige.v2.social.port.ConsultationFirstContactRepository consultationFirstContactUsage(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqConsultationFirstContactRepository(dsl);
     }
 
     @Bean

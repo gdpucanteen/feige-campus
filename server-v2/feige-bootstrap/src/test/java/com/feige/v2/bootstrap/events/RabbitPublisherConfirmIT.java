@@ -56,7 +56,8 @@ class RabbitPublisherConfirmIT {
 
     @Container
     private static final RabbitMQContainer rabbit = new RabbitMQContainer(
-            DockerImageName.parse("rabbitmq:3.13-management-alpine"));
+            DockerImageName.parse(System.getProperty(
+                    "v2.e2e.rabbit.image", "rabbitmq:4.4-management-alpine")));
 
     private CachingConnectionFactory connectionFactory;
     private RabbitTemplate template;
@@ -133,6 +134,61 @@ class RabbitPublisherConfirmIT {
         assertThat(failure.retryable()).isFalse();
         assertThat(failure.getMessage()).contains("退回");
         assertThat(publisher.returnedCount()).isEqualTo(1);
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    @DisplayName("broker 短暂停止：发送失败可重试，恢复后同一事件可确认且仅入队一次")
+    void brokerRecoveryAllowsRetryOfSameEvent() throws Exception {
+        String queue = "feige.v2.notify.recovery." + java.util.UUID.randomUUID();
+        new RabbitAdmin(connectionFactory).declareQueue(new org.springframework.amqp.core.Queue(
+                queue, true, false, false, Map.of("x-queue-type", "quorum")));
+        DomainEventEnvelope<Map<String, Object>> sent = envelope();
+
+        try {
+            execBroker("rabbitmqctl", "stop_app");
+            EventTransport.TransportException outage = null;
+            try {
+                publisher.send(queue, sent);
+            } catch (EventTransport.TransportException expected) {
+                outage = expected;
+            }
+            assertThat(outage).as("broker 不可用不得伪报投递成功").isNotNull();
+            assertThat(outage.retryable()).as("broker 连接故障应交给 Outbox 退避重试").isTrue();
+        } finally {
+            execBroker("rabbitmqctl", "start_app");
+        }
+
+        EventTransport.TransportException retryFailure = null;
+        long recoveryDeadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (System.nanoTime() < recoveryDeadline) {
+            try {
+                publisher.send(queue, sent);
+                retryFailure = null;
+                break;
+            } catch (EventTransport.TransportException retryable) {
+                retryFailure = retryable;
+                assertThat(retryable.retryable()).as("恢复等待期间失败仍应可重试").isTrue();
+                Thread.sleep(250);
+            }
+        }
+        assertThat(retryFailure).as("broker 恢复后同一事件最终必须收到 confirm").isNull();
+
+        RabbitTemplate probe = new RabbitTemplate(connectionFactory);
+        org.springframework.amqp.core.Message message = probe.receive(queue, 5_000);
+        assertThat(message).isNotNull();
+        assertThat(consumer.decode(message, queue).envelope().eventId()).isEqualTo(sent.eventId());
+        assertThat(probe.receive(queue, 500)).as("故障发送未投递，恢复后的重试只应产生一条 broker 消息")
+                .isNull();
+        new RabbitAdmin(connectionFactory).deleteQueue(queue);
+    }
+
+    private static void execBroker(String... command) throws Exception {
+        var result = rabbit.execInContainer(command);
+        assertThat(result.getExitCode())
+                .as("RabbitMQ 故障注入/恢复命令必须成功: " + String.join(" ", command)
+                        + " stderr=" + result.getStderr())
+                .isZero();
     }
 
     @Test

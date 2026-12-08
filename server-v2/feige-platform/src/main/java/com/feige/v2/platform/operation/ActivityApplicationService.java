@@ -34,6 +34,11 @@ public class ActivityApplicationService {
     private final OperationAuditGateway audit;
     private final TimeProvider time;
     private final MediaApplicationService media;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public ActivityApplicationService(ActivityRepository activities, OperationAuditGateway audit,
                                       TimeProvider time, MediaApplicationService media) {
@@ -178,6 +183,8 @@ public class ActivityApplicationService {
         Activity activity = activities.findById(id)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("活动不存在: " + id));
         tenant.requireSameTenant(activity.tenantId());
+        if (actionDecisions != null) actionDecisions.require(tenant, activity.id(), null,
+                com.feige.v2.contracts.access.BusinessAction.CAMPUS_ACTIVITY_READ);
         return activity;
     }
 
@@ -192,6 +199,14 @@ public class ActivityApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~" + MAX_PAGE_SIZE);
         }
         return activities.listVisible(tenantId, cursor, limit);
+    }
+
+    /** 带操作者上下文的用户侧读入口，供学校动作决定覆盖所有读取调用者。 */
+    public CursorPage<Activity> visibleActivities(ActiveTenant actor, PublicId cursor, int limit) {
+        Objects.requireNonNull(actor, "actor");
+        if (actionDecisions != null) actionDecisions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.CAMPUS_ACTIVITY_READ);
+        return visibleActivities(actor.tenantId(), cursor, limit);
     }
 
     private static void requireAdmin(ActiveTenant tenant, String action) {

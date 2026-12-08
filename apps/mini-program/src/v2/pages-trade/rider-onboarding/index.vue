@@ -21,7 +21,7 @@
           <text v-if="eligibility.deniedReason" class="v2-rider__meta">{{ t('mini.riderOnboarding.deniedReasonPrefix') }}{{ eligibility.deniedReason }}</text>
           <text v-if="eligibility.deniedReason" class="v2-rider__hint">{{ t('mini.riderOnboarding.deniedHint') }}</text>
           <text v-for="reason in eligibility.reasons ?? []" :key="reason" class="v2-rider__meta">{{ reason }}</text>
-          <text v-if="(eligibility.denialCodes ?? []).length > 0" class="v2-rider__meta">{{ t('mini.riderOnboarding.denialCodesPrefix') }}{{ (eligibility.denialCodes ?? []).join('、') }}</text>
+          <!-- denialCodes 为机器可读 ErrorCode，仅留审计/客服详情；C 端理由由 reasons[] 人话承载，不再直出蛇形码（LB-07）。 -->
           <text v-if="(eligibility.requiredDocuments ?? []).length > 0" class="v2-rider__meta">{{ t('mini.riderOnboarding.requiredDocsPrefix') }}{{ docLabels(eligibility.requiredDocuments ?? []).join('、') }}</text>
           <text v-if="(eligibility.submittedDocuments ?? []).length > 0" class="v2-rider__meta">{{ t('mini.riderOnboarding.submittedDocsPrefix') }}{{ docLabels(eligibility.submittedDocuments ?? []).join('、') }}</text>
           <text class="v2-rider__meta">{{ t('mini.riderOnboarding.evaluatedAtPrefix') }}{{ formatDateTime(eligibility.evaluatedAt) }}</text>
@@ -59,7 +59,7 @@
 
         <view class="v2-rider__card">
           <text class="v2-rider__section">{{ t('mini.tpl.edit-profile') }}</text>
-          <input v-model="serviceAreasText" class="v2-rider__input" :placeholder="t('mini.tpl.service-areas-comma-separated-e-g-east-west')" />
+          <input v-model="serviceAreasText" placeholder-class="feige-ph" cursor-spacing="20" class="v2-rider__input" :placeholder="t('mini.tpl.service-areas-comma-separated-e-g-east-west')" />
           <view class="v2-rider__row">
             <text
               v-for="option in VEHICLE_OPTIONS"
@@ -107,15 +107,16 @@
         </view>
         <text v-if="docError" class="v2-rider__error">{{ docError }}</text>
 
-        <!-- 规则培训：提交审核前必须通过（结果存本地 storage，纯前端门禁） -->
+        <!-- 规则培训：服务端版本化题库核分；本地 storage 只缓存已通过提示 -->
         <view class="v2-rider__training">
           <text class="v2-rider__meta">
             {{ trainingPassed ? t('mini.tpl.rules-training-exam-passed-80-to-pass') : t('mini.tpl.rules-training-exam-complete-and-pass-before-sub') }}
           </text>
-          <button class="v2-rider__option-btn" @tap="openTraining">
+          <button class="v2-rider__option-btn" :disabled="trainingExamLoading || !trainingExamMatchesLocal" @tap="openTraining">
             {{ trainingPassed ? t('mini.tpl.view-training-retake-exam') : t('mini.tpl.start-training-exam') }}
           </button>
         </view>
+        <text v-if="trainingExamError" class="v2-rider__error">{{ trainingExamError }}</text>
         <view class="v2-rider__row feige-press" @tap="acceptedTerms = !acceptedTerms">
           <text>{{ acceptedTerms ? '☑' : '☐' }} {{ t('mini.tpl.i-have-read-and-agree') }}</text>
           <text class="v2-rider__link" @tap.stop="openTermsModal">{{ t('mini.tpl.rider-service-agreement') }}</text>
@@ -161,7 +162,7 @@
         <template v-if="trainingView === 'reading'">
           <view class="v2-rider__sheet-head">
             <text class="v2-rider__section">{{ t('mini.tpl.rider-rules-training') }}</text>
-            <text class="v2-rider__meta">{{ t('mini.tpl.about-3-minutes-to-read-then-take-the-exam') }}{{ EXAM_QUESTIONS.length }} {{ t('mini.tpl.multiple-choice-questions') }}{{ PASS_SCORE }} {{ t('mini.tpl.points-to-pass') }}</text>
+            <text class="v2-rider__meta">{{ t('mini.tpl.about-3-minutes-to-read-then-take-the-exam') }}{{ EXAM_QUESTIONS.length }} {{ t('mini.tpl.multiple-choice-questions') }}{{ examPassScore }} {{ t('mini.tpl.points-to-pass') }}</text>
           </view>
           <scroll-view scroll-y class="v2-rider__sheet-body">
             <view v-for="section in TRAINING_SECTIONS" :key="section.title" class="v2-rider__terms-block">
@@ -169,7 +170,7 @@
               <text v-for="(p, pi) in section.paragraphs" :key="pi" class="v2-rider__terms-p">{{ p }}</text>
             </view>
           </scroll-view>
-          <button class="v2-rider__primary" @tap="startExam">{{ t('mini.tpl.i-have-read-it-start-the-exam') }}</button>
+          <button class="v2-rider__primary" :disabled="!trainingExamMatchesLocal" @tap="startExam">{{ t('mini.tpl.i-have-read-it-start-the-exam') }}</button>
         </template>
 
         <!-- 考试答题 -->
@@ -202,16 +203,16 @@
           </view>
           <view class="v2-rider__result">
             <text :class="examPassed && !examError ? 'v2-rider__state' : 'v2-rider__state--denied'">
-              {{ examPassed ? (examError ? t('mini.tpl.passed-but-not-recorded-by-the-server') : t('mini.tpl.congratulations-you-passed-the-training-exam')) : t('mini.tpl.not-passed-do-not-worry-you-can-retake-it') }}
+              {{ examError ? t('mini.tpl.failed-to-submit-score-retry') : (examPassed ? t('mini.tpl.congratulations-you-passed-the-training-exam') : t('mini.tpl.not-passed-do-not-worry-you-can-retake-it')) }}
             </text>
-            <text class="v2-rider__meta">{{ t('mini.tpl.score') }}{{ examScore }} {{ t('mini.tpl.points-correct') }} {{ correctCount }}/{{ EXAM_QUESTIONS.length }}{{ t('mini.tpl.pass-mark') }} {{ PASS_SCORE }} {{ t('mini.tpl.points-each') }}</text>
+            <text class="v2-rider__meta">{{ t('mini.tpl.score') }}{{ examScore }} {{ t('mini.tpl.points-correct') }} {{ examCorrectCount }}/{{ EXAM_QUESTIONS.length }}{{ t('mini.tpl.pass-mark') }} {{ examPassScore }} {{ t('mini.tpl.points-each') }}</text>
             <text v-if="examError" class="v2-rider__error">{{ examError }}</text>
           </view>
-          <button v-if="examPassed && examError" class="v2-rider__primary" :disabled="examSubmitting" @tap="submitExam">
+          <button v-if="examError && trainingExamMatchesLocal" class="v2-rider__primary" :disabled="examSubmitting" @tap="submitExam">
             {{ examSubmitting ? t('mini.common.submitting') : t('mini.tpl.resubmit-score') }}
           </button>
-          <button v-if="!examPassed" class="v2-rider__primary" @tap="startExam">{{ t('mini.tpl.retake-exam') }}</button>
-          <button v-if="!examError" class="v2-rider__primary" @tap="closeTraining">{{ examPassed ? t('mini.tpl.done-back-to-application') : t('mini.tpl.close') }}</button>
+          <button v-if="!examPassed && !examError" class="v2-rider__primary" @tap="startExam">{{ t('mini.tpl.retake-exam') }}</button>
+          <button class="v2-rider__primary" @tap="closeTraining">{{ examPassed ? t('mini.tpl.done-back-to-application') : t('mini.tpl.close') }}</button>
         </template>
       </view>
     </view>
@@ -244,7 +245,7 @@ import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
-import { getMyRiderEligibility, getMyRiderProfile, getMyRiderEarnings, submitMyRiderEligibility, submitMyRiderTrainingExam, updateMyRiderProfile } from '../../services/api/trade'
+import { getMyRiderEligibility, getMyRiderProfile, getMyRiderEarnings, getMyRiderTrainingExam, submitMyRiderEligibility, submitMyRiderTrainingExam, updateMyRiderProfile } from '../../services/api/trade'
 import { getPublicAgreement } from '../../services/api/campus'
 import type { RiderEligibility, RiderProfile, ErrandRiderEarningsView } from '../../services/api/trade'
 import type { components } from '@api-schema'
@@ -376,31 +377,33 @@ const TRAINING_SECTIONS: { title: string; paragraphs: string[] }[] = [
 ]
 
 /** 考试题库：配送规范 6 题、食品安全 5 题、用户沟通 4 题、异常处理 5 题，共 20 题。 */
-const EXAM_QUESTIONS: { category: string; question: string; options: string[]; answer: number }[] = [
-  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-should-a-rider-do-first-at-pickup'), options: [t('mini.tpl.just-take-the-nearest-food'), t('mini.tpl.verify-merchant-items-and-quantity-match-the-ord'), t('mini.tpl.post-a-photo-to-moments-first'), t('mini.tpl.hurry-the-merchant')], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-is-the-correct-way-to-handle-packaging-in-t'), options: [t('mini.tpl.stack-and-squeeze-freely'), t('mini.tpl.handle-gently-and-keep-soups-upright'), t('mini.tpl.open-and-check'), t('mini.tpl.let-it-bounce-on-the-back')], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.within-what-time-should-the-rider-deliver'), options: [t('mini.tpl.deliver-whenever'), t('mini.tpl.deliver-on-time-within-the-estimate'), t('mini.tpl.at-least-two-hours-late'), t('mini.tpl.next-day')], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-is-correct-after-delivery'), options: [t('mini.tpl.leave-without-a-word'), t('mini.tpl.hand-over-politely-and-ask-the-user-to-confirm'), t('mini.tpl.let-the-user-find-it'), t('mini.tpl.post-photos-in-a-group-chat')], answer: 1 },
-  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.which-traffic-safety-practice-is-correct'), options: [t('mini.tpl.run-red-lights-to-save-time'), t('mini.tpl.ride-against-traffic-for-speed'), t('mini.tpl.obey-traffic-rules-and-stay-safe'), t('mini.tpl.use-the-phone-while-riding')], answer: 2 },
-  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.cannot-reach-the-user-at-dropoff-what-to-do'), options: [t('mini.tpl.throw-the-food-away'), t('mini.tpl.call-or-leave-a-message-then-wait-or-report-per-'), t('mini.tpl.eat-it'), t('mini.tpl.ignore-it')], answer: 1 },
-  { category: t('mini.common.foodSafety'), question: t('mini.tpl.may-a-rider-open-the-food-container-in-transit'), options: [t('mini.tpl.eat-if-hungry'), t('mini.tpl.take-a-secret-taste'), t('mini.tpl.no-keep-it-sealed-throughout'), t('mini.tpl.open-if-packaging-is-loose')], answer: 2 },
-  { category: t('mini.common.foodSafety'), question: t('mini.tpl.which-health-requirement-is-correct'), options: [t('mini.tpl.no-certificate-needed'), t('mini.tpl.hold-a-valid-health-certificate-and-keep-hands-c'), t('mini.tpl.deliver-while-sick'), t('mini.tpl.a-mask-is-enough')], answer: 1 },
-  { category: t('mini.common.foodSafety'), question: t('mini.tpl.which-items-may-be-packed-with-food'), options: [t('mini.tpl.cleaners'), t('mini.tpl.odorous-items'), t('mini.tpl.sealed-food-of-the-same-kind'), t('mini.tpl.freshly-sprayed-insecticide')], answer: 2 },
-  { category: t('mini.common.foodSafety'), question: t('mini.tpl.food-spilled-in-transit-what-should-the-rider-do'), options: [t('mini.tpl.repackage-and-continue'), t('mini.tpl.eat-the-damaged-part'), t('mini.tpl.photograph-and-report-to-merchant-and-platform'), t('mini.tpl.deliver-silently')], answer: 2 },
-  { category: t('mini.common.foodSafety'), question: t('mini.tpl.food-is-visibly-spoiled-in-transit-what-to-do'), options: [t('mini.tpl.deliver-anyway'), t('mini.tpl.report-immediately-stop-delivery-and-do-not-hand'), t('mini.tpl.just-dump-it'), t('mini.tpl.cover-it-with-seasoning')], answer: 1 },
-  { category: t('mini.common.userComm'), question: t('mini.tpl.what-is-the-correct-phone-opening'), options: [t('mini.tpl.hey-is-your-food-here'), t('mini.tpl.hello-i-am-your-feige-campus-rider-your-order-ha'), t('mini.tpl.hey-come-down'), t('mini.tpl.who-is-the-order-contact')], answer: 1 },
-  { category: t('mini.common.userComm'), question: t('mini.tpl.how-should-a-rider-answer-progress-questions'), options: [t('mini.tpl.hang-up-impatiently'), t('mini.tpl.truthfully-give-location-and-eta'), t('mini.tpl.lie-about-arriving-soon'), t('mini.tpl.do-not-reply')], answer: 1 },
-  { category: t('mini.common.userComm'), question: t('mini.tpl.what-is-correct-when-a-dispute-occurs'), options: [t('mini.tpl.argue-with-the-user'), t('mini.tpl.threaten-the-user'), t('mini.tpl.stay-calm-and-resolve-via-platform-support'), t('mini.common.blacklistUser')], answer: 2 },
-  { category: t('mini.common.userComm'), question: t('mini.tpl.may-a-rider-privately-add-the-user-s-wechat-or-p'), options: [t('mini.tpl.yes-for-next-time'), t('mini.tpl.yes-if-the-user-agrees'), t('mini.tpl.no-it-violates-the-rules'), t('mini.tpl.sometimes')], answer: 2 },
-  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.merchant-is-much-slower-than-estimated-what-shou'), options: [t('mini.tpl.cancel-the-order'), t('mini.tpl.hurry-and-confirm-the-time-with-the-merchant-the'), t('mini.tpl.wait-by-the-door-on-the-phone'), t('mini.tpl.take-someone-else-s-order')], answer: 1 },
-  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.user-not-in-the-dorm-at-arrival-what-to-do'), options: [t('mini.tpl.leave-it-in-a-corridor-corner'), t('mini.tpl.call-or-message-then-place-or-wait-per-platform-'), t('mini.tpl.take-and-eat-it'), t('mini.tpl.throw-it-in-the-bin')], answer: 1 },
-  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.item-damaged-in-transit-what-should-the-rider-do'), options: [t('mini.tpl.hide-it'), t('mini.tpl.privately-pay-the-user'), t('mini.tpl.photograph-evidence-report-to-the-platform-and-l'), t('mini.tpl.discard-and-rebuy')], answer: 2 },
-  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.traffic-may-cause-delay-what-should-the-rider-do'), options: [t('mini.tpl.notify-no-one'), t('mini.tpl.notify-the-user-and-platform-immediately'), t('mini.tpl.speed-against-traffic'), t('mini.common.cancelOrder')], answer: 1 },
-  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.wrong-order-picked-up-what-to-do'), options: [t('mini.tpl.deliver-the-wrong-one'), t('mini.tpl.stop-immediately-and-contact-the-merchant-or-pla'), t('mini.tpl.throw-the-food-away-2'), t('mini.tpl.take-it-home')], answer: 1 },
+const EXAM_QUESTIONS: { category: string; question: string; options: string[] }[] = [
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-should-a-rider-do-first-at-pickup'), options: [t('mini.tpl.just-take-the-nearest-food'), t('mini.tpl.verify-merchant-items-and-quantity-match-the-ord'), t('mini.tpl.post-a-photo-to-moments-first'), t('mini.tpl.hurry-the-merchant')] },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-is-the-correct-way-to-handle-packaging-in-t'), options: [t('mini.tpl.stack-and-squeeze-freely'), t('mini.tpl.handle-gently-and-keep-soups-upright'), t('mini.tpl.open-and-check'), t('mini.tpl.let-it-bounce-on-the-back')] },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.within-what-time-should-the-rider-deliver'), options: [t('mini.tpl.deliver-whenever'), t('mini.tpl.deliver-on-time-within-the-estimate'), t('mini.tpl.at-least-two-hours-late'), t('mini.tpl.next-day')] },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.what-is-correct-after-delivery'), options: [t('mini.tpl.leave-without-a-word'), t('mini.tpl.hand-over-politely-and-ask-the-user-to-confirm'), t('mini.tpl.let-the-user-find-it'), t('mini.tpl.post-photos-in-a-group-chat')] },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.which-traffic-safety-practice-is-correct'), options: [t('mini.tpl.run-red-lights-to-save-time'), t('mini.tpl.ride-against-traffic-for-speed'), t('mini.tpl.obey-traffic-rules-and-stay-safe'), t('mini.tpl.use-the-phone-while-riding')] },
+  { category: t('mini.common.deliveryNorm'), question: t('mini.tpl.cannot-reach-the-user-at-dropoff-what-to-do'), options: [t('mini.tpl.throw-the-food-away'), t('mini.tpl.call-or-leave-a-message-then-wait-or-report-per-'), t('mini.tpl.eat-it'), t('mini.tpl.ignore-it')] },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.may-a-rider-open-the-food-container-in-transit'), options: [t('mini.tpl.eat-if-hungry'), t('mini.tpl.take-a-secret-taste'), t('mini.tpl.no-keep-it-sealed-throughout'), t('mini.tpl.open-if-packaging-is-loose')] },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.which-health-requirement-is-correct'), options: [t('mini.tpl.no-certificate-needed'), t('mini.tpl.hold-a-valid-health-certificate-and-keep-hands-c'), t('mini.tpl.deliver-while-sick'), t('mini.tpl.a-mask-is-enough')] },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.which-items-may-be-packed-with-food'), options: [t('mini.tpl.cleaners'), t('mini.tpl.odorous-items'), t('mini.tpl.sealed-food-of-the-same-kind'), t('mini.tpl.freshly-sprayed-insecticide')] },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.food-spilled-in-transit-what-should-the-rider-do'), options: [t('mini.tpl.repackage-and-continue'), t('mini.tpl.eat-the-damaged-part'), t('mini.tpl.photograph-and-report-to-merchant-and-platform'), t('mini.tpl.deliver-silently')] },
+  { category: t('mini.common.foodSafety'), question: t('mini.tpl.food-is-visibly-spoiled-in-transit-what-to-do'), options: [t('mini.tpl.deliver-anyway'), t('mini.tpl.report-immediately-stop-delivery-and-do-not-hand'), t('mini.tpl.just-dump-it'), t('mini.tpl.cover-it-with-seasoning')] },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.what-is-the-correct-phone-opening'), options: [t('mini.tpl.hey-is-your-food-here'), t('mini.tpl.hello-i-am-your-feige-campus-rider-your-order-ha'), t('mini.tpl.hey-come-down'), t('mini.tpl.who-is-the-order-contact')] },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.how-should-a-rider-answer-progress-questions'), options: [t('mini.tpl.hang-up-impatiently'), t('mini.tpl.truthfully-give-location-and-eta'), t('mini.tpl.lie-about-arriving-soon'), t('mini.tpl.do-not-reply')] },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.what-is-correct-when-a-dispute-occurs'), options: [t('mini.tpl.argue-with-the-user'), t('mini.tpl.threaten-the-user'), t('mini.tpl.stay-calm-and-resolve-via-platform-support'), t('mini.common.blacklistUser')] },
+  { category: t('mini.common.userComm'), question: t('mini.tpl.may-a-rider-privately-add-the-user-s-wechat-or-p'), options: [t('mini.tpl.yes-for-next-time'), t('mini.tpl.yes-if-the-user-agrees'), t('mini.tpl.no-it-violates-the-rules'), t('mini.tpl.sometimes')] },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.merchant-is-much-slower-than-estimated-what-shou'), options: [t('mini.tpl.cancel-the-order'), t('mini.tpl.hurry-and-confirm-the-time-with-the-merchant-the'), t('mini.tpl.wait-by-the-door-on-the-phone'), t('mini.tpl.take-someone-else-s-order')] },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.user-not-in-the-dorm-at-arrival-what-to-do'), options: [t('mini.tpl.leave-it-in-a-corridor-corner'), t('mini.tpl.call-or-message-then-place-or-wait-per-platform-'), t('mini.tpl.take-and-eat-it'), t('mini.tpl.throw-it-in-the-bin')] },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.item-damaged-in-transit-what-should-the-rider-do'), options: [t('mini.tpl.hide-it'), t('mini.tpl.privately-pay-the-user'), t('mini.tpl.photograph-evidence-report-to-the-platform-and-l'), t('mini.tpl.discard-and-rebuy')] },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.traffic-may-cause-delay-what-should-the-rider-do'), options: [t('mini.tpl.notify-no-one'), t('mini.tpl.notify-the-user-and-platform-immediately'), t('mini.tpl.speed-against-traffic'), t('mini.common.cancelOrder')] },
+  { category: t('mini.common.abnormalHandling'), question: t('mini.tpl.wrong-order-picked-up-what-to-do'), options: [t('mini.tpl.deliver-the-wrong-one'), t('mini.tpl.stop-immediately-and-contact-the-merchant-or-pla'), t('mini.tpl.throw-the-food-away-2'), t('mini.tpl.take-it-home')] },
 ]
 
-/** 考试及格线：80 分（20 题需答对 16 题）。 */
-const PASS_SCORE = 80
+/** 本地化题面必须与服务端题目 ID 顺序相符；正确选项键不进入小程序包。 */
+const LOCAL_EXAM_VERSION = 'rider-training-2026-11-v1'
+const LOCAL_EXAM_QUESTION_IDS = Array.from({ length: 20 }, (_, index) =>
+  `${LOCAL_EXAM_VERSION}-q${String(index + 1).padStart(2, '0')}`)
 
 function docLabels(types: DocType[]): string[] {
   return types.map((value) => DOC_TYPES.find((doc) => doc.value === value)?.label ?? value)
@@ -444,22 +447,29 @@ const profileOk = ref(false)
 // ---------- 协议正文弹层（纯前端静态展示） ----------
 const termsModalVisible = ref(false)
 
-// ---------- 规则培训考试（本地出题、服务端记账） ----------
+// ---------- 规则培训考试（本地化题面、服务端版本与判分） ----------
 const TRAINING_PASS_KEY = 'v2_rider_training_passed'
 const trainingPassed = ref(false)
 const trainingView = ref<'none' | 'reading' | 'exam' | 'result'>('none')
+const trainingExam = ref<import('../../services/api/trade').RiderTrainingExamCatalog | null>(null)
+const trainingExamLoading = ref(true)
+const trainingExamError = ref('')
+const trainingExamMatchesLocal = computed(() =>
+  trainingExam.value !== null
+  && trainingExam.value.examVersion === LOCAL_EXAM_VERSION
+  && trainingExam.value.questionIds.length === LOCAL_EXAM_QUESTION_IDS.length
+  && trainingExam.value.questionIds.every((questionId, index) => questionId === LOCAL_EXAM_QUESTION_IDS[index]))
+const examPassScore = computed(() => trainingExam.value?.passScore ?? 80)
 /** 题号 -> 选中选项下标 */
 const examAnswers = ref<Record<number, number>>({})
 const examScore = ref(0)
+const examCorrectCount = ref(0)
 const examPassed = ref(false)
 /** 成绩提交中（POST /me/training-pass 在途）：按钮防连点 */
 const examSubmitting = ref(false)
 /** 成绩提交失败原因（服务端拒绝/网络失败）：未记上就不置通过标记，如实展示而非静默标绿 */
 const examError = ref('')
 const answeredCount = computed(() => Object.keys(examAnswers.value).length)
-const correctCount = computed(() =>
-  EXAM_QUESTIONS.reduce((sum, q, i) => sum + (examAnswers.value[i] === q.answer ? 1 : 0), 0),
-)
 
 function collectServerErrorLines(cause: unknown, fallback: string): string[] {
   const lines = [errorTextOf(cause, fallback)]
@@ -506,9 +516,30 @@ async function load(): Promise<void> {
       }
       eligibilityError.value = errorTextOf(cause, t('mini.tpl.failed-to-check-qualification-status'))
     })
+  const trainingExamTask = getMyRiderTrainingExam()
+    .then((catalog) => {
+      trainingExam.value = catalog
+      trainingExamError.value = trainingExamMatchesLocal.value
+        ? ''
+        : t('mini.tpl.training-exam-version-updated-reopen-the-page')
+      // 服务端通过事实包含旧 training_passed_at 记录，恢复新设备/清缓存后的兼容状态。
+      // 本地 storage 只做离线提示，不能覆盖服务端返回的资格事实。
+      trainingPassed.value = catalog.passed
+      try {
+        if (catalog.passed) Taro.setStorageSync(TRAINING_PASS_KEY, '1')
+        else Taro.removeStorageSync(TRAINING_PASS_KEY)
+      } catch { /* 缓存不可用不改变服务端资格事实 */ }
+    })
+    .catch((cause) => {
+      trainingExam.value = null
+      trainingExamError.value = errorTextOf(cause, t('mini.tpl.failed-to-load-rider-info'))
+    })
+    .finally(() => {
+      trainingExamLoading.value = false
+    })
 
   try {
-    await Promise.all([profileTask, eligibilityTask])
+    await Promise.all([profileTask, eligibilityTask, trainingExamTask])
     phase.value = 'success'
   } catch (cause) {
     const info = describePageError(cause, t('mini.tpl.failed-to-load-rider-info'))
@@ -577,9 +608,9 @@ async function submitEligibility(): Promise<void> {
     serverErrorLines.value = [t('mini.tpl.read-and-accept-the-rider-service-agreement-firs')]
     return
   }
-  // 培训考试门禁：纯前端判定，未通过不允许提交审核
+  // 客户端按服务端返回的通过事实改善体验；最终门禁仍由 training_passed_at 服务端校验。
   if (!trainingPassed.value) {
-    serverErrorLines.value = [t('mini.tpl.complete-rider-training-and-pass-the-exam-first-', { p1: (PASS_SCORE) })]
+    serverErrorLines.value = [t('mini.tpl.complete-rider-training-and-pass-the-exam-first-', { p1: examPassScore.value })]
     return
   }
   submitting.value = true
@@ -673,14 +704,18 @@ function loadTrainingPassed(): void {
   }
 }
 function openTraining(): void {
+  if (trainingExamLoading.value || !trainingExamMatchesLocal.value) return
   examAnswers.value = {}
   trainingView.value = 'reading'
 }
 
 function startExam(): void {
+  if (trainingExamLoading.value || !trainingExamMatchesLocal.value) return
   examAnswers.value = {}
   examScore.value = 0
+  examCorrectCount.value = 0
   examPassed.value = false
+  examError.value = ''
   trainingView.value = 'exam'
 }
 
@@ -691,23 +726,46 @@ function selectAnswer(qi: number, oi: number): void {
 async function submitExam(): Promise<void> {
   if (examSubmitting.value) return
   examError.value = ''
-  const correct = correctCount.value
-  examScore.value = Math.round((correct * 100) / EXAM_QUESTIONS.length)
-  examPassed.value = examScore.value >= PASS_SCORE
-  if (!examPassed.value) {
+  const catalog = trainingExam.value
+  if (!catalog || !trainingExamMatchesLocal.value) {
+    examError.value = t('mini.tpl.training-exam-version-updated-reopen-the-page')
     trainingView.value = 'result'
     return
   }
-  // 本地及格后必须让服务端记账（training_passed_at 列）：列才是 submitMyRiderEligibility 的最终闸，
-  // 本地 storage 只是体验缓存。记不上就不置通过标记——标记与列不一致时以列为准，
-  // 先绿后红比诚实标红更难排查。
+  if (EXAM_QUESTIONS.some((_, index) => !Number.isInteger(examAnswers.value[index])
+      || examAnswers.value[index] < 0 || examAnswers.value[index] > 3)) {
+    examError.value = t('mini.tpl.submit-after-answering-all')
+    return
+  }
+
+  const answers = catalog.questionIds.map((questionId, index) => ({
+    questionId,
+    selectedOption: examAnswers.value[index],
+  }))
   examSubmitting.value = true
   try {
-    await submitMyRiderTrainingExam({ score: examScore.value })
-    trainingPassed.value = true
-    try { Taro.setStorageSync(TRAINING_PASS_KEY, '1') } catch { /* 存储不可用不阻断本次通过事实 */ }
+    const result = await submitMyRiderTrainingExam({ examVersion: catalog.examVersion, answers })
+    if (result.examVersion !== catalog.examVersion
+        || !Number.isInteger(result.score) || result.score < 0 || result.score > 100
+        || !Number.isInteger(result.correctCount) || result.correctCount < 0 || result.correctCount > EXAM_QUESTIONS.length
+        || result.passed !== (result.score >= catalog.passScore)) {
+      throw new Error('exam result does not match current exam version')
+    }
+    examScore.value = result.score
+    examCorrectCount.value = result.correctCount
+    examPassed.value = result.passed
+    if (result.passed) {
+      trainingPassed.value = true
+      try { Taro.setStorageSync(TRAINING_PASS_KEY, '1') } catch { /* 缓存不可用不阻断服务端通过事实 */ }
+    }
   } catch (cause) {
-    examError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-score-retry'))
+    if (cause instanceof V2ApiError && cause.httpStatus === 409) {
+      trainingExam.value = null
+      trainingExamError.value = t('mini.tpl.training-exam-version-updated-reopen-the-page')
+      examError.value = trainingExamError.value
+    } else {
+      examError.value = errorTextOf(cause, t('mini.tpl.failed-to-submit-score-retry'))
+    }
   } finally {
     examSubmitting.value = false
   }
@@ -756,8 +814,9 @@ defineExpose({
   examSubmitting,
   examError,
   answeredCount,
-  correctCount,
-  PASS_SCORE,
+  examCorrectCount,
+  trainingExamLoading,
+  trainingExamMatchesLocal,
   openTermsModal,
   agreeTerms,
   openTraining,
@@ -791,6 +850,7 @@ function goRiderEarnings(): void {
 <style lang="scss">
 .v2-rider {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 28rpx;
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
@@ -835,7 +895,7 @@ function goRiderEarnings(): void {
     background: var(--feige-surface-muted); align-self: flex-start;
   }
   &__primary {
-    height: 88rpx; line-height: 88rpx; text-align: center; background: var(--feige-cta); color: var(--feige-accent-contrast);
+    height: 88rpx; line-height: 88rpx; text-align: center; background: var(--feige-cta); color: var(--feige-on-cta);
     border: 0; border-radius: var(--feige-radius-full); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600;
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
@@ -848,7 +908,7 @@ function goRiderEarnings(): void {
   &__training { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; flex-wrap: wrap; }
   &__mask {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(0, 0, 0, 0.55); z-index: 1000;
+    background: rgba(0, 0, 0, 0.55); z-index: var(--feige-z-sheet-mask);
     display: flex; align-items: flex-end; justify-content: center;
   }
   &__sheet {

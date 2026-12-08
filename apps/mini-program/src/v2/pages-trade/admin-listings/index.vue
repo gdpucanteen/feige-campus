@@ -15,6 +15,7 @@
     </view>
 
     <view v-if="state === 'loading'" class="v2-adl__tip">{{ t('mini.common.loading') }}</view>
+    <view v-else-if="state === 'forbidden'" class="v2-adl__tip">{{ t('mini.tpl.no-permission') }}</view>
     <view v-else-if="state === 'error'" class="v2-adl__tip feige-press" @tap="load">{{ errorText }}</view>
     <view v-else-if="items.length === 0" class="v2-adl__tip">{{ t('mini.tpl.no-listing-to-sort') }}</view>
 
@@ -75,6 +76,7 @@ import { can, refreshAbilities } from '../../pages/shared/abilities'
 import { showReasonModal } from '../../pages/shared/editable-modal'
 import { adminReason } from '../../pages/shared/admin-reasons'
 import FeigeImage from '../../pages/shared/FeigeImage.vue'
+import { formatYuanMinor } from '../../pages/shared/page-utils'
 
 /** 行高（px）：与样式里的 132rpx 同一数值，拖拽位移按它切分下标。 */
 const ROW_RPX = 132
@@ -90,7 +92,7 @@ interface Row {
 
 const { t } = useMiniI18n()
 usePageTitle('mini.adminOrders.sortListings')
-const state = ref<'loading' | 'ready' | 'error'>('loading')
+const state = ref<'loading' | 'ready' | 'error' | 'forbidden'>('loading')
 const errorText = ref('')
 const items = ref<Row[]>([])
 const sortMode = ref(false)
@@ -122,7 +124,8 @@ const rowOf = (listing: SecondhandListing): Row => ({
 })
 
 const priceOf = (row: Row): string => {
-  const major = (row.priceMinor / 100).toFixed(2)
+  // P2 口径：分元换算走共享整数 helper，禁止浮点除法参与金额展示（LA-06）。
+  const major = formatYuanMinor(row.priceMinor)
   return row.currency === 'CNY' ? `¥${major}` : `${row.currency} ${major}`
 }
 
@@ -231,6 +234,8 @@ async function saveSort(): Promise<void> {
     void load()
   } catch (cause) {
     feigeToast((cause as Error)?.message || t('mini.tpl.load-failed'))
+    // 保存失败不保留本地脏预览：退出排序模式并重载回服务端次序，避免带着旧拖拽序再次提交
+    exitSort()
   } finally {
     saving.value = false
   }
@@ -251,11 +256,23 @@ async function bootstrap(): Promise<void> {
     // 网络/IPC 失败：按本地缓存判断，不在此处改变缓存
   }
   if (!can('secondhand.review')) {
+    // 落静态无权限态：H5 直进无历史栈时 navigateBack 退不出去，不能停在 loading 空屏（AI23-01）。
+    state.value = 'forbidden'
     feigeToast(t('mini.tpl.no-permission'))
-    setTimeout(() => { void Taro.navigateBack() }, 600)
+    void backOrHome()
     return
   }
   await load()
+}
+
+/** 无权限回退：先回上一页；页面栈为空（H5 直进/分享落地）时兜底切回 feed，不再滞留当前页。 */
+async function backOrHome(): Promise<void> {
+  await new Promise((resolve) => { setTimeout(resolve, 600) })
+  try {
+    await Taro.navigateBack()
+  } catch {
+    await Taro.switchTab?.({ url: '/v2/pages/feed/index' })
+  }
 }
 
 defineExpose({
@@ -268,7 +285,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 </script>
 
 <style>
-.v2-adl { min-height: 100vh; background: var(--feige-bg); }
+.v2-adl { min-height: 100vh; min-height: 100dvh; background: var(--feige-bg); }
 .v2-adl__bar {
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 16rpx;
@@ -278,7 +295,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 .v2-adl__bar-actions { display: flex; gap: 16rpx; }
 .v2-adl__bar-exit { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); padding: 8rpx 12rpx; }
 .v2-adl__bar-save {
-  font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-cta);
+  font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary);
   padding: 8rpx 16rpx;
 }
 .v2-adl__bar-save--busy { opacity: 0.5; }
@@ -299,7 +316,7 @@ const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 .v2-adl__thumb-img { width: 100%; height: 100%; }
 .v2-adl__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
 .v2-adl__title { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v2-adl__price { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta); }
+.v2-adl__price { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 .v2-adl__tag { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 .v2-adl__grip { font-size: calc(32rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
 </style>

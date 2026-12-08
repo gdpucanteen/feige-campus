@@ -21,6 +21,7 @@ import { allCapabilityGaps, capabilityGap } from './capability'
 // 同一 specifier 注册两次时后一份覆盖前一份，两份只会让人改错地方。
 import {
   ACTIVITY_STATE_DOMAIN,
+  ADMIN_CONTENT_KIND_DOMAIN,
   ANNOUNCEMENT_STATE_DOMAIN,
   AUDIT_FILTER_STATE_DOMAIN,
   CONTENT_STATE_DOMAIN,
@@ -63,7 +64,7 @@ const SERVER_FILTERED: ReadonlyArray<{
   },
   {
     dir: 'announcements', key: 'GET /api/v2/admin/announcements#state', api: 'listAnnouncements',
-    ref: 'stateFilter', param: 'state', value: 'COMPLETED_AUTO',
+    ref: 'stateFilter', param: 'state', value: 'WITHDRAWN',
   },
   {
     dir: 'feedback', key: 'GET /api/v2/admin/feedback#state', api: 'listFeedback',
@@ -212,15 +213,14 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
 
   /** 每个页面渲染出来的 option 序列（第一项是"全部状态/全部业务"，value 为空串）。 */
   const PARITY: ReadonlyArray<{ dir: string; values: string[] }> = [
-    // 内容审核两枚下拉：状态（契约六格）+ 置顶（本地骨架筛：''/pinned/unpinned，待契约补 pinned 参数后下推）
-    { dir: 'content-review', values: ['', ...CONTENT_STATE_DOMAIN, '', 'pinned', 'unpinned'] },
     { dir: 'announcements', values: ['', ...ANNOUNCEMENT_STATE_DOMAIN] },
     { dir: 'page-release', values: ['', ...PAGE_STATE_DOMAIN] },
     { dir: 'activities', values: ['', ...ACTIVITY_STATE_DOMAIN] },
     { dir: 'ratings', values: ['', ...RATING_STATE_DOMAIN] },
     { dir: 'feedback', values: ['', ...FEEDBACK_STATE_DOMAIN] },
-    // 订单页有两枚下拉：业务来源 + 状态并集
-    { dir: 'orders', values: ['', ...ORDER_BIZ_TYPE_DOMAIN, '', ...ORDER_STATE_DOMAIN] },
+    // 订单页三枚下拉：业务来源 + 二手订单 freeGift 布尔值 + 状态并集。
+    // freeGift 是 OpenAPI boolean，不是 enum；true/false 必须按字面值提交，空串代表不筛。
+    { dir: 'orders', values: ['', ...ORDER_BIZ_TYPE_DOMAIN, '', 'true', 'false', '', ...ORDER_STATE_DOMAIN] },
     // 用户页两枚下拉：认证状态（§70 起走服务端筛选）+ 账号状态（契约 status 三格，本地骨架筛）
     // 值域对不对与它走不走服务端是两件事，照样钉死渲染出来的 option。
     { dir: 'users', values: ['', ...VERIFICATION_STATUS_DOMAIN, '', 'ACTIVE', 'DISABLED', 'DELETED'] },
@@ -236,6 +236,42 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
     for (const item of wrapper.findAll('option')) {
       const label = item.attributes('label') ?? ''
       expect(label, `${dir} 有一枚 option 没有标签`).not.toBe('')
+    }
+    wrapper.unmount()
+  })
+
+  it('orders：免费赠送 false 作为布尔筛选传给服务端，并自动限定 SECONDHAND', async () => {
+    mockAdminApi.listAdminOrders.mockResolvedValue(EMPTY_PAGE)
+    const mod = await import('../orders/index.vue')
+    const wrapper = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+
+    wrapper.vm.freeGiftFilter = 'false'
+    await flushPromises()
+
+    expect(mockAdminApi.listAdminOrders).toHaveBeenLastCalledWith(expect.objectContaining({
+      bizType: 'SECONDHAND',
+      freeGift: false,
+    }))
+    wrapper.unmount()
+  })
+
+  it('content-review：状态筛已按钮排化，渲染出的按钮值与契约枚举逐字相等', async () => {
+    // 2026-11-28：内容审核筛选从下拉改为按钮排（运营反馈：下拉要两次点击才换一档）。
+    // 四行按钮 = 状态（服务端）+ 置顶/类型/机审（本地骨架筛），每行首枚是空串"全部"。
+    const mod = await import('../content-review/index.vue')
+    const wrapper = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    const rendered = wrapper.findAll('.el-radio-button').map((item) => item.attributes('value') ?? '')
+    expect(rendered, '多一枚 = 编了一个服务端收不下的值；少一枚 = 有一个真值筛不出来').toEqual([
+      '', ...CONTENT_STATE_DOMAIN,
+      '', 'pinned', 'unpinned',
+      '', ...ADMIN_CONTENT_KIND_DOMAIN,
+      '', 'RISKY', 'ERROR', 'PASS', 'NONE',
+    ])
+    // 每一枚都得有文案：值原样当标签看，就是"这一格还没翻译"。
+    for (const item of wrapper.findAll('.el-radio-button')) {
+      expect((item.text() || '').trim(), 'content-review 有一枚筛选按钮没有文案').not.toBe('')
     }
     wrapper.unmount()
   })

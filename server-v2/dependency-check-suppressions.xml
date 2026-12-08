@@ -33,4 +33,14 @@
         <packageUrl regex="true">^pkg:maven/io\.prometheus/prometheus-metrics-(?:core|model|config|tracer-common|exposition-formats|exposition-textformats)@1\.3\.10$</packageUrl>
         <cve>CVE-2019-3826</cve>
     </suppress>
+    <suppress until="2026-12-31Z">
+        <notes><![CDATA[
+            Reviewed 2026-12-05 against GHSA-8rm2-7qqf-34qm. The advisory lists the Go module
+            github.com/prometheus/prometheus. Dependency-Check inferred the Go server CPE
+            for these exact Maven artifacts, which implement Java metric collection and export.
+            The running Compose Prometheus server was checked separately at v3.13.0.
+        ]]></notes>
+        <packageUrl regex="true">^pkg:maven/(?:io\.micrometer/micrometer-registry-prometheus@1\.17\.3|io\.prometheus/prometheus-metrics-(?:core|model|config|tracer-common|exposition-formats|exposition-textformats)@1\.7\.0)$</packageUrl>
+        <cve>CVE-2026-42154</cve>
+    </suppress>
 </suppressions>

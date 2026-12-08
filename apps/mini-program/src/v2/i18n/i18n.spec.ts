@@ -316,6 +316,20 @@ const MIGRATED_PAGES: Array<{ file: string; minCalls: number; goneLiterals: stri
   },
 ]
 
+/**
+ * `@` 前缀键是语言包的**元数据**（`"@review": "needs-native-review"`），不是可翻译文案：
+ * packages/i18n 的 check-modules.mjs 明确要求 ja-JP 每个模块都带这一条，而 zh-CN/en-US/zh-TW
+ * 不带。把它算进"键集必须完全一致"会让门禁与语言包约定互斥（此前正是 ja-JP/mini.json 的
+ * @review 让这条用例长红）。比对与取值时统一剔除 `@` 开头的段。
+ */
+function isMetaKey(key: string): boolean {
+  return key.split('.').some((segment) => segment.startsWith('@'))
+}
+
+function translatableKeys(tree: Record<string, unknown>): string[] {
+  return flattenKeys(tree).filter((key) => !isMetaKey(key))
+}
+
 function flattenKeys(tree: Record<string, unknown>, prefix = ''): string[] {
   const keys: string[] = []
   for (const [key, value] of Object.entries(tree)) {
@@ -419,12 +433,12 @@ describe('语言包键对齐（四语言，磁盘文件）', () => {
       'zh-TW': JSON.parse(fs.readFileSync(path.join(LOCALES_DIR, 'zh-TW/mini.json'), 'utf8')),
       'ja-JP': JSON.parse(fs.readFileSync(path.join(LOCALES_DIR, 'ja-JP/mini.json'), 'utf8')),
     }
-    const zhKeys = flattenKeys(parsed['zh-CN'].mini)
+    const zhKeys = translatableKeys(parsed['zh-CN'].mini)
     expect(zhKeys.length).toBeGreaterThanOrEqual(150)
     expect(new Set(zhKeys).size).toBe(zhKeys.length)
 
     for (const lang of ['en-US', 'zh-TW', 'ja-JP'] as const) {
-      const keys = flattenKeys(parsed[lang].mini)
+      const keys = translatableKeys(parsed[lang].mini)
       expect(new Set(keys), `${lang} 键集与 zh-CN 不一致`).toEqual(new Set(zhKeys))
       for (const key of keys) {
         const value = lookup(parsed[lang].mini, key)
@@ -433,10 +447,10 @@ describe('语言包键对齐（四语言，磁盘文件）', () => {
       }
     }
     // 内联 import 与磁盘文件一致（防止测试用了缓存/旧构建产物）
-    expect(flattenKeys(zhCN.mini)).toEqual(zhKeys)
-    expect(flattenKeys(enUS.mini)).toEqual(zhKeys)
-    expect(flattenKeys(zhTW.mini)).toEqual(zhKeys)
-    expect(flattenKeys(jaJP.mini)).toEqual(zhKeys)
+    expect(translatableKeys(zhCN.mini)).toEqual(zhKeys)
+    expect(translatableKeys(enUS.mini)).toEqual(zhKeys)
+    expect(translatableKeys(zhTW.mini)).toEqual(zhKeys)
+    expect(translatableKeys(jaJP.mini)).toEqual(zhKeys)
   })
 
   it('四语言插值参数集合一致（mini 版 check-params）', () => {

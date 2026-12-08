@@ -37,7 +37,6 @@ class JooqDirectMessageRepositoryTest {
     private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
     private static final Field<byte[]> QUOTED = field(name("quoted_content_id"), byte[].class);
     private static final Field<String> SCOPE = field(name("client_message_id"), String.class);
-    private static final Field<String> BODY_SEARCH = field(name("body_search"), String.class);
     private static final Field<byte[]> FORWARDED = field(name("forwarded_from_message_id"), byte[].class);
     private static final Field<byte[]> REPLY_TO = field(name("reply_to_message_id"), byte[].class);
     private static final Field<LocalDateTime> DELIVERED_AT = field(name("delivered_at"), LocalDateTime.class);
@@ -48,7 +47,7 @@ class JooqDirectMessageRepositoryTest {
     private static final Field<byte[]> PARTICIPANT_A = field(name("participant_a"), byte[].class);
     private static final Field<byte[]> PARTICIPANT_B = field(name("participant_b"), byte[].class);
 
-    private static final Field<?>[] ROW = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY, BODY_SEARCH, QUOTED,
+    private static final Field<?>[] ROW = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY, QUOTED,
             FORWARDED, REPLY_TO, SCOPE, DELIVERED_AT, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT,
             PARTICIPANT_A, PARTICIPANT_B};
 
@@ -73,16 +72,35 @@ class JooqDirectMessageRepositoryTest {
         assertThat(inserted).contains(message);
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).startsWith("insert into `direct_message`");
+        assertThat(sql).as("私信正文只能以密文持久化，不写明文搜索副本")
+                .doesNotContain("body_search");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings[7]).as("转发来源为空").isNull();
-        assertThat(bindings[8]).as("引用消息为空").isNull();
-        assertThat(bindings[9]).isEqualTo("dm:actor:dm.send:conv:key-1");
-        assertThat(bindings[10]).as("delivered 为空").isNull();
-        assertThat(bindings[11]).as("read 为空").isNull();
-        assertThat(bindings[12]).as("recalled 为空").isNull();
-        assertThat(bindings[13]).isEqualTo(UTC_T0);
+        assertThat(bindings[6]).as("转发来源为空").isNull();
+        assertThat(bindings[7]).as("引用消息为空").isNull();
+        assertThat(bindings[8]).isEqualTo("dm:actor:dm.send:conv:key-1");
+        assertThat(bindings[9]).as("delivered 为空").isNull();
+        assertThat(bindings[10]).as("read 为空").isNull();
+        assertThat(bindings[11]).as("recalled 为空").isNull();
+        assertThat(bindings[12]).isEqualTo(UTC_T0);
         assertThat((byte[]) bindings[4]).as("正文密文")
                 .isNotEqualTo("私信正文".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("搜索候选只按当前会话和游标读密文行，不使用正文明文副本")
+    void searchCandidatesNeverReadPlaintextSearchCopy() {
+        PublicId conversationId = PublicId.random();
+        db.enqueueEmptySelect();
+
+        assertThat(repository.searchCandidatesInConversation(conversationId, null, 20).items()).isEmpty();
+
+        String sql = db.last().normalised().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `direct_message`")
+                .contains("`conversation_id` = ?")
+                .contains("`recalled_at` is null")
+                .contains("`destroyed_at` is null")
+                .doesNotContain("body_search", " like ");
+        assertThat(db.lastBindings()).contains(UuidBytes.toBytes(conversationId.uuid()));
     }
 
     @Test
@@ -93,7 +111,7 @@ class JooqDirectMessageRepositoryTest {
                 PublicId.random(), 7301L, null, null, replyTo, "引用回复", "dm:reply:key", T0);
         repository.insertIfNew(reply);
 
-        assertThat((byte[]) db.lastBindings()[8]).isEqualTo(UuidBytes.toBytes(replyTo.uuid()));
+        assertThat((byte[]) db.lastBindings()[7]).isEqualTo(UuidBytes.toBytes(replyTo.uuid()));
     }
 
     @Test
@@ -122,8 +140,8 @@ class JooqDirectMessageRepositoryTest {
         assertThat(where).contains("`read_at` is not null");
         assertThat(where).contains("`recalled_at` is not null");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings[3]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC));
-        assertThat(bindings[7]).as("派生版本谓词绑定 1").isEqualTo(1L);
+        assertThat(bindings[2]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC));
+        assertThat(bindings[6]).as("派生版本谓词绑定 1").isEqualTo(1L);
 
         db.enqueueUpdateCount(0);
         assertRejected(com.feige.v2.kernel.error.ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "派生状态版本冲突",
@@ -149,7 +167,7 @@ class JooqDirectMessageRepositoryTest {
         byte[] body = CIPHER.encrypt("还原正文", JooqDirectMessageRepository.bodyAad(messageId));
         PublicId replyTo = PublicId.random();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
-                UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), body, "还原正文",
+                UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), body,
                 null, null, UuidBytes.toBytes(replyTo.uuid()), "scope-x",
                 LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC), null, null,
                 null, UTC_T0, UuidBytes.toBytes(sender.uuid()), UuidBytes.toBytes(recipient.uuid())});
@@ -172,7 +190,7 @@ class JooqDirectMessageRepositoryTest {
         PublicId recipient = PublicId.random();
         PublicId quotedContentId = PublicId.random();
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
-                UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), null, null,
+                UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), null,
                 UuidBytes.toBytes(quotedContentId.uuid()), null, UuidBytes.toBytes(PublicId.random().uuid()),
                 "scope-destroyed", null, null, null,
                 LocalDateTime.ofInstant(T0.plusSeconds(90 * 24 * 60 * 60L), ZoneOffset.UTC), UTC_T0,
@@ -209,10 +227,11 @@ class JooqDirectMessageRepositoryTest {
     @DisplayName("离线补发：join 会话取收件人（participant_a/b），delivered_at IS NULL 过滤")
     void undeliveredForJoinsConversation() {
         db.enqueueEmptySelect();
-        List<DirectMessage> pending = repository.undeliveredFor(PublicId.random(), 50);
+        List<DirectMessage> pending = repository.undeliveredFor(PublicId.random(), 1L, PublicId.random(), 50);
 
         assertThat(pending).isEmpty();
         assertThat(db.last().normalised()).contains("join `conversation`");
+        assertThat(db.wherePart()).contains("`tenant_id` = ?");
         assertThat(db.last().normalised()).contains("`delivered_at` is null");
         assertThat(db.lastBindings()[db.lastBindings().length - 1]).as("LIMIT 绑定").isEqualTo(50L);
     }
@@ -258,13 +277,14 @@ class JooqDirectMessageRepositoryTest {
     @Test
     @DisplayName("未读总览（R-3）：第一条 COUNT 排除隐藏请求/限制对端/撤回销毁；第二条 COUNT 只数待处理请求")
     void unreadSummaryRendersSilencingPredicates() {
-        db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class)}, new Object[] {5});
+        db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class), field(name("conversations"), Integer.class)}, new Object[] {5, 3});
         db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class)}, new Object[] {2});
         PublicId me = PublicId.random();
         long tenant = 7301L;
 
         var summary = repository.unreadSummaryOf(tenant, me, java.util.Set.of());
 
+        assertThat(summary.unreadConversations()).isEqualTo(3L);
         assertThat(summary.totalUnread()).isEqualTo(5L);
         assertThat(summary.pendingRequests()).isEqualTo(2L);
         var executed = db.executed();
@@ -276,11 +296,49 @@ class JooqDirectMessageRepositoryTest {
                 .contains("request_hidden").contains("opener_id");
 
         // 限制集合非空时：总未读写入 sender NOT IN，待处理请求写入 opener NOT IN
-        db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class)}, new Object[] {0});
+        db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class), field(name("conversations"), Integer.class)}, new Object[] {0, 0});
         db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class)}, new Object[] {0});
         repository.unreadSummaryOf(tenant, me, java.util.Set.of(PublicId.random()));
         var restrictedRun = db.executed();
         assertThat(restrictedRun.get(restrictedRun.size() - 2).normalised()).contains("not in");
         assertThat(db.last().normalised()).contains("not in");
+    }
+
+    @Test
+    @DisplayName("全私信会话未读贡献按会话分组并标明咨询类型")
+    void unreadConversationContributionsAreGroupedAndTenantScoped() {
+        PublicId me = PublicId.random();
+        PublicId peer = PublicId.random();
+        PublicId conversation = PublicId.random();
+        db.enqueueRows(new Field<?>[] {
+                        field(name("conversation", "id"), byte[].class), field(name("peer_id"), byte[].class),
+                        field(name("conversation", "pending_request"), Boolean.class),
+                        field(name("conversation", "opener_id"), byte[].class),
+                        field(name("conversation", "listing_id"), byte[].class),
+                        field(name("unread_count"), Integer.class)},
+                new Object[] {UuidBytes.toBytes(conversation.uuid()), UuidBytes.toBytes(peer.uuid()),
+                        true, UuidBytes.toBytes(peer.uuid()), UuidBytes.toBytes(PublicId.random().uuid()), 2});
+        var contributions = repository.unreadConversationContributions(7301L, me,
+                java.util.Set.of(PublicId.random()));
+        assertThat(contributions).containsExactly(new com.feige.v2.social.port.DirectMessageRepository
+                .UnreadConversationContribution(conversation, peer, 2, true, true));
+        String sql = db.last().normalised();
+        assertThat(sql).contains("listing_id", "tenant_id", "conversation_id", "read_at",
+                "recalled_at", "destroyed_at", "group by", "not in");
+        assertThat(sql).doesNotContain("body_ciphertext");
+        assertThat(db.statementCount()).isEqualTo(1);
+
+        PublicId ordinaryConversation = PublicId.random();
+        db.enqueueRows(new Field<?>[] {
+                        field(name("conversation", "id"), byte[].class), field(name("peer_id"), byte[].class),
+                        field(name("conversation", "pending_request"), Boolean.class),
+                        field(name("conversation", "opener_id"), byte[].class),
+                        field(name("conversation", "listing_id"), byte[].class),
+                        field(name("unread_count"), Integer.class)},
+                new Object[] {UuidBytes.toBytes(ordinaryConversation.uuid()), UuidBytes.toBytes(peer.uuid()),
+                        false, null, null, 1});
+        var ordinary = repository.unreadConversationContributions(7301L, me, java.util.Set.of());
+        assertThat(ordinary).containsExactly(new com.feige.v2.social.port.DirectMessageRepository
+                .UnreadConversationContribution(ordinaryConversation, peer, 1, false, false));
     }
 }

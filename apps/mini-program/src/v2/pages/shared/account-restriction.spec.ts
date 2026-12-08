@@ -7,7 +7,7 @@
  *  - assertWriteAllowed 三种受限态的弹窗文案与放行/拒绝返回；
  *  - alertAccountRestrictionOnEnter 的"每会话只弹一次"语义（靠 resetModules 拿全新模块实例）。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatMuteRemaining, restrictionFromProfile } from './account-restriction'
 
 const { taro } = vi.hoisted(() => ({
@@ -39,6 +39,18 @@ beforeEach(() => {
 })
 
 describe('formatMuteRemaining（剩余时间口径）', () => {
+  // 到期时间按“当前时刻 + N”生成，格式化又读一次 Date.now()：真实时钟会在这两步之间
+  // 走掉几毫秒，3 小时 30 分的期望被 floor 成 3 小时 29 分（2026-11-29 实测偶发红）。
+  // 钉住系统时间，让断言只测口径、不测执行耗时。
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-29T00:00:00.000Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('空值 / 空串直接返回 null', () => {
     expect(formatMuteRemaining(null)).toBeNull()
     expect(formatMuteRemaining(undefined)).toBeNull()
@@ -134,7 +146,10 @@ describe('assertWriteAllowed（写操作守卫）', () => {
 
   it('MUTED：弹"您已被禁言，剩余时间：X天X小时"并拒绝', async () => {
     const m = await freshModule()
-    m.applyRestrictionFromServer({ kind: 'MUTED', muteExpiresAt: expiresAfter(2 * DAY + 3 * HOUR) })
+    // 到期时间按"现在 + 时长"生成、断言时再按 now 反推剩余，两个 now 之间必然差几毫秒；
+    // 只加 2天3小时整会让剩余落到 2天2小时59分59秒，floor 之后变"2天2小时"（2026-11-20
+    // 全量并行跑时偶发失败、单独跑必过就是这个原因）。垫 1 分钟让 floor 结果与期望解耦。
+    m.applyRestrictionFromServer({ kind: 'MUTED', muteExpiresAt: expiresAfter(2 * DAY + 3 * HOUR + MINUTE) })
     await expect(m.assertWriteAllowed()).resolves.toBe(false)
     expect(taro.showModal).toHaveBeenCalledWith({
       title: '提示',

@@ -99,7 +99,7 @@
       </template>
     </el-card>
 
-    <el-dialog v-model="createVisible" :close-on-click-modal="false" :title="t('admin.v2.activities.create')" width="560px">
+    <el-dialog v-model="createVisible" :close-on-click-modal="false" :before-close="beforeCreateClose" :title="t('admin.v2.activities.create')" width="560px">
       <el-form>
         <el-form-item :label="t('admin.v2.activities.labelTitle')" required>
           <el-input v-model="createForm.title" maxlength="120" />
@@ -148,13 +148,13 @@
       <p v-if="createError" class="v2-activities__error">{{ createError }}</p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="list.busy.value" @click="closeCreate">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="list.busy.value" @click="submitCreate">{{ t('admin.v2.activities.create') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- V158 编辑活动文案：标题/正文/地点。时间、容量、票价是用户已据此报名的承诺条件，不给编辑入口。 -->
-    <el-dialog v-model="editVisible" :close-on-click-modal="false"
+    <el-dialog v-model="editVisible" :close-on-click-modal="false" :before-close="beforeEditClose"
                :title="t('admin.v2.activities.editTitle', { title: editActivityTitle || editForm.id })" width="560px">
       <el-form>
         <el-form-item :label="t('admin.v2.activities.labelTitle')" required>
@@ -192,7 +192,7 @@
       <p v-if="editError" class="v2-activities__error">{{ editError }}</p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="editVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button :disabled="list.busy.value" @click="closeEdit">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="list.busy.value" @click="submitEdit">{{ t('admin.v2.common.save') }}</el-button>
       </template>
     </el-dialog>
@@ -253,12 +253,13 @@
  * 报名/签到/取消/结算四个动作都有真实路由：报名名单与扫码核销走 V94，取消走 V159（同事务作废报名+退款），
  * 结算走 V161（活动结束后封账，返回报名/候补/签到/取消/失效快照）。开奖仍无契约路由，不做按钮。
  */
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createActivity, getActivity, listActivities, listAdminActivitySignups, checkInActivitySignup, updateActivityCopy, cancelActivity, settleActivity, completeMediaUpload, createMedia, getAdminMediaDownloadUrl, type AdminActivitySignup } from '../../api/admin'
 import { ACTIVITY_STATE_DOMAIN, formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '@api-schema'
 
@@ -345,12 +346,26 @@ const createForm = ref({
   startsAt: '',
   endsAt: '',
 })
+const createBaseline = ref('')
+
+const createSnapshot = () => JSON.stringify({ form: createForm.value, cover: createCoverMediaId.value })
+const createDirty = computed(() => createVisible.value && createSnapshot() !== createBaseline.value)
+const { guardClose: guardCreateClose } = useUnsavedDialogGuard(() => createDirty.value)
+
+function beforeCreateClose(done: () => void): void {
+  guardCreateClose(done)
+}
+
+function closeCreate(): void {
+  guardCreateClose(() => { createVisible.value = false })
+}
 
 function openCreate(): void {
   createError.value = ''
   createCoverMediaId.value = null
   createCoverPreview.value = ''
   createForm.value = { title: '', description: '', location: '', capacity: 0, ticketAmountMinor: 0, startsAt: '', endsAt: '' }
+  createBaseline.value = createSnapshot()
   createVisible.value = true
 }
 
@@ -480,6 +495,19 @@ const editCoverPreview = ref('')
 const editCoverUploading = ref(false)
 const editCoverInput = ref<HTMLInputElement | null>(null)
 const editForm = ref({ id: '', title: '', description: '', location: '' })
+const editBaseline = ref('')
+
+const editSnapshot = () => JSON.stringify({ form: editForm.value, cover: editCoverMediaId.value })
+const editDirty = computed(() => editVisible.value && editSnapshot() !== editBaseline.value)
+const { guardClose: guardEditClose } = useUnsavedDialogGuard(() => editDirty.value)
+
+function beforeEditClose(done: () => void): void {
+  guardEditClose(done)
+}
+
+function closeEdit(): void {
+  guardEditClose(() => { editVisible.value = false })
+}
 
 async function openEdit(row: ActivityRow): Promise<void> {
   editError.value = ''
@@ -499,6 +527,7 @@ async function openEdit(row: ActivityRow): Promise<void> {
     }
     editCoverMediaId.value = detail.coverMediaId ?? null
     if (editCoverMediaId.value) void ensureCoverPreview(editCoverMediaId.value, 'edit')
+    editBaseline.value = editSnapshot()
     editVisible.value = true
   } catch (error) {
     ElMessage.warning(describeActionFailure(error))
@@ -628,8 +657,9 @@ function timeParts(value?: string): { date: string; time: string } | null {
 
 defineExpose({ list, stateFilter, optional, ticketText, openCreate, submitCreate, createVisible, createError,
   createForm, createCoverMediaId, createCoverPreview, createCoverUploading, triggerCoverInput, clearCover,
-  onCoverFileChange, signups, signupDrawerVisible, openSignups, signupStateText, checkIn,
+  onCoverFileChange, createDirty, closeCreate, beforeCreateClose, signups, signupDrawerVisible, openSignups, signupStateText, checkIn,
   editVisible, editError, editForm, openEdit, submitEdit, editCoverMediaId, editCoverPreview,
+  editDirty, closeEdit, beforeEditClose,
   editCoverUploading, cancellable, cancelEvent, editable, settleable, settleEvent, rowCommand })
 
 onMounted(() => {

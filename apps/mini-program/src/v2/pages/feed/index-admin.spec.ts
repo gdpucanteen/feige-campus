@@ -40,7 +40,9 @@ const { taro, contentApi, adminApi } = vi.hoisted(() => ({
     reportContent: vi.fn(),
   },
   adminApi: {
-    MUTE_DURATION_LABELS: { '1H': '1小时', '24H': '24小时', '7D': '7天', '30D': '30天', PERMANENT: '永久' } as Record<string, string>,
+    MUTE_DURATION_LABEL_KEYS: { '1H': 'mini.enums.muteDuration.hour1', '24H': 'mini.enums.muteDuration.hour24', '7D': 'mini.enums.muteDuration.day7', '30D': 'mini.enums.muteDuration.day30', PERMANENT: 'mini.enums.muteDuration.permanent' } as Record<string, string>,
+    muteDurationLabel: (_t: unknown, duration: string) =>
+      ({ '1H': '1小时', '24H': '24小时', '7D': '7天', '30D': '30天', PERMANENT: '永久' } as Record<string, string>)[duration] ?? '',
     adminHideContent: vi.fn(),
     adminUnfoldContent: vi.fn(),
     adminRestoreContent: vi.fn(),

@@ -75,9 +75,9 @@ public final class JooqReactionRepository implements ReactionRepository {
      */
     private static final Field<byte[]> FOLDER_ID = field(
             "(select i.folder_id from favorite_item i join favorite_folder f on f.id = i.folder_id "
-                    + "and f.account_id = {0} where i.content_id = {1} "
+                    + "and f.account_id = {0} where i.content_id = {1} and i.target_type = {2} "
                     + "order by i.created_at desc, i.folder_id desc limit 1)", byte[].class, ACCOUNT_ID,
-            TARGET_ID).as("folder_id");
+            TARGET_ID, TARGET_TYPE).as("folder_id");
 
     private static final Field<?>[] COLUMNS = {TENANT_ID, ACCOUNT_ID, TARGET_TYPE, TARGET_ID, KIND,
             IDEMPOTENCY_KEY, CREATED_AT, REVOKED_AT, FOLDER_ID};
@@ -224,6 +224,17 @@ public final class JooqReactionRepository implements ReactionRepository {
                 .and(KIND.eq(kind.name()))
                 .and(REVOKED_AT.isNull())
                 .fetchOne(0, Integer.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public long publicCount(long tenantId, PublicId targetId, ReactionTargetType targetType) {
+        Objects.requireNonNull(targetId, "targetId");
+        var kinds = java.util.Arrays.stream(ReactionKind.values()).filter(ReactionKind::publicCountable)
+                .map(ReactionKind::name).toList();
+        Long count = dsl.selectCount().from(REACTION).where(TENANT_ID.eq(tenantId))
+                .and(TARGET_TYPE.eq(targetType.name())).and(TARGET_ID.eq(bytes(targetId)))
+                .and(KIND.in(kinds)).and(REVOKED_AT.isNull()).fetchOne(0, Long.class);
         return count == null ? 0L : count;
     }
 

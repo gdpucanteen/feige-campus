@@ -47,7 +47,11 @@ public final class JooqRefundOrderRepository implements RefundOrderRepository {
     private static final String UK_REFUND_INFLIGHT = "uk_refund_inflight";
 
     private static final Table<?> REFUND = table(name("refund_order"));
+    private static final Table<?> PAYMENT = table(name("payment_order"));
 
+    private static final Field<Long> PAYMENT_TENANT = field(name("payment_order", "tenant_id"), Long.class);
+    private static final Field<byte[]> PAYMENT_ID = field(name("payment_order", "id"), byte[].class);
+    private static final Field<byte[]> PAYMENT_USER_ID = field(name("payment_order", "user_id"), byte[].class);
     private static final Field<byte[]> ID = field(name("refund_order", "id"), byte[].class);
     private static final Field<Long> TENANT = field(name("refund_order", "tenant_id"), Long.class);
     private static final Field<byte[]> PAYMENT_ORDER_ID =
@@ -107,6 +111,22 @@ public final class JooqRefundOrderRepository implements RefundOrderRepository {
                 .where(PAYMENT_ORDER_ID.eq(UuidBytes.toBytes(paymentOrderId.uuid())))
                 .orderBy(CREATED_AT, ID)
                 .fetch(this::map);
+    }
+
+    @Override
+    public Optional<RefundOrder> findLatestForPaymentOwner(long tenantId, PublicId userId,
+                                                            PublicId paymentOrderId) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(paymentOrderId, "paymentOrderId");
+        return dsl.select(COLUMNS).from(REFUND)
+                .join(PAYMENT).on(PAYMENT_ID.eq(PAYMENT_ORDER_ID))
+                .where(TENANT.eq(tenantId))
+                .and(PAYMENT_TENANT.eq(tenantId))
+                .and(PAYMENT_USER_ID.eq(UuidBytes.toBytes(userId.uuid())))
+                .and(PAYMENT_ORDER_ID.eq(UuidBytes.toBytes(paymentOrderId.uuid())))
+                .orderBy(CREATED_AT.desc(), ID.desc())
+                .limit(1)
+                .fetch(this::map).stream().findFirst();
     }
 
     @Override

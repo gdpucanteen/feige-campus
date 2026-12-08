@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -119,6 +120,28 @@ class SecondhandErrandPricingServiceTest {
         assertThat(service.resolveFee(TENANT, 2_500).orElseThrow().fee().minor()).isEqualTo(500L);
         assertThat(service.resolveFee(TENANT, 4_800).orElseThrow().fee().minor()).isEqualTo(800L);
         assertThat(service.resolveFee(TENANT, 900).orElseThrow().defaultedWeight()).isFalse();
+    }
+
+    @Test
+    @DisplayName("取价同时冻结读取到的后台 revision，改价后旧取价仍能追溯原版本")
+    void resolveFeeCarriesPricingRevision() {
+        repository.upsert(TENANT, new SecondhandErrandPricingRepository.Stored(
+                SecondhandErrandPricing.DEFAULTS, 7, T0, admin));
+
+        var priced = service.resolveFee(TENANT, 2_500).orElseThrow();
+
+        assertThat(recordComponentValue(priced, "revision")).isEqualTo(7);
+    }
+
+    private static Object recordComponentValue(Object record, String name) {
+        try {
+            var component = Arrays.stream(record.getClass().getRecordComponents())
+                    .filter(candidate -> candidate.getName().equals(name))
+                    .findFirst().orElse(null);
+            return component == null ? null : component.getAccessor().invoke(record);
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError("record component could not be read: " + name, ex);
+        }
     }
 
     @Test

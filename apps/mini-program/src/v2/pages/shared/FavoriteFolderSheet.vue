@@ -18,8 +18,8 @@
           <text class="ff-sheet__name">{{ t('mini.favoriteSheet.createNew') }}</text>
         </view>
         <view v-else class="ff-sheet__create">
-          <input
-            v-model="newName"
+          <input v-model="newName" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="ff-sheet__input"
             type="text"
             :maxlength="32"
@@ -146,6 +146,6 @@ defineExpose({ loading, error, folders, creating, newName, submitting, reload, p
   background: var(--feige-surface-muted); color: var(--feige-text);
   font-size: calc(28rpx * var(--feige-font-scale, 1));
 }
-.ff-sheet__btn--primary { background: var(--feige-cta); color: var(--feige-accent-contrast); font-weight: 600; }
+.ff-sheet__btn--primary { background: var(--feige-cta); color: var(--feige-on-cta); font-weight: 600; }
 .ff-sheet__btn--disabled { opacity: 0.5; }
 </style>

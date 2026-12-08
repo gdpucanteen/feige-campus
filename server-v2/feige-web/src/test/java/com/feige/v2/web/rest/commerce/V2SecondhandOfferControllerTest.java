@@ -101,6 +101,30 @@ class V2SecondhandOfferControllerTest {
     }
 
     @Test
+    void rejectsMalformedListingIdInMyOffers() throws Exception {
+        when(offers.mine(any(), any(), any(), eq(20)))
+                .thenReturn(new SecondhandOfferApplicationService.OfferPage(List.of(), null, false));
+
+        mvc.perform(get("/api/v2/secondhand/offers/mine").param("listingId", "bad-id")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void returnsOnlyTheCurrentBuyersListingOffer() throws Exception {
+        when(offers.mineForListing(any(), eq(LISTING), eq(SecondhandOffer.State.ACCEPTED), eq(null), eq(1)))
+                .thenReturn(new SecondhandOfferApplicationService.OfferPage(
+                        List.of(view(SecondhandOffer.State.ACCEPTED)), null, false));
+
+        mvc.perform(get("/api/v2/secondhand/offers/mine").param("listingId", LISTING.value())
+                        .param("limit", "1").param("state", "ACCEPTED")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(OFFER.value()))
+                .andExpect(jsonPath("$.hasMore").value(false));
+    }
+
+    @Test
     @DisplayName("accept/reject/cancel：走对应用例并回执；缺幂等头 400")
     void decisionsRouteToService() throws Exception {
         when(offers.accept(any(), eq(OFFER), any())).thenReturn(view(SecondhandOffer.State.ACCEPTED));

@@ -9,18 +9,13 @@
     <view class="v2-help__head">
       <text class="v2-help__subtitle">{{ t('mini.help.subtitle') }}</text>
       <view class="v2-help__search-wrap">
-        <input
-          v-model="keyword"
+        <input v-model="keyword"
+          cursor-spacing="20"
           class="v2-help__search"
           :placeholder="t('mini.help.searchPlaceholder')"
+          placeholder-class="v2-help__search-ph"
           confirm-type="search"
         />
-        <!-- H5 兜底占位（同发布页）：Taro H5 的 input 未聚焦时原生 placeholder 不渲染，
-             搜索框会是一块没有提示语的灰底胶囊。 -->
-        <text
-          v-if="keyword.length === 0"
-          class="v2-help__search-hint"
-        >{{ t('mini.help.searchPlaceholder') }}</text>
       </view>
     </view>
 
@@ -260,6 +255,7 @@ defineExpose({
 <style lang="scss">
 .v2-help {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
@@ -271,16 +267,10 @@ defineExpose({
   &__search {
     margin-top: 10rpx; height: 84rpx; padding: 0 28rpx; border-radius: var(--feige-radius-full);
     background: var(--feige-field-bg); font-size: calc(28rpx * var(--feige-font-scale, 1));
-    /* 可见占位只由 __search-hint 这一层画：聚焦后原生 placeholder 会再画一遍，两层叠字 */
-    &::placeholder { color: transparent; }
   }
-  &__search-hint {
-    position: absolute; left: 28rpx; top: calc(10rpx + 20rpx);
-    font-size: calc(28rpx * var(--feige-font-scale, 1));
-    color: var(--feige-text-placeholder);
-    line-height: 44rpx;
-    pointer-events: none;
-  }
+  /* 占位只有原生一层：weapp 走 placeholder-class，H5 走全局 .weui-input::placeholder。
+     原先自绘的 __search-hint 用 top 估算位置（10rpx+20rpx），与原生基线错开，聚焦后两层叠印。 */
+  &__search-ph { color: var(--feige-text-placeholder); font-size: calc(28rpx * var(--feige-font-scale, 1)); }
   /* Taro H5 把 `scroll-view` 渲染成 `taro-scroll-view-core`，默认 `display:inline`；
      inline 盒子上 `width:100%` 不生效、`overflow-x` 也不裁切，横排分类条就按内容宽度撑到 812px，
      把整页拉出横向滚动（1307 实测：页面 625 里滚出 187px，末尾分类被挤出可视区）。
@@ -326,12 +316,7 @@ defineExpose({
   }
 }
 
-/* 宽屏（≥900px）：分类条不再横向滚动——列宽 640 足够把 6 类排成两行，
-   横向滚动在桌面上既看不见滚动条、又会让末尾分类「内容与举报」被裁掉一半。 */
-@media screen and (min-width: 900px) {
-  .v2-help__chips { overflow-x: visible; white-space: normal; }
-  .v2-help__chip-row { display: flex; flex-wrap: wrap; row-gap: 12PX; }
-}
+/* 分类条保持小程序形态（横向滚动）：屏幕永远是 375 手机口径，不按桌面宽度折行。 */
 
 /* V137 微信客服弹层（FeigeBottomSheet 壳内的内容区） */
 .v2-help__sheet {

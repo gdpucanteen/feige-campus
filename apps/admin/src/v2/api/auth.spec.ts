@@ -13,7 +13,7 @@ const apiClient = vi.hoisted(() => ({
 }))
 vi.mock('./client', () => ({ apiClient }))
 
-import { AUTH_PATHS, changePassword, getSession, listSessions, login, logout, me,
+import { AUTH_PATHS, changePassword, getMfaStatus, getSession, listSessions, login, logout, me,
   revokeSession, switchSchool } from './auth'
 
 describe('认证 API 模块', () => {
@@ -28,6 +28,7 @@ describe('认证 API 模块', () => {
     expect(AUTH_PATHS.login).toBe('/api/v2/auth/login')
     expect(AUTH_PATHS.changePassword).toBe('/api/v2/auth/password')
     expect(AUTH_PATHS.mfaEnroll).toBe('/api/v2/auth/mfa/enroll')
+    expect(AUTH_PATHS.mfaStatus).toBe('/api/v2/auth/mfa/status')
     expect(AUTH_PATHS.sessions).toBe('/api/v2/auth/sessions')
     expect(AUTH_PATHS.switchSchool).toBe('/api/v2/auth/schools/switch')
     expect(AUTH_PATHS.myPermissions).toBe('/api/v2/auth/permissions')
@@ -78,5 +79,10 @@ describe('认证 API 模块', () => {
   it('me 走 GET /auth/me', async () => {
     await me()
     expect(apiClient.get).toHaveBeenCalledWith('/api/v2/auth/me', undefined, undefined)
+  })
+
+  it('getMfaStatus 走 GET /auth/mfa/status 且跳过缓存（绑定状态回显必须是实时事实）', async () => {
+    await getMfaStatus()
+    expect(apiClient.get).toHaveBeenCalledWith('/api/v2/auth/mfa/status', undefined, { skipCache: true })
   })
 })

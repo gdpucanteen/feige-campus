@@ -41,7 +41,8 @@ public class V2ErrandUrgeController {
         if (!PublicId.isValid(id)) {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
         }
-        ErrandUrgeService.UrgeResult result = urges.urge(actor, PublicId.parse(id));
+        ErrandUrgeService.UrgeResult result = urges.urge(actor, PublicId.parse(id),
+                V2Requests.idempotencyKey(request));
         return new ErrandUrgeView(result.urgeCount(), result.urgedAt(), result.cooldownUntil());
     }
 }

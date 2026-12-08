@@ -44,6 +44,8 @@ const { taro, trade, content, identity, media } = vi.hoisted(() => ({
     getListing: vi.fn(),
     getSecondhandOrder: vi.fn(),
     getSecondhandOrderTimeline: vi.fn(),
+    getCurrentSecondhandOrderTerms: vi.fn(),
+    getSecondhandOrderTerms: vi.fn(),
     requestSecondhandRefund: vi.fn(),
     rejectSecondhandRefund: vi.fn(),
     withdrawSecondhandRefund: vi.fn(),
@@ -121,10 +123,13 @@ type TradeVm = {
   favoriteListing: () => Promise<void>
   loadSellerSummary: (item: Record<string, unknown>) => Promise<void>
   handleDelist: (item: Record<string, unknown>) => Promise<void>
+  switchTab: (tab: 'DISCOVER' | 'BUYER' | 'SELLER' | 'MINE') => Promise<void>
 }
 
 beforeEach(() => {
   trade.getSecondhandOrderTimeline.mockResolvedValue({ items: [] })
+  trade.getCurrentSecondhandOrderTerms.mockResolvedValue({ terms: [] })
+  trade.getSecondhandOrderTerms.mockResolvedValue({ terms: [] })
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
@@ -212,6 +217,8 @@ describe('v2 二手深层 · 卖家概览 / 下架', () => {
     const wrapper = await mountTrade()
     const vm = wrapper.vm as unknown as TradeVm
     const item = listing()
+    // 2026-11-15 竞态守卫：回包只在"仍在看这一件商品"时才落地——测试按真实调用路径先进商品视图。
+    vm.viewingListing = item
     await vm.loadSellerSummary(item)
     await flushPromises()
     expect(vm.sellerSummary).not.toBeNull()
@@ -220,6 +227,22 @@ describe('v2 二手深层 · 卖家概览 / 下架', () => {
     await vm.loadSellerSummary(item)
     await flushPromises()
     expect(vm.sellerSummary).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('我的商品切到已下架：带 state 从头重载，不沿用旧游标', async () => {
+    trade.listMyListings.mockResolvedValueOnce({ items: [listing()], nextCursor: 'ON_SALE|cursor-1', hasMore: true })
+    const wrapper = await mountTrade()
+    const vm = wrapper.vm as unknown as TradeVm
+    await vm.switchTab('MINE')
+    expect(trade.listMyListings).toHaveBeenLastCalledWith({ limit: 20, state: 'ON_SALE' })
+
+    trade.listMyListings.mockResolvedValueOnce({ items: [listing({ id: 'ls-off', state: 'REMOVED' })], nextCursor: null, hasMore: false })
+    const chips = wrapper.findAll('.v2-sh-order__quick-chip')
+    await chips[1]!.trigger('tap')
+    await flushPromises()
+    expect(trade.listMyListings).toHaveBeenLastCalledWith({ limit: 20, state: 'REMOVED' })
+    expect(vm.mineListings.map((item) => item.id)).toEqual(['ls-off'])
     wrapper.unmount()
   })
 

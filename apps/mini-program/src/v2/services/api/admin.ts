@@ -198,12 +198,21 @@ export function adminBatchContentAction(body: AdminContentBatchActionBody,
     { skipRetry: true, ...options })
 }
 
-export const MUTE_DURATION_LABELS: Record<MuteDuration, string> = {
-  '1H': '1小时',
-  '24H': '24小时',
-  '7D': '7天',
-  '30D': '30天',
-  PERMANENT: '永久',
+/**
+ * 档位 → i18n 键。标签必须在语言切换时跟着变，所以服务层只给键、不存译文
+ * （原先硬编码「1小时/7天/永久」，日文/繁中界面仍显示简体，K-3）。
+ */
+export const MUTE_DURATION_LABEL_KEYS: Record<MuteDuration, string> = {
+  '1H': 'mini.enums.muteDuration.hour1',
+  '24H': 'mini.enums.muteDuration.hour24',
+  '7D': 'mini.enums.muteDuration.day7',
+  '30D': 'mini.enums.muteDuration.day30',
+  PERMANENT: 'mini.enums.muteDuration.permanent',
+}
+
+/** 取档位文案：t 由调用页注入（服务层不持有 i18n 实例）。 */
+export function muteDurationLabel(t: (key: string) => string, duration: MuteDuration): string {
+  return t(MUTE_DURATION_LABEL_KEYS[duration])
 }
 
 // ==================== 订单管理（admin-orders 页专用） ====================

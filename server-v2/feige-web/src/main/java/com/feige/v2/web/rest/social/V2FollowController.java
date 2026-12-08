@@ -114,8 +114,11 @@ public class V2FollowController {
     /**
      * 契约 {@code Follow}。{@code avatarUrl} 不返回：{@code FollowEntry} 只有 handle 与认证状态，
      * 账号聚合不持有头像，与其在出口处拼一个占位 URL，不如等头像事实落地。
+     * {@code viewerFollows} 是查看者的真实关注态（粉丝列表「回关/已关注」初始状态），
+     * 由 {@code entries} 在领域层随列表批量判定，出口不补查。
      */
-    public record FollowView(String userId, String handle, String verification, Instant followedAt) {
+    public record FollowView(String userId, String handle, String verification, Instant followedAt,
+                             boolean viewerFollows) {
     }
 
     /** 契约 {@code FollowState}。 */
@@ -155,7 +158,7 @@ public class V2FollowController {
 
     private static FollowView toView(FollowApplicationService.FollowEntry entry) {
         return new FollowView(entry.userId().value(), entry.handle(), entry.verification().name(),
-                entry.followedAt());
+                entry.followedAt(), entry.viewerFollows());
     }
 
     private static PublicId requireId(String raw, String field) {

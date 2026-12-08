@@ -51,7 +51,10 @@ public final class JooqErrandEvidenceMedia implements ErrandEvidenceMediaPort {
     public MediaFacts requireUsableEvidence(long tenantId, PublicId mediaId, PublicId uploaderId) {
         Objects.requireNonNull(mediaId, "mediaId");
         Objects.requireNonNull(uploaderId, "uploaderId");
-        MediaRow row = fetchRow(tenantId, mediaId)
+        // This qualification is followed by an errand_evidence INSERT in the caller's UnitOfWork.
+        // Locking media_object through that transaction serializes attachment with the reclaim
+        // worker's deletion lease update. The read-only reconciliation paths intentionally do not lock.
+        MediaRow row = fetchRow(tenantId, mediaId, true)
                 .orElseThrow(() -> ErrorCode.MEDIA_REJECTED.of("媒体对象不存在或不属于当前租户: "
                         + mediaId.value()));
         if (!row.ownerId().equals(uploaderId)
@@ -72,7 +75,7 @@ public final class JooqErrandEvidenceMedia implements ErrandEvidenceMediaPort {
     @Override
     public Optional<MediaFacts> findFacts(long tenantId, PublicId mediaId) {
         Objects.requireNonNull(mediaId, "mediaId");
-        return fetchRow(tenantId, mediaId)
+        return fetchRow(tenantId, mediaId, false)
                 .map(row -> new MediaFacts(mediaId, row.ownerId(), row.sha256(),
                         APPROVED.equals(row.moderationState()) && !Boolean.TRUE.equals(row.quarantine()),
                         row.deletedAt() != null,
@@ -115,16 +118,21 @@ public final class JooqErrandEvidenceMedia implements ErrandEvidenceMediaPort {
     // ---------------------------------------------------------------- 内部
 
     /** 单行单查：归属谓词进 WHERE（跨租户读不到行），隔离/删除事实原样带回。 */
-    private Optional<MediaRow> fetchRow(long tenantId, PublicId mediaId) {
-        return dsl.select(ID, OWNER_ID, SHA256, MODERATION_STATE, QUARANTINE, DELETED_AT)
+    private Optional<MediaRow> fetchRow(long tenantId, PublicId mediaId, boolean forUpdate) {
+        var selection = dsl.select(ID, OWNER_ID, SHA256, MODERATION_STATE, QUARANTINE, DELETED_AT)
                 .from(MEDIA_OBJECT)
                 .where(ID.eq(UuidBytes.toBytes(mediaId.uuid())))
                 .and(TENANT_ID.eq(tenantId))
-                .limit(1)
-                .fetch(row -> new MediaRow(id(row.get(OWNER_ID)), row.get(SHA256),
-                        row.get(MODERATION_STATE), row.get(QUARANTINE), row.get(DELETED_AT)))
-                .stream()
-                .findFirst();
+                .limit(1);
+        if (forUpdate) {
+            return selection.forUpdate().fetchOptional(this::mapMediaRow);
+        }
+        return selection.fetchOptional(this::mapMediaRow);
+    }
+
+    private MediaRow mapMediaRow(Record row) {
+        return new MediaRow(id(row.get(OWNER_ID)), row.get(SHA256), row.get(MODERATION_STATE),
+                row.get(QUARANTINE), row.get(DELETED_AT));
     }
 
     private record MediaRow(PublicId ownerId, String sha256, String moderationState, Boolean quarantine,

@@ -40,10 +40,19 @@ const viewsRoot = path.join(repoRoot, 'apps/admin/src/v2/views')
 
 /** 有意留着的例外（看板大标题 / 登录页品牌标题 / 独立安全页）。 */
 const INTENTIONAL: readonly { file: string; selector: string; value: string }[] = [
-  { file: 'overview/index.vue', selector: '.v2-overview__title', value: '22px' },
   { file: 'operational-reports/index.vue', selector: '.v2-reports__title', value: '22px' },
   { file: 'login/index.vue', selector: '.v2-login-page__title', value: '16px' },
   { file: 'cross-tenant/index.vue', selector: '.v2-cross-tenant__title', value: '20px' },
+  // 运营驾驶舱：Hero 大标题与区块/卡片标题是**阅读层级刻度**（Hero 30/24、区块 17、
+  // 卡片 13~15.5），不是「页标题另一套字号」。运营概况与评论治理两页同属看板类版式。
+  { file: 'overview/index.vue', selector: '.cockpit-hero__title', value: '30px' },
+  { file: 'overview/index.vue', selector: '.cockpit-hero__title', value: '24px' },
+  { file: 'overview/index.vue', selector: '.cockpit-section__title', value: '17px' },
+  { file: 'overview/index.vue', selector: '.biz-card__title', value: '15.5px' },
+  { file: 'overview/index.vue', selector: '.health-card__title', value: '13px' },
+  { file: 'overview/index.vue', selector: '.chart-card__title', value: '13px' },
+  { file: 'overview/index.vue', selector: '.funnel-card__title', value: '14px' },
+  { file: 'comments/index.vue', selector: '.comments-hero__title', value: '22px' },
 ]
 
 /**

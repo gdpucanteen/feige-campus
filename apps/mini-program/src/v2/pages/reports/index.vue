@@ -49,6 +49,7 @@
         </button>
       </view>
       <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
       <view v-else-if="hasMore" class="feige-more feige-press" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
       <view v-else class="feige-more feige-more--end">{{ t('mini.reports.noMore') }}</view>
     </view>
@@ -95,6 +96,7 @@ const items = ref<MyReport[]>([])
 const nextCursor = ref<string | null>(null)
 const hasMore = ref(false)
 const loadingMore = ref(false)
+const moreError = ref('')
 const statusFilter = ref<StatusFilter>('')
 
 const STATUS_CHIPS = computed<Array<{ value: StatusFilter; label: string }>>(() => [
@@ -143,6 +145,7 @@ function targetLabel(type: MyReport['targetType']): string {
     case 'LISTING': return t('mini.reports.targetListing')
     case 'COURSE': return t('mini.reports.targetCourse')
     case 'USER': return t('mini.reports.targetUser')
+    case 'DIRECT_MESSAGE': return t('mini.reports.targetDirectMessage')
   }
 }
 
@@ -167,6 +170,7 @@ function openTarget(item: MyReport): void {
 async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
+  moreError.value = ''
   nextCursor.value = null
   hasMore.value = false
   try {
@@ -184,6 +188,7 @@ async function load(): Promise<void> {
 async function loadMore(): Promise<void> {
   if (loadingMore.value || !hasMore.value || nextCursor.value === null) return
   loadingMore.value = true
+  moreError.value = ''
   try {
     const page = await listMyReports({ cursor: nextCursor.value, limit: PAGE_SIZE })
     const known = new Set(items.value.map((item) => item.id))
@@ -191,7 +196,7 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    feigeToast(errorTextOf(cause, t('mini.reports.loadFailed')))
+    moreError.value = errorTextOf(cause, t('mini.reports.loadFailed'))
   } finally {
     loadingMore.value = false
   }
@@ -229,6 +234,7 @@ defineExpose({
 <style lang="scss">
 .v2-reports {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   padding: 0 28rpx calc(48rpx + env(safe-area-inset-bottom));
@@ -236,7 +242,16 @@ defineExpose({
 
   &__head { display: flex; flex-direction: column; gap: 8rpx; padding: 8rpx 0 18rpx; }
   &__subtitle { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
-  &__chips { width: 100%; white-space: nowrap; margin-bottom: 16rpx; }
+  &__chips {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+    margin-bottom: 16rpx;
+  }
   &__chip-row { display: inline-flex; gap: 14rpx; padding: 4rpx 2rpx 8rpx; }
   &__chip {
     display: flex; align-items: center; height: 60rpx; padding: 0 26rpx; border-radius: var(--feige-radius-full);

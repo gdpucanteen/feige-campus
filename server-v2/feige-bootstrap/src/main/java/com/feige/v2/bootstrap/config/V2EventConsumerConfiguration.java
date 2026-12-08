@@ -216,6 +216,12 @@ public class V2EventConsumerConfiguration {
             public boolean isRunning() {
                 return running;
             }
+
+            @Override
+            public boolean isAutoStartup() {
+                return !listenerContainers.isEmpty()
+                        && listenerContainers.stream().allMatch(SimpleMessageListenerContainer::isAutoStartup);
+            }
         };
     }
 

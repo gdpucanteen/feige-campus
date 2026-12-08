@@ -7,6 +7,7 @@
   </view>
 </template>
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 商品信息：主标题（行数截断）+ 可选卖点标签。
  * 标题字号/颜色可经 titleSize/titleColor 覆盖（否则 class 固定值会吃掉自定义=假能力）。
@@ -27,7 +28,7 @@ const props = withDefaults(
 )
 
 const titleStyle = computed<CSSProperties>(() => ({
-  fontSize: props.titleSize !== undefined ? `calc(${props.titleSize}rpx * var(--feige-font-scale, 1))` : 'calc(36rpx * var(--feige-font-scale, 1))',
+  fontSize: props.titleSize !== undefined ? `calc(${rpxLength(props.titleSize)} * var(--feige-font-scale, 1))` : rpxLength(36, true),
   color: props.titleColor || 'var(--feige-text)',
   display: '-webkit-box',
   WebkitLineClamp: props.titleLines ?? 2,

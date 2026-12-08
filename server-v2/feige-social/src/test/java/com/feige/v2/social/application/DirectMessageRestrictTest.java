@@ -38,7 +38,7 @@ class DirectMessageRestrictTest {
         world.restrictService.restrict(receiver, SocialFixtures.DM_SENDER);
 
         // 被限制方继续发消息：发送成功（对方无感知），不自动接受、不产生新通知
-        world.messageService.send(sender, SocialFixtures.DM_RECEIVER, "第二条", null);
+        world.messageService.send(world.sender("dm-restrict-second"), SocialFixtures.DM_RECEIVER, "第二条", null);
         assertThat(world.notifications.size()).as("限制后的消息不再通知").isEqualTo(1);
 
         // 收件箱看不到；请求视角能看到

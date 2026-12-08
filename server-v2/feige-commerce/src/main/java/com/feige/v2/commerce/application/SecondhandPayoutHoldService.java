@@ -46,9 +46,27 @@ public class SecondhandPayoutHoldService {
         return settings.find(tenantId).orElse(SecondhandPayoutHoldSettings.DEFAULTS);
     }
 
+    /** 同一次仓储读取得到内容与版本；未配置版本为 0。 */
+    public record Versioned(SecondhandPayoutHoldSettings settings, long version, boolean configured) { }
+
+    public Versioned versioned(long tenantId) {
+        return settings.findVersioned(tenantId)
+                .map(row -> new Versioned(row.settings(), row.revision(), true))
+                .orElseGet(() -> new Versioned(SecondhandPayoutHoldSettings.DEFAULTS, 0, false));
+    }
+
     public SecondhandPayoutHoldSettings saveSettings(long tenantId, int holdDays, PublicId updatedBy, Instant at) {
         SecondhandPayoutHoldSettings next = SecondhandPayoutHoldSettings.of(holdDays);
         settings.save(tenantId, next, updatedBy, at);
+        return next;
+    }
+
+    public SecondhandPayoutHoldSettings saveSettings(long tenantId, int holdDays, PublicId updatedBy,
+                                                     Instant at, long expectedVersion) {
+        SecondhandPayoutHoldSettings next = SecondhandPayoutHoldSettings.of(holdDays);
+        if (!settings.saveVersioned(tenantId, next, updatedBy, at, expectedVersion)) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("售后冻结设置已被并发修改，请刷新后重试");
+        }
         return next;
     }
 

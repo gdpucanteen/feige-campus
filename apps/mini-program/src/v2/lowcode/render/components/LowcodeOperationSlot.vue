@@ -9,6 +9,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 运营位插槽：横向浅灰卡片，标题 + 副标题，右侧箭头指示可点击。
  * 点击上抛 tap，由分发器按 node.events(tap) 供给 actionId。
@@ -29,7 +30,7 @@ const emit = defineEmits<{
 
 const rootStyle = computed(() => ({
   backgroundColor: props.bgColor || 'var(--feige-surface-muted)',
-  borderRadius: `${props.radius ?? 16}rpx`,
+  borderRadius: `${rpxLength(props.radius ?? 16)}`,
 }))
 
 function onTap(): void { emit('tap') }

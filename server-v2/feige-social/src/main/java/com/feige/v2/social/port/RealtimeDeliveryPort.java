@@ -18,7 +18,14 @@ public interface RealtimeDeliveryPort {
 
     /** 结果：本地已写连接 / 已转发到其他实例 / 进入离线队列。 */
     enum Outcome {
-        DELIVERED_LOCAL, ROUTED_REMOTE, OFFLINE_QUEUED, NO_SESSION
+        DELIVERED_LOCAL, ROUTED_REMOTE, OFFLINE_QUEUED, NO_SESSION, BACKPRESSURE
+    }
+
+    /** 仅此帧未能通过当前会话的安全投影，连接仍可接受后续帧。 */
+    final class ProjectionRejected extends RuntimeException {
+        public ProjectionRejected() {
+            super("socket projection unavailable");
+        }
     }
 
     Result deliver(Receipt receipt);

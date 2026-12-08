@@ -11,6 +11,10 @@ import type { VueWrapper } from '@vue/test-utils'
 const { taro, moneyApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    getStorageInfoSync: vi.fn(() => ({keys: [] as string[]})),
+    removeStorageSync: vi.fn(),
     navigateBack: vi.fn(() => Promise.resolve()),
     switchTab: vi.fn(() => Promise.resolve()),
     navigateTo: vi.fn(() => Promise.resolve()),
@@ -27,6 +31,10 @@ const { taro, moneyApi } = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('../../services/api/identity', async (original) => ({
+  ...await original<typeof import('../../services/api/identity')>(),
+  me: async () => ({ userId: 'payer', tenantId: 'school' }),
+}))
 vi.mock('@tarojs/taro', () => ({
   default: taro,
   useReachBottom: taro.useReachBottom,
@@ -187,7 +195,7 @@ describe('v2 钱包页', () => {
     await flushPromises()
     expect(moneyApi.getPayment).toHaveBeenCalledWith('pay-1', { skipCache: true })
     expect(taro.requestPayment).toHaveBeenCalled()
-    expect(vm.topupHint).toContain('充值成功')
+    expect(vm.topupHint).toContain('结果以服务端订单状态为准')
     // 刷新：getWallet/ledgerPager 各至少 2 次（首载 + 充值后刷新）
     expect(moneyApi.getWallet.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(moneyApi.ledgerPager.mock.calls.length).toBeGreaterThanOrEqual(2)
@@ -465,8 +473,8 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
     expect(taro.requestPayment).toHaveBeenCalledWith({
       timeStamp: '1730000000', nonceStr: 'n-1', package: 'prepay_id=wx123', signType: 'MD5', paySign: 'sign-abc',
     })
-    expect(vm.topupHint).toBe('充值成功 ¥10.00，余额已更新')
-    expect(vm.topupYuan).toBe('')
+    expect(vm.topupHint).toContain('结果以服务端订单状态为准')
+    expect(vm.topupYuan).toBe('10')
     wrapper.unmount()
   })
 
@@ -481,7 +489,7 @@ describe('v2 钱包页 · 补测（导航 / 分页 / 错误态 / 收银台）', 
     vm.topupYuan = '10'
     await vm.submitTopUp()
     await flushPromises()
-    expect(vm.topupHint).toContain('支付未完成：requestPayment:fail cancel')
+    expect(vm.topupHint).toContain('支付未完成')
     expect(vm.topupHintError).toBe(true)
     wrapper.unmount()
   })
@@ -592,6 +600,48 @@ describe('v2 钱包页 · 提现入口与账单筛选（2026-10-28）', () => {
     wrapper.unmount()
   })
 
+  it('流水代次守卫：切分类后旧分类慢回包不得覆盖新筛选结果', async () => {
+    let resolveOld: (value: unknown) => void = () => undefined
+    const oldNext = vi.fn(() => new Promise((resolve) => { resolveOld = resolve }))
+    const newNext = vi.fn(() => Promise.resolve({
+      items: [ledgerEntry('le-refund', { category: 'REFUND' })], hasMore: false,
+    }))
+    moneyApi.ledgerPager
+      .mockReturnValueOnce({ next: oldNext })
+      .mockReturnValue({ next: newNext })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      ledger: Array<{ entryId: string }>
+      onCategoryChange: (v: 'REFUND') => void
+    }
+
+    vm.onCategoryChange('REFUND')
+    await flushPromises()
+    expect(vm.ledger.map((row) => row.entryId)).toEqual(['le-refund'])
+
+    resolveOld({ items: [ledgerEntry('le-old-all')], hasMore: false })
+    await flushPromises()
+    // 过期代次的旧回包被丢弃，流水仍是退款筛选结果
+    expect(vm.ledger.map((row) => row.entryId)).toEqual(['le-refund'])
+    wrapper.unmount()
+  })
+
+  it('分类筛选覆盖服务端可下推的全部五类：结算也有 chip，且点击按 category=SETTLEMENT 下推', async () => {
+    const wrapper = await mountPage()
+    const chips = wrapper.findAll('.v2-wallet__filter').map((chip) => chip.text())
+    // 服务端 sourceTypesOf 只认 TOP_UP/PAYMENT/REFUND/SETTLEMENT/ADJUSTMENT；少一类就等于那类流水筛不出来
+    expect(chips).toEqual(['全部', '充值', '支付', '退款', '结算', '调整'])
+    const vm = wrapper.vm as unknown as {
+      categoryFilter: string
+      onCategoryChange: (v: 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'SETTLEMENT' | 'ADJUSTMENT' | '') => void
+    }
+    vm.onCategoryChange('SETTLEMENT')
+    await flushPromises()
+    expect(vm.categoryFilter).toBe('SETTLEMENT')
+    expect(moneyApi.ledgerPager).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'SETTLEMENT' }))
+    wrapper.unmount()
+  })
+
   it('时间范围切换只改前端 cutoff，不重建 pager；展示列表被窗口过滤', async () => {
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString()
     const recent = new Date().toISOString()
@@ -612,4 +662,50 @@ describe('v2 钱包页 · 提现入口与账单筛选（2026-10-28）', () => {
     expect(vm.displayedLedger).toHaveLength(1)
     wrapper.unmount()
   })
+})
+it('drops old wallet and ledger data after account ABA on a retained page', async () => {
+  const { createTaroTokenStore } = await import('../../services/api/client')
+  const wrapper = await mountPage()
+  const vm = wrapper.vm as unknown as {loadWallet:()=>Promise<void>;loadLedger:()=>Promise<void>;wallet:Record<string,unknown>;ledger:unknown[]}
+  let balance!: (value: unknown) => void
+  let ledger!: (value: unknown) => void
+  moneyApi.getWallet.mockImplementationOnce(() => new Promise(resolve => { balance = resolve }))
+  moneyApi.ledgerPager.mockReturnValueOnce({next:()=>new Promise(resolve=>{ledger=resolve})})
+  const loads = [vm.loadWallet(),vm.loadLedger()]
+  const store = createTaroTokenStore()
+  store.clear()
+  store.saveTokens({accessToken:'a',refreshToken:'r',tokenType:'Bearer',expiresInSeconds:60})
+  await flushPromises()
+  balance(wallet({stale:true}))
+  ledger({items:[ledgerEntry('stale')],hasMore:false})
+  await Promise.all(loads)
+  expect(vm.wallet.stale).toBeUndefined()
+  expect(vm.ledger).not.toContainEqual(expect.objectContaining({entryId:'stale'}))
+  wrapper.unmount()
+})
+it('充值后重挂载查旧单期间再次充值原金额，回执来自第二次 POST', async () => {
+  const rows = new Map<string,string>()
+  taro.getStorageSync.mockImplementation(key=>rows.get(key))
+  taro.setStorageSync.mockImplementation((key,value)=>rows.set(key,value))
+  taro.getStorageInfoSync.mockImplementation(()=>({keys:[...rows.keys()]}))
+  moneyApi.topUp.mockResolvedValueOnce({paymentId:'old-pay',state:'SUCCEEDED'}).mockResolvedValueOnce({paymentId:'new-pay',state:'SUCCEEDED'})
+  const first=await mountPage()
+  const one=first.vm as unknown as WalletVm
+  one.topupYuan='10'
+  await one.submitTopUp()
+  first.unmount()
+  let release!: (value: unknown)=>void
+  moneyApi.getPayment.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}))
+  const second=await mountPage()
+  expect(moneyApi.getPayment).toHaveBeenCalledWith('old-pay',{skipCache:true})
+  const two=second.vm as unknown as WalletVm
+  two.topupYuan='10'
+  const purchase=two.submitTopUp()
+  await flushPromises()
+  release({id:'old-pay',status:'SUCCEEDED'})
+  await purchase
+  expect(moneyApi.topUp).toHaveBeenCalledTimes(2)
+  expect(moneyApi.topUp.mock.calls[0]![1].idempotencyKey).not.toBe(moneyApi.topUp.mock.calls[1]![1].idempotencyKey)
+  expect([...rows.values()].some(value=>JSON.parse(value).paymentId==='new-pay')).toBe(true)
+  second.unmount()
 })

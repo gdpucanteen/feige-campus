@@ -19,6 +19,11 @@ public interface ImRetentionPolicyPort {
     /** 该租户当前生效的 IM 保留策略。 */
     Policy policyFor(long tenantId);
 
+    /** 普通论坛私聊不读取二手交易的保留期设置。 */
+    default Policy forumPolicyFor(long tenantId) {
+        return Policy.DEFAULT;
+    }
+
     /** 保留天数 + 到期是否自动销毁。 */
     record Policy(int retentionDays, boolean destroyEnabled) {
 

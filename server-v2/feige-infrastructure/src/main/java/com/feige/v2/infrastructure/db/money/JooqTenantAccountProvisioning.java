@@ -58,17 +58,25 @@ public final class JooqTenantAccountProvisioning implements TenantAccountProvisi
 
     @Override
     public void provisionPlatformRevenue(long tenantId, Instant at) {
+        requireTenantId(tenantId);
+        provision(tenantId, at, "PLATFORM_REVENUE", "REVENUE", accountIdOf(tenantId));
+    }
+
+    @Override
+    public void provisionPlatformSubsidy(long tenantId, Instant at) {
+        requireTenantId(tenantId);
+        provision(tenantId, at, "PLATFORM_SUBSIDY", "LIABILITY", subsidyAccountIdOf(tenantId));
+    }
+
+    private void provision(long tenantId, Instant at, String kind, String nature, PublicId accountId) {
         Objects.requireNonNull(at, "at");
-        if (tenantId <= 0 || tenantId >= MAX_TENANT_ID) {
-            throw ErrorCode.TENANT_MISMATCH.of("租户 id 超出平台收入户 id 的派生范围: " + tenantId);
-        }
         try {
             dsl.insertInto(ACCOUNT)
-                    .set(ID, UuidBytes.toBytes(accountIdOf(tenantId).uuid()))
+                    .set(ID, UuidBytes.toBytes(accountId.uuid()))
                     .set(TENANT_ID, tenantId)
-                    .set(KIND, "PLATFORM_REVENUE")
+                    .set(KIND, kind)
                     .set(CURRENCY, "CNY")
-                    .set(NATURE, "REVENUE")
+                    .set(NATURE, nature)
                     .set(BALANCE, 0L)
                     .set(FROZEN_AMOUNT, 0L)
                     .set(VERSION, 1L)
@@ -86,5 +94,16 @@ public final class JooqTenantAccountProvisioning implements TenantAccountProvisi
     /** 与 V97 同一套派生：00000000-0000-7000-8000-{租户 id 的低 48 位}。 */
     static PublicId accountIdOf(long tenantId) {
         return PublicId.of(UUID.fromString(String.format("00000000-0000-7000-8000-%012x", tenantId)));
+    }
+
+    /** 与 V273 同形，使用 UUIDv7 rand_a 的下一个取值避免和收入户主键碰撞。 */
+    static PublicId subsidyAccountIdOf(long tenantId) {
+        return PublicId.of(UUID.fromString(String.format("00000000-0000-7000-8001-%012x", tenantId)));
+    }
+
+    private static void requireTenantId(long tenantId) {
+        if (tenantId <= 0 || tenantId >= MAX_TENANT_ID) {
+            throw ErrorCode.TENANT_MISMATCH.of("租户 id 超出平台科目 id 的派生范围: " + tenantId);
+        }
     }
 }

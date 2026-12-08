@@ -1,9 +1,19 @@
 /** Local-only draft and image-order helpers for the V2 secondhand publish page. */
+export type DisclosureDraft = {
+  category: string
+  templateVersion: number
+  fields: Record<string, { value: string; mediaIds: string[] }>
+}
+
 export type ListingPublishDraft = {
   title: string
   description: string
   conditionLevel: 'NEW' | 'LIKE_NEW' | 'GOOD' | 'FAIR' | 'BROKEN'
   priceYuan: string
+  /** 免费赠送显式选择；旧草稿没有该键时按付费发布处理。 */
+  freeGiftMode: boolean
+  /** Legacy drafts omit this field and default to a single copy. */
+  stockQuantity: number
   /** P2-3 原价（元字符串，选填）；旧草稿没有该键，读回为空串。 */
   originalPriceYuan: string
   category: string
@@ -16,11 +26,26 @@ export type ListingPublishDraft = {
   imagePaths: string[]
   /** Same index as imagePaths; empty string means upload is pending and may be retried. */
   imageMediaIds: string[]
+  disclosure?: DisclosureDraft
 }
 
 const CONDITION_LEVELS = new Set(['NEW', 'LIKE_NEW', 'GOOD', 'FAIR', 'BROKEN'])
 const CONTACT_POLICIES = new Set(['DM_ONLY', 'DM_OR_VERIFY'])
 const TRADE_MODES = new Set(['F2F', 'EXPRESS', 'EXPRESS_PAID'])
+
+function readDisclosureDraft(raw: unknown): DisclosureDraft | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const candidate = raw as Partial<DisclosureDraft>
+  const { category, templateVersion, fields } = candidate
+  if (typeof category !== 'string' || typeof templateVersion !== 'number'
+    || !Number.isInteger(templateVersion) || templateVersion <= 0 || !fields || typeof fields !== 'object') return undefined
+  const entries = Object.entries(fields)
+  if (entries.length > 20 || entries.some(([code, field]) => !/^[A-Z][A-Z0-9_]{0,31}$/.test(code)
+    || !field || typeof field.value !== 'string' || field.value.length > 500
+    || !Array.isArray(field.mediaIds) || field.mediaIds.length > 9
+    || field.mediaIds.some((id) => typeof id !== 'string'))) return undefined
+  return { category, templateVersion, fields: Object.fromEntries(entries) }
+}
 
 export function readListingPublishDraft(value: unknown): ListingPublishDraft | null {
   let candidate: unknown = value
@@ -36,7 +61,10 @@ export function readListingPublishDraft(value: unknown): ListingPublishDraft | n
   if (
     typeof draft.title !== 'string' || typeof draft.description !== 'string' ||
     typeof draft.conditionLevel !== 'string' || !CONDITION_LEVELS.has(draft.conditionLevel) ||
-    typeof draft.priceYuan !== 'string' || typeof draft.category !== 'string' ||
+    typeof draft.priceYuan !== 'string' || (draft.freeGiftMode !== undefined && typeof draft.freeGiftMode !== 'boolean') ||
+    (draft.stockQuantity !== undefined && (!Number.isInteger(draft.stockQuantity)
+      || (draft.stockQuantity as number) < 1 || (draft.stockQuantity as number) > 1000)) ||
+    typeof draft.category !== 'string' ||
     typeof draft.contactPolicy !== 'string' || !CONTACT_POLICIES.has(draft.contactPolicy) ||
     typeof draft.anonymous !== 'boolean' ||
     (draft.tradeLocation !== undefined && typeof draft.tradeLocation !== 'string') ||
@@ -49,11 +77,14 @@ export function readListingPublishDraft(value: unknown): ListingPublishDraft | n
 
   const imagePaths = draft.imagePaths as string[]
   const imageMediaIds = draft.imageMediaIds as string[]
+  const disclosure = readDisclosureDraft(draft.disclosure)
   return {
     title: draft.title,
     description: draft.description,
     conditionLevel: draft.conditionLevel as ListingPublishDraft['conditionLevel'],
     priceYuan: draft.priceYuan,
+    freeGiftMode: draft.freeGiftMode === true,
+    stockQuantity: typeof draft.stockQuantity === 'number' ? draft.stockQuantity : 1,
     category: draft.category,
     contactPolicy: draft.contactPolicy as ListingPublishDraft['contactPolicy'],
     anonymous: draft.anonymous,
@@ -63,7 +94,9 @@ export function readListingPublishDraft(value: unknown): ListingPublishDraft | n
       ? draft.tradeMode
       : 'F2F') as ListingPublishDraft['tradeMode'],
     imagePaths: imagePaths.slice(0, 9),
-    imageMediaIds: imagePaths.slice(0, 9).map((_, index) => imageMediaIds[index] ?? ''),
+    imageMediaIds: Array.from({ length: Math.min(9, Math.max(imagePaths.length, imageMediaIds.length)) },
+      (_, index) => imageMediaIds[index] ?? ''),
+    ...(disclosure ? { disclosure } : {}),
   }
 }
 

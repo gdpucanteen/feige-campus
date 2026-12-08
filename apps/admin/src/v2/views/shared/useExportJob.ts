@@ -1,11 +1,16 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import i18n from '@feige/i18n'
 import { createExport, getExport, listExports } from '../../api/admin'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
 type ExportJob = Schemas['ExportJob']
 type ExportResource = Schemas['ExportCreateRequest']['resource']
+
+/** composable 无组件上下文，走 @feige/i18n 全局单例（运行时与 app.use 是同一实例）。 */
+const t = (key: string, named?: Record<string, unknown>): string =>
+  (i18n.global.t as (key: string, named?: Record<string, unknown>) => string)(key, named)
 
 /**
  * 各导出资源必须登记的脱敏列（PII 门禁静态校验）。
@@ -52,19 +57,26 @@ export function useExportJob() {
     }
   }
 
+  // 组件卸载即停表：导航走后不再空转轮询，也不在别的页面弹出下载窗口。
+  // failSilently：本 composable 也允许在无作用域的上下文里被调用（如纯单测）。
+  onScopeDispose(stopPolling, true)
+
   function onTerminal(job: ExportJob) {
     stopPolling()
     current.value = job
     if (job.state === 'SUCCEEDED') {
-      ElMessage.success(`导出完成，共 ${job.rowCount ?? 0} 行，正在下载…`)
+      ElMessage.success(t('admin.v2.export.completed', { n: job.rowCount ?? 0 }))
       if (job.downloadUrl) {
         window.open(job.downloadUrl, '_blank', 'noopener')
       }
       void refreshRecords()
     } else if (job.state === 'FAILED') {
-      ElMessage.error(`导出失败：${job.failureReason ?? '未知原因'}`)
+      ElMessage.error(t('admin.v2.export.failed', { reason: job.failureReason ?? t('admin.v2.export.failureUnknown') }))
     } else if (job.state === 'EXPIRED') {
-      ElMessage.warning('导出产物已过期，请重新发起')
+      ElMessage.warning(t('admin.v2.export.expired'))
+    } else {
+      // 到达轮询上限仍未终态：明确告知任务还在后台，不再静默放弃。
+      ElMessage.warning(t('admin.v2.export.stillRunning'))
     }
   }
 
@@ -73,15 +85,22 @@ export function useExportJob() {
     let polls = 0
     timer.value = setInterval(() => {
       polls += 1
+      // 上限判定放在 tick 开头：即使 getExport 持续失败（网络断、任务被清、429），
+      // 轮询也会在上限处停下 —— 原实现把上限检查放在成功分支里，持续失败时 interval 永不停止。
+      if (polls > MAX_POLLS) {
+        stopPolling()
+        ElMessage.warning(t('admin.v2.export.stillRunning'))
+        return
+      }
       getExport(jobId)
         .then((refreshed) => {
           current.value = refreshed
-          if (['SUCCEEDED', 'FAILED', 'EXPIRED'].includes(refreshed.state) || polls >= MAX_POLLS) {
+          if (['SUCCEEDED', 'FAILED', 'EXPIRED'].includes(refreshed.state)) {
             onTerminal(refreshed)
           }
         })
         .catch(() => {
-          // 轮询瞬时失败不打断：到 MAX_POLLS 自然停
+          // 轮询瞬时失败不打断；连续失败同样受 polls > MAX_POLLS 上限约束，不会无限轮询。
         })
     }, POLL_INTERVAL_MS)
   }
@@ -98,10 +117,10 @@ export function useExportJob() {
         piiMode: 'MASKED',
       })
       current.value = job
-      ElMessage.success('导出任务已受理，后台生成中…')
+      ElMessage.success(t('admin.v2.export.accepted'))
       startPolling(job.jobId)
     } catch (cause) {
-      ElMessage.error(cause instanceof Error ? cause.message : '导出发起失败')
+      ElMessage.error(cause instanceof Error ? cause.message : t('admin.v2.export.startFailed'))
     } finally {
       busy.value = false
     }
@@ -112,7 +131,8 @@ export function useExportJob() {
     try {
       records.value = await listExports()
     } catch {
-      records.value = []
+      // 刷新失败保留当前列表：把失败清空成“暂无导出记录”是把失败伪装成事实。
+      ElMessage.warning(t('admin.v2.export.recordsRefreshFailed'))
     }
   }
 
@@ -123,10 +143,10 @@ export function useExportJob() {
       if (refreshed.downloadUrl) {
         window.open(refreshed.downloadUrl, '_blank', 'noopener')
       } else {
-        ElMessage.info('任务尚未完成或产物已过期')
+        ElMessage.info(t('admin.v2.export.pickupNotReady'))
       }
     } catch (cause) {
-      ElMessage.error(cause instanceof Error ? cause.message : '取件失败')
+      ElMessage.error(cause instanceof Error ? cause.message : t('admin.v2.export.pickupFailed'))
     }
   }
 

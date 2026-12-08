@@ -40,15 +40,49 @@ export interface LowcodeThemeDefinition {
   description: string
   /** token 名 → 值。 */
   tokens: LowcodeThemeTokens
+  /**
+   * 跟随小程序皮肤：不自带 token，页面直接消费端上的 `--feige-*` 令牌。
+   *
+   * 背景（2026-12-01）：低代码壳会把主题 token 落到壳根节点覆盖 `--feige-*`，于是运营
+   * 发布过区块的页面在用户切肤后仍保留"校园蓝"，黄皮页面里嵌一块蓝卡。多主题各发一份
+   * 配置的做法是 56 页 × N 主题的组合爆炸，且换肤要重拉每页配置（丢掉了"同帧生效"）。
+   * 这里把**颜色**与**结构**解耦：结构仍按页发布，颜色由 inherit 直接继承全局皮肤。
+   */
+  inheritsSkin?: boolean
+  /**
+   * 已下架：仍保留定义（历史页面 themeRef 仍能解析出原 token，不炸渲染），
+   * 但编辑器不再允许新选。
+   *
+   * 2026-11-29：暗夜主题恢复可选。根节点注入作用域 `--feige-*` 变量后，卡片/输入/三级文字
+   * 跟随主题而不是全局浅色令牌；正文/次级/三级在页面底与卡片面均 ≥4.5:1，且主色前景按亮度
+   * 自动取黑/白。仍有微信真机 WebView/Skyline 暗色画布走查未做，但不再是“浅底浅字”的半成品。
+   */
+  withdrawn?: boolean
 }
 
-/** 默认主题：themeRef 缺省或指向未登记主题时的回退目标。 */
+/** 默认主题：themeRef 指向未登记主题时的回退目标（脏数据兜底，保证渲染不炸）。 */
 export const DEFAULT_THEME_REF = 'theme-campus-default-v1'
+
+/**
+ * 「跟随小程序皮肤」的稳定 ref。
+ *
+ * 解析结果为空 token 表：端侧不覆盖任何 `--feige-*`，节点默认样式直接读全局皮肤令牌，
+ * 用户换肤即整块一起变；显式写了 `token:xxx` 的节点回落成 `var(--feige-xxx)`，同样跟随。
+ * 它不属于"配色"，因此不可下架，只作为编辑器下拉里的一个选项存在。
+ */
+export const INHERIT_THEME_REF = 'theme-inherit-skin'
 
 /**
  * 主题库。新增主题在此追加一条即可；token 名必须覆盖 LOWCODE_THEME_TOKEN_NAMES。
  */
 export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
+  {
+    ref: INHERIT_THEME_REF,
+    displayName: '跟随小程序皮肤',
+    description: '不自带配色：页面直接继承用户当前的小程序皮肤，换肤时整页一起变（推荐）',
+    inheritsSkin: true,
+    tokens: {},
+  },
   {
     ref: 'theme-campus-default-v1',
     displayName: '校园蓝',
@@ -56,14 +90,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#1677ff',
       text: '#1f2329',
-      'text-secondary': '#909399',
+      'text-secondary': '#5c6370',
       warning: '#d48806',
       success: '#52c41a',
       danger: '#ff4d4f',
       background: '#f5f6fa',
       border: '#d9d9d9',
       surface: '#ffffff',
-      'text-tertiary': '#c0c4cc',
+      'text-tertiary': '#666b78',
       cta: '#1677ff',
     },
   },
@@ -74,14 +108,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#0f5ea8',
       text: '#1a2b3c',
-      'text-secondary': '#7b8794',
+      'text-secondary': '#556270',
       warning: '#d48806',
       success: '#2f9e44',
       danger: '#e03131',
       background: '#eef4fb',
       border: '#d0d7de',
       surface: '#ffffff',
-      'text-tertiary': '#a7b2be',
+      'text-tertiary': '#5f6c7d',
       cta: '#0f5ea8',
     },
   },
@@ -92,14 +126,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#fa8c16',
       text: '#262626',
-      'text-secondary': '#8c8c8c',
+      'text-secondary': '#6b5a48',
       warning: '#d48806',
       success: '#52c41a',
       danger: '#ff4d4f',
       background: '#fff7e6',
       border: '#f0d9b5',
       surface: '#ffffff',
-      'text-tertiary': '#c4b4a0',
+      'text-tertiary': '#7a6a58',
       cta: '#fa8c16',
     },
   },
@@ -110,14 +144,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#237804',
       text: '#1f2b1a',
-      'text-secondary': '#7d8c7a',
+      'text-secondary': '#566552',
       warning: '#d48806',
       success: '#52c41a',
       danger: '#cf1322',
       background: '#f2f9ef',
       border: '#d9e6d2',
       surface: '#ffffff',
-      'text-tertiary': '#b3c0ae',
+      'text-tertiary': '#66755f',
       cta: '#237804',
     },
   },
@@ -128,14 +162,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#4c8dff',
       text: '#e6e8ee',
-      'text-secondary': '#8b93a7',
+      'text-secondary': '#9aa3b8',
       warning: '#e6a23c',
       success: '#49aa19',
       danger: '#ff6b6b',
       background: '#14161c',
       border: '#3a4252',
       surface: '#1f2530',
-      'text-tertiary': '#5f6673',
+      'text-tertiary': '#8a94a8',
       cta: '#4c8dff',
     },
   },
@@ -146,14 +180,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#4b5563',
       text: '#1f2937',
-      'text-secondary': '#9ca3af',
+      'text-secondary': '#4b5563',
       warning: '#b45309',
       success: '#15803d',
       danger: '#b91c1c',
       background: '#f9fafb',
       border: '#e5e7eb',
       surface: '#ffffff',
-      'text-tertiary': '#c6ccd6',
+      'text-tertiary': '#5b6472',
       cta: '#4b5563',
     },
   },
@@ -164,14 +198,14 @@ export const LOWCODE_THEME_DEFINITIONS: readonly LowcodeThemeDefinition[] = [
     tokens: {
       primary: '#f25d27',
       text: '#3a2e26',
-      'text-secondary': '#9a8d84',
+      'text-secondary': '#6b5b4f',
       warning: '#d48806',
       success: '#2f9e44',
       danger: '#e03131',
       background: '#fdf6ef',
       border: '#f0dfd0',
       surface: '#ffffff',
-      'text-tertiary': '#c8b8aa',
+      'text-tertiary': '#7a6a5e',
       cta: '#f25d27',
     },
   },
@@ -200,11 +234,20 @@ export function themeCatalog(): readonly LowcodeThemeDefinition[] {
 }
 
 /**
- * 按 themeRef 解析 token 表；未登记或未提供时回退默认主题。
+ * 按 themeRef 解析 token 表。
  *
- * 注意：回退是**渲染兜底**，不等于引用合法——page-schema-v3 只校验 themeRef 形态，
- * "引用了未登记主题"应由编辑器侧在选择时规避（下拉只给已登记项）。
+ * 三种情形，语义各不相同，不要合并：
+ * - `theme-inherit-skin`（或未指定 themeRef）：返回 `undefined`，端侧不覆盖 `--feige-*`，
+ *   页面颜色由当前小程序皮肤决定——这是 2026-12-01 起的默认语义（"没选主题 = 跟皮肤"）。
+ * - 已登记主题：返回该主题 token 表。
+ * - 未登记（脏数据 / 历史下架）：回退 `DEFAULT_THEME_REF` 的 token，保证渲染不炸。
  */
-export function resolveThemeTokens(themeRef?: string): LowcodeThemeTokens {
-  return LOWCODE_THEMES[themeRef ?? ''] ?? LOWCODE_THEMES[DEFAULT_THEME_REF]
+export function resolveThemeTokens(themeRef?: string): LowcodeThemeTokens | undefined {
+  if (!themeRef || themeRef === INHERIT_THEME_REF) return undefined
+  return LOWCODE_THEMES[themeRef] ?? LOWCODE_THEMES[DEFAULT_THEME_REF]
+}
+
+/** 该 ref 是否表示"跟随小程序皮肤"（含未指定）。 */
+export function isInheritTheme(themeRef?: string): boolean {
+  return !themeRef || themeRef === INHERIT_THEME_REF
 }

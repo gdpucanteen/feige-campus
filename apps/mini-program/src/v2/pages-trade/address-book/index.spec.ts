@@ -28,6 +28,15 @@ const { taro, tradeApi } = vi.hoisted(() => ({
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => tradeApi)
 
+import { V2ApiError } from '../../services/api/client'
+
+function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
+  return new V2ApiError({
+    code, number: 70_002, httpStatus, message, traceId: 'trace-abk',
+    retryable: false, details: {}, envelope: true,
+  })
+}
+
 type Entry = Record<string, unknown>
 
 const ENTRIES: Entry[] = [
@@ -133,6 +142,40 @@ describe('地址簿管理页', () => {
     expect(taro.showLoading).toHaveBeenCalledTimes(1)
     expect(taro.showLoading).toHaveBeenCalledWith({ title: '', mask: true })
     expect(taro.hideLoading).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('配额超限：按错误码 QUOTA_EXCEEDED 展示专用上限提示，不回落服务端文案', async () => {
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-abk__add').trigger('tap')
+    await wrapper.findAll('.v2-abk-form__input')[0]!.setValue('图书馆二楼')
+    tradeApi.createAddress.mockRejectedValueOnce(apiError('QUOTA_EXCEEDED', '配额已用尽'))
+    await wrapper.find('.v2-abk-form__save').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-abk-form__error').text()).toContain('50 条')
+    wrapper.unmount()
+  })
+
+  it('编辑冲突：按错误码 CONFLICT 展示回列表重试提示，不按 message 文本匹配', async () => {
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-abk__row')[0]!.trigger('tap')
+    tradeApi.updateAddress.mockRejectedValueOnce(apiError('CONFLICT', '地址已被修改，请刷新后重试'))
+    await wrapper.find('.v2-abk-form__save').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-abk-form__error').text()).toContain('返回列表后重试')
+    wrapper.unmount()
+  })
+
+  it('非冲突/配额码：即便 message 含码串也不命中专用分支，走通用兜底', async () => {
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-abk__add').trigger('tap')
+    await wrapper.findAll('.v2-abk-form__input')[0]!.setValue('图书馆二楼')
+    tradeApi.createAddress.mockRejectedValueOnce(apiError('VALIDATION_FAILED', 'CONFLICT 字样仅出现在文案里', 400))
+    await wrapper.find('.v2-abk-form__save').trigger('tap')
+    await flushPromises()
+    const errorText = wrapper.find('.v2-abk-form__error').text()
+    expect(errorText).not.toContain('返回列表后重试')
+    expect(errorText).not.toContain('50 条')
     wrapper.unmount()
   })
 })

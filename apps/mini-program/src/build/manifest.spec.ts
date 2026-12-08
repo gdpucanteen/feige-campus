@@ -16,6 +16,19 @@ const manifest = JSON.parse(manifestRaw) as {
   icons?: Array<{ src?: string; sizes?: string; type?: string; purpose?: string }>
 }
 
+describe('H5 图片选择器与本地字节读取', () => {
+  const reportPolicy = readFileSync(resolve(process.cwd(), '../../docker-v2/nginx/includes/csp-report-only.inc'), 'utf8')
+  it('允许图片预览及 fetch 本地 blob，业务网络连接限于同源', () => {
+    const policy = indexHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i)?.[1] ?? ''
+    const sources = (directive: string) => policy.split(';').map(rule => rule.trim().split(/\s+/))
+      .find(tokens => tokens[0] === directive)?.slice(1)
+    expect(sources('img-src')).toContain('blob:')
+    expect(sources('connect-src')).toEqual(["'self'", 'blob:'])
+    const header = reportPolicy.split('add_header Content-Security-Policy-Report-Only "').at(-1) ?? ''
+    expect(header.match(/connect-src ([^;]+)/)?.[1].split(/\s+/)).toContain('blob:')
+  })
+})
+
 describe('PWA manifest（P3-4）', () => {
   it('是合法 JSON 且字段齐备', () => {
     expect(manifest.name).toBeTruthy()
@@ -67,5 +80,11 @@ describe('PWA manifest（P3-4）', () => {
     expect(indexHtml).toMatch(/<link\s+rel="apple-touch-icon"\s+href="\/assets\/pwa\/icon-192\.png"/)
     expect(configSource).toContain("from: 'src/assets/pwa'")
     expect(configSource).toContain("to: 'dist/assets/pwa'")
+  })
+
+  it('index.html 声明了标签页 icon，且指向已拷贝的 192 图标（AI1-3：无 favicon = 浏览器请求 404）', () => {
+    const icon = indexHtml.match(/<link\s+rel="icon"\s+[^>]*href="([^"]+)"/)?.[1]
+    expect(icon).toBe('/assets/pwa/icon-192.png')
+    expect(existsSync(resolve(process.cwd(), 'src', 'assets', 'pwa', 'icon-192.png'))).toBe(true)
   })
 })

@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { LOWCODE_COMPONENTS } from '../../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { LOWCODE_STYLE_FIELDS } from '../../../../../../../packages/api-contract/src/lowcode/style-spec'
+import { IMPLEMENTED_COMPONENT_TYPES } from '../node-view'
 
 const NODE_PATH = resolve(process.cwd(), 'src/v2/lowcode/render/LowcodeNode.vue')
 const nodeSource = readFileSync(NODE_PATH, 'utf8')
@@ -89,6 +90,22 @@ describe('渲染消费矩阵：注册表每个字段都被渲染端消费（prop
 
   it('每个组件至少有一个可编辑字段进入矩阵（遍历失效即红）', () => {
     expect(visited.length).toBeGreaterThan(0)
+  })
+
+  it('注册表里的每个组件都登记了运行时实现（挡住“能配但降级”漂移）', () => {
+    const missing = LOWCODE_COMPONENTS
+      .map((manifest) => manifest.componentType)
+      .filter((type) => !IMPLEMENTED_COMPONENT_TYPES.has(type))
+    expect(missing, `以下组件已进注册表但运行时未实现对分支：${missing.join(', ')}`).toEqual([])
+  })
+
+  it('除结构布局族外，每个登记组件都在 LowcodeNode 有显式渲染分支', () => {
+    // stack/row/grid 走统一的 childrenLayout 结构分支，不需要 `type ===` 判断。
+    const structural = new Set(['stack', 'row', 'grid'])
+    const missingBranch = LOWCODE_COMPONENTS
+      .map((manifest) => manifest.componentType)
+      .filter((type) => !structural.has(type) && !nodeSource.includes(`type === '${type}'`))
+    expect(missingBranch, `以下组件只在 implemented 集合里、没有真实渲染分支：${missingBranch.join(', ')}`).toEqual([])
   })
 
   it('矩阵覆盖的 props 字段总数与注册表一致（数字变化要主动确认）', () => {

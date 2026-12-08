@@ -30,9 +30,16 @@
           <!-- 回查商品失败时（已删/不可见）服务端只给了 listingId：标题回落成"商品已删除"，
               价格整段不渲染——否则屏幕上就是一串 ULID 加一个孤零零的「¥」（7.补.81 实拍）。 -->
           <text class="v2-history__item-title">{{ row.title || t('mini.offers.listingGone') }}</text>
-          <text v-if="row.priceYuan" class="v2-history__price">¥{{ row.priceYuan }}</text>
+          <text v-if="row.priceYuan" class="v2-history__price feige-num">¥{{ row.priceYuan }}</text>
           <text class="v2-history__meta">{{ t('mini.secondhandV2.viewedAt', { date: formatAt(row.lastAt) }) }}</text>
         </view>
+        <!-- 单条删除（2026-11-15 补齐，契约 DELETE /users/browse-history/{listingId}）：幂等 204，
+             行内移除；@tap.stop 防止触发整行进详情。 -->
+        <button
+          class="v2-history__remove"
+          :disabled="removingId === row.listingId"
+          @tap.stop="removeOne(row)"
+        >{{ removingId === row.listingId ? t('mini.common.processing') : t('mini.common.delete') }}</button>
       </view>
       <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
@@ -51,7 +58,7 @@
 import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
-import { listBrowseHistory, clearBrowseHistory, getListing } from '../../services/api/trade'
+import { listBrowseHistory, clearBrowseHistory, deleteBrowseHistoryItem, getListing } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
@@ -84,6 +91,8 @@ const loadingMore = ref(false)
 const moreError = ref('')
 const hasMore = ref(false)
 const clearing = ref(false)
+/** 单条删除在途的 listingId：行级 pending，按钮切换"处理中"并禁用（防双击）。 */
+const removingId = ref('')
 const coverUrls = ref<Record<string, string>>({})
 let nextCursor: string | null = null
 let loadGeneration = 0
@@ -202,6 +211,22 @@ async function clearAll(): Promise<void> {
   }
 }
 
+/** 单条删除：幂等 204 → 行内移除；失败如实提示且行保留（不伪装删成功）。 */
+async function removeOne(row: HistoryRow): Promise<void> {
+  if (removingId.value !== '' || row.listingId === '') return
+  removingId.value = row.listingId
+  try {
+    await deleteBrowseHistoryItem(row.listingId)
+    rows.value = rows.value.filter((item) => item.listingId !== row.listingId)
+    if (rows.value.length === 0) state.value = 'empty'
+    feigeToast(t('mini.secondhandV2.historyItemRemoved'))
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.common.operationFailed')))
+  } finally {
+    removingId.value = ''
+  }
+}
+
 useReachBottom(() => void loadMore())
 
 onMounted(() => void load())
@@ -210,6 +235,7 @@ onMounted(() => void load())
 <style lang="scss">
 .v2-history {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   box-sizing: border-box;
@@ -246,5 +272,15 @@ onMounted(() => void load())
   }
   &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text); }
   &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  /* 单条删除：细边幽灵按钮，右侧竖排居中；不抢整行点击 */
+  &__remove {
+    flex-shrink: 0; margin: 0; padding: 0 20rpx; height: 52rpx; line-height: 52rpx;
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    border: var(--feige-divider-width) solid var(--feige-divider-color);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
 }
 </style>

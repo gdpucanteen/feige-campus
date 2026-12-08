@@ -181,6 +181,19 @@ class JooqFeedbackTicketRepositoryTest {
     }
 
     @Test
+    @DisplayName("私信证据关联前锁定工单行，和结单 CAS 共享序列化边界")
+    void findByIdForUpdateLocksTicketRow() {
+        db.enqueueRows(FULL_ROW, fullRow(open()));
+
+        FeedbackTicket loaded = repository.findByIdForUpdate(100L, ticketId).orElseThrow();
+
+        assertThat(loaded.id()).isEqualTo(ticketId);
+        assertThat(db.last().normalised().toLowerCase(java.util.Locale.ROOT)).contains("for update");
+        assertThat(db.wherePart()).contains("`id` = ?").contains("`tenant_id` = ?");
+        assertThat(db.lastBindings()).contains(100L);
+    }
+
+    @Test
     @DisplayName("listMine：本人自查按 account_id 收窄，同样不带联系方式列")
     void listMineByAccount() {
         db.enqueueRows(LIST_ROW, listRow(open()));
@@ -188,6 +201,17 @@ class JooqFeedbackTicketRepositoryTest {
 
         assertThat(db.wherePart()).contains("`account_id` = ?").contains("`id` > ?");
         assertThat(db.last().normalised()).doesNotContain("contact_ciphertext");
+    }
+
+    @Test
+    @DisplayName("follow-up lock lookup scopes school and does not select encrypted contact details")
+    void followUpLockIsTenantScopedAndUsesRedactedProjection() {
+        repository.findByIdInTenantForUpdate(100L, ticketId);
+        String sql = db.last().normalised();
+        assertThat(sql).contains("`tenant_id` = ?")
+                .contains("for update")
+                .doesNotContain("contact_ciphertext");
+        assertThat(db.lastBindings()).contains(100L);
     }
 
     @Test

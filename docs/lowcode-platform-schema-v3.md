@@ -50,6 +50,8 @@ LowcodePageSchemaV3
 
 任何位置出现的字符串都会被深扫：`javascript:`、`vbscript:`、`data:text/html`、`<script` 一律拒绝（`DANGEROUS_CONTENT`）——props 等开放字段也不例外。
 
+**rpx 的运行时口径（2026-11-29）**：协议里的数字仍按 rpx 语义书写，但渲染端不能把裸 `N rpx` 写进动态 `style`——WXSS 认 rpx，H5/WebView 的 style 属性不认，整条声明会被判无效。节点级动态长度在 weapp 继续输出原生 `N rpx`，在 H5 输出 `calc(N * var(--feige-rpx))`，字号再乘 `var(--feige-font-scale, 1)`；weapp 的 `--feige-rpx` 兜底为 `1rpx`，H5 由 `theme.ts` 写成 `100vw / 750`。作者手写的 `boxShadow`/自定义字符串仍按字符串透传，不在该折算范围内。
+
 ## 3. 动作白名单（封闭，永不包含任意代码/接口/SQL）
 
 | actionType | 必填 config | 允许 config | 备注 |
@@ -95,7 +97,7 @@ config 字段白名单封闭；每个类型禁用的字段（如 internal-page �
 | FORBIDDEN_PARAM_FIELD | 参数触碰租户上下文字段 |
 | DATA_SOURCE_INVALID / DATA_BINDING_TARGET_UNKNOWN | 数据绑定 |
 | COMPATIBILITY_INVALID / FALLBACK_INVALID | 兼容性与 fallback |
-| SCHEMA_BYTES_EXCEEDED | 序列化字节超 `compatibility.maxSchemaBytes`（≤256KB，与 PageDraft 存储对齐） |
+| SCHEMA_BYTES_EXCEEDED | 序列化字节超 `compatibility.maxSchemaBytes`（≤512KB，与 PageDraft 存储对齐） |
 | DANGEROUS_CONTENT | 危险协议/脚本注入 |
 
 ## 6. 版本与迁移策略
@@ -158,7 +160,7 @@ config 字段白名单封闭；每个类型禁用的字段（如 internal-page �
     "minSupportedVersion": "1.0.0",
     "supportedTargets": ["h5", "mini-program"],
     "maxNodes": 300,
-    "maxSchemaBytes": 262144
+    "maxSchemaBytes": 524288
   },
   "fallback": { "mode": "page-safe-fallback", "message": "页面暂时无法加载" },
   "releaseMeta": { "createdBy": "operator", "createdAt": "2026-09-30T00:00:00Z" }

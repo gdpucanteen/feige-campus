@@ -79,6 +79,27 @@ class ContentContextWiringTest {
             return org.mockito.Mockito.mock(SearchMirrorStore.class);
         }
 
+        /**
+         * 内容装配新增的身份依赖：生产由 identity 配置提供（学生认证快照 + 租户归属），
+         * 内容切片单独起上下文时用替身满足构造参数；身份行为在 identity 侧测试。
+         */
+        @Bean
+        com.feige.v2.identity.application.StudentVerificationApplicationService studentVerificationApplicationService() {
+            return org.mockito.Mockito.mock(
+                    com.feige.v2.identity.application.StudentVerificationApplicationService.class);
+        }
+
+        @Bean
+        com.feige.v2.identity.application.TenantApplicationService tenantApplicationService() {
+            return org.mockito.Mockito.mock(com.feige.v2.identity.application.TenantApplicationService.class);
+        }
+
+        /** 校规工作流决策端口（V196）：生产由 identity 配置的 SchoolPolicyWorkflow 提供，切片测试用替身。 */
+        @Bean
+        com.feige.v2.contracts.access.ActionDecisionPort actionDecisionPort() {
+            return org.mockito.Mockito.mock(com.feige.v2.contracts.access.ActionDecisionPort.class);
+        }
+
         /** 论坛设置中心（B5）：空 store = 注册表默认（装配链 contentPolicyConfiguration 依赖它）。 */
         @Bean
         com.feige.v2.platform.operation.ForumSettingStore forumSettingStore() {

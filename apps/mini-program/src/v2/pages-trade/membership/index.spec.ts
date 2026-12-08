@@ -17,6 +17,8 @@ const { taro, trade, money } = vi.hoisted(() => ({
   taro: {
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
+    getStorageInfoSync: vi.fn(() => ({keys: [] as string[]})),
+    removeStorageSync: vi.fn(),
     navigateTo: vi.fn(),
     showToast: vi.fn(),
     showModal: vi.fn(),
@@ -34,6 +36,10 @@ const { taro, trade, money } = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('../../services/api/identity', async (original) => ({
+  ...await original<typeof import('../../services/api/identity')>(),
+  me: async () => ({ userId: 'payer', tenantId: 'school' }),
+}))
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/money', () => money)
@@ -90,7 +96,6 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 function happyPaths(): void {
   trade.getMembership.mockResolvedValue(membershipView())
   trade.getMyRating.mockResolvedValue(rating())
-  trade.getMySecondhandCreditScore.mockResolvedValue({ score: 100, sufficientData: false })
   trade.getExpiryPreview.mockResolvedValue(preview())
 }
 
@@ -112,19 +117,12 @@ describe('装载：三个只读请求并发，预览那一路坏了不许拖垮�
     expect(wrapper.find('.v2-mv__card--active').exists()).toBe(false)
   })
 
-  it('信用分：数据不足显示提示；足够时显示分数与更新时间', async () => {
-    let wrapper = await mountPage()
-    expect(trade.getMySecondhandCreditScore).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('暂无足够交易数据')
-    wrapper.unmount()
+  it('不展示二手信用分，也不请求信用分接口', async () => {
+    const wrapper = await mountPage()
 
-    trade.getMySecondhandCreditScore.mockResolvedValue({
-      score: 92, sufficientData: true, updatedAt: '2026-10-01T00:00:00Z',
-    })
-    wrapper = await mountPage()
-    expect(wrapper.text()).toContain('92 分')
-    expect(wrapper.text()).toContain('更新于')
-    wrapper.unmount()
+    expect(wrapper.text()).not.toContain('信用分')
+    expect(wrapper.text()).not.toContain('暂无足够交易数据')
+    expect(trade.getMySecondhandCreditScore).not.toHaveBeenCalled()
   })
 
   it('权益卡只按服务端下发的 entitlement 渲染，到期日取日期部分', async () => {
@@ -331,7 +329,7 @@ describe('购买：只创建支付意图，成功不等于已开通', () => {
     await flushPromises()
     expect(money.getPayment).toHaveBeenCalledWith('pay-10', { skipCache: true })
     expect(taro.requestPayment).toHaveBeenCalled()
-    expect(wrapper.text()).toContain('支付已调起完成')
+    expect(wrapper.text()).toContain('结果以服务端订单状态为准')
     wrapper.unmount()
   })
 
@@ -412,6 +410,29 @@ describe('购买：只创建支付意图，成功不等于已开通', () => {
   })
 })
 
+describe('学校购买限制恢复', () => {
+  it.each([
+    ['SCHOOL_HELP', '/v2/pages/help/index'],
+    ['VERIFY', '/v2/pages-trade/verification/index'],
+    ['VERIFICATION_PROGRESS', '/v2/pages-trade/verification/index'],
+  ])('按%s给真实入口，保留套餐且不显示协议字段', async (recovery, url) => {
+    trade.purchaseMembership.mockRejectedValue(apiError('SCHOOL_ACTION_DENIED', '学校暂停会员购买', 403, {
+      action: 'secondhand.membership.purchase', reasonCode: 'SCHOOL_POLICY', recovery,
+      policyVersion: 8, verificationStatus: 'UNVERIFIED',
+    }))
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-mv__card--plan')[1]?.trigger('tap')
+    await wrapper.find('.v2-mv__primary').trigger('tap')
+    await flushPromises()
+    expect(wrapper.findAll('.v2-mv__error').map(node => node.text())).toEqual(['学校暂停会员购买'])
+    await wrapper.find('.v2-mv__remedy').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenLastCalledWith({ url })
+    expect(wrapper.find('.v2-mv__card--selected').text()).toContain('季度会员')
+    expect(trade.purchaseMembership).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
+
 describe('装载失败：错误相位按错误家族分支', () => {
   it('普通失败给"重新加载"，点它会把三请求再发一遍', async () => {
     trade.getMembership.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '会员服务暂不可用', 500))
@@ -438,4 +459,50 @@ describe('装载失败：错误相位按错误家族分支', () => {
     expect(wrapper.text()).toContain('登录后即可查看内容，请先登录')
     expect(wrapper.text()).not.toContain('租户上下文缺失')
   })
+})
+it('rejects an old membership refresh after account ABA and releases a pending purchase confirmation', async () => {
+  const { createTaroTokenStore } = await import('../../services/api/client')
+  const wrapper = await mountPage()
+  const vm = wrapper.vm as unknown as {load:()=>Promise<void>;purchase:()=>Promise<void>;view: Record<string, unknown>}
+  let complete!: (value: unknown) => void
+  trade.getMembership.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  const oldLoad = vm.load()
+  let confirm!: (value: unknown) => void
+  taro.showModal.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve }))
+  const oldPurchase = vm.purchase()
+  const store = createTaroTokenStore()
+  store.clear()
+  store.saveTokens({accessToken:'a',refreshToken:'r',tokenType:'Bearer',expiresInSeconds:60})
+  await flushPromises()
+  complete(membershipView({ stale: true }))
+  confirm({confirm:true})
+  await Promise.all([oldLoad,oldPurchase])
+  expect(vm.view.stale).toBeUndefined()
+  expect(trade.purchaseMembership).not.toHaveBeenCalled()
+  taro.showModal.mockResolvedValueOnce({confirm:false})
+  await vm.purchase()
+  expect(taro.showModal).toHaveBeenCalledTimes(2)
+  wrapper.unmount()
+})
+it('恢复已完成的旧会员单时确认同方案购买，保存新支付单与新键', async () => {
+  const rows = new Map<string,string>()
+  taro.getStorageSync.mockImplementation(key=>rows.get(key))
+  taro.setStorageSync.mockImplementation((key,value)=>rows.set(key,value))
+  taro.getStorageInfoSync.mockImplementation(()=>({keys:[...rows.keys()]}))
+  trade.purchaseMembership.mockResolvedValueOnce({id:'old-pay',status:'SUCCEEDED'}).mockResolvedValueOnce({id:'new-pay',status:'SUCCEEDED'})
+  const first=await mountPage()
+  await (first.vm as unknown as {purchase:()=>Promise<void>}).purchase()
+  first.unmount()
+  let release!: (value:unknown)=>void
+  money.getPayment.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}))
+  const second=await mountPage()
+  expect(money.getPayment).toHaveBeenCalledWith('old-pay',{skipCache:true})
+  const purchase=(second.vm as unknown as {purchase:()=>Promise<void>}).purchase()
+  await flushPromises()
+  release({id:'old-pay',status:'SUCCEEDED'})
+  await purchase
+  expect(trade.purchaseMembership).toHaveBeenCalledTimes(2)
+  expect(trade.purchaseMembership.mock.calls[0]![1].idempotencyKey).not.toBe(trade.purchaseMembership.mock.calls[1]![1].idempotencyKey)
+  expect([...rows.values()].some(value=>JSON.parse(value).paymentId==='new-pay')).toBe(true)
+  second.unmount()
 })

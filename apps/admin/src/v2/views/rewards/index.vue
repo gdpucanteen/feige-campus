@@ -163,7 +163,7 @@
     </el-card>
 
     <!-- 新建 / 改写目录 -->
-    <el-dialog v-model="formVisible" :close-on-click-modal="false" :title="formMode === 'create' ? t('admin.v2.rewards.createTitle')
+    <el-dialog v-model="formVisible" :close-on-click-modal="false" :before-close="beforeFormClose" :title="formMode === 'create' ? t('admin.v2.rewards.createTitle')
                                                              : t('admin.v2.rewards.editTitle')"
                width="560px" data-testid="reward-form">
       <el-form label-position="top">
@@ -190,8 +190,8 @@
           <el-input v-model="form.perAccountLimit" type="number" />
         </el-form-item>
         <el-form-item v-if="formMode === 'create'" :label="t('admin.v2.rewards.colWindow')">
-          <el-date-picker v-model="form.startsAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss[Z]" />
-          <el-date-picker v-model="form.expiresAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss[Z]" />
+          <el-date-picker v-model="form.startsAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ" />
+          <el-date-picker v-model="form.expiresAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ" />
         </el-form-item>
         <el-form-item :label="t('admin.v2.common.colState')">
           <el-select v-model="form.state" clearable class="v2-rewards__select">
@@ -205,7 +205,7 @@
       </el-form>
       <p v-if="formError" class="v2-rewards__error" data-testid="form-error">{{ formError }}</p>
       <template #footer>
-        <el-button @click="formVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button @click="closeForm">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :loading="formBusy" data-testid="form-submit" @click="submitForm">
           {{ t('admin.v2.common.save') }}
         </el-button>
@@ -226,6 +226,7 @@ import {
 import { REWARD_REDEMPTION_STATE_DOMAIN, REWARD_STATE_DOMAIN, formatRfc3339 } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
 import { usePermissions } from '../../shared/permissions'
 
 const { t } = useI18n()
@@ -318,6 +319,17 @@ const form = reactive({
   perAccountLimit: '1', startsAt: null as string | null, expiresAt: null as string | null,
   state: '' as AdminRewardState | '', reason: '',
 })
+const formBaseline = ref('')
+const formDirty = computed(() => formVisible.value && JSON.stringify(form) !== formBaseline.value)
+const { guardClose: guardFormClose } = useUnsavedDialogGuard(() => formDirty.value)
+
+function beforeFormClose(done: () => void): void {
+  guardFormClose(done)
+}
+
+function closeForm(): void {
+  guardFormClose(() => { formVisible.value = false })
+}
 
 function openCreate() {
   formMode.value = 'create'
@@ -327,6 +339,7 @@ function openCreate() {
     perAccountLimit: '1', startsAt: null, expiresAt: null, state: '' as AdminRewardState | '', reason: '',
   })
   formError.value = ''
+  formBaseline.value = JSON.stringify(form)
   formVisible.value = true
 }
 
@@ -342,6 +355,7 @@ function openEdit(row: AdminRewardEntry) {
     expiresAt: row.expiresAt ?? null, state: row.state, reason: '',
   })
   formError.value = ''
+  formBaseline.value = JSON.stringify(form)
   formVisible.value = true
 }
 
@@ -363,6 +377,16 @@ function stockNumber(value: string): number | null {
   if (trimmed === '') return null
   const parsed = Number(trimmed)
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null
+}
+
+/**
+ * 窗口时间归一：date-picker 用带本地偏移（Z = ±HH:mm）的串，先按偏移还原绝对时刻，
+ * 再转 UTC ISO；不再把本地墙钟字面量标成 Z。空值/无效日期按缺席处理。
+ */
+function toUtcIso(value: string | null): string | undefined {
+  if (!value) return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
 function validateForm(): boolean {
@@ -403,7 +427,7 @@ async function submitForm() {
         costPoints: numberOf(form.costPoints)!,
         stockTotal: form.stockUnlimited ? undefined : (stockNumber(form.stockTotal) ?? undefined),
         perAccountLimit: numberOf(form.perAccountLimit) ?? undefined,
-        startsAt: form.startsAt ?? undefined, expiresAt: form.expiresAt ?? undefined,
+        startsAt: toUtcIso(form.startsAt), expiresAt: toUtcIso(form.expiresAt),
         state: form.state || undefined, reason,
       }
       await createReward(body)
@@ -515,6 +539,7 @@ defineExpose({
   tab, catalogRows, catalogState, catalogBusy, catalogError, loadCatalog, rewardStateText,
   redemptionStateText, redemptionState, list, fulfillForm, fulfillBusy, fulfill, cancel,
   formVisible, formMode, form, formError, formBusy, openCreate, openEdit, submitForm, toggleShelf,
+  formDirty, closeForm, beforeFormClose,
   windowText, soldOut, numberOf, stockNumber, canCatalog, canRedemptions,
 })
 </script>

@@ -13,6 +13,7 @@ import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
@@ -59,6 +60,7 @@ public final class PagePublisher {
     private final DomainEventPublisher events;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
+    private final java.util.function.Predicate<String> readableAgreement;
 
     public PagePublisher(PageTemplateRepository pages, DomainEventPublisher events, TimeProvider time) {
         this(pages, events, time, UnitOfWork.passthrough());
@@ -66,10 +68,16 @@ public final class PagePublisher {
 
     public PagePublisher(PageTemplateRepository pages, DomainEventPublisher events, TimeProvider time,
                          UnitOfWork unitOfWork) {
+        this(pages, events, time, unitOfWork, key -> false);
+    }
+
+    public PagePublisher(PageTemplateRepository pages, DomainEventPublisher events, TimeProvider time,
+                         UnitOfWork unitOfWork, java.util.function.Predicate<String> readableAgreement) {
         this.pages = Objects.requireNonNull(pages, "pages");
         this.events = Objects.requireNonNull(events, "events");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.readableAgreement = Objects.requireNonNull(readableAgreement, "readableAgreement");
     }
 
     /** 追加一个不可变修订并把模板头前移（CAS）。 */
@@ -237,6 +245,10 @@ public final class PagePublisher {
         }
         if (LowcodeSchemaPrecheck.declaresSchemaVersion(revision.schema())) {
             LowcodeSchemaPrecheck.requireV3Safe(revision.schema());
+            for (String key : LowcodeSchemaPrecheck.linkedAgreementKeys(revision.schema())) {
+                require(readableAgreement.test(key), ErrorCode.VALIDATION_FAILED,
+                        "规则文章 " + key + " 尚未发布或不可公开阅读");
+            }
         }
     }
 
@@ -350,11 +362,9 @@ public final class PagePublisher {
             if (previous != null) {
                 pages.updateRelease(previous.rolledBack(), PageModel.Release.PUBLISHED);
             }
-            if (!pages.repointPublished(next, previous == null ? null : previous.id(), template.version())) {
-                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模板指针移动失败，请重读");
-            }
-            // 同逻辑页只能应用一套：发布成功后把其它方案的 PUBLISHED release 标 ROLLED_BACK、
-            // 模板转 ARCHIVED。published_revision 保留为历史事实，重新发布该方案仍可回到线上。
+            // 同逻辑页只能应用一套：先把其它方案的 PUBLISHED release 标 ROLLED_BACK、模板转 ARCHIVED，
+            // 再移动本方案指针。顺序不能反：page_template 上有 uk_page_key_applied（同租户同 page_key
+            // 只允许一份 PUBLISHED 方案），先置 PUBLISHED 会与兄弟方案撞唯一键、把发布打成 409。
             // 归档不是"悄悄改库"：每个被收起的方案都投一条 offline 事件，渲染 worker 据此回收旧产物。
             List<PageModel.ArchivedSibling> archived = pages.archivePublishedSiblings(
                     template.tenantId(), template.pageKey(), template.id(), time.now());
@@ -363,6 +373,9 @@ public final class PagePublisher {
                         sibling.templateId().value(), template.tenantId(), time.now(), null,
                         new PageReleaseRequested(sibling.releaseId().value(), sibling.templateId().value(),
                                 sibling.revision(), null, false, true)));
+            }
+            if (!pages.repointPublished(next, previous == null ? null : previous.id(), template.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模板指针移动失败，请重读");
             }
         }
         return next;
@@ -379,6 +392,17 @@ public final class PagePublisher {
         return pages.releaseHistory(templateId, limit);
     }
 
+    /** 管理端读取发布历史：先按租户校验模板归属，再读 {@code page_release}；跨租户一律拒绝。 */
+    public List<PageModel.Release> history(ActiveTenant tenant, PublicId templateId, int limit) {
+        tenant.requireSameTenant(loadTemplate(tenant, templateId).tenantId());
+        return pages.releaseHistory(templateId, limit);
+    }
+
+    /** 管理端发布看板：只读本租户最近 N 条发布/回滚单。 */
+    public List<PageModel.Release> history(ActiveTenant tenant, int limit) {
+        return pages.releaseHistoryForTenant(tenant.tenantId(), limit);
+    }
+
     /** 草稿修订线元数据（最新在前，不含 schema 大字段）；跨租户访问被拒绝。 */
     public List<PageModel.RevisionSummary> revisionSummaries(ActiveTenant tenant, PublicId templateId, int limit) {
         tenant.requireSameTenant(loadTemplate(tenant, templateId).tenantId());
@@ -393,6 +417,31 @@ public final class PagePublisher {
      * 不能用草稿或历史版本冒充线上。
      */
     public record RuntimePage(String pageKey, String releaseId, int revision, String schema, Instant publishedAt) {
+    }
+
+    public record AgreementReference(String pageId, String slug, String pageKey, String name, int revision,
+                                     List<String> actionIds) {
+        public AgreementReference { actionIds = List.copyOf(actionIds); }
+    }
+
+    /** Search the online revisions in the trusted active school. The cursor advances over scanned schemes. */
+    public CursorPage<AgreementReference> agreementReferences(ActiveTenant tenant, String docKey, String cursor) {
+        require(tenant.isPlatformAdmin(), ErrorCode.ACCESS_DENIED, "需要平台管理员权限");
+        require(docKey != null && docKey.matches("^[A-Z][A-Z0-9_-]{0,63}$"), ErrorCode.VALIDATION_FAILED,
+                "无效的规则文档键");
+        require(cursor == null || (!cursor.isBlank() && cursor.length() <= 96), ErrorCode.VALIDATION_FAILED,
+                "无效的装修位置游标");
+        final int pageSize = 20;
+        List<PageModel.PublishedSchema> schemas = pages.publishedSchemas(tenant.tenantId(), cursor, pageSize + 1);
+        var references = new java.util.ArrayList<AgreementReference>();
+        for (var scheme : schemas.subList(0, Math.min(pageSize, schemas.size()))) {
+            List<String> actionIds = LowcodeSchemaPrecheck.linkedAgreementActions(scheme.schema()).get(docKey);
+            if (actionIds != null) {
+                references.add(new AgreementReference(scheme.templateId().value(), scheme.slug(), scheme.pageKey(),
+                        scheme.name(), scheme.revision(), List.copyOf(actionIds)));
+            }
+        }
+        return CursorPage.of(references, schemas.size() > pageSize ? schemas.get(pageSize - 1).slug() : null);
     }
 
     /** 按 pageKey 读取当前应用的方案；跨租户访问被拒绝。 */
@@ -445,7 +494,7 @@ public final class PagePublisher {
     private static void validateSchema(String schema) {
         require(schema != null && !schema.isBlank(), ErrorCode.VALIDATION_FAILED, "schema cannot be blank");
         require(schema.getBytes(StandardCharsets.UTF_8).length <= LowcodeSchemaPrecheck.MAX_SCHEMA_BYTES,
-                ErrorCode.VALIDATION_FAILED, "schema exceeds 256KB");
+                ErrorCode.VALIDATION_FAILED, "schema exceeds 512KB");
     }
 
     private static void require(boolean condition, ErrorCode code, String detail) {

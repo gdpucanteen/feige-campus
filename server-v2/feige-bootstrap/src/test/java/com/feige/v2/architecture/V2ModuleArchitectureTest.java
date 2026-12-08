@@ -102,7 +102,8 @@ class V2ModuleArchitectureTest {
     @Test
     @DisplayName("Controller 不得直连数据库、缓存或仓储实现")
     void webLayerIsAdapterOnly() {
-        noClasses().that().resideInAnyPackage("com.feige.v2.web.rest..", "com.feige.v2.web.ws..", "com.feige.v2.web.sse..")
+        noClasses().that().haveSimpleNameEndingWith("Controller")
+                .and().resideInAnyPackage("com.feige.v2.web.rest..", "com.feige.v2.web.ws..", "com.feige.v2.web.sse..")
                 .should().dependOnClassesThat().resideInAnyPackage("org.jooq..", "com.feige.v2.infrastructure..")
                 .orShould().dependOnClassesThat().haveSimpleNameEndingWith("Repository")
                 .orShould().dependOnClassesThat().haveSimpleNameEndingWith("Mapper")

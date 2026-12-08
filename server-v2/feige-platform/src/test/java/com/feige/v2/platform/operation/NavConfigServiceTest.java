@@ -42,6 +42,35 @@ class NavConfigServiceTest {
                 new ArrayList<>(List.of(items)), "#ffffff", "#999999", "#141414", 120, "black");
     }
 
+    /** 只覆盖少数玻璃字段，其余沿用 DEFAULT_GLASS——避免测试里复制 50 个魔法值。 */
+    private static NavConfigService.NavGlassStyle glass(
+            Integer fillOpacity, Integer blur, String fillColor,
+            Integer darkFillOpacity, Boolean enabled) {
+        NavConfigService.NavGlassStyle d = NavConfigService.DEFAULT_GLASS;
+        return new NavConfigService.NavGlassStyle(
+                enabled != null ? enabled : d.enabled(),
+                fillColor != null ? fillColor : d.fillColor(), fillOpacity,
+                d.tintColor(), d.tintOpacity(), d.materialOpacity(),
+                blur, d.saturation(),
+                d.refractionEnabled(), d.refraction(),
+                d.radius(), d.sideMargin(), d.bottomGap(),
+                d.borderWidth(), d.borderColor(), d.borderOpacity(),
+                d.highlightOpacity(),
+                d.hairlineColor(), d.hairlineOpacity(),
+                d.shadowColor(), d.shadowOpacity(), d.shadowBlur(), d.shadowY(),
+                d.activeFillColor(), d.activeFillOpacity(), d.activeBorderOpacity(),
+                d.activeRadius(), d.activeIconScale(),
+                d.createWidth(), d.createRadius(), d.createFillOpacity(),
+                d.badgeSize(), d.badgeColor(),
+                d.labelVisible(), d.labelFontSize(), d.labelWeight(),
+                d.iconLabelGap(), d.itemGap(), d.itemPaddingY(), d.itemRadius(),
+                d.darkFillColor(), darkFillOpacity != null ? darkFillOpacity : d.darkFillOpacity(),
+                d.darkTintColor(), d.darkTintOpacity(),
+                d.darkBorderColor(), d.darkBorderOpacity(),
+                d.darkHairlineColor(), d.darkHairlineOpacity(),
+                d.darkShadowColor(), d.darkShadowOpacity());
+    }
+
     static final class FakeStore implements NavConfigStore {
         NavConfigService.NavConfig row;
         long version = 0L;
@@ -99,6 +128,215 @@ class NavConfigServiceTest {
         assertThat(resolved.config().height()).isEqualTo(120);
         assertThat(resolved.config().backgroundColor()).isEqualTo("#ffffff");
         assertThat(resolved.config().borderStyle()).isEqualTo("black");
+        assertThat(resolved.config().glass().fillOpacity()).isEqualTo(12);
+        assertThat(resolved.config().glass().blur()).isEqualTo(12);
+        assertThat(resolved.config().glass().radius()).isEqualTo(60);
+        assertThat(resolved.config().glass().darkFillOpacity()).isEqualTo(26);
+        assertThat(resolved.config().glass().enabled()).isTrue();
+    }
+
+    @Test
+    @DisplayName("液态玻璃全维度：缺省补默认、自定义值原样落库、逐项文字/宽度生效")
+    void glassRoundTripAndItemOverrides() {
+        NavConfigService service = service(new FakeStore());
+        var item = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, false, 30, 120, "glow", "#FF00AA", 44, 66, 3, 55, 7, 72, "underline", 26, null, "#00AA55", "#FF8800", 22,
+                "#00CCFF", 4, "#22AA88", 5, 70);
+        var cfg = new NavConfigService.NavConfig(
+                List.of(item), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, glass(20, 8, "#FFEEDD", 33, Boolean.FALSE));
+        service.update(cfg, 0, "玻璃全维度", "admin");
+
+        var saved = service.current().config();
+        assertThat(saved.glass().fillOpacity()).isEqualTo(20);
+        assertThat(saved.glass().blur()).isEqualTo(8);
+        assertThat(saved.glass().fillColor()).isEqualTo("#FFEEDD");
+        assertThat(saved.glass().darkFillOpacity()).isEqualTo(33);
+        assertThat(saved.glass().enabled()).isFalse();
+        // 未提交的字段补默认而不是 0（否则会把玻璃调成全透明）
+        assertThat(saved.glass().radius()).isEqualTo(60);
+        assertThat(saved.glass().labelFontSize()).isEqualTo(24);
+        assertThat(saved.items().get(0).labelVisible()).isFalse();
+        assertThat(saved.items().get(0).labelFontSize()).isEqualTo(30);
+        assertThat(saved.items().get(0).slotWidth()).isEqualTo(120);
+        assertThat(saved.items().get(0).activeStyle()).isEqualTo("glow");
+        assertThat(saved.items().get(0).activeBgColor()).isEqualTo("#FF00AA");
+        assertThat(saved.items().get(0).activeBgOpacity()).isEqualTo(44);
+        assertThat(saved.items().get(0).activeBorderOpacity()).isEqualTo(66);
+        assertThat(saved.items().get(0).underlineWidth()).isEqualTo(3);
+        assertThat(saved.items().get(0).glowOpacity()).isEqualTo(55);
+        assertThat(saved.items().get(0).glowRadius()).isEqualTo(7);
+        assertThat(saved.items().get(0).idleOpacity()).isEqualTo(72);
+        assertThat(saved.items().get(0).idleStyle()).isEqualTo("underline");
+        assertThat(saved.items().get(0).idleBgOpacity()).isEqualTo(26);
+        assertThat(saved.items().get(0).idleBgColor()).isEqualTo("#00AA55");
+        assertThat(saved.items().get(0).badgeColor()).isEqualTo("#FF8800");
+        assertThat(saved.items().get(0).badgeSize()).isEqualTo(22);
+        assertThat(saved.items().get(0).activeBorderColor()).isEqualTo("#00CCFF");
+        assertThat(saved.items().get(0).activeBorderWidth()).isEqualTo(4);
+        // 未选中 pill 的描边同样是逐槽字段：颜色/粗细/透明度都要原样落库。
+        assertThat(saved.items().get(0).idleBorderColor()).isEqualTo("#22AA88");
+        assertThat(saved.items().get(0).idleBorderWidth()).isEqualTo(5);
+        assertThat(saved.items().get(0).idleBorderOpacity()).isEqualTo(70);
+    }
+
+    @Test
+    void badgeColorAndSizeCanBeSetPerSlotAndRejectInvalidValues() {
+        NavConfigService service = service(new FakeStore());
+        var item = new NavConfigService.NavItem(
+                "notifications", "通知", "notifications", null, null, null, null,
+                "/v2/pages-trade/notifications/index", false, "unread",
+                null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                "#FF8800", 22);
+        service.update(new NavConfigService.NavConfig(
+                List.of(item), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, null), 0, "红点独立色", "admin");
+        assertThat(service.current().config().items().get(0).badgeColor()).isEqualTo("#FF8800");
+        assertThat(service.current().config().items().get(0).badgeSize()).isEqualTo(22);
+
+        var badColor = new NavConfigService.NavItem(
+                "notifications", "通知", "notifications", null, null, null, null,
+                "/v2/pages-trade/notifications/index", false, "unread",
+                null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                "#FFF", null);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badColor), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, null), 1, "红点色非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("红点颜色");
+
+        var badSize = new NavConfigService.NavItem(
+                "notifications", "通知", "notifications", null, null, null, null,
+                "/v2/pages-trade/notifications/index", false, "unread",
+                null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                null, 30);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badSize), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, null), 2, "红点尺寸非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("红点尺寸");
+    }
+
+    @Test
+    void selectedIconSizeDefaultsToFollowAndKeepsExplicitValue() {
+        NavConfigService service = service(new FakeStore());
+        var explicit = new NavConfigService.NavItem(
+                "home", "首页", "home", null, 52, null, null,
+                "/v2/pages/feed/index", false, null,
+                null, null, null, null, null, null, null,
+                null, null, null, null, null, null, 84, null, null, null);
+        service.update(new NavConfigService.NavConfig(
+                List.of(explicit), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, null), 0, "选中图标尺寸", "admin");
+        assertThat(service.current().config().items().get(0).selectedIconSize()).isEqualTo(84);
+
+        var zero = new NavConfigService.NavItem(
+                "home", "首页", "home", null, 52, null, null,
+                "/v2/pages/feed/index", false, null,
+                null, null, null, null, null, null, null,
+                null, null, null, null, null, null, 0, null, null, null);
+        service.update(new NavConfigService.NavConfig(
+                List.of(zero), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, null), 1, "0 跟随未选中尺寸", "admin");
+        assertThat(service.current().config().items().get(0).selectedIconSize()).isNull();
+    }
+
+    @Test
+    @DisplayName("液态玻璃越界/非法色逐项 400，不静默夹断")
+    void glassValidationRejects() {
+        NavConfigService service = service(new FakeStore());
+        var cfg = new NavConfigService.NavConfig(
+                List.of(HOME), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, glass(20, 99, "#FFFFFF", 26, Boolean.TRUE));
+        assertThatThrownBy(() -> service.update(cfg, 0, "模糊越界", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("背景模糊");
+
+        var badColor = new NavConfigService.NavConfig(
+                List.of(HOME), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, glass(20, 8, "white", 26, Boolean.TRUE));
+        assertThatThrownBy(() -> service.update(badColor, 0, "颜色非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("玻璃填充色");
+
+        var wideSlot = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, 24, 200);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(wideSlot), "#ffffff", "#999999", "#141414", 120, "black"), 0, "槽位超宽", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("槽位宽度");
+
+        var badActiveStyle = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, null, null, "bounce", null);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badActiveStyle), "#ffffff", "#999999", "#141414", 120, "black"), 0, "形状非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("选中态样式");
+
+        var badIdle = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, null, null, "inherit", 0);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badIdle), "#ffffff", "#999999", "#141414", 120, "black"), 0, "透明度非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("未选中透明度");
+
+        var badShape = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, null, null, "pill", "#FFF", 100);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badShape), "#ffffff", "#999999", "#141414", 120, "black"), 0, "形状色非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("选中态背景色");
+
+        var badIdleShapeColor = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, null, null, "inherit", null, 16, 36, 2, 42, 5, 100, "pill", 20, null, "#FFF", null, null);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badIdleShapeColor), "#ffffff", "#999999", "#141414", 120, "black"), 0, "未选中形状色非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("未选中形状色");
+
+        var badShapeStrength = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, null, null, "pill", "#FF00AA", 120, 36, 2, 100);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badShapeStrength), "#ffffff", "#999999", "#141414", 120, "black"), 0, "浓度越界", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("胶囊底片透明度");
+
+        var badGlow = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null, true, null, null, "glow", "#FF00AA", 44, 66, 3, 120, 20, 100, "none", 20, null, null, null, null);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badGlow), "#ffffff", "#999999", "#141414", 120, "black"), 0, "光晕越界", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("光晕强度");
+
+        var badIdleBorderColor = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null,
+                true, null, null, "inherit", null, 16, 36, 2, 42, 5, 100, "pill", 20,
+                null, null, null, null, null, 1, "#FFF", 2, 36);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badIdleBorderColor), "#ffffff", "#999999", "#141414", 120, "black"), 0, "未选中描边色非法", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("未选中形状描边颜色");
+
+        var badIdleBorderWidth = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null,
+                true, null, null, "inherit", null, 16, 36, 2, 42, 5, 100, "pill", 20,
+                null, null, null, null, null, 1, null, 9, 36);
+        assertThatThrownBy(() -> service.update(new NavConfigService.NavConfig(
+                List.of(badIdleBorderWidth), "#ffffff", "#999999", "#141414", 120, "black"), 0, "未选中描边越界", "admin"))
+                .isInstanceOf(V2Exception.class).hasMessageContaining("未选中形状描边粗细");
+
+        // 缺省归一：不传描边 = 无边框 + 36% 浓度，存量配置的未选中 pill 外观不变。
+        var defaultBorder = new NavConfigService.NavItem(
+                "home", "首页", "home", null, null, null, null,
+                "/v2/pages/feed/index", false, null,
+                true, null, null, "inherit", null, 16, 36, 2, 42, 5, 100, "pill", 20,
+                null, null, null, null, null, null, null, null, null);
+        service.update(new NavConfigService.NavConfig(
+                List.of(defaultBorder), "#ffffff", "#999999", "#141414", 120, "black"), 0, "描边缺省", "admin");
+        assertThat(service.current().config().items().get(0).idleBorderWidth()).isZero();
+        assertThat(service.current().config().items().get(0).idleBorderOpacity()).isEqualTo(36);
+        assertThat(service.current().config().items().get(0).idleBorderColor()).isNull();
     }
 
     @Test
@@ -185,6 +423,29 @@ class NavConfigServiceTest {
         assertThat(service.current().config().borderStyle()).isEqualTo("white");
         var item = service.current().config().items().get(0);
         assertThat(item.color()).isEqualTo("#ff0000");
+    }
+
+    @Test
+    @DisplayName("皮肤策略：皮肤/模式白名单校验，强制 + 底栏跟随随配置落库")
+    void skinPolicyValidatedAndStored() {
+        NavConfigService service = service(new FakeStore());
+        NavConfigService.NavConfig forced = new NavConfigService.NavConfig(
+                List.of(HOME), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, NavConfigService.DEFAULT_GLASS,
+                new NavConfigService.NavSkinPolicy("ocean", "FORCED", Boolean.TRUE));
+        service.update(forced, 0, "统一海盐蓝", "admin");
+        var saved = service.current().config().skinPolicy();
+        assertThat(saved.skin()).isEqualTo("ocean");
+        assertThat(saved.policy()).isEqualTo("FORCED");
+        assertThat(saved.tabBarFollowSkin()).isTrue();
+
+        NavConfigService.NavConfig unknown = new NavConfigService.NavConfig(
+                List.of(HOME), "#ffffff", "#999999", "#141414", 120, "black",
+                null, null, null, NavConfigService.DEFAULT_GLASS,
+                new NavConfigService.NavSkinPolicy("neon", "FORCED", Boolean.TRUE));
+        assertThatThrownBy(() -> service.update(unknown, 1, "脏皮肤", "admin"))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("未知皮肤");
     }
 
     @Test

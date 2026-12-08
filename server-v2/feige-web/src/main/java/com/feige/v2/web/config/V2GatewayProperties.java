@@ -63,6 +63,7 @@ public record V2GatewayProperties(String minimumClientVersion,
             "/api/v2/campuses",
             // V109 协议/政策公开读：注册页/登录弹窗在拿到令牌前就要展示用户协议与隐私政策。
             // 服务端只回 PUBLISHED 行，DRAFT/OFFLINE 一律 404（不向匿名调用者泄漏草稿存在）。
+            "/api/v2/agreements",
             "/api/v2/agreements/",
             // M2 账号封禁申诉：封禁账号无法登录，申诉必须在拿到令牌之前提交。边界不是登录态，
             // 而是 IP 限流（auth-recovery 5/min）+ 学校公开目录校验 + 内容加密 + 不查账号存在性。

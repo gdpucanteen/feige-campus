@@ -64,11 +64,12 @@ class MediaReclaimWorkerTest {
     void reclaimsExpiredObject() {
         MediaObject expired = reclaimed("photos/expired.jpg", T0.minus(Duration.ofDays(1)));
         when(media.findReclaimable(any(), anyInt())).thenReturn(List.of(expired));
-        when(media.purge(eq(expired.id()), any())).thenReturn(1);
+        when(media.claimDeletion(eq(expired.id()), any(), any(), eq(null), any())).thenReturn(true);
+        when(media.completeDeletion(eq(expired.id()), any(), any(), eq(null))).thenReturn(true);
 
         worker.reclaim();
 
-        verify(media).purge(eq(expired.id()), any());
+        verify(media).completeDeletion(eq(expired.id()), any(), any(), eq(null));
         verify(storage).delete("photos/expired.jpg");
     }
 
@@ -77,11 +78,11 @@ class MediaReclaimWorkerTest {
     void doesNotDeleteBytesWhenPurgeLosesRace() {
         MediaObject raced = reclaimed("photos/raced.jpg", T0.minus(Duration.ofHours(1)));
         when(media.findReclaimable(any(), anyInt())).thenReturn(List.of(raced));
-        when(media.purge(eq(raced.id()), any())).thenReturn(0);
+        when(media.claimDeletion(eq(raced.id()), any(), any(), eq(null), any())).thenReturn(false);
 
         worker.reclaim();
 
-        verify(media).purge(eq(raced.id()), any());
+        verify(media).claimDeletion(eq(raced.id()), any(), any(), eq(null), any());
         verify(storage, never()).delete(any());
     }
 
@@ -90,7 +91,8 @@ class MediaReclaimWorkerTest {
     void drainsBacklogWithinOnePass() {
         when(media.findReclaimable(any(), anyInt()))
                 .thenReturn(fullBatch(), fullBatch(), fullBatch(), List.of());
-        when(media.purge(any(), any())).thenReturn(1);
+        when(media.claimDeletion(any(), any(), any(), eq(null), any())).thenReturn(true);
+        when(media.completeDeletion(any(), any(), any(), eq(null))).thenReturn(true);
 
         worker.reclaim();
 
@@ -102,7 +104,7 @@ class MediaReclaimWorkerTest {
     @DisplayName("候选全被并发删掉（回收 0）时收工而不是空转到批数上限：剩余候选留给下一轮")
     void stopsWhenNothingReclaimed() {
         when(media.findReclaimable(any(), anyInt())).thenReturn(fullBatch());
-        when(media.purge(any(), any())).thenReturn(0);
+        when(media.claimDeletion(any(), any(), any(), eq(null), any())).thenReturn(false);
 
         worker.reclaim();
 
@@ -128,7 +130,7 @@ class MediaReclaimWorkerTest {
 
         worker.reclaim();
 
-        verify(media, never()).purge(any(), any());
+        verify(media, never()).claimDeletion(any(), any(), any(), any(), any());
         verify(storage, never()).delete(any());
     }
 

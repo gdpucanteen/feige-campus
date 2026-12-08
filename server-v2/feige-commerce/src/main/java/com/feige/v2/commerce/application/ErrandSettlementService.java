@@ -171,6 +171,37 @@ final class ErrandSettlementService extends ErrandServiceSupport {
     }
 
 
+    /** 资金 worker 的异步拒绝回执：订单保持 REFUND_REQUESTED，只落订单级审计事实。 */
+    public ErrandOrder refundRejected(RefundRejection rejection) {
+        Objects.requireNonNull(rejection, "rejection");
+        Invariant.requireNonNull(rejection.ticketId(), ErrorCode.VALIDATION_FAILED, "退款被拒回执缺少工单号");
+        Invariant.requireText(rejection.businessEventId(), ErrorCode.VALIDATION_FAILED,
+                "退款被拒回执缺少 businessEventId");
+        return unitOfWork.inTransaction(() -> refundRejectedInTx(rejection));
+    }
+
+
+    private ErrandOrder refundRejectedInTx(RefundRejection rejection) {
+        ErrandOrder order = load(rejection.tenantId(), rejection.orderId());
+        if (order.paymentState() != PaymentState.REFUND_REQUESTED) {
+            return order;
+        }
+        Invariant.check(rejection.ticketId().equals(order.pendingRefundTicket()),
+                ErrorCode.VALIDATION_FAILED, "退款被拒回执工单与在途工单不一致");
+        Invariant.check(order.refundEventId(rejection.ticketId()).equals(rejection.businessEventId()),
+                ErrorCode.VALIDATION_FAILED, "退款被拒回执幂等键与在途工单不一致");
+        Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
+                reason(rejection.reason(), "跑腿退款被拒"), rejection.businessEventId(), time.now());
+        String action = overRetryWindow(order)
+                ? ACTION_REFUND_REJECTED_OVER_WINDOW : ACTION_REFUND_REJECTED;
+        audit.record(StateMove.of(action, order, order, channel, rejection.traceId()));
+        // 拒绝回执不代表退款终态：订单仍是 REFUND_REQUESTED，资金任务会按原幂等键重试。
+        // 告知发单人“处理中/平台介入”，但不能把渠道拒绝伪装成退款完成或最终失败。
+        notify(order.publisherId(), order, "errand.refund.failed");
+        return order;
+    }
+
+
     // ------------------------------------------------------------------ 取消 / 违约回退 / 退款
 
     public ErrandOrder cancel(CancelErrand command, ActiveTenant actor) {
@@ -190,6 +221,10 @@ final class ErrandSettlementService extends ErrandServiceSupport {
         commit(order, cancelled, ACTION_CANCEL, supervision, command.traceId());
         submitRemainingRefund(cancelled, supervision, command.traceId());
         compensateRiderIfPickedUp(order, cancelled, supervision, command.traceId());
+        if (command.closeKind() == ErrandCloseKind.ADMIN_CANCEL) {
+            // 管理端人工终止会改变双方履约/资金预期；用户本人主动取消则不制造冗余自通知。
+            notifyBroadcast(cancelled, "errand.order.admin-cancelled");
+        }
         return cancelled;
     }
 
@@ -278,10 +313,7 @@ final class ErrandSettlementService extends ErrandServiceSupport {
      */
     private void compensateRiderIfPickedUp(ErrandOrder before, ErrandOrder closed, Supervision supervision,
                                            String traceId) {
-        if (!before.orderState().pickedUpOrLater() || before.riderId() == null) {
-            return;
-        }
-        if (!before.coveredBySource() && !before.sellerAdvance()) {
+        if (!before.compensatesRiderOnCancel()) {
             return;
         }
         Money compensation = riderCompensationOf(before);

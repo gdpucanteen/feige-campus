@@ -20,20 +20,34 @@ public interface SecondhandOrderRepository {
 
     Optional<SecondhandOrder> findById(PublicId orderId);
 
-    /** 租户内读取：跨校访问必须走显式的平台视图方法，避免遗漏隔离。 */
+    /** 租户内读取：持久化适配器必须在 SQL 限定 id/tenant；跨校与不存在统一返回空。 */
     default Optional<SecondhandOrder> findByIdInTenant(PublicId orderId, long tenantId) {
-        return findById(orderId).filter(order -> {
-            if (order.tenantId() != tenantId) {
-                throw ErrorCode.TENANT_MISMATCH.of("订单 " + orderId + " 不属于租户 " + tenantId);
-            }
-            return true;
-        });
+        return findById(orderId).filter(order -> order.tenantId() == tenantId);
+    }
+
+    /** Tenant-scoped locking read for cross-domain workflows that must serialize with source invalidation. */
+    default Optional<SecondhandOrder> findByIdInTenantForUpdate(PublicId orderId, long tenantId) {
+        return findByIdInTenant(orderId, tenantId);
     }
 
     /** 插入新单；主键或订单号冲突返回 false，由上层按幂等重放处理。 */
     boolean insert(SecondhandOrder order);
 
     boolean compareAndSet(SecondhandOrder next, TradeOrderState expectedState, long expectVersion);
+
+    /** 同一买家在本校的下单事务串行，直到事务完成才释放。 */
+    default void lockBuyerReservations(long tenantId, PublicId buyerId) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("买家库存占用锁未配置");
+    }
+
+    /** 已占用且尚未开始履约的库存数量，作新订单准入使用。 */
+    default long activeReservationUnits(long tenantId, PublicId buyerId) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("买家库存占用统计未配置");
+    }
+
+    default boolean hasBuyerCancellationAfter(long tenantId, PublicId buyerId, PublicId listingId, Instant cutoff) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("买家取消记录查询未配置");
+    }
 
     Optional<SecondhandOrder> findByOrderNo(long tenantId, String orderNo);
 
@@ -50,6 +64,11 @@ public interface SecondhandOrderRepository {
         // 保守默认：未接线时一律判"不是当事人"（拒绝开启会话），而不是静默放行；真实实现见
         // JooqSecondhandOrderRepository，本默认仅供测试替身兜底。
         return false;
+    }
+
+    /** 商品仍有待付款、待履约、待退款或有未结仲裁的平台订单。 */
+    default boolean hasPendingOrderForListing(long tenantId, PublicId listingId) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("商品当前订单检查未配置");
     }
 
     /**
@@ -98,6 +117,11 @@ public interface SecondhandOrderRepository {
 
     /** 未付款超时扫描：按创建时间游标推进，禁用 offset 分页避免边扫边漏。 */
     CursorPage<SecondhandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit);
+
+    /** 免费赠送领取超时：按学校节点设置在数据库端精确筛选并返回不可变扫描截止事实。 */
+    CursorPage<FreeGiftClaimCandidate> findDueFreeGiftClaims(Instant now, String cursor, int limit);
+
+    record FreeGiftClaimCandidate(SecondhandOrder order, Instant deadline) { }
 
     /**
      * 管理端用户行为时间线：该买家参与的全部二手订单，按 ID 倒序（最新在前）游标翻页。

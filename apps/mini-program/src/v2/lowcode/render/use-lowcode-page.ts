@@ -16,7 +16,7 @@ import { createRuntimePageStore, type RuntimeTransport } from '../runtime/runtim
 import { applyOverlaysToNodes, type DegradePlan, type OverlayMap } from './apply-overlays'
 import type { LowcodeThemeTokens } from './tokens'
 import { resolveThemeTokens } from './theme'
-import { TRANSACTION_ENTRY_IDENTITY_SOURCES } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
+import { LOWCODE_SCHEMA_LIMITS, TRANSACTION_ENTRY_IDENTITY_SOURCES } from '../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 type LowcodeComponentNode = components['schemas']['LowcodeComponentNode']
@@ -33,6 +33,11 @@ export interface LowcodePageDeps {
   routeContext?: Record<string, string>
   /** 覆盖主题；缺省按 schema.themeRef 解析 */
   themeRef?: string
+  /**
+   * 渲染问题上报钩子。宿主页应传入 {@link reportRenderError}（POST /api/v2/client/errors，
+   * errorType=RENDER_ERROR）；单测可注入假函数，且不强行引入 Taro 依赖。
+   */
+  onRenderIssue?: (issue: { kind: string; message: string }, context: { pageKey: string; releaseId: string | null }) => void
 }
 
 export interface BoundNodeView {
@@ -56,8 +61,11 @@ export type LowcodePageStatus = 'loading' | 'loaded' | 'fallback-stale' | 'fallb
  * 超出即截断渲染 + 埋点 + issue 可见上报（失败可见，不崩溃、不静默吞）。
  */
 export const LOWCODE_RENDER_LIMITS = {
-  /** 渲染端总节点上限（容错余量：schema 校验 100/region，多区域场景放宽到 500） */
-  MAX_RENDER_NODES: 500,
+  /**
+   * 渲染端总节点上限：与契约 MAX_NODES_TOTAL 同源，避免“发布校验通过 1000 节点、
+   * 线上只渲染 500”这种合法页面被静默截断。渲染端仍需独立防线，但不再比契约更严。
+   */
+  MAX_RENDER_NODES: LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL,
   /** 渲染端嵌套深度上限（容错余量：schema 校验 4，预览草稿编辑中可能临时更深） */
   MAX_RENDER_DEPTH: 8,
 }
@@ -124,7 +132,8 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
   const renderIssues = ref<string[]>([])
   const loadingData = ref(false)
 
-  const theme = computed<LowcodeThemeTokens>(() => resolveThemeTokens(deps.themeRef ?? page.value?.themeRef))
+  /** 解析出的主题表；「跟随小程序皮肤」为 undefined（壳不写任何 `--feige-*` 覆盖）。 */
+  const theme = computed<LowcodeThemeTokens | undefined>(() => resolveThemeTokens(deps.themeRef ?? page.value?.themeRef))
 
   /** 页面级表单字段收集：form-input/address-picker 输入实时写入，form-submit 动作读取并预填原生页。 */
   const formValues = ref<Record<string, string>>({})
@@ -409,18 +418,42 @@ export function useLowcodePage(pageKey: string, deps: LowcodePageDeps) {
   /**
    * 动作执行：item 只来自数据列表行的现场点击（可信取数结果），routeContext 只来自
    * 页面路由参数；两者都不接受宿主以外传入的任意对象，解析后仍走同一套参数白名单。
+   *
+   * 异步动作（settings-save）返回 pending promise：这里把 actionId 标记为进行中，
+   * 渲染层据此显示 loading/aria-busy；promise settle 后必复位。计数用 Map 而不是 Set，
+   * 避免同一动作并发两次时先结束的那次把另一次的 loading 提前清掉。
    */
+  const pendingActionIds = ref<ReadonlySet<string>>(new Set())
+  const pendingActionCounts = new Map<string, number>()
+
+  function setActionPending(actionId: string, delta: 1 | -1): void {
+    const next = Math.max(0, (pendingActionCounts.get(actionId) ?? 0) + delta)
+    if (next === 0) pendingActionCounts.delete(actionId)
+    else pendingActionCounts.set(actionId, next)
+    pendingActionIds.value = new Set(pendingActionCounts.keys())
+  }
+
   function runAction(actionId: string, item?: Record<string, unknown>): ActionResult | null {
-    return runner?.run(actionId, { item, routeContext: deps.routeContext }) ?? null
+    const result = runner?.run(actionId, { item, routeContext: deps.routeContext }) ?? null
+    if (result?.pending) {
+      setActionPending(actionId, 1)
+      void result.pending.finally(() => setActionPending(actionId, -1))
+    }
+    return result
   }
 
   function reportRenderIssue(issue: { kind: string; message: string }): void {
     renderIssues.value.push(`[${issue.kind}] ${issue.message}`)
+    try {
+      deps.onRenderIssue?.(issue, { pageKey, releaseId: releaseId.value })
+    } catch {
+      // 上报链路不能反过来打断渲染；issue 已在本地数组可见。
+    }
   }
 
   return {
     status, releaseId, page, theme, regions, dataErrors, renderIssues, loadingData,
-    formValues, setFormField,
+    formValues, setFormField, pendingActionIds,
     refresh, loadMore, runAction, reportRenderIssue,
   }
 }

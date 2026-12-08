@@ -6,17 +6,17 @@
     "bgTxtStyle": "dark",
     "tabBgColor": "#ffffff",
     "tabBorderStyle": "white",
-    "tabFontColor": "#8E8E93",
+    "tabFontColor": "#767676",
     "tabSelectedFontColor": "#000000"
   },
   "dark": {
-    "navBgColor": "#1c1c1c",
+    "navBgColor": "#101010",
     "navTxtStyle": "white",
     "bgColor": "#101010",
     "bgTxtStyle": "light",
-    "tabBgColor": "#1c1c1c",
+    "tabBgColor": "#101010",
     "tabBorderStyle": "black",
-    "tabFontColor": "#8a8a8a",
+    "tabFontColor": "#878787",
     "tabSelectedFontColor": "#ffffff"
   }
 }

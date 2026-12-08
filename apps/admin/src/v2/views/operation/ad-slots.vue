@@ -107,7 +107,11 @@ async function submitCreate(): Promise<void> {
   }
 }
 
+/** 在途动作所在行的 id：该行的激活/暂停按钮在途禁用，防止同一行动作未落就再次点击。 */
+const actingId = ref('')
+
 async function changeState(row: AdminAdSlotView, action: 'activate' | 'pause'): Promise<void> {
+  if (actingId.value !== '') return // 已有行动作在途：重入直接返回
   // M8：上线/暂停是影响线上投放的状态翻转，先确认再发请求，避免误点暂停正在跑的广告。
   try {
     await ElMessageBox.confirm(
@@ -122,6 +126,7 @@ async function changeState(row: AdminAdSlotView, action: 'activate' | 'pause'): 
   } catch {
     return // 用户取消/关闭
   }
+  actingId.value = row.id
   try {
     await (action === 'activate' ? activateAdSlot(row.id) : pauseAdSlot(row.id))
     ElMessage.success(action === 'activate' ? t('admin.v2.adSlots.activated') : t('admin.v2.adSlots.paused'))
@@ -134,11 +139,13 @@ async function changeState(row: AdminAdSlotView, action: 'activate' | 'pause'): 
       return
     }
     ElMessage.error(describeFailure(cause))
+  } finally {
+    actingId.value = ''
   }
 }
 
 defineExpose({
-  list, form, createVisible, creating, visibleColumns,
+  list, form, createVisible, creating, visibleColumns, actingId,
   stateTag, stateLabel, asSlot, refresh, submitCreate, changeState,
 })
 
@@ -216,10 +223,12 @@ onMounted(() => {
         <el-table-column fixed="right" :label="t('admin.v2.adSlots.colAction')" width="150">
           <template #default="{ row }">
             <el-button v-if="asSlot(row).state !== 'ACTIVE'" link type="success"
+              :disabled="list.busy.value || actingId === asSlot(row).id"
               @click="changeState(asSlot(row), 'activate')">
               {{ t('admin.v2.adSlots.actionActivate') }}
             </el-button>
             <el-button v-if="asSlot(row).state === 'ACTIVE'" link type="warning"
+              :disabled="list.busy.value || actingId === asSlot(row).id"
               @click="changeState(asSlot(row), 'pause')">
               {{ t('admin.v2.adSlots.actionPause') }}
             </el-button>

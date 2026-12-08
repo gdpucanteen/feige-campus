@@ -235,10 +235,14 @@ describe('v2 我的收藏 · 夹内条目', () => {
     wrapper.unmount()
   })
 
-  it('条目跳转：CONTENT 进详情页；LISTING 进二手商品视图；其余类型暂无出口不导航', async () => {
+  it('条目跳转：CONTENT 进详情页；LISTING 进二手商品视图；COURSE 进课程详情页', async () => {
     contentApi.listFavoriteFolders.mockResolvedValue({ items: [folder('f-1')], nextCursor: null, hasMore: false })
     contentApi.listFavoriteItems.mockResolvedValue({
-      items: [item('fi-1'), item('fi-2', { targetType: 'LISTING', targetId: 'ls-9' })],
+      items: [
+        item('fi-1'),
+        item('fi-2', { targetType: 'LISTING', targetId: 'ls-9' }),
+        item('fi-3', { targetType: 'COURSE', targetId: 'co-9' }),
+      ],
       nextCursor: null,
       hasMore: false,
     })
@@ -251,16 +255,20 @@ describe('v2 我的收藏 · 夹内条目', () => {
     await flushPromises()
     // openItem 未在 defineExpose 暴露（内部函数），从卡片 tap 事件驱动
     const rows = wrapper.findAll('.v2-fav__item-main')
-    expect(rows.length).toBe(2)
+    expect(rows.length).toBe(3)
     await rows[0]!.trigger('tap')
     await rows[1]!.trigger('tap')
-    // CONTENT 进内容详情；LISTING 进二手交易页商品视图（#7 收藏商品放开后的落地页）
-    expect(taro.navigateTo).toHaveBeenCalledTimes(2)
+    await rows[2]!.trigger('tap')
+    // CONTENT 进内容详情；LISTING 进二手交易页商品视图；COURSE 与校园页课程卡同参（?id=）直达课程详情页
+    expect(taro.navigateTo).toHaveBeenCalledTimes(3)
     expect(taro.navigateTo).toHaveBeenCalledWith(
       expect.objectContaining({ url: expect.stringContaining('/v2/pages/content-detail/index?id=target-fi-1') }),
     )
     expect(taro.navigateTo).toHaveBeenCalledWith(
       expect.objectContaining({ url: expect.stringContaining('/v2/pages-trade/secondhand-order/index?listingId=ls-9') }),
+    )
+    expect(taro.navigateTo).toHaveBeenCalledWith(
+      expect.objectContaining({ url: expect.stringContaining('/v2/pages-trade/course/index?id=co-9') }),
     )
     expect(contentApi.listFavoriteItems).toHaveBeenCalled()
     wrapper.unmount()

@@ -106,6 +106,42 @@ class V2CommentControllerTest {
     }
 
     @Test
+    @DisplayName("本人历史匿名评论接口只输出私有处置字段，不泄露真实作者身份")
+    void listsMyLegacyAnonymousComments() throws Exception {
+        when(comments.myLegacyAnonymousComments(any(), isNull(), eq(20))).thenReturn(new CursorPage<>(List.of(
+                new CommentApplicationService.LegacyAnonymousCommentView(COMMENT_ID, CONTENT_ID, PARENT_ID,
+                        PARENT_ID, "旧匿名回复内容", CommentStatus.VISIBLE, CREATED_AT)), "next-comment", true));
+
+        mvc.perform(get("/api/v2/comments/me/legacy-anonymous")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(COMMENT_ID.value()))
+                .andExpect(jsonPath("$.items[0].contentId").value(CONTENT_ID.value()))
+                .andExpect(jsonPath("$.items[0].parentId").value(PARENT_ID.value()))
+                .andExpect(jsonPath("$.items[0].body").value("旧匿名回复内容"))
+                .andExpect(jsonPath("$.items[0].status").value("VISIBLE"))
+                .andExpect(jsonPath("$.items[0].authorId").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").value("next-comment"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        verify(comments).myLegacyAnonymousComments(any(), isNull(), eq(20));
+    }
+
+    @Test
+    @DisplayName("实名重发路由要求幂等键且仅提交源评论 ID，由领域验证作者与学校")
+    void republishesLegacyAnonymousCommentThroughDedicatedCommand() throws Exception {
+        when(comments.republishLegacyAnonymous(any(), eq(COMMENT_ID))).thenReturn(comment(PARENT_ID, null));
+
+        mvc.perform(post("/api/v2/comments/{id}/legacy-republish", COMMENT_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "legacy-republish-0001"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(PARENT_ID.value()))
+                .andExpect(jsonPath("$.parentId").doesNotExist());
+
+        verify(comments).republishLegacyAnonymous(any(), eq(COMMENT_ID));
+    }
+
+    @Test
     @DisplayName("GET 评论线随行下发 replyAuthors 预览：领域暴露口径原样翻译，verification 不填；无预览时缺席")
     void carriesReplyAuthorsPreview() throws Exception {
         PublicId replier = PublicId.random();
@@ -199,24 +235,29 @@ class V2CommentControllerTest {
     }
 
     @Test
-    @DisplayName("POST /contents/{id}/comments 匿名发言：作者标识用领域给的别名，handle 也是领域侧文案")
-    void postsAnonymousComment() throws Exception {
-        CommentApplicationService.CommentView masked = new CommentApplicationService.CommentView(
-                COMMENT_ID, CONTENT_ID, null, COMMENT_ID, "匿名吐槽", EXPOSED_AUTHOR, "认证用户", true,
-                CommentStatus.VISIBLE, false, null, 0, null, null, CREATED_AT);
-        when(comments.post(any(), any(), any(), anyBoolean(), isNull())).thenReturn(masked);
-
+    @DisplayName("POST /contents/{id}/comments 拒绝旧客户端匿名评论")
+    void rejectsAnonymousComment() throws Exception {
         mvc.perform(post("/api/v2/contents/{id}/comments", CONTENT_ID.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
                         .content("{\"body\":\"匿名吐槽\",\"anonymous\":true}"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.author.authorId").value(EXPOSED_AUTHOR.value()))
-                .andExpect(jsonPath("$.author.handle").value("认证用户"))
-                .andExpect(jsonPath("$.author.masked").value(true));
+                .andExpect(status().isBadRequest());
 
-        verify(comments).post(any(), eq(CONTENT_ID), eq("匿名吐槽"), eq(true), isNull());
+        verifyNoInteractions(comments);
+    }
+
+    @Test
+    @DisplayName("POST /comments/{id}/replies 在 Web 边界拒绝匿名回复")
+    void rejectsAnonymousReply() throws Exception {
+        mvc.perform(post("/api/v2/comments/{id}/replies", PARENT_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"body\":\"匿名回复\",\"anonymous\":true}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(comments);
     }
 
     @Test

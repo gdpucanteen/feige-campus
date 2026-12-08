@@ -31,6 +31,7 @@ import com.feige.v2.web.config.V2ValueJsonModule;
 import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.SerializationFeature;
@@ -54,10 +55,38 @@ final class V2AdminEndpointHarness {
     private V2AdminEndpointHarness() {
     }
 
+    static ErrandFundsGuard funds(com.feige.v2.platform.operation.ApprovalApplicationService approvals,
+                                  com.feige.v2.identity.application.AdminMfaService mfa,
+                                  com.feige.v2.identity.port.AuditTrailPort audit) {
+        var permissions = mock(com.feige.v2.identity.application.AdminPermissionService.class);
+        when(permissions.effectivePermissions(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            ActiveTenant actor = call.getArgument(0);
+            return new com.feige.v2.identity.application.AdminPermissionService.EffectivePermissions(
+                    com.feige.v2.identity.application.AdminPermissionCatalog.builtInKeys(actor.role()),
+                    "BUILTIN", null, null);
+        });
+        var orders = mock(com.feige.v2.commerce.port.ErrandOrderRepository.class);
+        var paidOrder = mock(com.feige.v2.commerce.domain.errand.ErrandOrder.class);
+        when(paidOrder.paymentState()).thenReturn(com.feige.v2.commerce.domain.support.PaymentState.PAID);
+        when(orders.findByIdInTenant(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(Optional.of(paidOrder));
+        when(orders.findByIdInTenantForUpdate(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(Optional.of(paidOrder));
+        return new ErrandFundsGuard(permissions, new com.feige.v2.commerce.application.ErrandAdminOrderAccess(orders), mfa, approvals,
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough(), audit, TimeProvider.fixed(T0), mock(ErrandFundsImpactService.class),
+                mock(com.feige.v2.commerce.port.ErrandImpactReadPort.class),
+                new com.feige.v2.web.config.V2ApprovalJson(tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build()),
+                mock(com.feige.v2.commerce.port.ErrandActionReceiptRepository.class));
+    }
+
     static TenantApplicationService tenants() {
         TenantApplicationService tenants = mock(TenantApplicationService.class);
         when(tenants.authenticate("admin-token"))
                 .thenReturn(new AuthenticatedRequest(admin(TENANT_A), claims(ADMIN, TENANT_A, ActorRole.SCHOOL_ADMIN)));
+        when(tenants.authenticate("platform-token"))
+                .thenReturn(new AuthenticatedRequest(
+                        new ActiveTenant(ADMIN, TENANT_A, TENANT_A, ActorRole.PLATFORM_ADMIN, 1L, null),
+                        claims(ADMIN, TENANT_A, ActorRole.PLATFORM_ADMIN)));
         when(tenants.authenticate("student-token"))
                 .thenReturn(new AuthenticatedRequest(student(TENANT_A), claims(STUDENT, TENANT_A, ActorRole.STUDENT)));
         when(tenants.authenticate("stale-token"))
@@ -74,17 +103,24 @@ final class V2AdminEndpointHarness {
      * 一个测试类需要在同一 standalone MockMvc 里保留原 HTTP 端点全集（路径不变 ⇒ 用例不变）。
      */
     static MockMvc mvcAll(TenantApplicationService tenants, Object... controllers) {
+        return mvcWithPermissions(tenants, null, controllers);
+    }
+
+    static MockMvc mvcWithPermissions(TenantApplicationService tenants,
+            org.springframework.web.servlet.HandlerInterceptor permissions, Object... controllers) {
         JsonMapper viewMapper = JsonMapper.builder()
                 .addModule(new V2ValueJsonModule())
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
                 .build();
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
-        return MockMvcBuilders.standaloneSetup(controllers)
+        var builder = MockMvcBuilders.standaloneSetup(controllers)
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
-                .addFilters(new TraceIdFilter(), authentication)
-                .build();
+                .addFilters(new TraceIdFilter(), authentication);
+        if (permissions != null) builder.addInterceptors(permissions);
+        return builder.build();
     }
 
     static ActiveTenant admin(long tenantId) {
@@ -158,6 +194,22 @@ final class V2AdminEndpointHarness {
         public CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
                                                                           PublicId cursor, int limit,
                                                                           AuditFilter filter) {
+            return new CursorPage<>(List.of(), null, false);
+        }
+
+        @Override
+        public CursorPage<OperationAuditEntry> listByTarget(long tenantId, String targetType, PublicId targetId,
+                                                            PublicId cursor, int limit, AuditFilter filter) {
+            return new CursorPage<>(List.of(), null, false);
+        }
+
+        @Override
+        public CursorPage<OperationAuditEntry> listByTargetVisibleToPlatformAdmin(long actorTenantId,
+                                                                                  String targetType,
+                                                                                  PublicId targetId,
+                                                                                  PublicId cursor,
+                                                                                  int limit,
+                                                                                  AuditFilter filter) {
             return new CursorPage<>(List.of(), null, false);
         }
 

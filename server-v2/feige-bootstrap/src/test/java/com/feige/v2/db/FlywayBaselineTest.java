@@ -71,7 +71,8 @@ class FlywayBaselineTest {
     @DisplayName("BINARY(16) 主键表的第一列必须是 id 或明确的业务复合键")
     void idColumnsAreBinaryUuid() {
         for (Map.Entry<String, String> entry : tables.entrySet()) {
-            String definition = entry.getValue();
+            // 反引号只是标识符转义：先脱掉再判列名，否则 `author_id` BINARY(16) 会因为名字后面的反引号漏判
+            String definition = entry.getValue().replace("`", "");
             if (definition.contains("BINARY(16)")) {
                 assertThat(definition)
                         .as("表 %s 含 UUID 列", entry.getKey())
@@ -130,9 +131,19 @@ class FlywayBaselineTest {
             String sql = Files.readString(file).replaceAll("(?m)^\\s*--.*$", "");
             Matcher matcher = CREATE_TABLE.matcher(sql);
             while (matcher.find()) {
+                if (version == 274 && "secondhand_campaign_subsidy_restoration_job".equals(matcher.group(1))) {
+                    assertThat(content)
+                            .as("U274 必须用 fail-closed 约束保留恢复任务历史，不能 DROP 资金审计事实")
+                            .contains("chk_campaign_subsidy_v274_jobs_empty")
+                            .contains("CHECK (tenant_id = 0)")
+                            .doesNotContainPattern("(?is)DROP\\s+TABLE\\s+IF\\s+EXISTS\\s+`?"
+                                    + Pattern.quote(matcher.group(1)) + "`?");
+                    continue;
+                }
                 assertThat(content)
                         .as("U%d 未 DROP 该迁移建的表 %s", version, matcher.group(1))
-                        .containsIgnoringCase("DROP TABLE IF EXISTS `" + matcher.group(1) + "`");
+                        .containsPattern("(?is)DROP\\s+TABLE\\s+IF\\s+EXISTS\\s+`?"
+                                + Pattern.quote(matcher.group(1)) + "`?");
             }
         }
     }

@@ -187,6 +187,11 @@ public final class ContentFixtures {
             return new CommandContext(tenant, verification, verificationSchool,
                     IdempotencyKey.of(idempotencyValue), "trace-1");
         }
+
+        /** 换一把幂等键（同一账号的新动作）：join→quit→rejoin 这类动作序列各自独立命令。 */
+        public CommandFixture withIdempotencyKey(String value) {
+            return new CommandFixture(actorId, role, tenantId, verification, verificationSchool, value);
+        }
     }
 
     public static final String AUTHOR_ID = "01991306-7c39-7000-8000-0000000000a1";

@@ -1,5 +1,6 @@
 {
   "ai": {
+    "@review": "needs-native-review",
     "chat": "AI チャット",
     "search": "AI 検索",
     "examine": "AI クイズ",

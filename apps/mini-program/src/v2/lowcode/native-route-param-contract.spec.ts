@@ -118,7 +118,9 @@ function sourcePathOf(miniProgram: string): string {
 }
 
 const nativeRoutes = LOWCODE_PAGE_ROUTES.filter(
-  (route) => route.miniProgram !== undefined && route.miniProgram !== LOWCODE_HOST,
+  (route) => route.miniProgram !== undefined && route.miniProgram !== LOWCODE_HOST
+    // `*-slot` 是原生页内部顶部运营位：随宿主页同路径，但不作为导航目标、也不消费路由参数。
+    && !route.pageKey.endsWith('-slot'),
 )
 
 describe('原生路由 allowedParams 与宿主页真实读参一致', () => {

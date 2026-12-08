@@ -24,7 +24,7 @@
         <h4>{{ t('admin.v2.errandConfig.publishedTitle') }}</h4>
         <el-descriptions v-if="published" :column="3" border>
           <el-descriptions-item :label="t('admin.v2.errandConfig.descVersion')">v{{ published.version }}</el-descriptions-item>
-          <el-descriptions-item :label="t('admin.v2.errandConfig.descPublishedAt')">{{ published.publishedAt || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.errandConfig.descPublishedAt')">{{ formatRfc3339(published.publishedAt) || '—' }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errandConfig.descChecksum')">{{ published.checksum || '—' }}</el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errandConfig.descPickupEvidence')">
             {{ evidenceText(published.payload.pickupEvidenceReq, published.payload.pickupEvidenceMin,
@@ -47,13 +47,13 @@
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errandConfig.descFeeBounds')">
             {{ t('admin.v2.errandConfig.feeBoundsInline', {
-              minYuan: (published.payload.minFeeMinor / 100).toFixed(2),
-              maxYuan: (published.payload.maxFeeMinor / 100).toFixed(2) }) }}
+              minYuan: formatMoneyMinor(published.payload.minFeeMinor, published.payload.currency),
+              maxYuan: formatMoneyMinor(published.payload.maxFeeMinor, published.payload.currency) }) }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errandConfig.descQuote')">
             {{ t('admin.v2.errandConfig.quoteInline', {
-              baseYuan: (published.payload.quoteBaseFeeMinor / 100).toFixed(2),
-              perKmYuan: (published.payload.quotePerKmFeeMinor / 100).toFixed(2) }) }}
+              baseYuan: formatMoneyMinor(published.payload.quoteBaseFeeMinor, published.payload.currency),
+              perKmYuan: formatMoneyMinor(published.payload.quotePerKmFeeMinor, published.payload.currency) }) }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.errandConfig.descWindows')">
             {{ t('admin.v2.errandConfig.windowsInline', {
@@ -85,7 +85,7 @@
               ? t('admin.v2.errandConfig.urgeLimitInline', { n: published.payload.urgeMaxPerOrder })
               : t('admin.v2.errandConfig.urgeUnlimited') }}
             {{ published.payload.itemValueCeilingMinor > 0
-              ? t('admin.v2.errandConfig.itemValueInline', { yuan: (published.payload.itemValueCeilingMinor / 100).toFixed(0) })
+              ? t('admin.v2.errandConfig.itemValueInline', { yuan: formatMoneyMinor(published.payload.itemValueCeilingMinor, published.payload.currency) })
               : t('admin.v2.errandConfig.itemValueClosed') }}
           </el-descriptions-item>
         </el-descriptions>
@@ -98,7 +98,7 @@
           </el-table-column>
           <el-table-column prop="changeReason" :label="t('admin.v2.errandConfig.colChangeReason')" min-width="180" />
           <el-table-column :label="t('admin.v2.errandConfig.colEffectiveAt')" min-width="160">
-            <template #default="{ row }">{{ row.effectiveAt || '—' }}</template>
+            <template #default="{ row }">{{ formatRfc3339(row.effectiveAt) || '—' }}</template>
           </el-table-column>
           <el-table-column fixed="right" :label="t('admin.v2.common.colActions')" width="120">
             <template #default="{ row }">
@@ -304,62 +304,6 @@
       </template>
     </el-dialog>
 
-    <!-- V164 二手闲置跑腿计价：按重量档位预设价，呼叫直接用；佣金已含在价里，不再分摊 -->
-    <el-card class="v2-errand-config__fee-sharing">
-      <template #header>
-        <div class="v2-errand-config__bar">
-          <span class="v2-errand-config__title">{{ t('admin.v2.errandConfig.shPricingTitle') }}</span>
-          <span class="v2-errand-config__note-inline">
-            {{ t('admin.v2.errandConfig.shPricingRevision', { n: shPricing?.revision ?? 0 }) }}
-          </span>
-        </div>
-      </template>
-
-      <p class="v2-errand-config__note">{{ t('admin.v2.errandConfig.shPricingNote') }}</p>
-
-      <el-form label-width="208px">
-        <el-form-item :label="t('admin.v2.errandConfig.shPricingEnabled')">
-          <el-switch v-model="shPricingForm.enabled" />
-          <div class="v2-errand-config__hint">{{ t('admin.v2.errandConfig.shPricingEnabledHint') }}</div>
-        </el-form-item>
-        <el-form-item :label="t('admin.v2.errandConfig.shPricingBearer')">
-          <el-radio-group v-model="shPricingForm.defaultFeeBearer">
-            <el-radio value="SELLER">{{ t('admin.v2.errandConfig.shPricingBearerSeller') }}</el-radio>
-            <el-radio value="BUYER">{{ t('admin.v2.errandConfig.shPricingBearerBuyer') }}</el-radio>
-          </el-radio-group>
-          <div class="v2-errand-config__hint">{{ t('admin.v2.errandConfig.shPricingBearerHint') }}</div>
-        </el-form-item>
-
-        <!-- 档位表：一行一档，重量上限按克填（克是唯一单位，避免 kg/g 换算出小数误差） -->
-        <el-form-item :label="t('admin.v2.errandConfig.shPricingTiers')">
-          <div class="v2-errand-config__tiers">
-            <div v-for="(tier, index) in shPricingForm.tiers" :key="index" class="v2-errand-config__tier-row">
-              <span class="v2-errand-config__preview-label">
-                {{ t('admin.v2.errandConfig.shPricingTierNo', { n: index + 1 }) }}
-              </span>
-              <el-input-number v-model="tier.maxWeightGrams" :min="1" :max="1000000" :step="500" />
-              <span class="v2-errand-config__preview-label">{{ t('admin.v2.errandConfig.shPricingTierUnitGrams') }}</span>
-              <el-input-number v-model="tier.feeYuan" :min="0.01" :max="200" :precision="2" :step="1" />
-              <span class="v2-errand-config__preview-label">{{ t('admin.v2.errandConfig.shPricingTierUnitYuan') }}</span>
-              <el-button link type="danger" @click="removeTier(index)">
-                {{ t('admin.v2.errandConfig.shPricingTierRemove') }}
-              </el-button>
-            </div>
-            <el-button link type="primary" :disabled="shPricingForm.tiers.length >= 8" @click="addTier">
-              {{ t('admin.v2.errandConfig.shPricingTierAdd') }}
-            </el-button>
-            <div class="v2-errand-config__hint">{{ t('admin.v2.errandConfig.shPricingTiersHint') }}</div>
-          </div>
-        </el-form-item>
-
-        <el-form-item>
-          <el-button type="primary" :loading="shPricingSaving" @click="saveShPricing">
-            {{ t('admin.v2.errandConfig.shPricingSave') }}
-          </el-button>
-          <span v-if="shPricingError" class="v2-errand-config__phase--error">{{ shPricingError }}</span>
-        </el-form-item>
-      </el-form>
-    </el-card>
   </div>
 </template>
 
@@ -367,18 +311,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
+import { V2ApiError } from '@/v2/api/client'
 import {
   cancelScheduledErrandConfig,
   createErrandConfigDraft,
   getErrandConfig,
-  getSecondhandErrandPricing,
   publishErrandConfig,
   rollbackErrandConfig,
-  saveSecondhandErrandPricing,
 } from '@/v2/api/admin'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 // 试算结果按分回、按元展示：与页面其余金额同一套格式化，避免两处小数位不一致
-import { isUuidV7, formatRfc3339 } from '../shared/format'
+import { formatMoneyMinor, formatRfc3339, isUuidV7 } from '../shared/format'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -407,19 +350,6 @@ const published = ref<ConfigView | null>(null)
 const scheduled = ref<ConfigView[]>([])
 const drafts = ref<ConfigView[]>([])
 const history = ref<ConfigView[]>([])
-
-/**
- * V164 二手闲置跑腿价目表：表单里金额按元、重量按克（克是唯一单位，避免 kg/g 换算出小数误差）。
- * 档位顺序由页面维护为"按重量升序"，服务端仍会再校验一次递增（填错必须 400 让人看见）。
- */
-const shPricing = ref<Schemas['AdminSecondhandErrandPricingConfig'] | null>(null)
-const shPricingForm = ref({
-  enabled: true,
-  defaultFeeBearer: 'SELLER' as 'SELLER' | 'BUYER',
-  tiers: [] as Array<{ maxWeightGrams: number; feeYuan: number }>,
-})
-const shPricingSaving = ref(false)
-const shPricingError = ref('')
 
 const draftOpen = ref(false)
 
@@ -562,84 +492,6 @@ async function reload() {
     errorText.value = describeLoadFailure(error)
     phase.value = 'error'
   }
-  // V164：价目表独立读取，失败不拖垮配置中心（两者存储与版本链完全独立）。
-  await reloadShPricing()
-}
-
-/**
- * 价目表读取（缺行 = 缺省价目表：≤1kg ¥3 / ≤3kg ¥5 / ≤5kg ¥8、默认卖家承担、超重转人工；
- * 不要把 revision=0 显示成"未启用"）。
- */
-async function reloadShPricing() {
-  try {
-    const view = await getSecondhandErrandPricing()
-    shPricing.value = view
-    shPricingForm.value = {
-      enabled: view.enabled,
-      defaultFeeBearer: view.defaultFeeBearer === 'BUYER' ? 'BUYER' : 'SELLER',
-      tiers: (view.tiers ?? []).map((tier) => ({
-        maxWeightGrams: tier.maxWeightGrams,
-        feeYuan: tier.feeMinor / 100,
-      })),
-    }
-    shPricingError.value = ''
-  } catch (error) {
-    shPricingError.value = describeLoadFailure(error)
-  }
-}
-
-/** 加一档：默认接在当前最重档之上 +1kg，价格沿用上一档（少改一个字就少一次填错）。 */
-function addTier() {
-  const tiers = shPricingForm.value.tiers
-  const last = tiers[tiers.length - 1]
-  shPricingForm.value.tiers = [
-    ...tiers,
-    {
-      maxWeightGrams: Math.min(1_000_000, (last?.maxWeightGrams ?? 0) + 1_000),
-      feeYuan: last?.feeYuan ?? 3,
-    },
-  ]
-}
-
-function removeTier(index: number) {
-  shPricingForm.value.tiers = shPricingForm.value.tiers.filter((_, i) => i !== index)
-}
-
-/**
- * 保存：整份覆盖（档位全量替换），revision +1；保存后立刻重读，界面显示的是服务端事实。
- *
- * <p>页面只做两件本地预检：至少一档、档位按重量升序（顺序错了服务端也 400，这里先说人话）；
- * 金额/档数/重量的取值域交给服务端领域构造，不在前端截断——运营填错必须看见失败。
- */
-async function saveShPricing() {
-  const tiers = [...shPricingForm.value.tiers].sort((a, b) => a.maxWeightGrams - b.maxWeightGrams)
-  if (shPricingForm.value.enabled && tiers.length === 0) {
-    ElMessageBox.alert(t('admin.v2.errandConfig.shPricingTierRequired'),
-      t('admin.v2.errandConfig.shPricingNotSaved'))
-    return
-  }
-  if (tiers.length !== shPricingForm.value.tiers.length
-      || tiers.some((tier, i) => tier.maxWeightGrams !== shPricingForm.value.tiers[i]?.maxWeightGrams)) {
-    ElMessageBox.alert(t('admin.v2.errandConfig.shPricingTierUnordered'),
-      t('admin.v2.errandConfig.shPricingNotSaved'))
-    return
-  }
-  shPricingSaving.value = true
-  try {
-    await saveSecondhandErrandPricing({
-      tiers: tiers.map((tier) => ({
-        maxWeightGrams: Math.round(tier.maxWeightGrams),
-        feeMinor: Math.round(tier.feeYuan * 100),
-      })),
-      enabled: shPricingForm.value.enabled,
-      defaultFeeBearer: shPricingForm.value.defaultFeeBearer,
-    })
-    await reloadShPricing()
-  } catch (error) {
-    ElMessageBox.alert(describeActionFailure(error), t('admin.v2.errandConfig.shPricingNotSaved'))
-  } finally {
-    shPricingSaving.value = false
-  }
 }
 
 onMounted(reload)
@@ -692,12 +544,26 @@ async function cancelScheduled(row: ConfigView) {
   } catch {
     return
   }
+  let changeReason: string
+  try {
+    const result = await ElMessageBox.prompt(t('admin.v2.errandConfig.cancelScheduledReason'),
+      t('admin.v2.errandConfig.cancelScheduled'), {
+        inputPlaceholder: t('admin.v2.errandConfig.cancelScheduledReasonPlaceholder'),
+        inputType: 'textarea',
+        inputValidator: (value: string) => value.trim().length >= 2 && value.trim().length <= 500,
+        inputErrorMessage: t('admin.v2.errandConfig.cancelScheduledReasonInvalid'),
+      })
+    changeReason = result.value.trim()
+  } catch {
+    return
+  }
   submitting.value = true
   try {
-    await cancelScheduledErrandConfig(row.id)
+    await cancelScheduledErrandConfig(row.id, { changeReason })
     await reload()
   } catch (error) {
     ElMessageBox.alert(describeActionFailure(error), t('admin.v2.errandSettings.opIncomplete'))
+    if (error instanceof V2ApiError && error.httpStatus === 409) await reload()
   } finally {
     submitting.value = false
   }
@@ -707,11 +573,14 @@ async function submitApproval() {
   // P2-21：契约 approvalId 是 UuidV7（`PublicId` 同形），原先只查 `length < 8`
   // ⇒ 形状非法的串照样发出去，换回服务端 400。仓里已有 `isUuidV7`
   // （shared/format，audit-logs / zones / sla-tasks 四页在用），这里复用同一把尺。
-  const approvalId = approvalIdInput.value.trim()
-  if (!isUuidV7(approvalId)) {
+  // D2 后发布/回滚的 approvalId 是可选审计备注（V2AdminErrandConfigController 缺位透传）：
+  // 缺位不再拦，按 undefined 透传；只在填了非空串时查形状。
+  const rawApprovalId = approvalIdInput.value.trim()
+  if (rawApprovalId !== '' && !isUuidV7(rawApprovalId)) {
     ElMessageBox.alert(t('admin.v2.errandSettings.approvalIdRequired'), t('admin.v2.errandSettings.approvalMissing'))
     return
   }
+  const approvalId = rawApprovalId === '' ? undefined : rawApprovalId
   const reason = approvalReasonInput.value.trim()
   if (rollbackMode.value && reason.length < 2) {
     ElMessageBox.alert(t('admin.v2.errandSettings.rollbackReasonRequired'), t('admin.v2.errandSettings.rollbackReasonMissing'))
@@ -748,6 +617,7 @@ async function submitApproval() {
     await reload()
   } catch (error) {
     ElMessageBox.alert(describeActionFailure(error), t('admin.v2.errandSettings.opIncomplete'))
+    if (error instanceof V2ApiError && error.httpStatus === 409) await reload()
   } finally {
     submitting.value = false
   }

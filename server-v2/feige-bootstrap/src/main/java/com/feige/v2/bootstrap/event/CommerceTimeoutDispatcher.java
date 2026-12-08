@@ -1,6 +1,8 @@
 package com.feige.v2.bootstrap.event;
 
 import java.util.List;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -111,6 +113,12 @@ public final class CommerceTimeoutDispatcher {
     private final TimeoutFailureLedger.Policy failurePolicy;
     private final TimeProvider time;
     private final int batchSize;
+    // 持续风险不会因一次 apply 消失。预算耗尽后跨轮续页，避免头部十页长期挡住后面的订单。
+    // 到尾部后重新从头复核；进程重启从头开始，依靠业务 CAS/幂等安全重放。
+    private final Map<TradeApplicationService.TimeoutKind, String> tradeCursors =
+            new EnumMap<>(TradeApplicationService.TimeoutKind.class);
+    private final Map<ErrandApplicationService.TimeoutKind, String> errandCursors =
+            new EnumMap<>(ErrandApplicationService.TimeoutKind.class);
 
     public CommerceTimeoutDispatcher(TradeTimeouts trades, ErrandTimeouts errands, TimeoutFailureLedger ledger,
                                      TimeoutFailureLedger.Policy failurePolicy, TimeProvider time, int batchSize) {
@@ -133,7 +141,7 @@ public final class CommerceTimeoutDispatcher {
 
     /** 逐类扫描二手 + 跑腿的全部超时任务并逐条处理。 */
     @Scheduled(fixedDelayString = "${feige.v2.commerce.timeout.poll-interval:30s}")
-    public void dispatchDue() {
+    public synchronized void dispatchDue() {
         for (TradeApplicationService.TimeoutKind kind : TradeApplicationService.TimeoutKind.values()) {
             drainSecondhand(kind);
         }
@@ -144,7 +152,7 @@ public final class CommerceTimeoutDispatcher {
 
     private void drainSecondhand(TradeApplicationService.TimeoutKind kind) {
         String traceId = "timeout-" + kind.name().toLowerCase(java.util.Locale.ROOT);
-        String cursor = null;
+        String cursor = tradeCursors.get(kind);
         int handled = 0;
         int backedOff = 0;
         try {
@@ -162,12 +170,14 @@ public final class CommerceTimeoutDispatcher {
                             () -> trades.applyTimeout(task, traceId).isPresent());
                 }
                 if (!batch.hasMore()) {
+                    tradeCursors.remove(kind);
                     break;
                 }
-                cursor = batch.nextCursor();
+                cursor = advancingCursor(cursor, batch.nextCursor());
+                tradeCursors.put(kind, cursor);
             }
         } catch (RuntimeException ex) {
-            log.error("二手超时扫描中断 kind={}：下一轮按同一谓词重扫", kind, ex);
+            log.error("二手超时扫描中断 kind={}：下一轮从最后完成页继续", kind, ex);
         }
         if (handled > 0 || backedOff > 0) {
             log.info("二手超时任务处理完成 kind={} handled={} backedOff={}", kind, handled, backedOff);
@@ -176,7 +186,7 @@ public final class CommerceTimeoutDispatcher {
 
     private void drainErrand(ErrandApplicationService.TimeoutKind kind) {
         String traceId = "timeout-" + kind.name().toLowerCase(java.util.Locale.ROOT);
-        String cursor = null;
+        String cursor = errandCursors.get(kind);
         int handled = 0;
         int backedOff = 0;
         try {
@@ -194,16 +204,25 @@ public final class CommerceTimeoutDispatcher {
                             () -> errands.applyTimeout(task, traceId).isPresent());
                 }
                 if (!batch.hasMore()) {
+                    errandCursors.remove(kind);
                     break;
                 }
-                cursor = batch.nextCursor();
+                cursor = advancingCursor(cursor, batch.nextCursor());
+                errandCursors.put(kind, cursor);
             }
         } catch (RuntimeException ex) {
-            log.error("跑腿超时扫描中断 kind={}：下一轮按同一谓词重扫", kind, ex);
+            log.error("跑腿超时扫描中断 kind={}：下一轮从最后完成页继续", kind, ex);
         }
         if (handled > 0 || backedOff > 0) {
             log.info("跑腿超时任务处理完成 kind={} handled={} backedOff={}", kind, handled, backedOff);
         }
+    }
+
+    private static String advancingCursor(String current, String next) {
+        if (next == null || next.isBlank() || next.equals(current)) {
+            throw new IllegalStateException("超时扫描 hasMore=true 但游标未推进");
+        }
+        return next;
     }
 
     /**

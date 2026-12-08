@@ -106,9 +106,25 @@ public class ApprovalApplicationService {
         }
     }
 
+    public int requiredReviewers(Long amountMinor) {
+        return ApprovalRequest.requiredApprovals(amountMinor, dualApprovalThresholdMinor.getAsLong());
+    }
+
     public ApprovalView create(ActiveTenant tenant, CreateApprovalCommand command, String rawIp, String traceId) {
+        return create(tenant, command, rawIp, traceId, null);
+    }
+
+    public java.util.Optional<ApprovalRepository.ErrandCommitment> errandCommitment(ActiveTenant tenant, PublicId id) {
+        return approvals.errandCommitment(tenant.tenantId(), id);
+    }
+
+    public ApprovalView create(ActiveTenant tenant, CreateApprovalCommand command, String rawIp, String traceId,
+                               ApprovalRepository.ErrandCommitment commitment) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(command, "command");
+        if ("errand_order".equals(command.targetType()) != (commitment != null)) {
+            throw ErrorCode.CONFLICT.of("跑腿审批必须绑定本次处置影响");
+        }
         AdminAuditService.SensitiveAction sensitive = requireApprovalAction(command.action());
         if (command.targetType() == null || !TARGET_TYPES.contains(command.targetType())) {
             throw ErrorCode.VALIDATION_FAILED.of("审批目标类型只支持 " + TARGET_TYPES + "，收到 "
@@ -121,6 +137,7 @@ public class ApprovalApplicationService {
                     command.amountMinor(), command.currency(), command.reason(),
                     tenant.actorId(), tenant.role().name(), now, dualApprovalThresholdMinor.getAsLong());
             approvals.insert(request);
+            if (commitment != null) approvals.insertErrandCommitment(request, commitment);
             adminAudit.record(tenant, AdminAuditService.SensitiveAction.APPROVAL_REQUEST,
                     "operation_approval", request.id(), request.reason(), null, null,
                     summary(request), rawIp, traceId);
@@ -128,7 +145,7 @@ public class ApprovalApplicationService {
         });
         // 提交之后才提醒：写在事务里会让"通知落库失败"回滚掉一次合法的审批申请，
         // 而事务里发通知还会让提醒先于提交可见——别的复核人可能收到一条查不到的单。
-        remindAfterCommit(created.request(), ApprovalReminderPort.Reason.ARRIVAL, List.of());
+        unitOfWork.afterCommit(() -> remindAfterCommit(created.request(), ApprovalReminderPort.Reason.ARRIVAL, List.of()));
         return created;
     }
 
@@ -220,9 +237,89 @@ public class ApprovalApplicationService {
             request.requireExecutable(now);
             request.requireMatches(requirement.action(), requirement.targetType(), requirement.targetId(),
                     requirement.amountMinor(), requirement.currency());
+            if ("errand_order".equals(requirement.targetType())) {
+                throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of(
+                        "跑腿审批必须通过绑定原请求与冻结影响的执行入口");
+            }
             T result = action.get();
             if (!approvals.markExecuted(request.executed(tenant.actorId(), now), request.version(), now)) {
                 throw ErrorCode.CONFLICT.of("审批单已被使用或状态已变化，本次操作已回滚");
+            }
+            return result;
+        });
+    }
+
+    /** 原 key 的独立摘要用于跨审批唯一约束；请求指纹同时绑定路由与规范化业务输入。 */
+    public record ExecutionIdentity(String keyHash,String fingerprint) {
+        public ExecutionIdentity {
+            if(keyHash==null || !keyHash.matches("[a-f0-9]{64}") || fingerprint==null || !fingerprint.matches("[a-f0-9]{64}")) {
+                throw new IllegalArgumentException("Execution identity requires SHA-256 digests");
+            }
+        }
+    }
+
+    /** 只恢复已提交的原回执；短事务不执行业务，也不要求再次消耗首请求的动态口令。 */
+    public <T> java.util.Optional<T> recoverBoundReceipt(ActiveTenant actor, PublicId approvalId,
+            ApprovalRequirement requirement,ExecutionIdentity identity,java.util.function.Function<String,T> decode) {
+        Objects.requireNonNull(actor,"actor");
+        Objects.requireNonNull(approvalId,"approvalId");
+        Objects.requireNonNull(requirement,"requirement");
+        Objects.requireNonNull(identity,"identity");
+        Objects.requireNonNull(decode,"decode");
+        return unitOfWork.inTransaction(() -> {
+            var request=approvals.findForUpdate(actor.tenantId(),approvalId)
+                    .orElseThrow(() -> ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of("审批单不存在或不属于当前学校"));
+            request.requireMatches(requirement.action(),requirement.targetType(),requirement.targetId(),
+                    requirement.amountMinor(),requirement.currency());
+            if(!"errand_order".equals(request.targetType()) || approvals.errandCommitment(actor.tenantId(),approvalId).isEmpty()) {
+                throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of("跑腿审批缺少冻结决定");
+            }
+            return request.state()==ApprovalRequest.State.EXECUTED
+                    ? java.util.Optional.of(exactReceipt(actor,approvalId,identity,decode)) : java.util.Optional.empty();
+        });
+    }
+
+    private <T> T exactReceipt(ActiveTenant actor,PublicId id,ExecutionIdentity identity,java.util.function.Function<String,T> decode) {
+        var receipt=approvals.executionReceipt(actor.tenantId(),id)
+                .orElseThrow(() -> ErrorCode.CONFLICT.of("原执行回执暂不可恢复"));
+        if(!actor.actorId().equals(receipt.actor()) || !identity.fingerprint().equals(receipt.fingerprint()) || !identity.keyHash().equals(receipt.keyHash())) {
+            throw ErrorCode.CONFLICT.of("审批单已由其他请求执行");
+        }
+        return Objects.requireNonNull(decode.apply(receipt.json()),"execution receipt");
+    }
+
+    /** All checks, money command registration, audit, consumption and receipt share one transaction. */
+    public <T> T executeBound(ActiveTenant actor, PublicId approvalId, ApprovalRequirement requirement,
+            ExecutionIdentity identity, Runnable check, Supplier<T> action,
+            java.util.function.Function<T,String> encode, java.util.function.Function<String,T> decode) {
+        Objects.requireNonNull(actor,"actor");
+        Objects.requireNonNull(approvalId,"approvalId");
+        Objects.requireNonNull(requirement,"requirement");
+        Objects.requireNonNull(identity,"identity");
+        Objects.requireNonNull(check,"check");
+        Objects.requireNonNull(action,"action");
+        Objects.requireNonNull(encode,"encode");
+        Objects.requireNonNull(decode,"decode");
+        return unitOfWork.inTransaction(() -> {
+            var request = approvals.findForUpdate(actor.tenantId(), approvalId)
+                    .orElseThrow(() -> ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of("审批单不存在或不属于当前学校"));
+            request.requireMatches(requirement.action(), requirement.targetType(), requirement.targetId(),
+                    requirement.amountMinor(), requirement.currency());
+            if (!"errand_order".equals(request.targetType())
+                    || approvals.errandCommitment(actor.tenantId(), approvalId).isEmpty()) {
+                throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of("跑腿审批缺少冻结决定");
+            }
+            if (request.state() == ApprovalRequest.State.EXECUTED) {
+                return exactReceipt(actor,approvalId,identity,decode);
+            }
+            var now = time.now();
+            request.requireExecutable(now);
+            check.run();
+            T result = action.get();
+            approvals.saveExecutionReceipt(actor.tenantId(), approvalId,
+                    new ApprovalRepository.ExecutionReceipt(actor.actorId(), identity.keyHash(),identity.fingerprint(), encode.apply(result)));
+            if (!approvals.markExecuted(request.executed(actor.actorId(), now), request.version(), now)) {
+                throw ErrorCode.CONFLICT.of("审批单已消费，本次处置已回滚");
             }
             return result;
         });

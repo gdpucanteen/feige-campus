@@ -40,6 +40,7 @@ const { taro, identity, client, V2ApiErrorStub } = vi.hoisted(() => {
       submitVerification: vi.fn(),
       reissueVerificationEvidenceUploadUrl: vi.fn(),
       myVerification: vi.fn(),
+      myEffectiveActions: vi.fn().mockResolvedValue({studentVerificationEnabled:true}),
       listConsentsRequired: vi.fn(),
       IDENTITY_PATHS: { wechatSession: '/api/v2/auth/wechat/session' },
     },

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.TradeDeadlineSource;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating;
 import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.Dimensions;
@@ -27,6 +28,16 @@ public final class SecondhandTransactionRatingApplicationService {
      * {@link TradeDeadlineSource#DEFAULT_RATING_WINDOW}（15 天），与键默认同值；空表示不设限。
      */
     private final TradeDeadlineSource deadlines;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+    private java.util.function.LongFunction<Integer> commentLimit = tenantId -> SecondhandTransactionRating.COMMENT_MAX_LENGTH;
+
+    public void setCommentLimit(java.util.function.LongFunction<Integer> commentLimit) {
+        this.commentLimit = java.util.Objects.requireNonNull(commentLimit, "commentLimit");
+    }
 
     public SecondhandTransactionRatingApplicationService(SecondhandTransactionRatingRepository ratings,
                                                          TimeProvider time) {
@@ -85,6 +96,14 @@ public final class SecondhandTransactionRatingApplicationService {
             throw ErrorCode.ACCESS_DENIED.of("Only the buyer or seller may rate this order");
         }
 
+        if (actionDecisions != null) {
+            actionDecisions.require(actor, order.orderId(), ratee,
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_RATING_CREATE);
+        }
+
+        int maxComment = commentLimit.apply(actor.tenantId());
+        Invariant.check(command.comment() == null || command.comment().strip().length() <= maxComment,
+                ErrorCode.VALIDATION_FAILED, "评价内容最多 " + maxComment + " 个字符");
         SecondhandTransactionRating rating = new SecondhandTransactionRating(PublicId.random(), actor.tenantId(),
                 order.orderId(), actor.actorId(), ratee, side, command.score(), command.dimensions(), command.comment(),
                 time.now());

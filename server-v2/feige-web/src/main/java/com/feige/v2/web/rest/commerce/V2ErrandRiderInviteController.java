@@ -52,7 +52,6 @@ public class V2ErrandRiderInviteController {
                         row.serviceWindowStart(),
                         row.serviceWindowEnd(),
                         row.pickUpPoint(),
-                        row.deliverToPoint(),
                         row.distanceMeters(),
                         row.invite().expiresAt()))
                 .toList();
@@ -78,9 +77,13 @@ public class V2ErrandRiderInviteController {
     public record RiderInvitePage(List<RiderInviteRow> items) {
     }
 
+    /**
+     * 契约 {@code RiderInviteRow}（ER-10）：只给"够骑手判断接不接"的事实——取货点、距离、费用、
+     * 时限。收件地址不下发（那要等接单成功后的联系方式窗口与订单详情），手机号同理。
+     */
     public record RiderInviteRow(String inviteId, String orderId, String orderNo, long feeAmountMinor,
                                  String currency, Instant serviceWindowStart, Instant serviceWindowEnd,
-                                 String pickupPoint, String deliverToPoint, int distanceMeters,
+                                 String pickupPoint, int distanceMeters,
                                  Instant expiresAt) {
     }
 

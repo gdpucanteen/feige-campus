@@ -66,7 +66,7 @@ public enum EventKind {
     STUDENT_VERIFICATION_CHANGED("studentVerification.changed", 1, "student_verification", "identity", Category.CACHE, Priority.HIGH),
 
     // ---- 通知 / 实时 ----
-    NOTIFICATION_ISSUED("notification.issued", 1, "notification", "platform", Category.NOTIFY, Priority.NORMAL),
+    NOTIFICATION_ISSUED("notification.issued", 1, "notification", "social", Category.NOTIFY, Priority.NORMAL),
     CHAT_MESSAGE_ROUTED("chat.messageRouted", 1, "chat_message", "social", Category.NOTIFY, Priority.HIGH),
     REMINDER_DUE("reminder.due", 1, "reminder", "platform", Category.NOTIFY, Priority.NORMAL),
 

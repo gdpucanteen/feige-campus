@@ -32,7 +32,7 @@ public final class JooqContentStatsQuery implements ContentStatsQuery {
     }
 
     @Override
-    public Stats statsOf(PublicId contentId) {
+    public Stats statsOf(long tenantId, PublicId contentId) {
         Objects.requireNonNull(contentId, "contentId");
         byte[] id = UuidBytes.toBytes(contentId.uuid());
         Record row = dsl.select(
@@ -47,6 +47,9 @@ public final class JooqContentStatsQuery implements ContentStatsQuery {
                                 + "and r.target_type = 'CONTENT' and r.revoked_at is null "
                                 + "and r.kind in ('LIKE','THANKS','AGREE','INSIGHTFUL','FUNNY','SAD'))",
                                 Long.class, id),
+                        field("(select coalesce(max(a.adjustment), 0) from reaction_display_adjustment a "
+                                + "where a.tenant_id = {0} and a.target_type = 'CONTENT' and a.target_id = {1})",
+                                Long.class, tenantId, id),
                         // repostCount：转发帖事实源是 content.repost_of（UI 转发不走 reaction 表）
                         field("(select count(*) from content p where p.repost_of = {0} "
                                 + "and p.state = 'PUBLISHED' and p.deleted_at is null)", Long.class, id),
@@ -62,10 +65,13 @@ public final class JooqContentStatsQuery implements ContentStatsQuery {
                                 + "and v.first_view_at >= DATE(UTC_TIMESTAMP()))", Long.class, id))
                 .fetchOne();
         if (row == null) {
-            return new Stats(0L, 0L, 0L, 0L, 0L, 0L, 0L);
+            return new Stats(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
         }
-        return new Stats(row.get(0, Long.class), row.get(1, Long.class), row.get(2, Long.class),
-                row.get(3, Long.class), row.get(4, Long.class),
-                row.get(5, Long.class), row.get(6, Long.class));
+        long actual = row.get(2, Long.class);
+        long display;
+        try { display = Math.max(0, Math.addExact(actual, row.get(3, Long.class))); }
+        catch (ArithmeticException ex) { throw new IllegalStateException("display reaction count overflow", ex); }
+        return new Stats(row.get(0, Long.class), row.get(1, Long.class), display, actual,
+                row.get(4, Long.class), row.get(5, Long.class), row.get(6, Long.class), row.get(7, Long.class));
     }
 }

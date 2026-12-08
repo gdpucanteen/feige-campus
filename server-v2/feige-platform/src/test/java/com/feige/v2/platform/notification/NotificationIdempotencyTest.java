@@ -17,6 +17,7 @@ import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.TestDoubles;
+import com.feige.v2.platform.jobs.DurableJobRunner;
 import com.feige.v2.platform.port.NotificationChannelGateway;
 import com.feige.v2.platform.port.NotificationPreferenceGateway;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
@@ -47,6 +48,8 @@ class NotificationIdempotencyTest {
     private TestDoubles.InMemoryJobs jobs;
     private V2PlatformTestFakes.FakeChannel websocket;
     private V2PlatformTestFakes.FakeChannel sms;
+    private V2PlatformTestFakes.FakeChannel wechatSubscribe;
+    private V2PlatformTestFakes.FakeChannel wechatOfficial;
     private TimeProvider.MutableTimeProvider clock;
     private NotificationApplicationService service;
 
@@ -59,8 +62,10 @@ class NotificationIdempotencyTest {
         clock = TimeProvider.mutable(ACTIVE_MOMENT);
         websocket = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.WEBSOCKET);
         sms = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.SMS);
+        wechatSubscribe = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.WECHAT_SUBSCRIBE);
+        wechatOfficial = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.WECHAT_OFFICIAL);
         service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
-                List.of(websocket, sms));
+                List.of(websocket, sms, wechatSubscribe, wechatOfficial));
         access.register(V2PlatformTestFakes.snapshot(contentId, V2PlatformTestFakes.SCHOOL_A,
                 V2PlatformTestFakes.id(), VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, false,
                 ContentVisibilitySnapshot.Visibility.PUBLIC));
@@ -135,6 +140,188 @@ class NotificationIdempotencyTest {
         service.notifyRecipient(command(actorA, "LIKE", PublicId.random().value(), allChannels(), null));
         service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
         assertThat(facts.size()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("用户退订二手降价提醒时不落该可选通知事实，也不投递渠道")
+    void mutedSecondhandOptionalReminderIsSuppressed() {
+        String kind = "secondhand.price.drop.subscribed";
+        preferences.upsertMutedKinds(recipient, java.util.Set.of(kind));
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var mutedCommand = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, null, "SECONDHAND_OPTIONAL_REMINDER", kind,
+                "listing", target, null, PublicId.random().value(), "商品已降价", "现在售价更低", null,
+                viewer, java.util.Set.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL), "trace-secondhand", "subscription-1");
+
+        var outcome = service.notifyRecipient(mutedCommand);
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SUPPRESSED);
+        assertThat(facts.size()).isZero();
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("用户退订校园专题开始提醒时不生成通知事实或渠道投递")
+    void mutedCampaignStartReminderIsSuppressed() {
+        String kind = "secondhand.campaign.started";
+        preferences.upsertMutedKinds(recipient, java.util.Set.of(kind));
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var campaignReminder = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, null, "SECONDHAND_OPTIONAL_REMINDER", kind,
+                "campaign", target, null, PublicId.random().value(), "专题开始了", "专题已开始", "/campaign",
+                null, viewer, java.util.Set.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                NotificationDelivery.Channel.WECHAT_OFFICIAL), "trace-campaign", "occurrence-1");
+
+        var outcome = service.notifyRecipient(campaignReminder);
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SUPPRESSED);
+        assertThat(facts.size()).isZero();
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("退订二手可选提醒不会抑制 TRADE_ORDER 事务通知")
+    void optionalReminderMutesDoNotSuppressTradeOrders() {
+        preferences.upsertMutedKinds(recipient, java.util.Set.of(
+                "secondhand.price.drop.subscribed", "secondhand.sale.restock", "TRADE_ORDER"));
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var transactionNotice = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, actorA, "SECONDHAND_SHIPPED", "TRADE_ORDER",
+                "SECONDHAND_ORDER", target, null, PublicId.random().value(), "订单已发货", "请查看订单", null,
+                viewer, java.util.Set.of(), "trace-order");
+
+        var outcome = service.notifyRecipient(transactionNotice);
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.IN_APP_ONLY);
+        assertThat(facts.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("二手可选提醒处于静默时保留站内事实并延迟所有请求渠道")
+    void quietHoursDeferAllChannelsForSecondhandOptionalReminder() {
+        clock.set(QUIET_MOMENT);
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(23, 0), LocalTime.of(7, 0), BEIJING, false, false));
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var reminder = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, null, "SECONDHAND_OPTIONAL_REMINDER",
+                "secondhand.sale.restock", "listing", target, null, PublicId.random().value(),
+                "商品恢复在售", "现在可以查看商品", null, viewer,
+                java.util.Set.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL), "trace-secondhand", "subscription-2");
+
+        var outcome = service.notifyRecipient(reminder);
+
+        assertThat(outcome.deferred()).containsExactlyInAnyOrder(
+                NotificationDelivery.Channel.WECHAT_SUBSCRIBE, NotificationDelivery.Channel.WECHAT_OFFICIAL);
+        assertThat(outcome.delivered()).isEmpty();
+        assertThat(facts.size()).isEqualTo(1);
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
+        var fact = facts.rows.values().iterator().next();
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET,
+                NotificationApplicationService.quietBusinessKey(fact.id(), List.of(
+                        NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL)))).isPresent();
+    }
+
+    @Test
+    @DisplayName("校园专题提醒处于免打扰时保留站内事实并创建 durable 渠道任务")
+    void quietHoursDeferCampaignStartReminder() {
+        clock.set(QUIET_MOMENT);
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(23, 0), LocalTime.of(7, 0), BEIJING, false, false));
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var reminder = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, null, "SECONDHAND_OPTIONAL_REMINDER",
+                "secondhand.campaign.started", "campaign", target, null, PublicId.random().value(),
+                "专题开始了", "专题已开始", "/campaign", null, viewer,
+                java.util.Set.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL), "trace-campaign-quiet", "occurrence-2");
+
+        var outcome = service.notifyRecipient(reminder);
+
+        assertThat(outcome.deferred()).containsExactlyInAnyOrder(
+                NotificationDelivery.Channel.WECHAT_SUBSCRIBE, NotificationDelivery.Channel.WECHAT_OFFICIAL);
+        assertThat(facts.size()).isEqualTo(1);
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
+        var fact = facts.rows.values().iterator().next();
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET,
+                NotificationApplicationService.quietBusinessKey(fact.id(), List.of(
+                        NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL)))).isPresent();
+    }
+
+    @Test
+    @DisplayName("强制 TRADE_ORDER 在免打扰时仍保留事实并延迟外部渠道")
+    void mandatoryTradeOrderSurvivesQuietHours() {
+        clock.set(QUIET_MOMENT);
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(23, 0), LocalTime.of(7, 0), BEIJING, false, false));
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var transactionNotice = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, null, "secondhand.refund.requested", "TRADE_ORDER",
+                "SECONDHAND_ORDER", target, null, PublicId.random().value(), "收到退款申请", "请查看订单",
+                "/v2/pages-trade/secondhand-order/index?id=" + target.value(), null, viewer,
+                java.util.Set.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL), "trace-trade-quiet", null);
+
+        var outcome = service.notifyRecipient(transactionNotice);
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(outcome.deferred()).containsExactlyInAnyOrder(
+                NotificationDelivery.Channel.WECHAT_SUBSCRIBE, NotificationDelivery.Channel.WECHAT_OFFICIAL);
+        assertThat(outcome.delivered()).isEmpty();
+        assertThat(facts.size()).isEqualTo(1);
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
+        assertThat(facts.rows.values().iterator().next().kind()).isEqualTo("TRADE_ORDER");
+    }
+
+    @Test
+    @DisplayName("direct TRADE_ORDER 只落事实并将外部渠道排入 durable retry")
+    void deferredTradeOrderQueuesExternalDeliveryWithoutCallingChannels() {
+        var viewer = new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                VerificationStatus.UNVERIFIED, null, V2PlatformTestFakes.POLICY_VERSION);
+        var command = new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, null, "secondhand.refund.requested", "TRADE_ORDER",
+                "SECONDHAND_ORDER", target, null, PublicId.random().value(), "收到退款申请", "请查看订单",
+                "/v2/pages-trade/secondhand-order/index?id=" + target.value(), null, viewer,
+                java.util.Set.of(NotificationDelivery.Channel.WECHAT_SUBSCRIBE,
+                        NotificationDelivery.Channel.WECHAT_OFFICIAL), "trace-trade-deferred", null)
+                .withDeferredExternalDelivery();
+
+        var outcome = service.notifyRecipient(command);
+
+        var fact = facts.rows.values().iterator().next();
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(outcome.retrying()).containsExactlyInAnyOrder(
+                NotificationDelivery.Channel.WECHAT_SUBSCRIBE, NotificationDelivery.Channel.WECHAT_OFFICIAL);
+        assertThat(outcome.delivered()).isEmpty();
+        assertThat(facts.size()).isEqualTo(1);
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_RETRY,
+                fact.id().value() + ":WECHAT_SUBSCRIBE")).isPresent();
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_RETRY,
+                fact.id().value() + ":WECHAT_OFFICIAL")).isPresent();
+
+        var replay = service.notifyRecipient(command);
+
+        assertThat(replay.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.DUPLICATE);
+        assertThat(facts.size()).isEqualTo(1);
+        assertThat(wechatSubscribe.sent).isEmpty();
+        assertThat(wechatOfficial.sent).isEmpty();
     }
 
     @Test
@@ -228,6 +415,60 @@ class NotificationIdempotencyTest {
         assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET,
                 NotificationApplicationService.quietBusinessKey(notificationId,
                         java.util.List.of(NotificationDelivery.Channel.SMS)))).isPresent();
+    }
+
+    @Test
+    @DisplayName("跨午夜免打扰任务准确排到次日结束时刻")
+    void midnightEndSchedulesForTheNextDay() {
+        clock.set(Instant.parse("2026-06-01T14:00:00Z"));
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(22, 0), LocalTime.MIDNIGHT, BEIJING, false, false));
+        service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+        PublicId notificationId = facts.rows.values().iterator().next().id();
+        var scheduled = jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET,
+                NotificationApplicationService.quietBusinessKey(notificationId,
+                        List.of(NotificationDelivery.Channel.SMS))).orElseThrow();
+        assertThat(scheduled.runAfter()).isEqualTo(Instant.parse("2026-06-01T16:00:00Z"));
+        assertThat(sms.sent).isEmpty();
+        assertThat(websocket.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("渠道重试遇到新免打扰窗口时延后原任务，保留重试预算并在结束后投递")
+    void retryRespectsTheLatestQuietWindow() {
+        clock.set(Instant.parse("2026-06-01T13:50:00Z"));
+        sms = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.SMS,
+                new NotificationChannelGateway.ChannelException("临时失败", true));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock, List.of(sms));
+        service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(),
+                EnumSet.of(NotificationDelivery.Channel.SMS), null));
+        PublicId notificationId = facts.rows.values().iterator().next().id();
+        String key = notificationId.value() + ":SMS";
+        int attempts = jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_RETRY, key)
+                .orElseThrow().attempts();
+        sms = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.SMS);
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock, List.of(sms));
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(22, 0), LocalTime.MIDNIGHT, BEIJING, false, false));
+        clock.set(Instant.parse("2026-06-01T14:00:00Z"));
+        var runner = new DurableJobRunner(jobs, clock, java.time.Duration.ofMinutes(1),
+                java.time.Duration.ofSeconds(1));
+        DurableJobRunner.JobHandler handler = job -> {
+            if (!service.retryFromJob(job.businessKey())) throw new IllegalStateException("渠道仍失败");
+            return DurableJobRunner.Progress.done(1);
+        };
+        var deferred = runner.runBatch(NotificationApplicationService.JOB_NOTIFY_RETRY, "test-worker", 20, handler);
+        assertThat(deferred.progressing()).isEqualTo(1);
+        assertThat(sms.sent).isEmpty();
+        var waiting = jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_RETRY, key).orElseThrow();
+        assertThat(waiting.runAfter()).isEqualTo(Instant.parse("2026-06-01T16:00:00Z"));
+        assertThat(waiting.attempts()).isEqualTo(attempts);
+
+        clock.set(Instant.parse("2026-06-01T16:00:00Z"));
+        var delivered = runner.runBatch(NotificationApplicationService.JOB_NOTIFY_RETRY, "test-worker", 20, handler);
+        assertThat(delivered.succeeded()).isEqualTo(1);
+        assertThat(sms.sent).hasSize(1);
+        assertThat(facts.size()).isEqualTo(1);
     }
 
     @Test

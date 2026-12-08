@@ -37,8 +37,10 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, onMounted, ref } from 'vue'
 import { useMiniI18n } from '../../../i18n'
+import { useLowcodePreviewMode } from '../preview-mode'
 import type { NotificationPreferenceKind } from '../../../services/api/content'
 import { taroRuntime } from './taro-lazy'
 
@@ -73,6 +75,7 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useMiniI18n()
+const previewMode = useLowcodePreviewMode()
 const state = ref<'loading' | 'error' | 'ready'>('loading')
 const error = ref('')
 const mutedKinds = ref(new Set<NotificationPreferenceKind>())
@@ -94,8 +97,8 @@ const resolvedHint = computed(() => props.hintColor || 'var(--feige-text-tertiar
 const cardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.bgColor) style.backgroundColor = props.bgColor
-  if (props.borderColor && props.borderWidth > 0) style.border = `${props.borderWidth}rpx solid ${props.borderColor}`
-  if (props.radius > 0) style.borderRadius = `${props.radius}rpx`
+  if (props.borderColor && props.borderWidth > 0) style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor}`
+  if (props.radius > 0) style.borderRadius = `${rpxLength(props.radius)}`
   return style
 })
 const titleStyle = computed<Record<string, string>>(() => ({ color: resolvedText.value }))
@@ -121,6 +124,12 @@ async function goNotificationSettings(): Promise<void> {
 async function load(): Promise<void> {
   state.value = 'loading'
   error.value = ''
+  // 编辑器画布没有登录态：直接呈现“全部开启”的本地构件，不请求、不显示 401 文案。
+  if (previewMode.value) {
+    mutedKinds.value = new Set()
+    state.value = 'ready'
+    return
+  }
   try {
     const { getNotificationPreferences } = await import('../../../services/api/content')
     const preference = await getNotificationPreferences()
@@ -135,6 +144,7 @@ async function load(): Promise<void> {
 
 async function toggleKind(kind: NotificationPreferenceKind): Promise<void> {
   if (state.value !== 'ready') return
+  if (previewMode.value) return
   const next = new Set(mutedKinds.value)
   if (next.has(kind)) next.delete(kind)
   else next.add(kind)

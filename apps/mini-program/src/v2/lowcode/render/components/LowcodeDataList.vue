@@ -20,8 +20,10 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
+import { formatPrice } from '../format-amount'
 
 const { t } = useMiniI18n()
 type Item = Record<string, unknown>
@@ -45,6 +47,9 @@ const props = withDefaults(
     cardRadius?: number
     cardPadding?: number
     cardBackground?: string
+    /** 节点 style 的边框落到真实卡面（卡片布局时）。 */
+    cardBorderWidth?: number
+    cardBorderColor?: string
     /** 无数据空态文案；未设置走 i18n 默认文案（搜索页可配成“输入关键词开始搜索”）。 */
     emptyText?: string
     /** 节点配置了 tap 动作时为 true：整行可点击，点击上抛该行原始数据（供 item 参数解析）。 */
@@ -72,7 +77,7 @@ const CONDITION_LABEL_KEYS: Record<string, string> = {
 
 /** 字号归一化：数字按 schema 约定换算 calc(rpx × 字体缩放)；字符串（calc()）原样透传。 */
 function fontCss(value: number | string | undefined): string | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${value}rpx * var(--feige-font-scale, 1))` : undefined
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? `calc(${rpxLength(value)} * var(--feige-font-scale, 1))` : undefined
   return value || undefined
 }
 /** 字重归一化：数字直接转字符串；字符串原样透传。 */
@@ -105,11 +110,7 @@ function descriptionOf(item: Item): string {
 }
 /** 价格渲染（逐条）：契约分字段 / 元字段 / 编辑器示例数字字段，统一 ¥x.xx；无有效值返回空串。 */
 function priceOf(item: Item): string {
-  const minor = item.priceAmountMinor
-  const amount = item.priceAmount ?? item.price
-  if (typeof minor === 'number' && Number.isFinite(minor) && minor >= 0) return `¥${(minor / 100).toFixed(2)}`
-  if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) return `¥${amount.toFixed(2)}`
-  return ''
+  return formatPrice(item.priceAmountMinor, item.priceAmount ?? item.price)
 }
 /** 成色/状态文案（逐条）：conditionLevel 枚举走 i18n，其他状态原样显示。 */
 function statusOf(item: Item): string {
@@ -121,9 +122,12 @@ function statusOf(item: Item): string {
 const cardItemStyle = computed<CSSProperties>(() => {
   if (props.itemLayout !== 'card') return {}
   const style: CSSProperties = {}
-  if (props.cardRadius !== undefined) style.borderRadius = `${props.cardRadius}rpx`
-  if (props.cardPadding !== undefined) style.padding = `${props.cardPadding}rpx`
+  if (props.cardRadius !== undefined) style.borderRadius = `${rpxLength(props.cardRadius)}`
+  if (props.cardPadding !== undefined) style.padding = `${rpxLength(props.cardPadding)}`
   if (props.cardBackground) style.background = props.cardBackground
+  if (props.cardBorderWidth !== undefined && props.cardBorderWidth > 0) {
+    style.border = `${rpxLength(props.cardBorderWidth)} solid ${props.cardBorderColor || 'var(--feige-border)'}`
+  }
   return style
 })
 const titleStyle = computed<CSSProperties>(() => ({
@@ -156,9 +160,26 @@ const emptyStyle = computed<CSSProperties>(() => ({
 .lowcode-data-list__item--card { padding: var(--feige-card-pad); border-radius: var(--feige-radius-md); background: var(--feige-surface); box-shadow: var(--feige-shadow-soft); }
 .lowcode-data-list__item--divider { border-bottom: var(--feige-divider-width) solid var(--feige-divider-color); }
 .lowcode-data-list__item--tappable { cursor: pointer; }
-.lowcode-data-list__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.lowcode-data-list__description { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
-.lowcode-data-list__price { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text); }
-.lowcode-data-list__status { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta); }
+.lowcode-data-list__title {
+  font-size: calc(32rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
+  color: var(--feige-text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+}
+.lowcode-data-list__description {
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+}
+.lowcode-data-list__price { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-danger-text); font-variant-numeric: tabular-nums; }
+.lowcode-data-list__status { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
 .lowcode-data-list__empty { padding: 32rpx; text-align: center; color: var(--feige-text-tertiary); }
 </style>

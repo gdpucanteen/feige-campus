@@ -14,6 +14,7 @@ import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
+import static org.jooq.impl.DSL.val;
 
 import java.time.Instant;
 import java.util.List;
@@ -57,6 +58,10 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
 
     private static final Table<?> ORDERS = table(name("secondhand_order"));
     private static final Table<?> ARBITRATIONS = table(name("secondhand_order_arbitration"));
+    private static final Table<?> EVIDENCE_MEDIA = table(name("secondhand_arbitration_evidence_media"));
+    private static final Table<?> BUYER_LOCKS = table(name("secondhand_buyer_reservation_lock"));
+    private static final Field<Long> LOCK_TENANT = field(name("secondhand_buyer_reservation_lock", "tenant_id"), Long.class);
+    private static final Field<byte[]> LOCK_BUYER = field(name("secondhand_buyer_reservation_lock", "buyer_id"), byte[].class);
     private static final int ORDER_NO_WIDTH = 64;
     private static final int TITLE_WIDTH = 200;
 
@@ -112,6 +117,12 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             field(name("secondhand_order_arbitration", "tenant_id"), Long.class);
     private static final Field<byte[]> DOC_CIPHERTEXT =
             field(name("secondhand_order_arbitration", "arbitrations_ciphertext"), byte[].class);
+    private static final Field<Boolean> DOC_HAS_OPEN_CASE =
+            field(name("secondhand_order_arbitration", "has_open_case"), Boolean.class);
+    private static final Field<Boolean> DOC_HAS_UNEXECUTED_CASE =
+            field(name("secondhand_order_arbitration", "has_unexecuted_case"), Boolean.class);
+    private static final Field<byte[]> DOC_PROJECTION_HASH =
+            field(name("secondhand_order_arbitration", "open_case_document_sha256"), byte[].class);
     private static final Field<java.time.LocalDateTime> DOC_UPDATED_AT =
             field(name("secondhand_order_arbitration", "updated_at"), java.time.LocalDateTime.class);
     /** join 后按别名读仲裁密文，避免与订单列混淆。 */
@@ -130,6 +141,10 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             field(name("secondhand_order", "refund_rejected_at"), java.time.LocalDateTime.class);
     private static final Field<String> REFUND_REJECT_REASON =
             field(name("secondhand_order", "refund_reject_reason"), String.class);
+    /** V1 持久字段：让财务报表能把零元赠送单与普通订单分开统计。 */
+    private static final Field<Boolean> FREE_GIFT = field(name("secondhand_order", "free_gift"), Boolean.class);
+    private static final Field<java.time.LocalDateTime> GIFT_CLAIM_DEADLINE_AT =
+            field(name("secondhand_order", "gift_claim_deadline_at"), java.time.LocalDateTime.class);
 
     /** 显式类型化投影：星号读回来的 DATETIME(6) 会是 Timestamp，类型化字段直接 ClassCastException。 */
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, LISTING_ID, SELLER_ID, BUYER_ID, ITEM_TITLE,
@@ -138,7 +153,17 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT, PENDING_REFUND_TICKET,
             PENDING_REFUND_AMOUNT,
             CREATED_AT, UPDATED_AT, VERSION, DOC_CIPHERTEXT.as(ARBITRATIONS_CIPHERTEXT), PICKUP_ADDRESS,
-            REMARK, CARRIER_CODE, TRACKING_NO, SHIP_NOTE, REFUND_REJECTED_AT, REFUND_REJECT_REASON};
+            REMARK, CARRIER_CODE, TRACKING_NO, SHIP_NOTE, REFUND_REJECTED_AT, REFUND_REJECT_REASON,
+            FREE_GIFT, GIFT_CLAIM_DEADLINE_AT};
+
+    /**
+     * 包内可见：仲裁队列读端口必须用这份带类型的列清单，不能用 {@code DSL.asterisk()}。
+     * 星号查询里 jOOQ 拿不到列类型，{@code row.get(CREATED_AT)} 会按字段类型强转，驱动给的
+     * {@code java.sql.Timestamp} 直接抛 ClassCastException（2026-11-28 线上复现的 500）。
+     */
+    static Field<?>[] orderColumns() {
+        return COLUMNS.clone();
+    }
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -181,33 +206,51 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     }
 
     @Override
+    public boolean hasPendingOrderForListing(long tenantId, PublicId listingId) {
+        var actualHash = field("unhex(sha2({0},256))", byte[].class, DOC_CIPHERTEXT);
+        Condition unresolvedCase = DOC_ORDER_ID.isNotNull().and(DOC_HAS_OPEN_CASE.isTrue()
+                .or(DOC_HAS_OPEN_CASE.isNull()).or(DOC_HAS_UNEXECUTED_CASE.isTrue())
+                .or(DOC_HAS_UNEXECUTED_CASE.isNull()).or(DOC_PROJECTION_HASH.isNull())
+                .or(DOC_PROJECTION_HASH.ne(actualHash)));
+        Condition pending = ORDER_STATE.in(TradeOrderState.CREATED.name(), TradeOrderState.RESERVED.name(),
+                TradeOrderState.PAID.name(), TradeOrderState.SHIPPED.name())
+                .or(PAYMENT_STATE.eq(PaymentState.REFUND_REQUESTED.name())).or(unresolvedCase);
+        return dsl.fetchExists(dsl.selectOne().from(ORDERS)
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID).and(DOC_TENANT_ID.eq(TENANT_ID)))
+                .where(TENANT_ID.eq(tenantId))
+                .and(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                .and(pending));
+    }
+
+    @Override
     public Optional<SecondhandOrder> findById(PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
         return fetchOne(ID.eq(UuidBytes.toBytes(orderId.uuid())));
     }
 
     /**
-     * 租户判定只读 {@code tenant_id} 一列：跨校时取行语句根本不会发出。
-     *
-     * <p>端口默认实现是 {@code findById(...)} 之后再 filter/throw——那会先把整行捞出来、把
-     * {@code arbitrations_ciphertext} 解成明文，才在异常里把它丢掉。越权的解密已经在进程里发生，
-     * 抛 403 抹不掉这条事实。这里保留同一个 {@code TENANT_MISMATCH} 口径（"存在但不属于你"与
-     * "不存在"仍是两个答案），只是让判据只依赖一列明文。
+     * 主键与租户在同一条 SQL 中收口，仲裁密文随命中的订单行一起读取并解密。
+     * 跨校与不存在都返回空，不先全局读取，也不泄露资源存在性。
      */
     @Override
     public Optional<SecondhandOrder> findByIdInTenant(PublicId orderId, long tenantId) {
         Objects.requireNonNull(orderId, "orderId");
-        Long owner = dsl.select(TENANT_ID).from(ORDERS)
-                .where(ID.eq(UuidBytes.toBytes(orderId.uuid())))
+        return fetchOne(ID.eq(UuidBytes.toBytes(orderId.uuid())).and(TENANT_ID.eq(tenantId)));
+    }
+
+    /** Lock the source aggregate before a dependent errand is placed or a full-refund receipt invalidates it. */
+    @Override
+    public Optional<SecondhandOrder> findByIdInTenantForUpdate(PublicId orderId, long tenantId) {
+        Objects.requireNonNull(orderId, "orderId");
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID).and(DOC_TENANT_ID.eq(TENANT_ID)))
+                .where(ID.eq(UuidBytes.toBytes(orderId.uuid())).and(TENANT_ID.eq(tenantId)))
                 .limit(1)
-                .fetchOne(0, long.class);
-        if (owner == null) {
-            return Optional.empty();
-        }
-        if (owner != tenantId) {
-            throw com.feige.v2.kernel.error.ErrorCode.TENANT_MISMATCH.of("订单 " + orderId + " 不属于租户 " + tenantId);
-        }
-        return findById(orderId);
+                .forUpdate()
+                .fetch(this::mapRow)
+                .stream()
+                .findFirst();
     }
 
     /**
@@ -306,6 +349,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                     .set(CREATED_AT, utc(order.createdAt()))
                     .set(UPDATED_AT, utc(order.createdAt()))
                     .set(VERSION, order.version())
+                    .set(FREE_GIFT, order.freeGift())
+                    .set(GIFT_CLAIM_DEADLINE_AT, utc(order.giftClaimDeadlineAt()))
                     .execute();
         } catch (RuntimeException ex) {
             // 正常 INSERT（错误照抛）+ 只按数据库判定的唯一键冲突分类：INSERT IGNORE 会把
@@ -362,15 +407,49 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
         byte[] arbitrationsDoc = cipher.encrypt(
                 ArbitrationDocCodec.toJson(next.arbitrations(), next.orderId()), aad(next.orderId()));
         java.time.LocalDateTime updatedAt = utc(latestFact(next));
+        var evidenceIndexed = field(name("evidence_media_index_complete"), Boolean.class);
+        var hash = field("unhex(sha2({0},256))", byte[].class, org.jooq.impl.DSL.val(arbitrationsDoc));
+        boolean open = next.arbitrations().stream().anyMatch(c -> c.state().open());
+        boolean unexecuted = next.hasUnexecutedArbitration();
+        boolean allEvidenceIndexed = next.arbitrations().stream()
+                .flatMap(arbitration -> arbitration.evidences().stream())
+                .allMatch(evidence -> PublicId.isValid(evidence.fileReference()));
         dsl.insertInto(ARBITRATIONS)
                 .set(DOC_ORDER_ID, UuidBytes.toBytes(next.orderId().uuid()))
                 .set(DOC_TENANT_ID, next.tenantId())
                 .set(DOC_CIPHERTEXT, arbitrationsDoc)
+                .set(DOC_HAS_OPEN_CASE, open)
+                .set(DOC_HAS_UNEXECUTED_CASE, unexecuted)
+                .set(evidenceIndexed, allEvidenceIndexed)
+                .set(DOC_PROJECTION_HASH, hash)
                 .set(DOC_UPDATED_AT, updatedAt)
                 .onDuplicateKeyUpdate()
                 .set(DOC_CIPHERTEXT, arbitrationsDoc)
+                .set(DOC_HAS_OPEN_CASE, open)
+                .set(DOC_HAS_UNEXECUTED_CASE, unexecuted)
+                .set(evidenceIndexed, allEvidenceIndexed)
+                .set(DOC_PROJECTION_HASH, hash)
                 .set(DOC_UPDATED_AT, updatedAt)
                 .execute();
+        for (ArbitrationCase arbitration : next.arbitrations()) {
+            for (ArbitrationCase.Evidence evidence : arbitration.evidences()) {
+                PublicId mediaId;
+                try {
+                    mediaId = PublicId.parse(evidence.fileReference());
+                } catch (IllegalArgumentException legacyPath) {
+                    // Historical controlled paths remain encrypted in the document pending backfill.
+                    continue;
+                }
+                dsl.insertInto(EVIDENCE_MEDIA)
+                        .set(field(name("tenant_id"), Long.class), next.tenantId())
+                        .set(field(name("order_id"), byte[].class), bytes(next.orderId()))
+                        .set(field(name("evidence_id"), byte[].class), bytes(evidence.evidenceId()))
+                        .set(field(name("media_id"), byte[].class), bytes(mediaId))
+                        .set(field(name("created_at"), java.time.LocalDateTime.class), utc(evidence.at()))
+                        .onDuplicateKeyIgnore()
+                        .execute();
+            }
+        }
         return true;
     }
 
@@ -383,7 +462,72 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     @Override
     public CursorPage<SecondhandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit) {
         return scan(ORDER_STATE.in(TradeOrderState.CREATED.name(), TradeOrderState.RESERVED.name())
+                .and(FREE_GIFT.isFalse())
+                .and(AMOUNT_MINOR.gt(0L))
                 .and(CREATED_AT.le(utc(createdBefore))), cursor, limit);
+    }
+
+    @Override
+    public void lockBuyerReservations(long tenantId, PublicId buyerId) {
+        // InnoDB 的重复键 UPDATE 也持排他行锁至事务结束。
+        dsl.insertInto(BUYER_LOCKS).set(LOCK_TENANT, tenantId).set(LOCK_BUYER, bytes(buyerId))
+                .onDuplicateKeyUpdate().set(LOCK_TENANT, LOCK_TENANT).execute();
+    }
+
+    @Override
+    public long activeReservationUnits(long tenantId, PublicId buyerId) {
+        var reservations = table(name("secondhand_listing_reservation"));
+        var reservationTenant = field(name("secondhand_listing_reservation", "tenant_id"), Long.class);
+        var reservationListing = field(name("secondhand_listing_reservation", "listing_id"), byte[].class);
+        var reservationOrder = field(name("secondhand_listing_reservation", "order_id"), byte[].class);
+        var reservationState = field(name("secondhand_listing_reservation", "state"), String.class);
+        var quantity = field(name("secondhand_listing_reservation", "quantity"), Integer.class);
+        var total = org.jooq.impl.DSL.coalesce(org.jooq.impl.DSL.sum(quantity), java.math.BigDecimal.ZERO);
+        var result = dsl.select(total).from(ORDERS).join(reservations)
+                .on(reservationListing.eq(LISTING_ID).and(reservationOrder.eq(ID)).and(reservationTenant.eq(TENANT_ID)))
+                .where(TENANT_ID.eq(tenantId).and(BUYER_ID.eq(bytes(buyerId))))
+                .and(ORDER_STATE.in(TradeOrderState.CREATED.name(), TradeOrderState.RESERVED.name()))
+                .and(reservationState.eq("ACTIVE")).fetchSingle(total);
+        return Objects.requireNonNull(result, "active reservation unit count").longValueExact();
+    }
+
+    @Override
+    public boolean hasBuyerCancellationAfter(long tenantId, PublicId buyerId, PublicId listingId, Instant cutoff) {
+        return dsl.fetchExists(dsl.selectOne().from(ORDERS)
+                .join(table(name("trade_order_move"))).on(
+                        field(name("trade_order_move", "aggregate_id"), byte[].class).eq(ID)
+                        .and(field(name("trade_order_move", "tenant_id"), Long.class).eq(TENANT_ID)))
+                .where(TENANT_ID.eq(tenantId).and(BUYER_ID.eq(bytes(buyerId))).and(LISTING_ID.eq(bytes(listingId))))
+                .and(field(name("trade_order_move", "aggregate_type"), String.class).eq("secondhand_order"))
+                .and(field(name("trade_order_move", "action"), String.class).eq("secondhand.cancel"))
+                .and(field(name("trade_order_move", "operator_id"), byte[].class).eq(BUYER_ID))
+                .and(field(name("trade_order_move", "approval_ref"), String.class).isNull())
+                .and(field(name("trade_order_move", "order_state_from"), String.class)
+                        .in(TradeOrderState.CREATED.name(), TradeOrderState.RESERVED.name()))
+                .and(field(name("trade_order_move", "order_state_to"), String.class).eq(TradeOrderState.CANCELLED.name()))
+                .and(field(name("trade_order_move", "moved_at"), java.time.LocalDateTime.class).gt(utc(cutoff))));
+    }
+
+    @Override
+    public CursorPage<FreeGiftClaimCandidate> findDueFreeGiftClaims(Instant now, String cursor, int limit) {
+        Objects.requireNonNull(now, "now");
+        Condition predicate = ORDER_STATE.in(TradeOrderState.CREATED.name(), TradeOrderState.RESERVED.name())
+                .and(FREE_GIFT.isTrue())
+                .and(GIFT_CLAIM_DEADLINE_AT.isNotNull())
+                .and(GIFT_CLAIM_DEADLINE_AT.le(utc(now)));
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<FreeGiftClaimCandidate> fetched = dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID))
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(row -> new FreeGiftClaimCandidate(mapRow(row),
+                        requireInstant(row.get(GIFT_CLAIM_DEADLINE_AT), "gift_claim_deadline_at", "二手赠送订单",
+                                id(row.get(ID)))));
+        return pageOf(fetched, limit, candidate -> candidate.order().orderId().value());
     }
 
     @Override
@@ -465,7 +609,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     private Optional<SecondhandOrder> fetchOne(Condition condition) {
         return dsl.select(COLUMNS)
                 .from(ORDERS)
-                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID))
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID).and(DOC_TENANT_ID.eq(TENANT_ID)))
                 .where(condition)
                 .limit(1)
                 .fetch(this::mapRow)
@@ -515,7 +659,9 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 row.get(TRACKING_NO),
                 row.get(SHIP_NOTE),
                 instant(row.get(REFUND_REJECTED_AT)),
-                row.get(REFUND_REJECT_REASON));
+                row.get(REFUND_REJECT_REASON),
+                requireColumn(row.get(FREE_GIFT), "free_gift", "二手订单", orderId),
+                instant(row.get(GIFT_CLAIM_DEADLINE_AT)));
     }
 
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {

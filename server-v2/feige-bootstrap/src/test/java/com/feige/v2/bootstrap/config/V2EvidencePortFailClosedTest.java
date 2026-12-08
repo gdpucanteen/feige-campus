@@ -39,7 +39,8 @@ class V2EvidencePortFailClosedTest {
         Instant now = Instant.now();
         assertRefuses(() -> port.stage(PublicId.random(), 7301L, VerificationType.STUDENT_CARD, now,
                 Duration.ofMinutes(10)));
-        assertRefuses(() -> port.seal("evidence/whatever", PublicId.random(), now));
+        assertRefuses(() -> port.freeze("staging", "sealed", now));
+        assertRefuses(() -> port.purge("staging"));
         assertRefuses(() -> port.signForRead("evidence/whatever", now, Duration.ofMinutes(5)));
 
         // 这两条是"接了 OSS 之前没有别条自助路"的依据：控制器只放行这两个类型，而它们都要上传材料。

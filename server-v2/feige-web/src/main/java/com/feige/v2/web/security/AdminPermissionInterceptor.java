@@ -1,6 +1,8 @@
 package com.feige.v2.web.security;
 
 import java.util.List;
+import java.util.Collections;
+import com.feige.v2.identity.application.AdminPermissionCatalog;
 import java.util.regex.Pattern;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -32,13 +34,21 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
      * 只有 source=CUSTOM 时打标；内置角色路径为走既有粗闸口径。
      */
     public static final String ATTR_CUSTOM_ROLE = "v2.admin.custom-role-passed";
+    private static final String EFFECTIVE_PERMISSIONS = AdminPermissionInterceptor.class.getName() + ".permissions";
+
+    public static boolean hasPermission(HttpServletRequest request, String key) {
+        return request.getAttribute(EFFECTIVE_PERMISSIONS) instanceof AdminPermissionService.EffectivePermissions effective
+                && effective.keys().contains(key);
+    }
 
     /** 一条注册规则：方法为 null 表示不限方法（同键读写）；pattern 是 Ant 风格。 */
-    private record Rule(String method, String pattern, String permissionKey, String altPermissionKey) {
+    private record Rule(String method, String pattern, List<String> keys, boolean requireAll) {
+        Rule(String method, String pattern, String... keys) {
+            this(method, pattern, List.of(keys), false);
+        }
 
-        /** 单键规则（绝大多数）：任一键之外的场景才用四参构造。 */
-        Rule(String method, String pattern, String permissionKey) {
-            this(method, pattern, permissionKey, null);
+        static Rule all(String method, String pattern, String... keys) {
+            return new Rule(method, pattern, List.of(keys), true);
         }
     }
 
@@ -62,9 +72,20 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // （首个命中生效——被 users.act 吃掉等于把聊天记录查看权交给所有能处置用户的角色）。
             new Rule("GET", "/api/v2/admin/users/*/dm-conversations", "users.dm-view"),
             new Rule("GET", "/api/v2/admin/users/*/dm-messages", "users.dm-view"),
+            new Rule("GET", "/api/v2/admin/reports/*/dm-evidence", "users.dm-view"),
+            Rule.all("GET", "/api/v2/admin/feedback/*/dm-evidence", "feedback.manage", "users.dm-view"),
+            Rule.all("POST", "/api/v2/admin/feedback/*/dm-evidence", "feedback.manage", "users.dm-view"),
+            new Rule("GET", "/api/v2/admin/users/*/sanctions", "users.sanctions.read"),
+            new Rule("POST", "/api/v2/admin/users/*/sanctions/preview", "users.sanctions.read"),
+            new Rule("POST", "/api/v2/admin/users/*/sanctions", "users.sanctions.manage"),
+            new Rule("POST", "/api/v2/admin/users/*/sanctions/*/revoke", "users.sanctions.manage"),
+            new Rule("GET", "/api/v2/admin/sanction-appeals", "users.sanctions.read"),
+            new Rule("POST", "/api/v2/admin/sanction-appeals/*/decision", "users.sanctions.manage"),
             new Rule(null, "/api/v2/admin/users/**", "users.act"),
             new Rule(null, "/api/v2/admin/verifications/**", "verifications.review"),
             new Rule(null, "/api/v2/admin/schools/*/access-policy", "access.policy"),
+            new Rule(null, "/api/v2/admin/schools/*/access-policy/workspace", "access.policy"),
+            new Rule(null, "/api/v2/admin/schools/*/access-policy/workspace/preview", "access.policy"),
             new Rule(null, "/api/v2/admin/campuses**", "access.policy"),
 
             // ---- 论坛社区
@@ -81,6 +102,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 违规图片进入数十个业务位面。审核权必须能与文字审核分开授予，所以移出 forum.contents。
             new Rule(null, "/api/v2/admin/media/**", "media.review"),
             new Rule(null, "/api/v2/admin/reports**", "forum.reports"),
+            // 内容治理申诉裁决（W2-I-P1-002）：与举报裁决同属治理链但单列一枚键——
+            // 能裁决举报的人不一定该复核申诉（两把闸分开授予，与 media.review 拆分同理）。
+            new Rule(null, "/api/v2/admin/appeals**", "forum.appeals"),
             new Rule(null, "/api/v2/admin/topics**", "forum.topics"),
             new Rule(null, "/api/v2/admin/boards**", "forum.boards"),
             // 本地敏感词库（V82）：词表直接决定发布链路本地过滤行为，单列一枚键，
@@ -97,21 +121,60 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/review-notifications/**", "overview.read"),
 
             // ---- 跑腿配送（riders 先于工作台；config/zones 是配置面）
+            Rule.all("GET", "/api/v2/admin/errand/riders/*/documents", "errand.riders",
+                    AdminPermissionCatalog.ERRAND_RIDER_DOCUMENTS),
+            new Rule("GET", "/api/v2/admin/errand/riders/*/finance", "trade.orders"),
             new Rule(null, "/api/v2/admin/errand/riders**", "errand.riders"),
             new Rule(null, "/api/v2/admin/errand/config/**", "errand.settings"),
             new Rule(null, "/api/v2/admin/errand/zones**", "errand.settings"),
+            new Rule(null, "/api/v2/admin/errand/policy**", "errand.settings"),
+            // 二手闲置跑腿计价虽挂在跑腿控制器路径下，产品归属二手交易设置，不能被订单粗闸吞掉。
+            new Rule(null, "/api/v2/admin/errand/secondhand-pricing**", "secondhand.settings"),
+            new Rule("POST", "/api/v2/admin/errand/orders/*/dispute/resolve",
+                    AdminPermissionCatalog.ERRAND_RESOLVE_DISPUTE),
+            new Rule("POST", "/api/v2/admin/errand/orders/*/post-completion-dispute/resolve",
+                    AdminPermissionCatalog.ERRAND_RESOLVE_DISPUTE),
+            new Rule("POST", "/api/v2/admin/errand/orders/*/rider-default", AdminPermissionCatalog.ERRAND_RIDER_DEFAULT),
+            new Rule("GET", "/api/v2/admin/errand/orders/*/action-preview", "errand.orders", "trade.orders",
+                    "errand.funds.refund", "errand.funds.cancel", "errand.funds.complete",
+                    "errand.funds.retry-earnings", "errand.funds.resolve-dispute", "errand.funds.rider-default"),
+            new Rule("GET", "/api/v2/admin/errand/orders/*/finance", "trade.orders"),
+            new Rule("GET", "/api/v2/admin/errand/orders/*/finance/facts", "trade.orders"),
+            new Rule("GET", "/api/v2/admin/errand/orders/*/finance/actions/*", "trade.orders"),
+            Rule.all("POST", "/api/v2/admin/errand/orders/*/contact", "errand.orders",
+                    AdminPermissionCatalog.ERRAND_CONTACT),
+            Rule.all("GET", "/api/v2/admin/errand/orders/*/handoff/history", "errand.orders",
+                    AdminPermissionCatalog.ERRAND_LOCATION),
+            Rule.all("POST", "/api/v2/admin/errand/orders/*/receipt-code/reset", "errand.orders",
+                    AdminPermissionCatalog.ERRAND_RECEIPT_RESET),
             new Rule(null, "/api/v2/admin/errand/**", "errand.orders"),
 
             // ---- 二手闲置
             new Rule(null, "/api/v2/admin/secondhand/listings**", "secondhand.review"),
+            new Rule(null, "/api/v2/admin/secondhand/appeals**", "secondhand.review"),
+            new Rule(null, "/api/v2/admin/secondhand/legacy-republish-consents**", "secondhand.review"),
             new Rule(null, "/api/v2/admin/secondhand/users/**", "secondhand.profile"),
             new Rule(null, "/api/v2/admin/secondhand/settings", "secondhand.settings"),
+            new Rule("GET", "/api/v2/admin/secondhand/settings/seller-count-preview", "secondhand.settings"),
+            new Rule("POST", "/api/v2/admin/secondhand/settings/channel-fee-preview", "secondhand.settings"),
+            new Rule("POST", "/api/v2/admin/secondhand/campaigns/preview", "secondhand.settings"),
+            new Rule(null, "/api/v2/admin/secondhand/meeting-places", "secondhand.settings"),
         // V173 售后冻结天数：与全局设置共用一枚权限，运营自己配
         new Rule(null, "/api/v2/admin/secondhand/payout-hold", "secondhand.settings"),
+        new Rule(null, "/api/v2/admin/secondhand/order-image-retention/settings", "secondhand.settings"),
+        new Rule(null, "/api/v2/admin/secondhand/order-image-retention/orders/**", "trade.orders"),
         // V182 议价时限（还价有效期 / 接受后下单窗口）：与全局设置同权
         new Rule(null, "/api/v2/admin/secondhand/trade-timing", "secondhand.settings"),
         // V183 交易节点时限（兜底放款等待 / 仲裁举证窗）：与全局设置同权
         new Rule(null, "/api/v2/admin/secondhand/trade-nodes", "secondhand.settings"),
+            new Rule(null, "/api/v2/admin/secondhand/legacy-anonymous-notice-policy", "secondhand.settings"),
+            new Rule("GET", "/api/v2/admin/secondhand/legacy-anonymous-policy-approvals",
+                    "secondhand.settings", "secondhand.retention.approve"),
+            new Rule("POST", "/api/v2/admin/secondhand/legacy-anonymous-policy-approvals", "secondhand.settings"),
+            new Rule("POST", "/api/v2/admin/secondhand/legacy-anonymous-policy-approvals/*/decision",
+                    "secondhand.retention.approve"),
+            new Rule("GET", "/api/v2/admin/secondhand/legacy-anonymous-overdue-audits",
+                    "secondhand.retention.audit"),
                 // 类目/成色是交易配置面：与交易设置同权（运营维护，不涉及审核判断）
             new Rule(null, "/api/v2/admin/secondhand/comments**", "secondhand.review"),
             new Rule(null, "/api/v2/admin/secondhand/categories**", "secondhand.settings"),
@@ -120,8 +183,13 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/secondhand/disputes**", "trade.orders"),
             // 佣金对账（V113）：只读费用快照 + 平台收入合计，单列一枚键（运营对账岗专用）
             new Rule("GET", "/api/v2/admin/secondhand/fee-snapshots", "secondhand.fees"),
+            new Rule(null, "/api/v2/admin/secondhand/channel-complaints**", "secondhand.complaints"),
 
             // ---- 交易与订单
+            new Rule("POST", "/api/v2/admin/orders", "trade.orders", "errand.orders", AdminPermissionCatalog.ERRAND_REFUND,
+                    AdminPermissionCatalog.ERRAND_CANCEL, AdminPermissionCatalog.ERRAND_COMPLETE,
+                    AdminPermissionCatalog.ERRAND_RETRY_EARNINGS, AdminPermissionCatalog.ERRAND_RESOLVE_DISPUTE,
+                    AdminPermissionCatalog.ERRAND_RIDER_DEFAULT),
             new Rule(null, "/api/v2/admin/orders**", "trade.orders"),
             // 审批中心（V129）：申请/复核的就是订单强操作（退款/放款/仲裁），与订单治理同权；
             // 单列路径是为了让"能看订单"与"能替别人担保"仍可被自定义角色分开授予。
@@ -157,10 +225,14 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 原生页皮肤（V159）：改的是原生页页面级令牌，属于"页面外观"面——与装修编辑器
             // 同岗（miniapp.editor），不另开权限键，避免运营被两套授权割裂。
             new Rule(null, "/api/v2/admin/page-skins**", "miniapp.editor"),
-            // 协议/政策文档（V109）：表是 GLOBAL，改写与正式发布必须分权——
-            // 校级可起草/编辑（miniapp.agreements），发布/下线是平台级动作。
+            // 协议表是 GLOBAL；读取可由授权校级管理员执行，所有写入限平台管理员。
+            new Rule("PUT", "/api/v2/admin/agreements/*", "miniapp.agreements.publish"),
+            new Rule("POST", "/api/v2/admin/agreements", "miniapp.agreements.publish"),
             new Rule(null, "/api/v2/admin/agreements/*/publish", "miniapp.agreements.publish"),
             new Rule(null, "/api/v2/admin/agreements/*/offline", "miniapp.agreements.publish"),
+            new Rule("POST", "/api/v2/admin/agreements/*/schedule", "miniapp.agreements.publish"),
+            new Rule("POST", "/api/v2/admin/agreements/*/schedule/*/cancel", "miniapp.agreements.publish"),
+            new Rule(null, "/api/v2/admin/agreements/actions/*", "miniapp.agreements.publish"),
             new Rule(null, "/api/v2/admin/agreements**", "miniapp.agreements"),
             // 通知渠道配置（V111）：改的是微信模板 ID/路由/三路开关，投递行为全局生效，
             // 单列一枚键，不搭公告/协议的车（与契约 x-roles [SCHOOL_ADMIN, PLATFORM_ADMIN] 对齐）。
@@ -189,6 +261,9 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule(null, "/api/v2/admin/client-errors**", "monitor.audit"),
             new Rule(null, "/api/v2/admin/exports**", "monitor.exports"),
             new Rule(null, "/api/v2/admin/stats/**", "overview.read"),
+            // 运营驾驶舱系统面板（V2 概况重做）：服务器/数据库/存储容量是运维事实，
+            // 与统计同键——能看运营概况的人必须能判断"这屏数字背后的机器是否健康"。
+            new Rule(null, "/api/v2/admin/system/**", "overview.read"),
             // V119 凭据保险柜：保存/启停是平台级资金面动作，细粒度键先于下面的粗闸
             //（粗闸 settings.payment 只覆盖状态查看；写路径必须持 settings.payment.manage）。
             // 渠道名按段通配：控制器接受 WECHAT_FALLBACK 等别名并映射回主渠道，
@@ -222,17 +297,29 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
         }
         ActiveTenant actor = V2Requests.tenant(request);
         var effective = permissions.effectivePermissions(actor);
-        boolean permitted = effective.keys().contains(matched.permissionKey())
-                || (matched.altPermissionKey() != null && effective.keys().contains(matched.altPermissionKey()));
+        boolean permitted = matched.requireAll() ? effective.keys().containsAll(matched.keys())
+                : !Collections.disjoint(effective.keys(), matched.keys());
         if (!permitted) {
             // 拒绝必留痕：合法用户点错是噪音，但"持管理会话反复撞无权接口"是账号被盗最直接的信号，
             // 没有这条 DENY 行，入侵排查只能靠访问日志倒推。
             // 审计记的是规范化后的路径——排查者要看到的是"他其实在撞哪条规则"，不是编码噪声。
-            String required = matched.altPermissionKey() == null
-                    ? matched.permissionKey()
-                    : matched.permissionKey() + " 或 " + matched.altPermissionKey();
-            deny(request, actor, scope.path(), "缺少权限: " + required);
+            String required = String.join(matched.requireAll() ? " 和 " : " 或 ", matched.keys());
+            String reason = "缺少权限: " + required;
+            String key = matched.keys().getFirst();
+            if (key.equals(AdminPermissionCatalog.ERRAND_RESOLVE_DISPUTE)
+                    || key.equals(AdminPermissionCatalog.ERRAND_RIDER_DEFAULT)) {
+                String target = scope.path().substring("/api/v2/admin/errand/orders/".length()).split("/", 2)[0];
+                if (com.feige.v2.kernel.id.PublicId.isValid(target)) {
+                    String action = key.equals(AdminPermissionCatalog.ERRAND_RIDER_DEFAULT)
+                            ? "ERRAND_RIDER_DEFAULT" : "ERRAND_DISPUTE_RESOLVE";
+                    audit.deny(actor, action, "errand_order", target, reason, time.now(),
+                            com.feige.v2.web.error.TraceIdFilter.of(request));
+                    throw ErrorCode.ACCESS_DENIED.of(reason);
+                }
+            }
+            deny(request, actor, scope.path(), reason);
         }
+        request.setAttribute(EFFECTIVE_PERMISSIONS, effective);
         if ("CUSTOM".equals(effective.source())) {
             request.setAttribute(ATTR_CUSTOM_ROLE, Boolean.TRUE);
         }
@@ -424,15 +511,13 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
     /** 供测试与启动期自检使用：规则表 + 键目录的可见性。 */
     static List<String> registeredRules() {
         return RULES.stream()
-                .map(rule -> rule.method() + " " + rule.pattern() + " -> " + rule.permissionKey()
-                        + (rule.altPermissionKey() == null ? "" : " | " + rule.altPermissionKey()))
+                .map(rule -> rule.method() + " " + rule.pattern() + " -> " + String.join(" | ", rule.keys()))
                 .toList();
     }
 
     static java.util.Set<String> registeredKeys() {
         return RULES.stream()
-                .flatMap(rule -> java.util.stream.Stream.of(rule.permissionKey(), rule.altPermissionKey()))
-                .filter(java.util.Objects::nonNull)
+                .flatMap(rule -> rule.keys().stream())
                 .collect(java.util.stream.Collectors.toSet());
     }
 
@@ -452,7 +537,7 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
     /** 该操作所需的权限键；null = 注册表未覆盖（交回既有粗闸）。覆盖测试按契约逐条断言非 null。 */
     static String requiredKey(String method, String path) {
         Rule matched = match(method, path);
-        return matched == null ? null : matched.permissionKey();
+        return matched == null ? null : matched.keys().getFirst();
     }
 
     /**

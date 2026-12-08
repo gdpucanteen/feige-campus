@@ -1,5 +1,6 @@
 package com.feige.v2.identity.application;
 
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -155,7 +156,10 @@ public class InviteApplicationService {
      * <p>幂等键是库上的"同校一人一张有效码"唯一键：并发两次请求只会有一张码胜出，
      * 输家回读赢家那张返回。
      */
-    public InviteCodeView ensureCode(long tenantId, PublicId accountId) {
+    public InviteCodeView ensureCode(ActiveTenant actor) {
+        growth.requireIncentiveJoin(actor);
+        long tenantId = actor.tenantId();
+        PublicId accountId = actor.actorId();
         Instant now = time.now();
         return unitOfWork.inTransaction(() -> {
             Optional<InviteCode> existing = invites.findActiveByInviter(tenantId, accountId);
@@ -185,7 +189,10 @@ public class InviteApplicationService {
      * <p>本次兑换若让邀请人跨过某个阶梯门槛，阶梯积分与兑换行、双方奖励在同一事务发放；
      * 重放路径（{@code alreadyRedeemed=true}）不重复发阶梯。
      */
-    public RedeemResult redeem(long tenantId, PublicId inviteeId, String rawCode) {
+    public RedeemResult redeem(ActiveTenant actor, String rawCode) {
+        growth.requireIncentiveJoin(actor);
+        long tenantId = actor.tenantId();
+        PublicId inviteeId = actor.actorId();
         String code = normalize(rawCode);
         Instant now = time.now();
         return unitOfWork.inTransaction(() -> {

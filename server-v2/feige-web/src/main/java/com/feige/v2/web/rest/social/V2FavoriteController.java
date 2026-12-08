@@ -218,7 +218,7 @@ public class V2FavoriteController {
     /** 应用服务条目视图（带 {@code created} 重放标志）→ 契约 {@code FavoriteItem}：列表没有重放语义，丢弃该位。 */
     private static FavoriteItemView toItemView(FavoriteApplicationService.FavoriteItemView item) {
         return new FavoriteItemView(item.favoriteItemId().value(), item.folderId().value(),
-                item.targetType().name(), item.targetId().value(), item.createdAt());
+                item.targetType().name(), item.targetId() == null ? null : item.targetId().value(), item.createdAt());
     }
 
     private static String blankToNull(String raw) {

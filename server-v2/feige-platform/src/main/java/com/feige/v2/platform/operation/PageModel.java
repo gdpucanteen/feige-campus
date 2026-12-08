@@ -17,6 +17,9 @@ public final class PageModel {
     private PageModel() {
     }
 
+    public record PublishedSchema(PublicId templateId, String slug, String pageKey, String name, int revision,
+                                  String schema) { }
+
     /**
      * {@code page_template}：{@code pageKey} 是逻辑页（同一页面多方案的共同标识），
      * {@code slug} 是该方案的存储标识；{@code head_revision} 是最新草稿修订号，

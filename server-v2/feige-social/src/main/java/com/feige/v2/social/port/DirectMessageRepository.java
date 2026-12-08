@@ -35,7 +35,7 @@ public interface DirectMessageRepository {
     CursorPage<DirectMessage> pageOf(PublicId conversationId, Instant after, String cursor, int limit);
 
     /** 未投递（离线）消息：实现方按 recipient + delivered_at is null 检索。 */
-    List<DirectMessage> undeliveredFor(PublicId recipientId, int limit);
+    List<DirectMessage> undeliveredFor(PublicId recipientId, long tenantId, PublicId afterId, int limit);
 
     /**
      * 指定会话内某参与者的未投递消息（按 ID 升序）：重连补发单会话时用，避免拉全用户所有会话的
@@ -47,16 +47,14 @@ public interface DirectMessageRepository {
     long unreadCount(PublicId conversationId, PublicId participantId, Instant lastReadAt);
 
     /** 批量置已读：位点推进与消息状态由同一条 UPDATE 完成，避免两次写之间出现"未读但已读位点已前进"。 */
-    int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt);
+    default int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt) {
+        return markReadThrough(conversationId, readerId, null, readAt);
+    }
 
-    /**
-     * 批量置已投递（IM 打磨 2026-10-24 R-2）：把该会话内"对方发的、尚未投递、未撤回"的消息
-     * 一次置 delivered_at，与 {@link #markConversationRead} 同型（无版本谓词、只前进）。
-     * delivered_at 是离线补发的真源（{@link #undeliveredFor}/{@link #undeliveredInConversation}
-     * 均以 IS NULL 判定）——本地投递成功即落库；此前从不持久化，所有消息永远"未投递"，
-     * 一旦补发接线就会全量重推。
-     */
-    int markConversationDelivered(PublicId conversationId, PublicId recipientId, Instant deliveredAt);
+    int markReadThrough(PublicId conversationId, PublicId readerId, PublicId anchor, Instant readAt);
+
+    /** 收件人的实际 socket 写出成功后，仅推进该行。 */
+    int markDelivered(PublicId messageId, PublicId conversationId, long tenantId, PublicId recipient, Instant at);
 
     /**
      * 会话内某发送方已发出的消息数（含撤回、不含已销毁）：陌生消息请求态的 3 条硬闸计数
@@ -66,16 +64,22 @@ public interface DirectMessageRepository {
     long countActiveBySender(PublicId conversationId, PublicId senderId);
 
     /** 会话最新一条消息（列表预览用，按 ID 倒序取一；无消息为 empty）。 */
+    List<DirectMessage> neighbours(PublicId conversationId, PublicId target, boolean older, int limit);
+
     Optional<DirectMessage> latestFor(PublicId conversationId);
 
+    /** Inspect the latest send in the locked conversation's READ COMMITTED transaction without reading its body. */
+    Optional<Instant> latestUnansweredConsultationAt(long tenantId, PublicId conversationId, PublicId listingId,
+                                                     PublicId buyer, PublicId seller, Instant after);
+
     /**
-     * 会话内消息搜索（V113）：按 {@code body_search}（小写归一化正文副本）做 LIKE '%keyword%'，
-     * 按 ID 倒序（最新优先），游标语义与 {@link #pageOf} 一致（{@code id < cursor} 取更早一页）。
-     * 实现方必须按 {@code conversation_id} 收敛后再过滤；撤回/销毁的消息不参与搜索（与列表口径一致）。
-     *
-     * @param keyword 归一化后（小写、去首尾空白）的关键词；调用方保证非空
+     * 会话内消息搜索候选：只按会话、游标、撤回/销毁状态分页读取已加密正文，由应用层在内存解密后匹配。
+     * 仓储查询不得读取或依赖明文搜索副本；结果按 ID 倒序，游标为更早一页。
      */
-    CursorPage<DirectMessage> searchInConversation(PublicId conversationId, String keyword, String cursor, int limit);
+    default CursorPage<DirectMessage> searchCandidatesInConversation(PublicId conversationId, String cursor,
+                                                                       int limit) {
+        return pageOf(conversationId, null, cursor, limit);
+    }
 
     /**
      * 跨会话未读总览（IM 打磨 2026-10-24 R-3）：tabBar 红点与消息页角标的聚合口径。
@@ -91,8 +95,23 @@ public interface DirectMessageRepository {
     UnreadSummary unreadSummaryOf(long tenantId, PublicId participantId,
                                   java.util.Set<PublicId> restrictedPeers);
 
+    /** 商品咨询中有未读或待处理请求的会话级贡献；供一次批量权限判定后扣除红点。 */
+    List<UnreadConsultationContribution> unreadConsultationContributions(long tenantId, PublicId participantId,
+                                                                          java.util.Set<PublicId> restrictedPeers);
+
+    /** 含普通私信与商品咨询的会话级未读贡献；摘要权限过滤必须覆盖所有 history action。 */
+    List<UnreadConversationContribution> unreadConversationContributions(long tenantId, PublicId participantId,
+                                                                          java.util.Set<PublicId> restrictedPeers);
+
+    record UnreadConversationContribution(PublicId conversationId, PublicId peerId, long unreadCount,
+                                           boolean pendingRequest, boolean consultation) { }
+
+    record UnreadConsultationContribution(PublicId conversationId, PublicId peerId, long unreadCount,
+                                          boolean pendingRequest) {
+    }
+
     /** {@link #unreadSummaryOf} 的结果投影（契约 {@code DmUnreadSummary}）。 */
-    record UnreadSummary(long totalUnread, long pendingRequests) {
+    record UnreadSummary(long totalUnread, long pendingRequests, long unreadConversations) {
     }
 
     /**
@@ -102,7 +121,7 @@ public interface DirectMessageRepository {
      * @param readCount    我发的、对方已读、未撤回的消息数
      * @param unreadCount  我发的、对方尚未读、未撤回的消息数
      */
-    record ReadStateAggregate(Instant latestReadAt, long readCount, long unreadCount) {
+    record ReadStateAggregate(Instant latestReadAt, long readCount, long unreadCount, PublicId readThrough) {
     }
 
     /**

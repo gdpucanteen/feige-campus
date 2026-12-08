@@ -196,7 +196,10 @@ class CommentFloodGatesTest {
         world.openContent(CONTENT, SocialFixtures.CONTENT_OWNER);
         settingsRef.set(new SocialOperationSettings(20, 10, 3, Duration.ofMinutes(5), Duration.ofDays(90),
                 50, 5, 0, 0, 0));
-        service().post(world.verifiedCommenter("floodanon001"), CONTENT, SECRET_COMMENT, true);
+        world.comments.insert(com.feige.v2.social.domain.Comment.post(
+                com.feige.v2.kernel.id.PublicId.random(), CONTENT, SocialFixtures.SCHOOL_A,
+                SocialFixtures.VERIFIED_COMMENTER, true, com.feige.v2.kernel.id.PublicId.random(),
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, SECRET_COMMENT, world.time.now()));
 
         var page = service().adminThread(SocialFixtures.SCHOOL_A, CONTENT, null, 20);
         assertThat(page.items()).hasSize(1);

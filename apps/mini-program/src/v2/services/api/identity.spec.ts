@@ -117,22 +117,23 @@ describe('identity 模块补面', () => {
     expect((taro.request.mock.calls[1][0] as RequestOptions).url).toBe(`http://localhost:8092${IDENTITY_PATHS.profilePrivacy}`)
   })
 
-  it('reissueVerificationEvidenceUploadUrl：POST 重签一次性上传槽（无请求体，skipRetry 语义）', async () => {
+  it('reissueVerificationEvidenceUploadUrl：POST 重签一次性上传槽（带 expectedVersion，skipRetry 语义）', async () => {
     taro.request.mockImplementation(() => ok({ uploadUrl: 'https://oss.fixture/put', mediaId: 'm-1' }))
-    await reissueVerificationEvidenceUploadUrl('ver-1')
+    await reissueVerificationEvidenceUploadUrl('ver-1', { expectedVersion: 7 })
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.method).toBe('POST')
     expect(request.url).toBe(`http://localhost:8092${IDENTITY_PATHS.verificationEvidenceUploadUrl('ver-1')}`)
+    expect(request.data).toBe(JSON.stringify({ expectedVersion: 7 }))
     expect(request.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
   })
 
-  it('uploadVerificationEvidenceBytes：POST 原始字节到同源代理路径（Content-Type 指定、不 JSON 序列化）', async () => {
+  it('uploadVerificationEvidenceBytes：POST 原始字节到同源代理路径（指定版本、不 JSON 序列化）', async () => {
     taro.request.mockImplementation(() => ok('', 204))
-    await uploadVerificationEvidenceBytes('ver-1', new Uint8Array([1, 2, 3]).buffer, 'image/png')
+    await uploadVerificationEvidenceBytes('ver-1', 3, new Uint8Array([1, 2, 3]).buffer)
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.method).toBe('POST')
-    expect(request.url).toBe(`http://localhost:8092${IDENTITY_PATHS.verificationEvidenceBytes('ver-1')}`)
-    expect(request.header['Content-Type']).toBe('image/png')
+    expect(request.url).toBe(`http://localhost:8092${IDENTITY_PATHS.verificationEvidenceBytes('ver-1')}?evidenceVersion=3`)
+    expect(request.header['Content-Type']).toBe('application/octet-stream')
     expect(request.header['Idempotency-Key']).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
     expect((request.data as ArrayBuffer).byteLength).toBe(3)
   })

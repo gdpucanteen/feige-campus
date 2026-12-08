@@ -92,6 +92,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '用户管理', icon: 'UserFilled', i18nKey: 'admin.menu.users' },
       },
       {
+        path: 'sanction-appeals',
+        name: 'V2SanctionAppeals',
+        component: () => import('@/v2/views/sanction-appeals/index.vue'),
+        meta: { title: '处分申诉', icon: 'ChatLineRound', i18nKey: 'admin.menu.sanctionAppeals' },
+      },
+      {
         path: 'roles',
         name: 'V2Roles',
         component: () => import('@/v2/views/roles/index.vue'),
@@ -110,10 +116,24 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '媒体审核台', icon: 'Picture' },
       },
       {
+        // 评论治理台：评论没有"待审"状态机，入口是"按内容/按作者检索 → 隐藏"，
+        // 与内容审核（按帖子审）分开，避免运营在内容审核页里翻楼层。
+        path: 'comments',
+        name: 'V2Comments',
+        component: () => import('@/v2/views/comments/index.vue'),
+        meta: { title: '评论治理', icon: 'ChatLineSquare', i18nKey: 'admin.menu.comments' },
+      },
+      {
         path: 'reports',
         name: 'V2Reports',
         component: () => import('@/v2/views/report-review/index.vue'),
         meta: { title: '举报裁决', icon: 'Warning', i18nKey: 'admin.menu.reports' },
+      },
+      {
+        path: 'appeals',
+        name: 'V2Appeals',
+        component: () => import('@/v2/views/appeals/index.vue'),
+        meta: { title: '申诉裁决', icon: 'Finished', i18nKey: 'admin.menu.appeals' },
       },
       {
         path: 'forum-settings',
@@ -230,10 +250,28 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '二手商品审核', icon: 'Stamp' },
       },
       {
+        path: 'secondhand-channel-complaints',
+        name: 'V2SecondhandChannelComplaints',
+        component: () => import('@/v2/views/secondhand/channel-complaints.vue'),
+        meta: { title: '渠道投诉', icon: 'Service', permission: 'secondhand.complaints' },
+      },
+      {
         path: 'secondhand-fee-snapshots',
         name: 'V2SecondhandFeeSnapshots',
         component: () => import('@/v2/views/secondhand/fee-snapshots.vue'),
         meta: { title: '二手佣金对账', icon: 'Money' },
+      },
+      {
+        path: 'secondhand-legacy-republish-audit',
+        name: 'V2SecondhandLegacyRepublishAudit',
+        component: () => import('@/v2/views/secondhand/legacy-republish-audit.vue'),
+        meta: { title: '匿名商品实名重发记录', icon: 'DocumentChecked', permission: 'secondhand.review' },
+      },
+      {
+        path: 'secondhand-legacy-retention',
+        name: 'V2SecondhandLegacyRetention',
+        component: () => import('@/v2/views/secondhand/legacy-retention.vue'),
+        meta: { title: '匿名内容保留审批与审计', icon: 'DocumentChecked' },
       },
       {
         path: 'secondhand-user-profile',
@@ -323,7 +361,9 @@ export const routes: RouteRecordRaw[] = [
         path: 'rewards',
         name: 'V2Rewards',
         component: () => import('@/v2/views/rewards/index.vue'),
-        meta: { title: '积分商城', icon: 'Coin', permission: 'growth.rewards' },
+        // 与 layout/menu.ts:166 的 any-of 数组保持同形（任一命中即可见）；守卫实际读 menu.ts，
+        // 这里的 meta 只作文档级对齐，写单键会误导读者以为目录键是唯一入口钥匙。
+        meta: { title: '积分商城', icon: 'Coin', permission: ['growth.rewards', 'growth.redemptions'] },
       },
       {
         path: 'withdrawals',
@@ -437,14 +477,12 @@ const router = createRouter({
 // 而不是渲染一个每个接口都会 403 的空壳；概况本身也无权时改引到该账号第一个
 // 有权限的菜单叶子（绝不引向自己，那在 prod 下是无人熔断的死循环）。
 // 真正的强制始终在服务端拦截器。
-router.beforeEach(async (to, _from, next) => {
+router.beforeEach(async (to) => {
   if (to.path === V2_SESSION_PATH) {
-    next()
-    return
+    return true
   }
   if (!hasV2SessionToken()) {
-    next(V2_SESSION_PATH)
-    return
+    return { path: V2_SESSION_PATH }
   }
   // 权限守卫：会话有效才拉权限；未命中菜单权限键的页面重定向到概况。
   // 刻意动态 import：router 模块图不背 api/client→session 的静态依赖（会话门在
@@ -457,11 +495,10 @@ router.beforeEach(async (to, _from, next) => {
     const permission = allMenuLeaves().find(item => item.path === to.path)?.permission
     if (permission !== undefined && !permissions.has(permission)) {
       if (to.path !== OVERVIEW_PATH) {
-        next(OVERVIEW_PATH)
-        return
+        return { path: OVERVIEW_PATH }
       }
       // 落地页自己也在 RBAC 管辖内（menu.ts 给 /v2/overview 挂了 overview.read，内置角色
-      // MODERATOR 恰好不含它，而登录页固定 push('/v2/overview')）。此时再 next(OVERVIEW_PATH)
+      // MODERATOR 恰好不含它，而登录页固定 push('/v2/overview')）。此时再重定向到 OVERVIEW_PATH
       // 就是 /v2/overview → /v2/overview 的自指向重定向：vue-router 4 的 30 次熔断只在 dev 计数
       // （prod 分支被 NODE_ENV 条件排除），prod 下该账号登录后彻底卡死。改落该账号真持有
       // 权限的那一格——取第一个有权限的菜单叶子（叶子必然过得了这道守卫，因此不会成环）。
@@ -471,16 +508,14 @@ router.beforeEach(async (to, _from, next) => {
       // 一枚有权限的叶子都没有：放行概况。服务端拦截器才是裁决者，
       // 前端宁可多渲染一页再由 403 兜底，也不能把人锁在守卫里（与本文件既有 fail-open 同一口径）。
       if (fallback === undefined) {
-        next()
-        return
+        return true
       }
-      next(fallback.path)
-      return
+      return { path: fallback.path }
     }
   } catch {
     // fail-open：见上。
   }
-  next()
+  return true
 })
 
 export default router

@@ -138,6 +138,7 @@ import {
   type CampusRecord,
 } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
+import { listJoin } from '../shared/format'
 
 const { t, te } = useI18n()
 
@@ -267,7 +268,7 @@ async function confirmRefresh(): Promise<void> {
   if (!requireSelection()) return
   const w = windowOf()
   if (!w) return
-  const schoolNames = schools.value.map(id => schoolLabel(id)).join('、')
+  const schoolNames = listJoin(schools.value.map(id => schoolLabel(id)))
   // 派生是写动作（先删窗口内旧行再重算），必须二次确认并回显学校与窗口
   try {
     await ElMessageBox.confirm(

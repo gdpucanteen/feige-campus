@@ -32,7 +32,7 @@
         <text v-else class="lowcode-settings-card__check" :style="checkStyle">✓</text>
       </view>
 
-      <template v-if="showHistory">
+      <view v-if="showHistory" class="lowcode-settings-card__group" :style="groupStyle">
         <text v-if="myConsents.length === 0" class="lowcode-settings-card__hint" :style="hintStyle">{{ t('mini.settings.consentEmpty') }}</text>
         <view
           v-for="record in myConsents"
@@ -41,18 +41,20 @@
           :style="rowStyle"
         >
           <view class="lowcode-settings-card__copy">
-            <text class="lowcode-settings-card__label" :style="labelStyle">{{ record.docKey }} · {{ record.version }}</text>
+            <text class="lowcode-settings-card__label" :style="labelStyle">{{ recordDocName(record) }} · {{ record.version }}</text>
             <text class="lowcode-settings-card__hint" :style="hintStyle">{{ formatDateTime(record.consentedAt) }}</text>
           </view>
         </view>
-      </template>
+      </view>
     </template>
   </view>
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, onMounted, ref } from 'vue'
 import { useMiniI18n } from '../../../i18n'
+import { useLowcodePreviewMode } from '../preview-mode'
 import type { ConsentRecord, ConsentRequiredDocument } from '../../../services/api/identity'
 import { taroRuntime } from './taro-lazy'
 
@@ -89,6 +91,7 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useMiniI18n()
+const previewMode = useLowcodePreviewMode()
 const state = ref<'loading' | 'error' | 'ready'>('loading')
 const error = ref('')
 const myConsents = ref<ConsentRecord[]>([])
@@ -109,8 +112,8 @@ const resolvedAccent = computed(() => props.accentColor || 'var(--feige-primary)
 const cardStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.bgColor) style.backgroundColor = props.bgColor
-  if (props.borderColor && props.borderWidth > 0) style.border = `${props.borderWidth}rpx solid ${props.borderColor}`
-  if (props.radius > 0) style.borderRadius = `${props.radius}rpx`
+  if (props.borderColor && props.borderWidth > 0) style.border = `${rpxLength(props.borderWidth)} solid ${props.borderColor}`
+  if (props.radius > 0) style.borderRadius = `${rpxLength(props.radius)}`
   return style
 })
 const titleStyle = computed<Record<string, string>>(() => ({ color: resolvedText.value }))
@@ -119,6 +122,11 @@ const labelStyle = computed<Record<string, string>>(() => ({ color: resolvedText
 const rowStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {}
   if (props.rowBgColor) style.backgroundColor = props.rowBgColor
+  return style
+})
+const groupStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {}
+  if (props.dividerColor) style.borderTopColor = props.dividerColor
   return style
 })
 const actionStyle = computed<Record<string, string>>(() => {
@@ -133,6 +141,11 @@ function consentedVersionOf(docKey: string): string | null {
   return myConsents.value.find((record) => record.docKey === docKey)?.version ?? null
 }
 
+/** 历史记录按 docKey 回 join 当前应同意清单取文档名；已下线/不在清单的旧记录回落 docKey（CG-04，不直出内部编码给用户）。 */
+function recordDocName(record: ConsentRecord): string {
+  return requiredConsents.value.find((doc) => doc.docKey === record.docKey)?.name ?? record.docKey
+}
+
 function isConsented(doc: ConsentRequiredDocument): boolean {
   return consentedVersionOf(doc.docKey) === doc.version
 }
@@ -140,6 +153,13 @@ function isConsented(doc: ConsentRequiredDocument): boolean {
 async function load(): Promise<void> {
   state.value = 'loading'
   error.value = ''
+  if (previewMode.value) {
+    // 编辑器画布不取账号级协议事实：空态是契约允许的展示，不显示 401 红字。
+    myConsents.value = []
+    requiredConsents.value = []
+    state.value = 'ready'
+    return
+  }
   try {
     const [{ listMyConsents, listConsentsRequired }] = await Promise.all([
       import('../../../services/api/identity'),
@@ -193,6 +213,7 @@ onMounted(() => {
 .lowcode-settings-card__desc,
 .lowcode-settings-card__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.5; }
 .lowcode-settings-card__row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; min-height: 76rpx; padding: 10rpx 12rpx; border-radius: var(--feige-radius-sm); }
+.lowcode-settings-card__group { display: flex; flex-direction: column; gap: 10rpx; padding-top: 20rpx; margin-top: 8rpx; border-top: 1rpx solid var(--feige-divider-color); }
 .lowcode-settings-card__copy { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
 .lowcode-settings-card__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); line-height: 1.45; }
 .lowcode-settings-card__check { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; }

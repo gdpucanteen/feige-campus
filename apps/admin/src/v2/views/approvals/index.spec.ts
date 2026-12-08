@@ -16,6 +16,8 @@ const mockAdminApi = {
   getApprovalSummary: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
+const session = vi.hoisted(() => ({ current: 'school-a' }))
+vi.mock('../../api/session', async (original) => ({ ...(await original<typeof import('../../api/session')>()), verificationSession: () => session.current }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
@@ -57,12 +59,94 @@ async function mountPage() {
 }
 
 beforeEach(() => {
+  session.current = 'school-a'
   vi.resetAllMocks()
   mockAdminApi.listApprovals.mockResolvedValue(page([approval()]))
   mockAdminApi.getApprovalSummary.mockResolvedValue({ pendingCount: 3 })
 })
 
 describe('审批中心页（V129）', () => {
+  it('切校后丢弃在途详情，并阻断提交已加载的复核', async () => {
+    const row = approval({ targetType: 'errand_order' })
+    const wrapper = await mountPage()
+    let resolve!: (value: unknown) => void
+    mockAdminApi.getApproval.mockReturnValueOnce(new Promise((done) => { resolve = done }))
+    const loading = wrapper.vm.openDecision(row, 'APPROVE')
+    session.current = 'school-b'
+    resolve(row)
+    await loading
+    await wrapper.vm.submitDecision()
+    expect(mockAdminApi.decideApproval).not.toHaveBeenCalled()
+    mockAdminApi.getApproval.mockResolvedValueOnce(row)
+    await wrapper.vm.openDecision(row, 'APPROVE')
+    session.current = 'school-c'
+    await wrapper.vm.submitDecision()
+    expect(mockAdminApi.decideApproval).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([true, false])('旧复核回包不改变新复核窗口，成功=%s', async (success) => {
+    const wrapper = await mountPage()
+    let finish!: () => void
+    mockAdminApi.decideApproval.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => success ? resolve(approval()) : reject(new Error('old-review-error'))
+    }))
+    await wrapper.vm.openDecision(approval(), 'APPROVE')
+    const pending = wrapper.vm.submitDecision()
+    await wrapper.vm.openDecision(approval({ id: 'second' }), 'APPROVE')
+    finish()
+    await pending
+    expect(wrapper.vm.decisionVisible).toBe(true)
+    expect(wrapper.text()).not.toContain('old-review-error')
+    wrapper.unmount()
+  })
+  it('跑腿申请仅提供可执行动作，切换类型时清除不适用的动作', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openCreate()
+    wrapper.vm.createForm.action = 'ORDER_CLOSE'
+    wrapper.vm.createForm.targetType = 'ERRAND_ORDER'
+    await flushPromises()
+    const actions = wrapper.find('[data-testid="approval-create-action"]').findAll('option')
+      .map((item) => item.attributes('value'))
+    expect(actions).toContain('ERRAND_CONFIRM_DISPUTE_UPHOLD')
+    expect(actions).not.toContain('ERRAND_DISPUTE_RESOLVE')
+    expect(actions).not.toContain('ORDER_CLOSE')
+    expect(wrapper.vm.createForm.action).toBe('FORCE_REFUND')
+    wrapper.unmount()
+  })
+
+  it('复核和详情显示同一冻结承诺，历史记录明确标注缺失', async () => {
+    const historical = approval({ action: 'ERRAND_DISPUTE_RESOLVE', targetType: 'errand_order' })
+    const frozen = approval({
+      action: 'ERRAND_CONFIRM_DISPUTE_UPHOLD', targetType: 'errand_order',
+      errandCommitment: { action: 'ERRAND_CONFIRM_DISPUTE_UPHOLD', orderVersion: 7, impacts: [{
+        kind: 'WALLET_REFUND', amount: { minor: 1234, currency: 'CNY' },
+        subjectId: 'beneficiary-42', eventId: 'refund-event-42', disposition: 'REGISTERED_NO_NEW',
+      }, {
+        kind: 'RIDER_DEBIT', from: 'RIDER_SETTLEMENT_ACCOUNT', to: 'ESCROW',
+        subjectId: 'rider-debit-42', disposition: 'FIRST_SUBMISSION',
+      }] },
+    })
+    let resolveReview!: (value: unknown) => void
+    mockAdminApi.getApproval.mockReturnValueOnce(new Promise((resolve) => { resolveReview = resolve }))
+      .mockResolvedValueOnce(frozen).mockResolvedValueOnce(historical)
+    const wrapper = await mountPage()
+    wrapper.vm.openDecision(approval({ action: frozen.action, targetType: 'errand_order' }), 'APPROVE')
+    await wrapper.vm.submitDecision()
+    expect(mockAdminApi.decideApproval).not.toHaveBeenCalled()
+    expect(mockAdminApi.getApproval).toHaveBeenCalledWith(APPROVAL_ID, expect.objectContaining({ skipCache: true, assertCurrent: expect.any(Function) }))
+    resolveReview(frozen)
+    await flushPromises()
+    expect(wrapper.text()).toContain('refund-event-42')
+    expect(wrapper.text()).toContain('beneficiary-42')
+    expect(wrapper.text()).toContain('资金来源骑手结算账户 · rider-debit-42')
+    await wrapper.vm.openDetail(frozen)
+    expect(wrapper.findAll('[data-testid="approval-frozen-impact"]')).toHaveLength(2)
+    await wrapper.vm.openDetail(historical)
+    expect(wrapper.text()).toContain('此历史审批未保存冻结承诺')
+    wrapper.unmount()
+  })
+
   it('列表：挂载即拉取；状态/动作筛选进查询串', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listApprovals).toHaveBeenCalledWith(expect.objectContaining({ limit: 20 }))
@@ -129,7 +213,7 @@ describe('审批中心页（V129）', () => {
     await flushPromises()
     expect(mockAdminApi.decideApproval).toHaveBeenCalledWith(APPROVAL_ID, {
       decision: 'REJECT', comment: '证据不足，补充物流凭证后再申请',
-    })
+    }, expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(wrapper.vm.decisionVisible).toBe(false)
 
     // 申请人自审：服务端 409 原话留在弹窗里
@@ -158,7 +242,7 @@ describe('审批中心页（V129）', () => {
     const wrapper = await mountPage()
     await wrapper.vm.openDetail(approval())
     await flushPromises()
-    expect(mockAdminApi.getApproval).toHaveBeenCalledWith(APPROVAL_ID)
+    expect(mockAdminApi.getApproval).toHaveBeenCalledWith(APPROVAL_ID, expect.objectContaining({ skipCache: true, assertCurrent: expect.any(Function) }))
     expect(wrapper.vm.detail?.decisions[0].decision).toBe('APPROVE')
 
     mockAdminApi.getApproval.mockRejectedValue(new Error('审批单不存在或不属于当前学校'))
@@ -186,6 +270,29 @@ describe('审批中心页（V129）', () => {
     // 失败时 summary 置 null 且留错误码：0 会被读成"没有待办了"。
     expect(wrapper.vm.summary).toBeNull()
     expect(wrapper.vm.summaryError).toContain('汇总不可用')
+    wrapper.unmount()
+  })
+
+  it('筛选变化自动重查：改状态/动作即重打服务端（新条件不带旧游标）', async () => {
+    mockAdminApi.listApprovals.mockClear()
+    const wrapper = await mountPage()
+    await flushPromises()
+    const callsAfterMount = mockAdminApi.listApprovals.mock.calls.length
+
+    // 只改状态：watch 触发 reload，无需手点刷新
+    wrapper.vm.stateFilter = 'APPROVED'
+    await flushPromises()
+    expect(mockAdminApi.listApprovals.mock.calls.length).toBeGreaterThan(callsAfterMount)
+    expect(mockAdminApi.listApprovals).toHaveBeenLastCalledWith(expect.objectContaining({
+      state: 'APPROVED', limit: 20,
+    }))
+
+    // 再改动作：同样自动重查且两个条件都进查询串
+    wrapper.vm.actionFilter = 'FORCE_REFUND'
+    await flushPromises()
+    expect(mockAdminApi.listApprovals).toHaveBeenLastCalledWith(expect.objectContaining({
+      state: 'APPROVED', action: 'FORCE_REFUND', limit: 20,
+    }))
     wrapper.unmount()
   })
 })

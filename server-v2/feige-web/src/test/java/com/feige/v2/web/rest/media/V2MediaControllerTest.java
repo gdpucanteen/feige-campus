@@ -59,6 +59,54 @@ class V2MediaControllerTest {
         mvc = V2MediaEndpointHarness.mvc(new V2MediaController(media, V2MediaEndpointHarness.profiles()), tenants);
     }
 
+    @Test
+    void ownerStatusReportsCurrentStateWithoutExposingStorage() throws Exception {
+        MediaObject approved = V2MediaEndpointHarness.mediaObject(V2MediaEndpointHarness.TENANT_A);
+        when(media.require(approved.id())).thenReturn(approved.quarantinedForScan(), approved,
+                approved.rejected(), approved.markedDeleted(approved.createdAt(), approved.createdAt()));
+        for (String state : List.of("SCANNING", "AVAILABLE", "REJECTED", "DELETED")) {
+            mvc.perform(get("/api/v2/media/{id}/status", approved.id().value())
+                            .header("Authorization", "Bearer student-token"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.state").value(state))
+                    .andExpect(jsonPath("$.attachable").value(state.equals("AVAILABLE")))
+                    .andExpect(jsonPath("$.objectKey").doesNotExist())
+                    .andExpect(jsonPath("$.ownerId").doesNotExist());
+        }
+    }
+
+    @Test
+    void approvedDocumentIsAvailableButCannotBeAttachedAsAForumImage() throws Exception {
+        MediaObject owner = V2MediaEndpointHarness.mediaObject(V2MediaEndpointHarness.TENANT_A);
+        MediaObject document = MediaObject.pendingUpload(owner.id(), owner.tenantId(), owner.ownerId(),
+                "private", com.feige.v2.platform.media.MediaType.DOCUMENT_PDF, 42L,
+                V2MediaEndpointHarness.SHA256, false, owner.createdAt()).approved(owner.createdAt());
+        when(media.require(owner.id())).thenReturn(document);
+
+        mvc.perform(get("/api/v2/media/{id}/status", owner.id().value()).header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", "private, no-store"))
+                .andExpect(jsonPath("$.state").value("AVAILABLE"))
+                .andExpect(jsonPath("$.attachable").value(false));
+        mvc.perform(get("/api/v2/media/{id}/status", owner.id().value())).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void foreignSchoolAndForeignOwnerBothLookAbsent() throws Exception {
+        MediaObject foreignSchool = V2MediaEndpointHarness.mediaObject(V2MediaEndpointHarness.TENANT_B);
+        MediaObject foreignOwner = MediaObject.pendingUpload(foreignSchool.id(), V2MediaEndpointHarness.TENANT_A,
+                PublicId.random(), "private", com.feige.v2.platform.media.MediaType.IMAGE_JPEG, 42L,
+                V2MediaEndpointHarness.SHA256, true, foreignSchool.createdAt());
+        when(media.require(foreignSchool.id())).thenReturn(foreignSchool, foreignOwner);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(get("/api/v2/media/{id}/status", foreignSchool.id().value())
+                            .header("Authorization", "Bearer student-token"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        }
+    }
+
     // ------------------------------------------------------------------ GET /media/{id}/download-url
 
     @Test

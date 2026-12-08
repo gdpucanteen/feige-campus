@@ -7,6 +7,9 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ActionDecision;
+import com.feige.v2.contracts.access.BusinessAction;
+import com.feige.v2.contracts.access.SchoolActionDenied;
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
@@ -31,6 +34,44 @@ import org.junit.jupiter.api.Test;
 /** 内容状态机、草稿、失物招领、幂等与并发写的领域规则。 */
 @DisplayName("内容生命周期与状态机")
 class ContentLifecycleTest {
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = BusinessAction.class, names = {
+            "FORUM_POST_NORMAL", "FORUM_POST_HELP", "FORUM_POST_ANONYMOUS", "FORUM_POST_ATTACHMENT",
+            "FORUM_POST_SCHEDULE", "FORUM_POST_POLL", "FORUM_POST_PARTY", "FORUM_POST_REPOST"})
+    void eachConfiguredPostActionStopsItsOwnPublication(BusinessAction restricted) {
+        var world = new ContentFixtures.World();
+        world.service.setActionDecisions(request -> {
+            boolean deny = request.action() == restricted && restricted.wiring == BusinessAction.Wiring.CONFIGURABLE;
+            return new ActionDecision(request.action().key, deny ? ActionDecision.Outcome.DENIED
+                    : ActionDecision.Outcome.CONTINUE, request.action().verified, 3);
+        });
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        var visibility = ContentVisibilitySnapshot.Visibility.PUBLIC;
+        var type = switch (restricted) {
+            case FORUM_POST_NORMAL -> ContentType.POST;
+            case FORUM_POST_POLL -> ContentType.POLL;
+            case FORUM_POST_PARTY -> ContentType.PARTY;
+            default -> ContentType.QUESTION;
+        };
+        var photo = new com.feige.v2.content.domain.MediaRef(new com.feige.v2.content.domain.MediaRef.PublicMediaId(
+                PublicId.random().value()), com.feige.v2.content.domain.MediaRef.Kind.IMAGE, 96, null);
+        Instant future = world.time.now().plusSeconds(3600);
+        var command = new ContentCommands.Publish(type, BOARD, "题目", List.of(), "正文",
+                type == ContentType.QUESTION ? List.of(photo) : List.of(), visibility,
+                type == ContentType.QUESTION, null, type == ContentType.QUESTION ? future : null,
+                type == ContentType.POLL ? List.of("选项甲", "选项乙") : List.of(), null,
+                type == ContentType.PARTY ? new com.feige.v2.content.domain.PartyFacts(future, null, "操场", 4) : null);
+        assertThatThrownBy(() -> {
+            if (restricted == BusinessAction.FORUM_POST_REPOST) {
+                world.service.repost(writer().context(), new ContentCommands.Repost(PublicId.random(), "转发",
+                        BOARD, List.of(), List.of(), visibility, false));
+            } else {
+                world.service.publish(writer().context(), command);
+            }
+        }).isInstanceOf(SchoolActionDenied.class);
+        assertThat(world.events.eventTypes()).isEmpty();
+    }
 
     private static final PublicId AUTHOR = PublicId.parse(ContentFixtures.AUTHOR_ID);
     private static final PublicId BOARD = PublicId.parse(ContentFixtures.BOARD_ID);

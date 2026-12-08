@@ -70,6 +70,10 @@ public interface NotificationFactGateway {
     }
 
     /** 全部平台通知置读，返回实际生效行数。 */
+    default int markAllInboxRead(PublicId recipientId, long tenantId, Instant readAt, String category) {
+        throw new UnsupportedOperationException("category read-all unavailable");
+    }
+
     default int markAllInboxRead(PublicId recipientId, long tenantId, Instant readAt) {
         throw new UnsupportedOperationException("markAllInboxRead is not implemented by " + getClass().getSimpleName());
     }

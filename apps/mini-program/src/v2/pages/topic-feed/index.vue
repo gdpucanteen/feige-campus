@@ -9,6 +9,8 @@
         </view>
       </template>
     </FeigeTopbar>
+    <!-- 顶部运营位：话题页公告 / 活动条，由后台按 topic-feed-slot 配置；未发布为空。 -->
+    <LowcodeShell page-key="topic-feed-slot" />
     <!-- ══════ 顶部壳 end ══════ -->
 
     <!-- ══════ 业务芯（硬编码） start ══════ -->
@@ -29,50 +31,56 @@
       :copy="t('mini.topicFeed.emptyCopy')"
     />
     <view v-else class="v2-topic-feed__list">
-      <view v-for="item in items" :key="item.id" class="v2-topic-feed__card feige-press" @tap="openDetail(item.id)">
-        <view class="v2-topic-feed__card-head">
-          <FeigeAvatar :src="displayOf(item).avatarSrc" :name="displayOf(item).initial || displayOf(item).name" :size="72" />
-          <text class="v2-topic-feed__author">{{ displayOf(item).name }}</text>
-          <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示；角标给"匿名内容"的明示（与 feed 同口径） -->
-          <view v-if="item.author?.verification === 'VERIFIED' && !displayOf(item).isAnonymous" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
-          <text v-if="displayOf(item).isAnonymous" class="v2-topic-feed__anon-tag">{{ t('mini.anon.badge') }}</text>
-          <!-- 内容状态标签（F3 §5.1 第 8 条）：话题流同样逐条过访问策略，作者本人会看到
-               自己未过审/已下架的话题内容；与 feed/详情/个人主页共用同一枚工具与样式口径 -->
-          <text v-if="!isPublicContentState(item.state)" class="v2-topic-feed__state-tag">{{ contentStateLabel(item.state) }}</text>
-          <text class="v2-topic-feed__time">· {{ relativeTimeOf(item.createdAt) }}</text>
-        </view>
-        <text v-if="item.title" class="v2-topic-feed__title">{{ item.title }}</text>
-        <text class="v2-topic-feed__body">{{ bodyOf(item) }}</text>
-        <!-- 访问策略受限（accessGranted=false）：正文已替换为认证引导，封面图一并不渲染，避免图照看 -->
-        <FeigeImage
-          v-if="item.accessGranted !== false && coverUrlOf(item)"
-          class="v2-topic-feed__cover"
-          :src="coverUrlOf(item)"
-          mode="aspectFill"
-          @tap.stop="openDetail(item.id)"
-        />
-        <view class="v2-topic-feed__actions">
-          <view class="v2-topic-feed__act">
-            <view class="feige-i feige-i-heart-gray v2-topic-feed__act-icon" />
-            <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-topic-feed__act-count">{{ item.stats?.reactionCount }}</text>
+      <!-- 帖子简卡收口（2026-11-15）：标题/正文/封面/状态 pill 归 FeigePostCard；
+           作者行（头像+昵称+认证+匿名+时间）与互动行仍归本页（#head/#foot 插槽） -->
+      <FeigePostCard
+        v-for="item in items"
+        :key="item.id"
+        class="v2-topic-feed__card feige-press"
+        :item="item"
+        show-cover
+        :cover-src="coverUrlOf(item)"
+        :body-clamp="4"
+        @open="openDetail(item.id)"
+      >
+        <template #head>
+          <view class="v2-topic-feed__card-head">
+            <FeigeAvatar :src="displayOf(item).avatarSrc" :name="displayOf(item).initial || displayOf(item).name" :size="72" />
+            <text class="v2-topic-feed__author">{{ displayOf(item).name }}</text>
+            <!-- 匿名 + 认证标（§3.6）：匿名时认证状态不展示；角标给"匿名内容"的明示（与 feed 同口径） -->
+            <view v-if="item.author?.verification === 'VERIFIED' && !displayOf(item).isAnonymous" class="feige-i feige-i-verified-blue v2-topic-feed__verified" />
+            <text v-if="displayOf(item).isAnonymous" class="v2-topic-feed__anon-tag">{{ t('mini.anon.badge') }}</text>
+            <text class="v2-topic-feed__time">· {{ relativeTimeOf(item.createdAt) }}</text>
           </view>
-          <view class="v2-topic-feed__act">
-            <view class="feige-i feige-i-comment-gray v2-topic-feed__act-icon" />
-            <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-topic-feed__act-count">{{ item.stats?.commentCount }}</text>
+        </template>
+        <template #foot>
+          <view class="v2-topic-feed__actions">
+            <view class="v2-topic-feed__act">
+              <view class="feige-i feige-i-heart-gray v2-topic-feed__act-icon" />
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-topic-feed__act-count">{{ item.stats?.reactionCount }}</text>
+            </view>
+            <view class="v2-topic-feed__act">
+              <view class="feige-i feige-i-comment-gray v2-topic-feed__act-icon" />
+              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-topic-feed__act-count">{{ item.stats?.commentCount }}</text>
+            </view>
           </view>
-        </view>
-      </view>
+        </template>
+      </FeigePostCard>
       <view v-if="loadingMore" class="feige-more">{{ t('mini.common.loadingMore') }}</view>
       <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} {{ t('mini.tpl.tap-to-retry') }}</view>
       <view v-else-if="!exhausted" class="feige-more" @tap="loadMore">{{ t('mini.common.loadMore') }}</view>
       <view v-else class="feige-more feige-more--end">{{ t('mini.common.exhausted') }}</view>
     </view>
     <!-- ══════ 业务芯 end ══════ -->
+    <!-- 底部第二运营位（topic-feed-bottom-slot）：独立发布，未发布为空 -->
+    <LowcodeShell page-key="topic-feed-bottom-slot" />
   </view>
 </template>
 
 <script setup lang="ts">
+import { forumDraftScope } from '../../stores/forum-draft-owner'
 import { useMiniI18n } from '../../i18n'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { useFontScale } from '../../shared/theme'
 
 /**
@@ -95,16 +103,16 @@ import type { CursorPager } from '../../services/api/client'
 import { uniqueInOrder } from '../../shared/concurrency'
 import { buildShareLink } from '../../shared/share-link'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
-import { errorTextOf, relativeTimeCn as relativeTimeOf, isResourceGone, studentVerifyGuideText, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
-import { contentDetailPath, contentStateLabel, isPublicContentState } from '../shared/content-status'
+import { errorTextOf, relativeTimeCn as relativeTimeOf, isResourceGone, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { contentDetailPath } from '../shared/content-status'
 // 匿名展示统一口径（§3.4/§4.6）：persona 名/卡通头像走共享 helper，与 feed 同一出口
 import { authorDisplay, type AuthorDisplayLabels } from '../../shared/anonymous-display'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../shared/FeigeEmpty.vue'
 import FeigeSkeleton from '../shared/FeigeSkeleton.vue'
 import FeigeTopbar from '../shared/FeigeTopbar.vue'
-import FeigeImage from '../shared/FeigeImage.vue'
 import FeigeAvatar from '../shared/FeigeAvatar.vue'
+import FeigePostCard from '../shared/FeigePostCard.vue'
 
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
 const { t } = useMiniI18n()
@@ -140,7 +148,8 @@ async function load(options?: { fresh?: boolean }) {
     // 404/410 = 话题停用/不存在：走 disabled 终态（不给重试），而不是可重试的通用错误页。
     // 判据与内容详情共用 isResourceGone——同一族"目标没了"的局面，全端只有一份判断。
     if (isResourceGone(error)) { disabled.value = true; state.value = 'error'; return }
-    errorText.value = errorTextOf(error); errorKind.value = describePageError(error).kind
+    const info = describePageError(error)
+    errorText.value = info.text; errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -162,12 +171,6 @@ async function loadMore() {
   }
 }
 
-function bodyOf(item: Content): string {
-  // 认证引导文案取共享常量：四处列表硬编码同一句话，改口径时会漏改，"一致"就成了假象
-  if (item.accessGranted === false) return studentVerifyGuideText()
-  return item.excerpt || item.title || ''
-}
-
 // ---------- 匿名/实名作者展示（与 feed 同一 helper 出口，§4.6 补 topic-feed 缺口） ----------
 function anonLabels(): AuthorDisplayLabels {
   return {
@@ -187,25 +190,30 @@ function coverUrlOf(item: Content): string {
 }
 async function resolveCovers(list: Content[]): Promise<void> {
   const generation = ++coverGeneration
+  const session = forumDraftScope().session
+  const current = () => generation === coverGeneration && forumDraftScope().session === session
   // P2-7：跨卡片去重后一次批量取链，取代逐个 getMediaDownloadUrl。
   const missing = uniqueInOrder(
     list.flatMap((item) => (item.accessGranted === false ? [] : item.mediaIds ?? []).filter((mediaId) => !coverUrls.value[mediaId])),
   )
   if (missing.length === 0) return
   try {
-    const batch = await getMediaDownloadUrls(missing)
-    if (generation !== coverGeneration) return
+    const batch = await getMediaDownloadUrls(missing, { onImage(id, url) {
+      if (current()) coverUrls.value = { ...coverUrls.value, [id]: url }
+    } })
+    if (!current()) return
     const next = { ...coverUrls.value }
     for (const [mediaId, entry] of Object.entries(batch.urls ?? {})) {
       next[mediaId] = entry.url
     }
     coverUrls.value = next
   } catch {
+    if (!current()) return
     // 批量端点不可用（老后端）→ 退化逐条，失败则省略首图
     await Promise.all(missing.map(async (mediaId) => {
       try {
         const download = await getMediaDownloadUrl(mediaId)
-        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+        if (current()) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
       } catch { /* 拉取失败：省略首图 */ }
     }))
   }
@@ -256,10 +264,8 @@ onMounted(() => {
 
 .v2-topic-feed__list { padding: 20rpx 28rpx; display: flex; flex-direction: column; }
 
-.v2-topic-feed__card {
-  display: flex; flex-direction: column; gap: 12rpx;
-  padding: 28rpx 0; border-bottom: var(--feige-divider-width) solid var(--feige-divider-color);
-}
+/* 卡片容器形制（平铺分隔线行）、标题/正文/封面/状态 pill 已归 pages/shared/FeigePostCard.vue，
+   页面只保留 #head 作者行与 #foot 互动行自己的样式。 */
 
 .v2-topic-feed__card-head { display: flex; align-items: center; gap: 16rpx; }
 .v2-topic-feed__author { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
@@ -271,23 +277,7 @@ onMounted(() => {
   font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
   white-space: nowrap; flex-shrink: 0;
 }
-/* 内容状态标签：与 feed 卡片、内容详情横幅、个人主页条目标签同色同形（shared/content-status） */
-.v2-topic-feed__state-tag {
-  padding: 2rpx 14rpx; border-radius: var(--feige-radius-full);
-  background: var(--feige-surface-muted); color: var(--feige-text-secondary);
-  font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; white-space: nowrap;
-}
 .v2-topic-feed__time { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
-
-.v2-topic-feed__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
-.v2-topic-feed__body {
-  font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.55; color: var(--feige-text);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
-}
-
-.v2-topic-feed__cover {
-  width: 100%; height: 420rpx; border-radius: var(--feige-radius-md); background: var(--feige-accent-soft);
-}
 
 .v2-topic-feed__actions { display: flex; align-items: center; gap: 40rpx; }
 .v2-topic-feed__act { display: flex; align-items: center; gap: 8rpx; }

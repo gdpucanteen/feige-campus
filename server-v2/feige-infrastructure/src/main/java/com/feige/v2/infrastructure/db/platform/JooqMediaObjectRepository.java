@@ -54,12 +54,17 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     private static final Table<?> CONTENT_MEDIA = table(name("content_media"));
 
     private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<byte[]> QUALIFIED_ID = field(name("media_object", "id"), byte[].class);
+    private static final Table<?> AGREEMENT_REVISION_IMAGE = table(name("agreement_revision_image"));
+    private static final Field<byte[]> AGREEMENT_IMAGE_MEDIA_ID =
+            field(name("agreement_revision_image", "media_id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<byte[]> OWNER_ID = field(name("owner_id"), byte[].class);
     private static final Field<String> OBJECT_KEY = field(name("object_key"), String.class);
     private static final Field<String> MIME_TYPE = field(name("mime_type"), String.class);
     private static final Field<Long> BYTE_SIZE = field(name("byte_size"), Long.class);
     private static final Field<String> SHA256 = field(name("sha256"), String.class);
+    private static final Field<String> DEDUPE_KEY = field(name("dedupe_key"), String.class);
     private static final Field<String> MAGIC_SNIFFED = field(name("magic_sniffed"), String.class);
     private static final Field<String> MODERATION_STATE = field(name("moderation_state"), String.class);
     private static final Field<Boolean> QUARANTINE = field(name("quarantine"), Boolean.class);
@@ -68,6 +73,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> DELETED_AT = field(name("deleted_at"), LocalDateTime.class);
     private static final Field<Boolean> STRIP_EXIF = field(name("strip_exif"), Boolean.class);
+    private static final Field<String> UPLOAD_PURPOSE = field(name("upload_purpose"), String.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
     private static final Field<byte[]> CM_CONTENT_ID = field(name("content_media", "content_id"), byte[].class);
@@ -85,11 +91,19 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     private static final Table<?> ERRAND_HANDOFF = table(name("errand_handoff"));
     private static final Table<?> COURSE_MATERIAL = table(name("course_material"));
     private static final Table<?> CONTACT_CONFIG = table(name("platform_contact_config"));
+    private static final Table<?> ACTIVITY = table(name("activity"));
+    private static final Table<?> ARBITRATION_EVIDENCE_MEDIA =
+            table(name("secondhand_arbitration_evidence_media"));
+    private static final Table<?> SECONDHAND_LISTING_APPEAL_MEDIA =
+            table(name("secondhand_listing_appeal_media"));
+    private static final Table<?> ARBITRATIONS = table(name("secondhand_order_arbitration"));
 
     private static final Field<byte[]> CMD_MEDIA_ID = field(name("comment_media", "media_id"), byte[].class);
+    private static final Field<byte[]> COMMENT_ID = field(name("comment_media", "comment_id"), byte[].class);
     private static final Field<byte[]> DM_MEDIA_ID = field(name("direct_message", "media_id"), byte[].class);
     private static final Field<String> LISTING_MEDIA_IDS =
             field(name("secondhand_listing", "media_ids"), String.class);
+    private static final Field<byte[]> LISTING_ID = field(name("secondhand_listing", "id"), byte[].class);
     private static final Field<byte[]> DOC_MEDIA_ID =
             field(name("errand_rider_document", "media_id"), byte[].class);
     private static final Field<byte[]> EV_MEDIA_ID = field(name("errand_evidence", "media_id"), byte[].class);
@@ -99,10 +113,25 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
             field(name("course_material", "media_id"), byte[].class);
     private static final Field<byte[]> SERVICE_QR_MEDIA_ID =
             field(name("platform_contact_config", "service_qr_media_id"), byte[].class);
+    private static final Field<byte[]> ACTIVITY_COVER_MEDIA_ID =
+            field(name("activity", "cover_media_id"), byte[].class);
+    private static final Field<byte[]> ARBITRATION_EVIDENCE_MEDIA_ID =
+            field(name("secondhand_arbitration_evidence_media", "media_id"), byte[].class);
+    private static final Field<byte[]> LISTING_APPEAL_MEDIA_ID =
+            field(name("secondhand_listing_appeal_media", "media_id"), byte[].class);
+    private static final Table<?> LISTING_SNAPSHOT_IMAGE = table(name("secondhand_order_listing_snapshot_image"));
+    private static final Field<byte[]> LISTING_SNAPSHOT_MEDIA_ID =
+            field(name("secondhand_order_listing_snapshot_image", "media_id"), byte[].class);
+    private static final Field<Boolean> ARBITRATION_EVIDENCE_INDEX_COMPLETE =
+            field(name("secondhand_order_arbitration", "evidence_media_index_complete"), Boolean.class);
+    private static final Field<Long> ARBITRATION_TENANT_ID =
+            field(name("secondhand_order_arbitration", "tenant_id"), Long.class);
+    private static final Field<Long> MEDIA_TENANT_ID =
+            field(name("media_object", "tenant_id"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, OWNER_ID, OBJECT_KEY, MIME_TYPE, BYTE_SIZE,
             SHA256, MAGIC_SNIFFED, MODERATION_STATE, QUARANTINE, RETENTION_UNTIL, CREATED_AT, DELETED_AT,
-            STRIP_EXIF, VERSION};
+            STRIP_EXIF, UPLOAD_PURPOSE, VERSION};
 
     private final DSLContext dsl;
 
@@ -119,6 +148,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                     .set(TENANT_ID, object.tenantId())
                     .set(OWNER_ID, bytes(object.ownerId()))
                     .set(OBJECT_KEY, object.objectKey())
+                    .set(DEDUPE_KEY, MediaObject.logicalKeyOf(object.objectKey()))
                     .set(MIME_TYPE, object.mimeType())
                     .set(BYTE_SIZE, object.byteSize())
                     .set(SHA256, object.sha256())
@@ -129,6 +159,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                     .set(CREATED_AT, utc(object.createdAt()))
                     .set(DELETED_AT, utc(object.deletedAt()))
                     .set(STRIP_EXIF, object.stripExif())
+                    .set(UPLOAD_PURPOSE, object.uploadPurpose())
                     .set(VERSION, object.version())
                     .execute();
         } catch (RuntimeException ex) {
@@ -147,9 +178,24 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     }
 
     @Override
+    public Optional<MediaObject> findByIdForUpdate(PublicId id) {
+        Objects.requireNonNull(id, "id");
+        return dsl.select(COLUMNS).from(MEDIA_OBJECT)
+                .where(ID.eq(bytes(id)))
+                .forUpdate()
+                .fetchOptional(this::map);
+    }
+
+    @Override
     public Optional<MediaObject> findByObjectKey(String objectKey) {
         Objects.requireNonNull(objectKey, "objectKey");
         return fetchOne(OBJECT_KEY.eq(objectKey));
+    }
+
+    @Override
+    public Optional<MediaObject> findByLogicalKey(String logicalKey) {
+        Objects.requireNonNull(logicalKey, "logicalKey");
+        return fetchOne(DEDUPE_KEY.eq(logicalKey));
     }
 
     @Override
@@ -170,15 +216,21 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     @Override
     public boolean rekeyAfterCleanup(MediaObject object, String newObjectKey, long newByteSize, String newSha256) {
         Objects.requireNonNull(object, "object");
-        // CAS：仅在版本未被并发改动时换字节身份；object_key 唯一冲突交由调用方按并发/复用处理。
-        return dsl.update(MEDIA_OBJECT)
-                .set(OBJECT_KEY, newObjectKey)
-                .set(BYTE_SIZE, newByteSize)
-                .set(SHA256, newSha256)
-                .set(VERSION, object.version() + 1)
-                .where(ID.eq(bytes(object.id())))
-                .and(VERSION.eq(object.version()))
-                .execute() == 1;
+        // CAS 与逻辑去重键的唯一约束同时保护清洗后字节身份。
+        try {
+            return dsl.update(MEDIA_OBJECT)
+                    .set(OBJECT_KEY, newObjectKey)
+                    .set(DEDUPE_KEY, MediaObject.logicalKeyOf(newObjectKey))
+                    .set(BYTE_SIZE, newByteSize)
+                    .set(SHA256, newSha256)
+                    .set(VERSION, object.version() + 1)
+                    .where(ID.eq(bytes(object.id())))
+                    .and(VERSION.eq(object.version()))
+                    .execute() == 1;
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) throw ex;
+            return false;
+        }
     }
 
     @Override
@@ -239,6 +291,13 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
     }
 
     @Override
+    public List<PublicId> linkedCommentIds(PublicId mediaId) {
+        var commentId = field(name("comment_media", "comment_id"), byte[].class);
+        return dsl.select(commentId).from(COMMENT_MEDIA).where(CMD_MEDIA_ID.eq(bytes(mediaId)))
+                .fetch(row -> id(row.get(commentId)));
+    }
+
+    @Override
     public boolean hasLiveReferences(PublicId mediaId, PublicId excludedContentId) {
         Objects.requireNonNull(mediaId, "mediaId");
         byte[] key = bytes(mediaId);
@@ -247,20 +306,33 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
             // 触发本次退休的那条内容自己的引用行必须让路，否则"最后一张图"永远退不掉。
             contentRefs = contentRefs.and(CM_CONTENT_ID.ne(bytes(excludedContentId)));
         }
+        Condition commentRefs = CMD_MEDIA_ID.eq(key);
+        if (excludedContentId != null) {
+            commentRefs = commentRefs.and(COMMENT_ID.ne(bytes(excludedContentId)));
+        }
         Condition referenced = DSL.exists(dsl.selectOne().from(CONTENT_MEDIA).where(contentRefs))
-                .or(existsByMediaId(COMMENT_MEDIA, CMD_MEDIA_ID, key))
+                .or(DSL.exists(dsl.selectOne().from(COMMENT_MEDIA).where(commentRefs)))
                 .or(existsByMediaId(DIRECT_MESSAGE, DM_MEDIA_ID, key))
                 .or(existsByMediaId(ERRAND_RIDER_DOCUMENT, DOC_MEDIA_ID, key))
                 .or(existsByMediaId(ERRAND_EVIDENCE, EV_MEDIA_ID, key))
                 .or(existsByMediaId(ERRAND_HANDOFF, HANDOFF_EVIDENCE_MEDIA_ID, key))
                 .or(existsByMediaId(COURSE_MATERIAL, MATERIAL_MEDIA_ID, key))
                 .or(existsByMediaId(CONTACT_CONFIG, SERVICE_QR_MEDIA_ID, key))
+                .or(existsByMediaId(ACTIVITY, ACTIVITY_COVER_MEDIA_ID, key))
+                .or(existsByMediaId(ARBITRATION_EVIDENCE_MEDIA, ARBITRATION_EVIDENCE_MEDIA_ID, key))
+                .or(existsByMediaId(SECONDHAND_LISTING_APPEAL_MEDIA, LISTING_APPEAL_MEDIA_ID, key))
+                .or(existsByMediaId(LISTING_SNAPSHOT_IMAGE, LISTING_SNAPSHOT_MEDIA_ID, key))
+                .or(existsByMediaId(AGREEMENT_REVISION_IMAGE, AGREEMENT_IMAGE_MEDIA_ID, key))
+                .or(unindexedArbitrationExists())
                 // 二手图把媒体 ID 存成 CSV（V18:41 明确不为此建关联表），因此按元素匹配而不是 LIKE。
                 // 必须套 EXISTS：裸写 find_in_set(?, secondhand_listing.media_ids) 的列不在外层查询的
                 // FROM 里，MySQL 在 prepare 期就报 Unknown column —— 真库 IT 实测该 SQL 一发必炸。
                 .or(DSL.exists(dsl.selectOne().from(SECONDHAND_LISTING)
                         .where(DSL.function("find_in_set", Integer.class,
-                                DSL.val(mediaId.value()), LISTING_MEDIA_IDS).gt(0))));
+                                DSL.val(mediaId.value()), LISTING_MEDIA_IDS).gt(0))
+                        .and(excludedContentId == null
+                                ? DSL.noCondition()
+                                : LISTING_ID.ne(bytes(excludedContentId)))));
         return !dsl.selectOne().from(MEDIA_OBJECT)
                 .where(ID.eq(key).and(referenced))
                 .limit(1)
@@ -278,6 +350,9 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
         return dsl.select(COLUMNS)
                 .from(MEDIA_OBJECT)
                 .where(DELETED_AT.isNotNull().and(RETENTION_UNTIL.isNotNull()).and(RETENTION_UNTIL.le(utc(now))))
+                .and(DSL.notExists(dsl.selectOne().from(COMMENT_MEDIA)
+                        .where(CMD_MEDIA_ID.eq(field(name("media_object", "id"), byte[].class)))))
+                .and(noArchivedMediaReference())
                 .orderBy(RETENTION_UNTIL.asc())
                 .limit(limit)
                 .fetch(this::map);
@@ -293,7 +368,80 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                 .and(DELETED_AT.isNotNull())
                 .and(RETENTION_UNTIL.isNotNull())
                 .and(RETENTION_UNTIL.le(utc(notBefore)))
+                .and(noArchivedMediaReference())
                 .execute();
+    }
+
+    @Override
+    public boolean claimDeletion(PublicId id, Instant now, Instant leaseUntil,
+                                 Instant orphanBefore, PublicId token) {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(leaseUntil, "leaseUntil");
+        Objects.requireNonNull(token, "token");
+        Field<LocalDateTime> lease = field(name("delete_lease_until"), LocalDateTime.class);
+        Field<byte[]> owner = field(name("delete_lease_token"), byte[].class);
+        var claim = dsl.update(MEDIA_OBJECT)
+                .set(lease, utc(leaseUntil))
+                .set(owner, bytes(token));
+        if (orphanBefore != null) {
+            claim = claim.set(DELETED_AT, utc(now))
+                    .set(RETENTION_UNTIL, utc(now))
+                    .set(VERSION, VERSION.add(1L));
+        }
+        return claim
+                .where(ID.eq(bytes(id)))
+                .and(deletionClaimCandidate(now, orphanBefore))
+                .and(lease.isNull().or(lease.le(utc(now))))
+                .and(noArchivedMediaReference())
+                .execute() == 1;
+    }
+
+    @Override
+    public boolean completeDeletion(PublicId id, PublicId token, Instant now, Instant orphanBefore) {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(token, "token");
+        Objects.requireNonNull(now, "now");
+        Field<byte[]> owner = field(name("delete_lease_token"), byte[].class);
+        return dsl.deleteFrom(MEDIA_OBJECT)
+                .where(ID.eq(bytes(id)))
+                .and(owner.eq(bytes(token)))
+                .and(deletionCompletionCandidate(now, orphanBefore))
+                .and(noArchivedMediaReference())
+                .execute() == 1;
+    }
+
+    private static Condition noArchivedMediaReference() {
+        return DSL.notExists(DSL.selectOne().from(ARBITRATION_EVIDENCE_MEDIA)
+                .where(ARBITRATION_EVIDENCE_MEDIA_ID.eq(QUALIFIED_ID)))
+                .and(DSL.notExists(DSL.selectOne().from(SECONDHAND_LISTING_APPEAL_MEDIA)
+                        .where(LISTING_APPEAL_MEDIA_ID.eq(QUALIFIED_ID))))
+                .and(unindexedArbitrationExists().not())
+                .and(DSL.notExists(DSL.selectOne().from(LISTING_SNAPSHOT_IMAGE)
+                        .where(LISTING_SNAPSHOT_MEDIA_ID.eq(QUALIFIED_ID))))
+                .and(DSL.notExists(DSL.selectOne().from(AGREEMENT_REVISION_IMAGE)
+                        .where(AGREEMENT_IMAGE_MEDIA_ID.eq(QUALIFIED_ID))));
+    }
+
+    private static Condition unindexedArbitrationExists() {
+        return DSL.exists(DSL.selectOne().from(ARBITRATIONS)
+                .where(ARBITRATION_TENANT_ID.eq(MEDIA_TENANT_ID))
+                .and(ARBITRATION_EVIDENCE_INDEX_COMPLETE.isFalse()));
+    }
+
+    private static Condition deletionClaimCandidate(Instant now, Instant orphanBefore) {
+        return orphanBefore == null
+                ? DELETED_AT.isNotNull().and(RETENTION_UNTIL.le(utc(now)))
+                : DELETED_AT.isNull().and(RETENTION_UNTIL.isNull())
+                        .and(MODERATION_STATE.eq(MediaObject.PENDING_UPLOAD))
+                        .and(CREATED_AT.lt(utc(orphanBefore)));
+    }
+
+    private static Condition deletionCompletionCandidate(Instant now, Instant orphanBefore) {
+        Condition retired = DELETED_AT.isNotNull().and(RETENTION_UNTIL.le(utc(now)));
+        return orphanBefore == null ? retired : retired
+                .and(MODERATION_STATE.eq(MediaObject.PENDING_UPLOAD))
+                .and(CREATED_AT.lt(utc(orphanBefore)));
     }
 
     @Override
@@ -301,7 +449,9 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
         Objects.requireNonNull(olderThan, "olderThan");
         return dsl.select(COLUMNS)
                 .from(MEDIA_OBJECT)
-                .where(RETENTION_UNTIL.isNull().and(DELETED_AT.isNull()).and(CREATED_AT.lt(utc(olderThan))))
+                .where(RETENTION_UNTIL.isNull().and(DELETED_AT.isNull())
+                        .and(MODERATION_STATE.eq(MediaObject.PENDING_UPLOAD))
+                        .and(CREATED_AT.lt(utc(olderThan))))
                 .orderBy(CREATED_AT.asc())
                 .limit(limit)
                 .fetch(this::map);
@@ -342,6 +492,7 @@ public final class JooqMediaObjectRepository implements MediaObjectRepository {
                 requireInstant(row.get(CREATED_AT), "created_at", "MediaObject", mediaId),
                 instant(row.get(DELETED_AT)),
                 Boolean.TRUE.equals(row.get(STRIP_EXIF)),
+                row.get(UPLOAD_PURPOSE),
                 requireColumn(row.get(VERSION), "version", "MediaObject", mediaId));
     }
 }

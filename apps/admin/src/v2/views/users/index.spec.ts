@@ -35,6 +35,10 @@ const mockAdminApi = {
   // 档案内的订单/跑腿详情（订单工作台与跑腿处置详情的同一投影）。
   getAdminOrderDetail: vi.fn(),
   getAdminErrandOrder: vi.fn(),
+  listUserSanctions: vi.fn(),
+  previewUserSanction: vi.fn(),
+  createUserSanction: vi.fn(),
+  revokeUserSanction: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -46,8 +50,9 @@ vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
 }))
 
-/** 页面拉 /auth/me 只为认出"本人那一行"（服务端拒绝对自己封禁/解封）；不 mock 就是在测试里真发一次请求。 */
-const mockAuthApi = { me: vi.fn() }
+/** 页面拉 /auth/me 只为认出"本人那一行"（服务端拒绝对自己封禁/解封）；不 mock 就是在测试里真发一次请求。
+ *  myPermissions 供 shared/permissions 的 V72 有效权限闸使用（fail-closed 用例专门注入失败）。 */
+const mockAuthApi = { me: vi.fn(), myPermissions: vi.fn() }
 vi.mock('../../api/auth', () => mockAuthApi)
 const ADMIN_ID = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00ff'
 
@@ -108,11 +113,15 @@ async function mountPage() {
   return wrapper
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   // resetAllMocks 而不是 clearAllMocks：一次性的 mockResolvedValueOnce 队列会跨用例泄漏，
   // 上一个用例没消费完的队列会把下一个用例的失败注入变成成功。
   vi.resetAllMocks()
   mockRoute.query = {}
+  // 权限单例是模块级状态：不复位的话上一个用例的 loaded/keys 会泄漏进下一个用例。
+  // 动态 import（静态 import 会在 mockAuthApi 初始化前触发 api/auth 的 mock 工厂，直接 ReferenceError）。
+  const { resetPermissions } = await import('../../shared/permissions')
+  resetPermissions()
   mockAdminApi.listAdminUsers.mockResolvedValue(pageBody([row()]))
   mockAdminApi.actOnUser.mockResolvedValue(receipt())
   mockAdminApi.muteUser.mockResolvedValue(receipt())
@@ -149,11 +158,34 @@ beforeEach(() => {
     role: 'STUDENT',
     verification: 'UNVERIFIED',
   })
+  mockAdminApi.listUserSanctions.mockResolvedValue({
+    items: [], nextCursor: null, hasMore: false,
+    actions: [{ key: 'forum.post.normal', label: '普通帖', unverified: 'CONDITIONAL', verified: 'CONDITIONAL',
+      requirements: '发布动作生效' }],
+  })
   // 缺省让"当前登录者"是另一个账号，免得既有用例被 self 闸门按住
   mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID })
+  // 缺省让权限拉取失败（fail-closed 基线）：专门用例自行注入 resolved 值
+  mockAuthApi.myPermissions.mockRejectedValue(new Error('permissions fetch failed (default)'))
 })
 
 describe('用户管理页（V2）', () => {
+  it('uses the sanctions history endpoint action catalog and keeps missing action write permission visible', async () => {
+    mockRoute.query = { userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001' }
+    mockAuthApi.myPermissions.mockResolvedValue({ keys: ['users.sanctions.read', 'users.sanctions.manage'],
+      permissions: [], source: 'CUSTOM' })
+    const wrapper = await mountPage()
+    const openSanctions = wrapper.findAll('button').find(button => button.text().includes('校级处分'))
+    expect(openSanctions).toBeDefined()
+    await openSanctions!.trigger('click')
+    await flushPromises()
+
+    expect(mockAdminApi.listUserSanctions).toHaveBeenCalledWith(expect.any(String), { limit: 1 }, { skipCache: true })
+    expect(wrapper.text()).toContain('普通帖')
+    expect(wrapper.text()).toContain('缺少此动作权限')
+    expect(wrapper.get('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+  })
+
   it('首屏：只带契约声明的查询参数，limit 走客户端缺省', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminUsers).toHaveBeenCalledWith(expect.objectContaining({
@@ -279,6 +311,7 @@ describe('用户管理页（V2）', () => {
     expect(wrapper.vm.receiptText(withoutAudit)).toContain('审计日志 ID 未回填')
     expect(wrapper.vm.receiptText(withoutAudit)).not.toContain('undefined')
     expect(wrapper.vm.receiptText(receipt({ auditLogId: '0197bbbb' }))).toContain('审计 0197bbbb')
+    expect(wrapper.vm.receiptText(receipt())).toContain('已执行')
     expect(wrapper.vm.receiptText(receipt({ state: 'PENDING_APPROVAL' }))).toContain('待二次审批')
     wrapper.unmount()
   })
@@ -641,6 +674,102 @@ describe('用户管理页（V2）', () => {
     expect(mockAdminApi.getAdminOrderDetail).not.toHaveBeenCalled()
     expect(mockAdminApi.getAdminErrandOrder).not.toHaveBeenCalled()
     expect(wrapper.vm.timelineDetailVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('权限拉取失败：角色/私信闸 fail-closed，指派入口与私信 tab 不放行（服务端始终是强制方）', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    await flushPromises()
+    // 拉取失败 loaded=false：has() 本身 fail-open（侧边栏口径），页面闸必须再与 loaded 相与
+    expect(wrapper.vm.canAssignRoles).toBe(false)
+    expect(wrapper.vm.canViewDm).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('权限加载成功：持有 roles.assign 时指派入口放开，未持 users.dm-view 私信 tab 仍收起', async () => {
+    mockAuthApi.myPermissions.mockResolvedValue({ keys: ['roles.assign'], permissions: [], source: 'BUILTIN' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.vm.canAssignRoles).toBe(true)
+    expect(wrapper.vm.canViewDm).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('用户档案的私信权限只显示案件入口说明，不加载任意账号会话或正文', async () => {
+    mockAuthApi.myPermissions.mockResolvedValue({ keys: ['users.dm-view'], permissions: [], source: 'BUILTIN' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.vm.canViewDm).toBe(true)
+    wrapper.vm.openDetail('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
+    await flushPromises()
+    expect(wrapper.text()).toContain('私信正文仅可从具体举报案件查看')
+    expect(wrapper.text()).not.toContain('查看会话列表')
+    wrapper.unmount()
+  })
+
+  it('档案详情过期响应：先发出的慢档案在目标切换后落地，不覆盖新档案', async () => {
+    const wrapper = await mountPage()
+    let resolveSlow: (value: Schemas['AdminUserDetailView']) => void = () => undefined
+    mockAdminApi.getAdminUserDetail.mockImplementationOnce(
+      () => new Promise<Schemas['AdminUserDetailView']>((resolve) => { resolveSlow = resolve }))
+    mockAdminApi.getAdminUserDetail.mockResolvedValueOnce({
+      userId: '0197bbbb-7bbb-7ccc-8ddd-eeeeffff0002', tenantId: '101', displayName: '档案B', banned: false,
+      banReason: null, mutedUntil: null, muteReason: null, registeredAt: '2026-09-01T02:30:00Z',
+      lastActiveAt: null, mutedNow: false, role: 'STUDENT', verification: 'UNVERIFIED',
+    } as Schemas['AdminUserDetailView'])
+    wrapper.vm.openDetail('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
+    wrapper.vm.openDetail('0197bbbb-7bbb-7ccc-8ddd-eeeeffff0002')
+    await flushPromises()
+    expect(wrapper.vm.userDetail?.displayName).toBe('档案B')
+    // 迟到的 A 档案响应：必须被 detailSeq 闸丢弃
+    resolveSlow({
+      userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', tenantId: '101', displayName: '档案A', banned: true,
+      banReason: '旧档案', mutedUntil: null, muteReason: null, registeredAt: '2026-09-01T02:30:00Z',
+      lastActiveAt: null, mutedNow: false, role: 'STUDENT', verification: 'UNVERIFIED',
+    } as Schemas['AdminUserDetailView'])
+    await flushPromises()
+    expect(wrapper.vm.userDetail?.displayName).toBe('档案B')
+    expect(wrapper.vm.userDetail?.banned).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('帖子列表过期响应：旧档案的慢帖子不覆盖新档案的帖子', async () => {
+    const wrapper = await mountPage()
+    let resolveSlow: (value: { items: ContentRow[]; nextCursor: null; hasMore: boolean }) => void = () => undefined
+    mockAdminApi.listAdminContents.mockImplementationOnce(
+      () => new Promise<{ items: ContentRow[]; nextCursor: null; hasMore: boolean }>((resolve) => { resolveSlow = resolve }))
+    mockAdminApi.listAdminContents.mockResolvedValueOnce({
+      items: [{
+        id: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0003', kind: 'POST', moderationState: 'UNDER_REVIEW',
+        title: 'B的帖子', body: '', media: [], createdAt: '2026-09-18T02:30:00Z',
+      } as ContentRow],
+      nextCursor: null, hasMore: false,
+    })
+    wrapper.vm.openDetail('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001')
+    wrapper.vm.openDetail('0197bbbb-7bbb-7ccc-8ddd-eeeeffff0002')
+    await flushPromises()
+    expect(wrapper.vm.authorPosts).toHaveLength(1)
+    // 迟到的 A 档案帖子：必须被 postsSeq 闸丢弃
+    resolveSlow({
+      items: [{
+        id: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0004', kind: 'POST', moderationState: 'UNDER_REVIEW',
+        title: 'A的旧帖', body: '', media: [], createdAt: '2026-09-18T02:30:00Z',
+      } as ContentRow],
+      nextCursor: null, hasMore: false,
+    })
+    await flushPromises()
+    expect(wrapper.vm.authorPosts).toHaveLength(1)
+    expect((wrapper.vm.authorPosts[0] as ContentRow).title).toBe('B的帖子')
+    wrapper.unmount()
+  })
+
+  it('关键字输入框带 maxlength=64（契约 adminListUsers keyword 上限）', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-users__keyword').attributes('maxlength')).toBe('64')
     wrapper.unmount()
   })
 })

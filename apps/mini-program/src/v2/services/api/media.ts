@@ -106,7 +106,7 @@ export function fileNameFromPath(path: string): string {
  *  1. 调用方直接给出的浏览器 `File`/`Blob`（H5 `chooseMedia` 的 `originalFileObj`）——最可靠；
  *  2. 小程序文件系统 `getFileSystemManager().readFile`（weapp 唯一路径）；
  *  3. H5 兜底：没有小程序文件系统时，`chooseMedia` 返回的 `tempFilePath` 是 `blob:`/`data:`
- *     URL，直接取字节（`blob:`/`data:` 不受 CSP `connect-src 'self'` 约束，也不需要 CORS）。
+ *     URL，直接取字节（H5 的 connect-src 显式允许选图产生的 blob:）。
  *
  * 此前实现只走第 2 条，而 Taro 4.3 H5 的 `getFileSystemManager` 是 `temporarilyNotSupport`，
  * 于是 H5 上每次上传都在这里抛错，发布配图/认证材料/送达凭证全链中断。
@@ -175,8 +175,10 @@ export type UploadMediaInput = {
  * 返回完成复核受理后的 Media 记录（state 通常为 UPLOADED/SCANNING，最终
  * AVAILABLE/REJECTED 以服务端复核为准，调用方不应假定拿到即AVAILABLE）。
  */
-export async function uploadMediaFile(input: UploadMediaInput, options?: { idempotencyKey?: string }): Promise<MediaRecord> {
+export async function uploadMediaFile(input: UploadMediaInput, options?: { idempotencyKey?: string; assertCurrent?: () => void }): Promise<MediaRecord> {
+  options?.assertCurrent?.()
   const bytes = await readFileBytes(input.filePath, input.file)
+  options?.assertCurrent?.()
   if (bytes.byteLength === 0) throw new Error('文件内容为空，无法上传')
   if (bytes.byteLength > 1073741824) throw new Error('文件超过 1GB 上限')
 
@@ -194,6 +196,7 @@ export async function uploadMediaFile(input: UploadMediaInput, options?: { idemp
     },
     options,
   )
+  options?.assertCurrent?.()
   if (process.env.TARO_ENV === 'h5') {
     // 浏览器直传会撞页面 CSP（connect-src 'self'）且对象存储还要单独配 CORS：
     // H5 改走同源 POST /api/v2/media/{id}/bytes，由服务端代写，再走同一套 complete 复核。
@@ -204,5 +207,6 @@ export async function uploadMediaFile(input: UploadMediaInput, options?: { idemp
     }
     await putBytesToUploadUrl(created.uploadUrl, bytes, mimeType)
   }
+  options?.assertCurrent?.()
   return completeMediaUpload(created.id, options)
 }

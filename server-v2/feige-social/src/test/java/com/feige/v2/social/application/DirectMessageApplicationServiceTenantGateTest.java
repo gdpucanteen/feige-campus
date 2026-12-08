@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,6 +21,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ActionDecision;
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+import com.feige.v2.contracts.access.SchoolActionDenied;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -29,6 +35,7 @@ import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Conversation;
 import com.feige.v2.social.domain.DirectMessage;
+import com.feige.v2.social.domain.DirectMessageStatus;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
 import com.feige.v2.social.port.ConversationRepository;
@@ -58,6 +65,7 @@ class DirectMessageApplicationServiceTenantGateTest {
     private PublicId conversationId;
     private PublicId messageId;
     private PublicId actorId;
+    private DirectMessage message;
 
     @BeforeEach
     void wire() {
@@ -79,7 +87,7 @@ class DirectMessageApplicationServiceTenantGateTest {
         actorId = PublicId.random();
         PublicId peerId = PublicId.random();
         Conversation conversation = Conversation.open(conversationId, oldSchoolTenant, actorId, peerId, CREATED_AT);
-        DirectMessage message = DirectMessage.send(messageId, conversationId, actorId, peerId,
+        message = DirectMessage.send(messageId, conversationId, actorId, peerId,
                 oldSchoolTenant, null, "hello", "tenant-gate-" + PublicId.random().value(), CREATED_AT);
 
         when(conversations.findById(conversationId)).thenReturn(Optional.of(conversation));
@@ -148,6 +156,149 @@ class DirectMessageApplicationServiceTenantGateTest {
     void sameTenantParticipantStillReads() {
         assertThat(service.unreadCount(ctxSameTenant(), conversationId)).isEqualTo(3L);
         assertThat(service.thread(ctxSameTenant(), conversationId, null, 20).items()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("举报具体私信先校验举报人仍可读该会话历史")
+    void reportableMessageRequiresCurrentHistoryPermission() {
+        var incoming = DirectMessage.send(messageId, conversationId, message.recipientId(), actorId,
+                71L, null, "incoming", "incoming-reportable", CREATED_AT);
+        when(messages.findById(messageId)).thenReturn(Optional.of(incoming));
+        ActionDecisionPort decisions = mock(ActionDecisionPort.class);
+        service.setActionDecisions(decisions);
+
+        service.requireReportableMessage(ctxSameTenant().tenant(), messageId);
+
+        verify(decisions).require(eq(ActiveTenant.of(71L, actorId)), eq(conversationId),
+                eq(incoming.senderId()), eq(BusinessAction.DM_HISTORY_READ));
+    }
+
+    @Test
+    @DisplayName("商品咨询举报在商品历史权限拒绝时失败")
+    void reportableListingMessageHonoursListingHistoryPermission() {
+        PublicId listingId = PublicId.random();
+        Conversation listingConversation = Conversation.open(conversationId, 71L,
+                message.recipientId(), actorId, CREATED_AT, false, listingId);
+        var incoming = DirectMessage.send(messageId, conversationId, message.recipientId(), actorId,
+                71L, null, "incoming", "incoming-listing-reportable", CREATED_AT);
+        when(conversations.findById(conversationId)).thenReturn(Optional.of(listingConversation));
+        when(messages.findById(messageId)).thenReturn(Optional.of(incoming));
+        ActionDecision denied = new ActionDecision(BusinessAction.SECONDHAND_DM_HISTORY.name(),
+                ActionDecision.Outcome.DENIED, BusinessAction.Baseline.ELIGIBLE, 2L);
+        ActionDecisionPort decisions = mock(ActionDecisionPort.class);
+        doThrow(new SchoolActionDenied(denied, VerificationStatus.VERIFIED,
+                SchoolActionDenied.Recovery.SCHOOL_HELP)).when(decisions).require(eq(ActiveTenant.of(71L, actorId)),
+                eq(conversationId), eq(incoming.senderId()), eq(BusinessAction.SECONDHAND_DM_HISTORY));
+        service.setActionDecisions(decisions);
+
+        assertThatThrownBy(() -> service.requireReportableMessage(ctxSameTenant().tenant(), messageId))
+                .isInstanceOf(SchoolActionDenied.class);
+    }
+
+    @Test
+    @DisplayName("自发消息、撤回消息与已销毁消息不能作为举报目标")
+    void reportableMessageRejectsOutgoingRevokedAndDestroyedMessages() {
+        var outgoing = DirectMessage.send(messageId, conversationId, actorId, message.recipientId(),
+                71L, null, "outgoing", "outgoing-report-target", CREATED_AT);
+        var revoked = DirectMessage.send(messageId, conversationId, message.recipientId(), actorId,
+                71L, null, "revoked", "revoked-report-target", CREATED_AT);
+        revoked.revoke(message.recipientId(), CREATED_AT, Duration.ofHours(1));
+        var destroyed = DirectMessage.restore(messageId, conversationId, message.recipientId(), actorId,
+                71L, null, null, null, "destroyed", DirectMessageStatus.SENT,
+                "destroyed-report-target", CREATED_AT,
+                null, null, null, 1L, true);
+        when(messages.findById(messageId)).thenReturn(Optional.of(outgoing), Optional.of(revoked),
+                Optional.of(destroyed));
+        ActionDecisionPort decisions = mock(ActionDecisionPort.class);
+        service.setActionDecisions(decisions);
+
+        for (DirectMessage candidate : List.of(outgoing, revoked, destroyed)) {
+            assertThatThrownBy(() -> service.requireReportableMessage(ctxSameTenant().tenant(), messageId))
+                    .isInstanceOf(V2Exception.class)
+                    .extracting(ex -> ((V2Exception) ex).errorCode())
+                    .isEqualTo(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        org.mockito.Mockito.verifyNoInteractions(decisions);
+    }
+
+    @Test
+    @DisplayName("跨校或非会话成员不能用举报接口探测消息是否存在")
+    void reportableMessageConcealsCrossTenantAndNonParticipantTargets() {
+        assertThatThrownBy(() -> service.requireReportableMessage(ctxSwitchedToNewSchool().tenant(), messageId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND);
+        assertThatThrownBy(() -> service.requireReportableMessage(
+                ActiveTenant.of(71L, PublicId.random()), messageId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("正文搜索在解密后的会话候选上做子串匹配并保持当前会话权限")
+    void searchMatchesDecryptedConversationCandidates() {
+        when(messages.searchCandidatesInConversation(conversationId, null, 100))
+                .thenReturn(new CursorPage<>(List.of(message), null, false));
+
+        var result = service.searchThread(ctxSameTenant(), conversationId, "ELL", null, 20);
+
+        assertThat(result.items()).extracting(DirectMessageApplicationService.MessageView::messageId)
+                .containsExactly(messageId);
+        verify(messages).searchCandidatesInConversation(conversationId, null, 100);
+    }
+
+    @Test
+    @DisplayName("达到结果上限时游标停在最后一个命中，下一页不会跳过同批剩余消息")
+    void searchLimitReturnsContinuationCursorWithoutSkippingCandidates() {
+        DirectMessage older = DirectMessage.send(PublicId.random(), conversationId, actorId,
+                message.recipientId(), 71L, null, "unrelated", "search-older", CREATED_AT.minusSeconds(1));
+        when(messages.searchCandidatesInConversation(conversationId, null, 100))
+                .thenReturn(new CursorPage<>(List.of(message, older), older.id().value(), true));
+
+        var result = service.searchThread(ctxSameTenant(), conversationId, "hello", null, 1);
+
+        assertThat(result.items()).hasSize(1);
+        assertThat(result.nextCursor()).isEqualTo(messageId.value());
+        assertThat(result.hasMore()).isTrue();
+    }
+
+    @Test
+    @DisplayName("搜索扫描预算耗尽且本页无命中时仍返回扫描游标，不伪报全历史无结果")
+    void searchBudgetReturnsContinuationWhenNoMatchFoundYet() {
+        List<DirectMessage> candidates = java.util.stream.IntStream.range(0, 100)
+                .mapToObj(index -> DirectMessage.send(PublicId.random(), conversationId, actorId,
+                        message.recipientId(), 71L, null, "unrelated body", "budget-" + index, CREATED_AT))
+                .toList();
+        when(messages.searchCandidatesInConversation(eq(conversationId), any(), eq(100)))
+                .thenReturn(new CursorPage<>(candidates, "cursor-1", true),
+                        new CursorPage<>(candidates, "cursor-2", true),
+                        new CursorPage<>(candidates, "cursor-3", true),
+                        new CursorPage<>(candidates, "cursor-4", true),
+                        new CursorPage<>(candidates, "cursor-5", true));
+
+        var result = service.searchThread(ctxSameTenant(), conversationId, "not-present", null, 20);
+
+        assertThat(result.items()).isEmpty();
+        assertThat(result.nextCursor()).isEqualTo(candidates.getLast().id().value());
+        assertThat(result.hasMore()).isTrue();
+        verify(messages, org.mockito.Mockito.times(5))
+                .searchCandidatesInConversation(eq(conversationId), any(), eq(100));
+    }
+
+    @Test
+    @DisplayName("扫描期间旧历史被销毁时保留已找到的命中并结束分页")
+    void searchKeepsMatchesWhenNextCandidatePageDisappears() {
+        when(messages.searchCandidatesInConversation(eq(conversationId), any(), eq(100)))
+                .thenReturn(new CursorPage<>(List.of(message), messageId.value(), true),
+                        CursorPage.empty());
+
+        var result = service.searchThread(ctxSameTenant(), conversationId, "hello", null, 20);
+
+        assertThat(result.items()).extracting(DirectMessageApplicationService.MessageView::messageId)
+                .containsExactly(messageId);
+        assertThat(result.hasMore()).isFalse();
+        assertThat(result.nextCursor()).isNull();
     }
 
     @Test

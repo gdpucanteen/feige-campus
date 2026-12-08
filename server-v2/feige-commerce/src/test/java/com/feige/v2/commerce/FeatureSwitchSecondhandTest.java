@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -42,8 +45,9 @@ class FeatureSwitchSecondhandTest {
     @Test
     @DisplayName("发布 0=拒绝（闸在占幂等键/落商品之前）")
     void publishToggle() {
+        ActiveTenant seller = new ActiveTenant(PublicId.random(), 1L, 1L, ActorRole.STUDENT, 1L, null);
         service.setPublishEnabled(() -> false);
-        assertThatThrownBy(() -> service.publish(null, null, null))
+        assertThatThrownBy(() -> service.publish(seller, null, null))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.CONFLICT);

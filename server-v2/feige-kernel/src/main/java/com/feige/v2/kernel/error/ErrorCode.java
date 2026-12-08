@@ -71,6 +71,8 @@ public enum ErrorCode {
     TENANT_CONTEXT_MISSING(30_004, 401, "缺少服务端签发的租户上下文", false),
     TENANT_DISABLED(30_005, 403, "该学校已被停用", false),
     ADMIN_ACTION_REQUIRES_APPROVAL(30_006, 409, "该管理操作需要二次确认", false),
+    SCHOOL_ACTION_DENIED(30_007, 403, "当前学校准入规则限制了此操作", false),
+    CONTACT_UNAVAILABLE(30_008, 403, "当前无法向此联系人投递消息", false),
 
     // ---- 学生认证 (35xxx) ----
     STUDENT_VERIFICATION_REQUIRED(35_001, 403, "该内容仅对已认证学生可见", false),

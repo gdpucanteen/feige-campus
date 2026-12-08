@@ -76,7 +76,7 @@
           <!-- 草稿还原项：本地临时路径已失效，缩略图还没取回来时用t('mini.tpl.uploaded')占位，
                不让用户看到裂图，也不让格子从列表里消失 -->
           <view v-else class="v2-publish__media-thumb v2-publish__media-thumb--placeholder">
-            <text>{{ item.unavailable ? t('mini.tpl.re-add-the-image') : t('mini.tpl.uploaded') }}</text>
+            <text>{{ t('mini.tpl.uploaded') }}</text>
           </view>
           <view v-if="item.status === 'uploading'" class="v2-publish__media-mask">
             <view class="feige-spinner v2-publish__media-spinner" />
@@ -84,20 +84,23 @@
           <view v-else-if="item.status === 'failed'" class="v2-publish__media-mask" @tap="retryMediaItem(item.key)">
             <text>{{ t('mini.publish.failedRetry') }}</text>
           </view>
+          <view v-else class="v2-publish__media-state" @tap="retryMediaItem(item.key)">
+            <text>{{ t(imageStateLabels[item.status]) }}</text>
+          </view>
           <view class="v2-publish__media-remove feige-press" @tap="removeMediaItem(item.key)"><text>×</text></view>
         </view>
       </view>
 
-      <input
-        v-if="form.kind !== 'POST'"
-        v-model="form.title"
+      <input v-if="form.kind !== 'POST'" v-model="form.title"
+        placeholder-class="feige-ph"
+        cursor-spacing="20"
         :maxlength="120"
         class="v2-publish__input"
         :placeholder="t('mini.publish.titlePlaceholder')"
       />
       <view v-if="h5Runtime" class="v2-publish__editor">
-        <textarea
-          v-model="form.body"
+        <textarea v-model="form.body" placeholder-class="feige-ph"
+          cursor-spacing="20"
           class="v2-publish__textarea"
           :placeholder="t('mini.publish.bodyPlaceholder')"
           :maxlength="5000"
@@ -112,9 +115,9 @@
           class="v2-publish__editor-hint"
         >{{ t('mini.publish.bodyPlaceholder') }}</text>
       </view>
-      <textarea
-        v-else
-        v-model="form.body"
+      <textarea v-else v-model="form.body"
+        placeholder-class="feige-ph"
+        cursor-spacing="20"
         class="v2-publish__textarea"
         :placeholder="t('mini.publish.bodyPlaceholder')"
         :maxlength="5000"
@@ -169,10 +172,15 @@
         <!-- 发布失败错误条（F2 任务 6）：保留编辑器不跳全屏错误页，红条 + 两个并列动作——
              「继续编辑」只收起提示（先把内容改完再发），「重试发布」同一份载荷再发一次
              （幂等键复用，服务端按首次结果重放，不会产生第二条内容）。草稿两种走法都不丢。 -->
-        <view v-if="errorText" class="v2-publish__error-bar">
+        <view v-if="deniedUpload?.remedy" class="v2-publish__error-bar">
+          <text class="v2-publish__error-msg">{{ deniedUpload.errorText }}</text>
+          <text class="v2-publish__error-action feige-press" @tap="openUploadRemedy">{{ deniedUpload.remedy.label }}</text>
+        </view>
+        <view v-else-if="errorText" class="v2-publish__error-bar">
           <text class="v2-publish__error-msg">{{ errorText }}</text>
           <text class="v2-publish__error-action feige-press" @tap="resumeEditing">{{ t('mini.publish.continueEditing') }}</text>
-          <text class="v2-publish__error-retry feige-press" @tap="retryPublish">{{ t('mini.publish.retryPublish') }}</text>
+          <text v-if="publishRemedy" class="v2-publish__error-action feige-press" @tap="openPublishRemedy">{{ publishRemedy.label }}</text>
+          <text v-else class="v2-publish__error-retry feige-press" @tap="retryPublish">{{ t('mini.publish.retryPublish') }}</text>
         </view>
         <view class="v2-publish__bottombar-row">
           <view class="v2-publish__toolbar">
@@ -196,7 +204,7 @@
                  匿名与定时是修饰项，挤在底栏会让人一进页面就被一堆开关劝退。
                  有任一项被开启时标签高亮，避免"设置过但看不见、以为没生效"。 -->
             <view class="v2-publish__tool feige-press" @tap="advancedOpen = true">
-              <text class="v2-publish__location-pin">⚙</text>
+              <view class="feige-i feige-i-gear-gray v2-publish__tool-icon" />
               <text
                 class="v2-publish__tool-label"
                 :class="{ 'v2-publish__tool-label--on': advancedActive }"
@@ -242,8 +250,11 @@
           v-for="option in VISIBILITY_OPTIONS"
           :key="option.value"
           class="v2-publish__visibility-chip feige-press"
-          :class="{ 'v2-publish__visibility-chip--on': form.visibility === option.value }"
-          @tap="form.visibility = option.value"
+          :class="{
+            'v2-publish__visibility-chip--on': form.visibility === option.value,
+            'v2-publish__visibility-chip--disabled': visibilityDisabled(option),
+          }"
+          @tap="pickVisibility(option)"
         >
           <text>{{ option.label }}</text>
         </view>
@@ -253,8 +264,8 @@
       <!-- 投票选项编辑器（投票机制 2026-10-06）：仅 POLL 类型出现；2~4 项，发布后不可变 -->
       <view v-if="form.kind === 'POLL'" class="v2-publish__poll">
         <view v-for="(option, index) in pollOptionInputs" :key="index" class="v2-publish__poll-row">
-          <input
-            v-model="pollOptionInputs[index]"
+          <input v-model="pollOptionInputs[index]" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-publish__poll-input"
             :placeholder="t('mini.tpl.option-placeholder', { index: index + 1 })"
             maxlength="64"
@@ -272,24 +283,43 @@
         >{{ t('mini.tpl.add-option-count', { p1: pollOptionInputs.length, p2: MAX_POLL_OPTIONS }) }}</text>
       </view>
 
+      <view v-if="form.kind === 'LOST_AND_FOUND'" class="v2-publish__party">
+        <view class="v2-publish__party-row">
+          <picker mode="selector" :range="lostLabels" :value="lost.orientation === 'FOUND' ? 1 : 0"
+            @change="onLostOrientation">
+            <view class="v2-publish__party-field">{{ lostLabels[lost.orientation === 'FOUND' ? 1 : 0] }}</view>
+          </picker>
+          <input v-model="lost.itemCategory" class="v2-publish__party-input" :maxlength="80"
+            placeholder-class="feige-ph" cursor-spacing="20" :placeholder="t('mini.publish.lostCategory')" />
+        </view>
+        <view class="v2-publish__party-pickers">
+          <picker mode="date" :value="lost.date" :end="todayIso" @change="onLostDate">
+            <view class="v2-publish__party-field">{{ lost.date || t('mini.tpl.pick-date') }}</view>
+          </picker>
+          <picker mode="time" :value="lost.time" @change="onLostTime">
+            <view class="v2-publish__party-field">{{ lost.time || t('mini.tpl.pick-time') }}</view>
+          </picker>
+        </view>
+      </view>
+
       <!-- 组局专属字段（组局 v1 发布闭环 2026-10-24）：仅 PARTY 类型出现；
            时间/地点/人数上限随发布固化，发布后不可变（改组局请删帖重发，与契约注释一致）。 -->
       <view v-if="form.kind === 'PARTY'" class="v2-publish__party">
         <view class="v2-publish__party-row">
           <text class="v2-publish__party-label">{{ t('mini.tpl.party-time') }}</text>
           <view class="v2-publish__party-pickers">
-            <picker mode="date" :value="partyDate" :start="todayIso" @change="onPartyDate">
+            <picker class="v2-publish__party-pick" mode="date" :value="partyDate" :start="todayIso" @change="onPartyDate">
               <view class="v2-publish__party-field">{{ partyDate || t('mini.tpl.pick-date') }}</view>
             </picker>
-            <picker mode="time" :value="partyTime" @change="onPartyTime">
+            <picker class="v2-publish__party-pick" mode="time" :value="partyTime || '12:00'" @change="onPartyTime">
               <view class="v2-publish__party-field">{{ partyTime || t('mini.tpl.pick-time') }}</view>
             </picker>
           </view>
         </view>
         <view class="v2-publish__party-row">
           <text class="v2-publish__party-label">{{ t('mini.tpl.party-location') }}</text>
-          <input
-            v-model="partyLocation"
+          <input v-model="partyLocation" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-publish__party-input"
             :placeholder="t('mini.tpl.party-location-placeholder')"
             :maxlength="PARTY_MAX_LOCATION"
@@ -297,8 +327,8 @@
         </view>
         <view class="v2-publish__party-row">
           <text class="v2-publish__party-label">{{ t('mini.tpl.party-capacity') }}</text>
-          <input
-            v-model.number="partyCapacity"
+          <input v-model.number="partyCapacity" placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-publish__party-input v2-publish__party-input--num"
             type="number"
             :placeholder="t('mini.tpl.party-capacity-placeholder')"
@@ -344,10 +374,10 @@
       <FeigeBottomSheet :visible="scheduleOpen" raised :title="t('mini.publish.scheduleLabel')" @close="scheduleOpen = false">
         <text class="v2-publish__schedule-note">{{ t('mini.publish.scheduleHint') }}</text>
         <view class="v2-publish__schedule-pickers">
-          <picker mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
+          <picker class="v2-publish__schedule-pick" mode="date" :value="scheduleDate" :start="todayIso" @change="onScheduleDate">
             <view class="v2-publish__schedule-field"><text>{{ scheduleDate || t('mini.tpl.pick-date') }}</text></view>
           </picker>
-          <picker mode="time" :value="scheduleTime" @change="onScheduleTime">
+          <picker class="v2-publish__schedule-pick" mode="time" :value="scheduleTime || '12:00'" @change="onScheduleTime">
             <view class="v2-publish__schedule-field"><text>{{ scheduleTime || t('mini.tpl.pick-time') }}</text></view>
           </picker>
         </view>
@@ -364,6 +394,7 @@
       <!-- 离开编辑器的三选一（F2 任务 4）：保留草稿 / 放弃草稿 / 继续编辑。
            三种意图后果相反，不能用"一个按钮 + 一句会丢还是不会丢的文案"含糊带过。 -->
       <FeigeActionSheet
+        :key="leaveActionVersion"
         :visible="leaveSheetVisible"
         :actions="leaveActions"
         @select="onLeaveAction"
@@ -389,22 +420,24 @@ import { requestSubscribe } from '../../shared/subscribe'
  * V2 平行实现：发帖。
  * 草稿策略：表单每次变更即落 Taro storage（key 固定），发布成功才清除；
  * 发布失败（含组件重建/切后台被杀）重新进入时恢复草稿，正文不丢。
- * "图片"类型：契约 ContentCreateRequest.mediaIds（maxItems 9，purpose 固定 CONTENT_IMAGE）
+ * "图片"类型：契约 ContentCreateRequest.mediaIds（maxItems 9；论坛内容由服务端 requireForumImages 校验，上传用途为 FORUM_IMAGE）
  * 承接媒体——选图后逐张走 /media 三步直传（uploadMediaFile），成功收集 mediaId，
  * 提交时放进 createContent 请求体；上传失败/仍在上传的图片不允许混进发布结果，
  * 必须重试或移除，避免"以为图发了其实没发"。图片附件里**已上传成功的那批**随草稿落
  * mediaId（服务端事实，跨进程存活），提交失败重进即还原、不必重传（论坛 P2-6）；
  * 只有本地临时路径、还没传完的那批仍从空列表开始（小程序临时路径不保证跨进程存活）。
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import Taro, { getCurrentPages, useUnload } from '@tarojs/taro'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import Taro, { getCurrentPages, useDidShow, useUnload } from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
-import { createContent, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
-import { generateIdempotencyKey, V2ApiError } from '../../services/api/client'
+import { createContent, getMyMediaStatus, getMediaDownloadUrl, listFollows, topicsPager, type TopicSummary } from '../../services/api/content'
+import { generateIdempotencyKey, onTokensLifecycle } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
+import { forumImageState, readForumImageState, imageStateLabels, type ForumImageState, type ForumImageSource, selectedForumImage, forumUploadInput } from '../shared/forum-image-state'
+import { forumDraftScope, forumWriteOptions } from '../../stores/forum-draft-owner'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '@api-schema'
-import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, schoolActionRemedy, type PagePhase } from '../shared/page-utils'
 import { applyRestrictionFromProfile } from '../shared/account-restriction'
 import { assertWriteAllowed, alertAccountRestrictionOnEnter } from '../shared/account-restriction'
 import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
@@ -413,7 +446,7 @@ import { useDraftStore, PUBLISH_DRAFT_KEY } from '../../stores/draft'
 import FeigeBottomSheet from '../shared/FeigeBottomSheet.vue'
 import FeigeActionSheet, { type SheetAction } from '../shared/FeigeActionSheet.vue'
 import FeigeImage from '../shared/FeigeImage.vue'
-import { me } from '../../services/api/identity'
+import { me, myVerification } from '../../services/api/identity'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -443,8 +476,10 @@ function toggleTopic(id: string): void {
 }
 
 async function loadTopicOptions(): Promise<void> {
+  const epoch = mediaEpoch
   try {
     const first = await topicsPager({ limit: 20 }).next()
+    if (!currentMediaEpoch(epoch)) return
     topicOptions.value = first?.items ?? []
   } catch {
     // 话题未配置/接口异常：选择行不渲染，发布流程不受影响
@@ -513,11 +548,13 @@ function mentionQueryOf(body: string): string | null {
 async function ensureMentionFollows(): Promise<void> {
   if (mentionFollowsLoaded.value) return
   mentionFollowsLoaded.value = true
+  const epoch = mediaEpoch
   try {
     const page = await listFollows({ relation: 'FOLLOWING', limit: 50 })
+    if (!currentMediaEpoch(epoch)) return
     mentionFollows.value = (page.items ?? []).map((item) => ({ userId: item.userId, handle: item.handle }))
   } catch {
-    mentionFollowsLoaded.value = false // 失败允许下次触发重试
+    if (currentMediaEpoch(epoch)) mentionFollowsLoaded.value = false // 失败允许下次触发重试
   }
 }
 
@@ -562,19 +599,35 @@ onMounted(() => {
   setTimeout(() => { draftSaveFlashArmed = true }, 900)
   // 上传心跳：每 2s 扫一次卡死的 uploading 项（切后台/断网导致 Promise 不返回的兜底）
   uploadHeartbeatTimer = setInterval(sweepStaleUploads, 2000)
+  loadPublishProjections()
+})
+
+function loadPublishProjections(): void {
+  const epoch = mediaEpoch
   void loadTopicOptions()
   void (async () => {
     try {
       const user = await me()
+      if (!currentMediaEpoch(epoch)) return
       nickname.value = user.nickname
       applyRestrictionFromProfile(user)
     } catch {
-      nickname.value = ''
+      if (currentMediaEpoch(epoch)) nickname.value = ''
     }
   })()
-})
+  void (async () => {
+    try {
+      const verification = await myVerification()
+      if (!currentMediaEpoch(epoch)) return
+      isAuthorVerified.value = verification.status === 'VERIFIED'
+    } catch {
+      if (currentMediaEpoch(epoch)) isAuthorVerified.value = false
+    }
+  })()
+}
 
 onUnmounted(() => {
+  deactivatePublishPage()
   if (uploadHeartbeatTimer) clearInterval(uploadHeartbeatTimer)
   uploadHeartbeatTimer = null
 })
@@ -600,19 +653,14 @@ const h5Runtime = process.env.TARO_ENV === 'h5'
 type PublishMediaItem = {
   key: string
   filePath: string
-  status: 'uploading' | 'done' | 'failed'
+  file?: File
+  status: ForumImageState
+  request?: number
   mediaId?: string
   /** 草稿还原项的缩略图：`filePath` 只在本次会话内有效，还原后按 mediaId 现取短时效下载地址。 */
   remoteUrl?: string
-  /**
-   * 草稿里的媒体引用已失效（F2 任务 3）：服务端对 `GET /media/{id}/download-url`
-   * 回了 404 —— 这个 mediaId 拿不回内容了。
-   *
-   * 与 `status: 'failed'`（本次会话上传失败）区分开：那张图用户看得见、能重试；
-   * 失效的引用只是一张"看起来还在"的占位，必须如实告诉用户去重新加图。
-   */
-  unavailable?: boolean
   errorText?: string
+  remedy?: ReturnType<typeof schoolActionRemedy>
   /** 上传心跳：本次 uploading 阶段的起始时间戳，超过 10s 无进展判超时。 */
   startedAt?: number
 }
@@ -620,6 +668,8 @@ type PublishMediaItem = {
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'POST', get label() { return t('mini.enums.data.post') } },
   { value: 'QUESTION', label: t('mini.tpl.question') },
+  { value: 'LOST_AND_FOUND', get label() { return t('mini.myPosts.kindLostFound') } },
+  { value: 'VENT', get label() { return t('mini.myPosts.kindVent') } },
   { value: 'PHOTO', get label() { return t('mini.enums.data.image') } },
   // 投票（2026-10-06 投票机制重建）：2~4 个固化选项，发布后不可变；选项口径同契约 pollOptions
   { value: 'POLL', get label() { return t('mini.enums.data.poll') } },
@@ -645,6 +695,21 @@ function deleteBodyLastCodePoint(): void {
   codePoints.pop()
   form.value.body = codePoints.join('')
 }
+
+type LostDraft = { orientation: 'LOST' | 'FOUND'; itemCategory: string; date: string; time: string }
+function emptyLostDraft(): LostDraft { return { orientation: 'LOST', itemCategory: '', date: '', time: '' } }
+const lost = ref<LostDraft>(emptyLostDraft())
+const lostLabels = computed(() => [t('mini.publish.lostItem'), t('mini.publish.foundItem')])
+function onLostOrientation(event: { detail: { value: number | string } }) {
+  lost.value.orientation = Number(event.detail.value) === 1 ? 'FOUND' : 'LOST'
+}
+function onLostDate(event: { detail: { value: string } }) { lost.value.date = event.detail.value }
+function onLostTime(event: { detail: { value: string } }) { lost.value.time = event.detail.value }
+const occurredAt = computed(() => {
+  if (!lost.value.date || !lost.value.time) return null
+  const at = new Date(lost.value.date + 'T' + lost.value.time + ':00')
+  return Number.isFinite(at.getTime()) ? at : null
+})
 
 const partyDate = ref('')
 const partyTime = ref('')
@@ -678,7 +743,13 @@ const state = ref<PagePhase>('loading')
  */
 const isSubmitting = ref(false)
 const errorText = ref('')
+const publishRemedy = ref<ReturnType<typeof schoolActionRemedy>>(null)
+function openPublishRemedy(): void {
+  if (publishRemedy.value) void Taro.navigateTo({ url: publishRemedy.value.url })
+}
 const validationText = ref('')
+/** 作者认证态：仅 VERIFIED 可选用"仅认证用户可见"（与后端 requireVerifiedVisibility 同口径）；拉取失败/未认证按 false 兜底，服务端终审不变。 */
+const isAuthorVerified = ref(false)
 const draftRestored = ref(false)
 const published = ref<Content | null>(null)
 const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: boolean;
@@ -693,13 +764,35 @@ const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: bo
 
 /** 帖级可见范围（契约 Visibility）：VERIFIED_ONLY 需作者已认证，服务端有终审。 */
 type ContentVisibility = 'PUBLIC' | 'SCHOOL_ONLY' | 'VERIFIED_ONLY'
-const VISIBILITY_OPTIONS: Array<{ value: ContentVisibility; label: string; hint: string }> = [
-  { value: 'PUBLIC', label: t('mini.tpl.visible-to-everyone'), hint: t('mini.tpl.public-content-visitors-from-other-campuses-may-') },
-  { value: 'SCHOOL_ONLY', label: t('mini.tpl.visible-within-campus-only'), hint: t('mini.tpl.only-people-from-this-campus-can-see-this-post') },
-  { value: 'VERIFIED_ONLY', label: t('mini.tpl.visible-to-verified-users-only'), hint: t('mini.tpl.visible-only-to-verified-students-after-posting-') },
+const VISIBILITY_OPTIONS: Array<{ value: ContentVisibility; label: string; hint: string; requiresAuth: boolean }> = [
+  { value: 'PUBLIC', label: t('mini.tpl.visible-to-everyone'), hint: t('mini.tpl.public-content-visitors-from-other-campuses-may-'), requiresAuth: false },
+  { value: 'SCHOOL_ONLY', label: t('mini.tpl.visible-within-campus-only'), hint: t('mini.tpl.only-people-from-this-campus-can-see-this-post'), requiresAuth: false },
+  { value: 'VERIFIED_ONLY', label: t('mini.tpl.visible-to-verified-users-only'), hint: t('mini.tpl.visible-only-to-verified-students-after-posting-'), requiresAuth: true },
 ]
+/** 某可见范围档当前是否不可选：需认证而作者未认证时禁用（服务端仍终审）。 */
+function visibilityDisabled(option: { requiresAuth: boolean }): boolean {
+  return option.requiresAuth && !isAuthorVerified.value
+}
+
+function pickVisibility(option: { value: ContentVisibility; requiresAuth: boolean }): void {
+  if (visibilityDisabled(option)) {
+    feigeToast(t('mini.tpl.verified-visibility-requires-verification'))
+    return
+  }
+  form.value.visibility = option.value
+}
 const mediaItems = ref<PublishMediaItem[]>([])
+const deniedUpload = computed(() => mediaItems.value.find(item => item.status === 'failed' && item.remedy))
+function openUploadRemedy(): void {
+  if (deniedUpload.value?.remedy) void Taro.navigateTo({ url: deniedUpload.value.remedy.url })
+}
 let mediaKeySeq = 0
+let mediaEpoch = 0
+let { owner: draftOwner, session: draftSession } = forumDraftScope()
+let activePage = true
+function currentMediaEpoch(epoch: number): boolean {
+  return activePage && epoch === mediaEpoch && draftSession === forumDraftScope().session
+}
 
 const currentVisibilityHint = computed(() =>
   VISIBILITY_OPTIONS.find((option) => option.value === form.value.visibility)?.hint ?? '')
@@ -710,7 +803,7 @@ watch(() => form.value.body, (body) => {
 })
 
 function canAttachMediaForKind(kind: ContentKind): boolean {
-  return kind === 'POST' || kind === 'QUESTION' || kind === 'PHOTO'
+  return kind === 'POST' || kind === 'QUESTION' || kind === 'VENT' || kind === 'LOST_AND_FOUND' || kind === 'PHOTO'
 }
 const canAttachMedia = computed(() => canAttachMediaForKind(form.value.kind))
 
@@ -829,6 +922,7 @@ interface PublishDraftEnvelope {
   scheduledAt: string | null
   threadRootId: string | null
   /** 组局四件套快照（P0-1 修复，2026-11-06）：此前不存不还原，组局草稿恢复后时间/地点/人数全丢 */
+  lostAndFound?: LostDraft
   party?: { partyDate: string; partyTime: string; partyLocation: string; partyCapacity: number } | null
 }
 
@@ -845,24 +939,22 @@ function writeFormDraft(): void {
       ? scheduledAt.value.toISOString()
       : null,
     threadRootId: threadRootId.value,
-    // 组局四件套（P0-1）：只存已选日期的快照，恢复时按 kind===PARTY 才还原；
-    // 组局时间也只存"仍未来"的快照——过期的组局恢复出来只会换来校验报错。
-    party: form.value.kind === 'PARTY' && partyDate.value && partyAt.value
-      && partyAt.value.getTime() > Date.now()
+    // 每个字段独立保存，尚未选完时间也能保留地点与人数。过期时刻在恢复时清理。
+    ...(form.value.kind === 'LOST_AND_FOUND' ? { lostAndFound: { ...lost.value } } : {}),
+    party: form.value.kind === 'PARTY'
       ? { partyDate: partyDate.value, partyTime: partyTime.value,
           partyLocation: partyLocation.value, partyCapacity: partyCapacity.value }
       : null,
   }
-  if (draftStore.writeFormDraft(envelope)) flashDraftSaved()
+  if (draftStore.writeFormDraft(envelope, draftOwner)) flashDraftSaved()
 }
 
-/** 附件草稿落盘：只留 {@code status==='done' && mediaId} 的项（同上，单一出口）。
- *  实际 key/序列化/空列表删除由 draft store 负责，页面只决定“哪些算草稿”。 */
+/** 审核中的引用也落盘；临时路径仅在当前会话用于预览或重传。 */
 function writeMediaDraft(): void {
   const uploaded = mediaItems.value
-    .filter((item) => item.status === 'done' && item.mediaId)
+    .filter((item) => item.mediaId)
     .map((item) => ({ key: item.key, mediaId: item.mediaId as string }))
-  if (draftStore.writeMediaDraft(uploaded)) flashDraftSaved()
+  if (draftStore.writeMediaDraft(uploaded, draftOwner)) flashDraftSaved()
 }
 
 /**
@@ -881,10 +973,10 @@ function flushDraftNow(): void {
 // useUnload 覆盖页面卸载（weapp navigateBack、H5 路由切走）；H5 额外挂 beforeunload 兜住关页签/刷新。
 // 发布成功后 state==='success' 且草稿已删——绝不补写，否则刚发出去的内容会被又存成草稿。
 function flushDraftIfEditing(): void {
-  if (state.value !== 'success') flushDraftNow()
+  if (activePage && state.value !== 'success' && hasComposeContent()) flushDraftNow()
 }
 useUnload(() => {
-  flushDraftIfEditing()
+  deactivatePublishPage()
   if (process.env.TARO_ENV === 'h5' && typeof window !== 'undefined') {
     window.removeEventListener('beforeunload', flushDraftIfEditing)
   }
@@ -893,57 +985,74 @@ if (process.env.TARO_ENV === 'h5' && typeof window !== 'undefined') {
   window.addEventListener('beforeunload', flushDraftIfEditing)
 }
 
-watch(form, () => {
-  if (state.value === 'success') return
-  if (formDraftTimer) clearTimeout(formDraftTimer)
-  formDraftTimer = setTimeout(writeFormDraft, DRAFT_SAVE_DELAY)
-}, { deep: true })
-
-/**
- * 附件草稿随 mediaItems 落盘：只留 {@code status==='done' && mediaId} 的项。
- * 上传中/失败的项没有服务端事实可留（只有一个本次会话有效的临时路径），落盘也没法还原。
- */
+/** 防抖保存取得真实 mediaId 的附件。 */
 watch(mediaItems, () => {
   if (state.value === 'success') return
   if (mediaDraftTimer) clearTimeout(mediaDraftTimer)
   mediaDraftTimer = setTimeout(writeMediaDraft, DRAFT_SAVE_DELAY)
 }, { deep: true })
 
-/** 还原"已上传成功"的附件为 done 态（filePath 留空，缩略图另取），损坏时按空列表处理。
- *  校验/损坏清理由 draft store 负责；页面只负责把 {key,mediaId} 还原成可渲染的 done 项。 */
+/** 恢复时先显示核对中，最新本人状态决定能否提交。 */
 function restoreDraftMedia(): PublishMediaItem[] {
   return draftStore.readMediaDraft(MAX_MEDIA_COUNT).map((entry) => ({
     key: entry.key,
     filePath: '',
-    status: 'done' as const,
+    status: 'checking' as const,
     mediaId: entry.mediaId,
   }))
 }
 
-/**
- * 还原项的缩略图（尽力而为），顺带核查草稿里的媒体引用还活着没有。
- *
- * **必须区分两种"取不到"**（F2 任务 3）：
- * - 404：服务端明确说"没有这个媒体" ⇒ 引用已失效，UI 要提示"需要重新添加图片"，
- *   而不是让用户对着一张"看起来还在"的占位图发布，然后被服务端打回。
- * - 其它（401/403/网络/仍在审核）：只是这次没取到预览，内容本身还在，
- *   保留"已上传"占位，绝不因此阻断发布——把这类误报成失效，等于逼用户重传一遍。
- */
-async function resolveDraftMediaThumbs(): Promise<void> {
-  for (const item of [...mediaItems.value]) {
-    if (!item.mediaId || item.filePath || item.remoteUrl) continue
+async function refreshImage(key: string): Promise<void> {
+  const item = mediaItems.value.find(entry => entry.key === key)
+  if (!item?.mediaId) return
+  const id = item.mediaId
+  const epoch = mediaEpoch
+  const request = ++mediaKeySeq
+  updateItem(key, { status: 'checking', request })
+  const current = () => currentMediaEpoch(epoch) && mediaItems.value.some(entry => entry.key === key && entry.request === request)
+  const status = await readForumImageState(id)
+  if (!current()) return
+  updateItem(key, { status, remoteUrl: status === 'done' ? item.remoteUrl : undefined })
+  if (status !== 'done' || item.filePath || item.remoteUrl) return
+  try {
+    const download = await getMediaDownloadUrl(id)
+    if (current()) updateItem(key, { remoteUrl: download.url })
+  } catch { /* Signed preview is optional; owner status determines attachment eligibility. */ }
+}
+
+async function recoverLegacyImages(): Promise<void> {
+  const epoch = mediaEpoch
+  if (!draftOwner) return
+  const candidates = draftStore.readLegacyMedia(MAX_MEDIA_COUNT)
+  if (!candidates.length) return
+  const verified = await Promise.all(candidates.map(async ({ mediaId }) => {
     try {
-      const download = await getMediaDownloadUrl(item.mediaId)
-      updateItem(item.key, { remoteUrl: download.url })
-    } catch (cause) {
-      const gone = cause instanceof V2ApiError && cause.httpStatus === 404
-      updateItem(item.key, gone ? { unavailable: true } : {})
-    }
+      const receipt = await getMyMediaStatus(mediaId)
+      if (receipt.id === mediaId) return { key: `legacy-${++mediaKeySeq}`, filePath: '', mediaId, status: forumImageState(receipt) }
+    } catch { /* Unproven legacy references stay in their original storage. */ }
+    return null
+  }))
+  if (!currentMediaEpoch(epoch) || mediaItems.value.length) return
+  const owned = verified.filter(item => item !== null)
+  if (!owned.length) return
+  mediaItems.value = owned
+  if (draftStore.writeMediaDraft(owned.map(({ key, mediaId }) => ({ key, mediaId })), draftOwner)) {
+    draftStore.removeLegacyMedia(owned.map(item => item.mediaId))
+  }
+  draftRestored.value = true
+}
+
+function refreshImages(): void {
+  for (const item of mediaItems.value) {
+    if (item.mediaId) void refreshImage(item.key)
   }
 }
 
 function applySelectKind(kind: ContentKind): void {
   form.value.kind = kind
+  // 校验结论是针对"上一种类型"的（如"投票需要 2~4 个选项"）：换类型后必须作废，
+  // 否则组局编辑器底部会挂着一条关于投票的报错，用户照着改也改不掉。
+  validationText.value = ''
   // 串文续写仅对 POST 成立（服务端闸：只有 POST 可入串）：切走即退出续写模式，
   // 否则载荷里的 threadRootId 会换来一句迷惑的 400
   if (kind !== 'POST') threadRootId.value = ''
@@ -954,6 +1063,7 @@ function selectKind(kind: ContentKind): void {
   // 媒体仅随支持媒体的类型提交：切到不支持媒体的类型（如投票）且已有图时，先确认再清图，
   // 不再静默清空用户已上传的附件（2026-10-13 逻辑修复）。
   if (!canAttachMediaForKind(kind) && mediaItems.value.length > 0) {
+    const epoch = mediaEpoch
     void Taro.showModal({
       get title() { return t('mini.enums.data.switch-type') },
       get content() { return t('mini.enums.data.selected-images-will-be-removed-after-switching-') },
@@ -961,7 +1071,7 @@ function selectKind(kind: ContentKind): void {
       confirmColor: '#ed4956',
       cancelText: t('mini.common.cancel'),
     }).then((res) => {
-      if (!res.confirm) return
+      if (!res.confirm || !currentMediaEpoch(epoch)) return
       mediaItems.value = []
       applySelectKind(kind)
     }).catch(() => undefined)
@@ -984,6 +1094,9 @@ function applyDraftForm(draft: Partial<PublishDraftEnvelope['form']>): void {
 
 /** 恢复草稿信封（新格式）：表单主体 + 话题 + 投票 + 定时 + 串文根。 */
 function applyDraftEnvelope(envelope: Record<string, unknown>): void {
+  const savedLost = envelope.lostAndFound as Partial<LostDraft> | undefined
+  lost.value = { orientation: savedLost?.orientation === 'FOUND' ? 'FOUND' : 'LOST',
+    itemCategory: String(savedLost?.itemCategory ?? ''), date: String(savedLost?.date ?? ''), time: String(savedLost?.time ?? '') }
   const rawForm = envelope.form
   if (rawForm === null || typeof rawForm !== 'object') return
   applyDraftForm(rawForm as Partial<PublishDraftEnvelope['form']>)
@@ -1016,8 +1129,7 @@ function applyDraftEnvelope(envelope: Record<string, unknown>): void {
   const rawRoot = envelope.threadRootId
   if (typeof rawRoot === 'string' && rawRoot.length > 0) threadRootId.value = rawRoot
 
-  // 组局四件套（P0-1 修复）：kind 仍为 PARTY 且快照的时间仍未来才还原——
-  // 放了很久的组局草稿时间已过去，还原出来只会换来"必须晚于当前时刻"的报错。
+  // 独立还原组局字段，过期时只清日期时间，保留已填写的地点与人数。
   const rawParty = envelope.party as Partial<NonNullable<PublishDraftEnvelope['party']>> | null | undefined
   if (form.value.kind === 'PARTY' && rawParty && typeof rawParty === 'object') {
     if (typeof rawParty.partyDate === 'string') partyDate.value = rawParty.partyDate
@@ -1044,17 +1156,19 @@ function restoreDraft(): void {
       applyDraftForm(draft as unknown as PublishDraftEnvelope['form'])
     }
   }
-  // 附件：已上传成功的那批（有 mediaId）还原为 done 态，缩略图按 mediaId 现取；
+  // 有服务端引用的草稿图片恢复为核对中；
   // 只有本地 path、还没传完的那批无法跨进程还原，仍从空列表开始（论坛 P2-6）。
   mediaItems.value = restoreDraftMedia()
-  if (mediaItems.value.length > 0) void resolveDraftMediaThumbs()
+  refreshImages()
+  if (!mediaItems.value.length) void recoverLegacyImages()
   // 附件也算草稿内容：正文为空但图还在时同样要提示，否则用户以为什么都没恢复
-  draftRestored.value = draftRestored.value || mediaItems.value.length > 0
+  draftRestored.value = draftRestored.value || hasComposeContent()
 }
 
-// ---------- 图片上传（CONTENT_IMAGE → mediaIds） ----------
+// ---------- 图片上传（FORUM_IMAGE → mediaIds） ----------
 
 function choosePublishImages(): void {
+  const epoch = mediaEpoch
   if (mediaUploading.value) return
   const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
   if (remaining <= 0) return
@@ -1063,7 +1177,8 @@ function choosePublishImages(): void {
     mediaType: ['image'],
     sizeType: ['compressed'],
     success: (result) => {
-      void uploadImages(result.tempFiles.map((file) => file.tempFilePath))
+      if (!currentMediaEpoch(epoch)) return
+      void uploadImages(result.tempFiles.map(selectedForumImage))
     },
     fail: () => {
       // 用户取消选图：不是失败，不打断表单
@@ -1075,36 +1190,43 @@ function choosePublishImages(): void {
  *  改为固定 2 路 worker 的小并发池——既不让 9 张同时打满上行带宽/接口，又比串行快近一倍。 */
 const MAX_CONCURRENT_UPLOADS = 2
 
-async function uploadImages(filePaths: string[]): Promise<void> {
+async function uploadImages(files: ForumImageSource[]): Promise<void> {
   const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
-  const chosen = filePaths.slice(0, Math.max(0, remaining))
+  const epoch = mediaEpoch
+  const chosen = files.slice(0, Math.max(0, remaining))
   if (chosen.length === 0) return
-  const entries = chosen.map((filePath) => {
+  const entries = chosen.map((source) => {
     const key = `m-${Date.now()}-${mediaKeySeq += 1}`
-    mediaItems.value = [...mediaItems.value, { key, filePath, status: 'uploading' }]
-    return { key, filePath }
+    mediaItems.value = [...mediaItems.value, { key, ...source, status: 'uploading' }]
+    return { key, source }
   })
   let cursor = 0
   const workers = Array.from(
     { length: Math.min(MAX_CONCURRENT_UPLOADS, entries.length) },
     async () => {
-      while (cursor < entries.length) {
+      while (currentMediaEpoch(epoch) && cursor < entries.length) {
         const entry = entries[cursor]
         cursor += 1
-        await uploadOne(entry.key, entry.filePath)
+        await uploadOne(entry.key, entry.source)
       }
     },
   )
   await Promise.all(workers)
 }
 
-async function uploadOne(key: string, filePath: string): Promise<void> {
-  updateItem(key, { status: 'uploading', startedAt: Date.now(), errorText: undefined })
+async function uploadOne(key: string, source: ForumImageSource): Promise<void> {
+  const epoch = mediaEpoch
+  const request = ++mediaKeySeq
+  if (!mediaItems.value.some(item => item.key === key)) return
+  const current = () => currentMediaEpoch(epoch) && mediaItems.value.some(item => item.key === key && item.request === request)
+  updateItem(key, { request, status: 'uploading', startedAt: Date.now(), errorText: undefined, remedy: null })
   try {
-    const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
-    updateItem(key, { status: 'done', startedAt: undefined, mediaId: media.id, errorText: undefined })
+    const media = await uploadMediaFile(forumUploadInput(source), forumWriteOptions(current))
+    if (!current()) return
+    updateItem(key, { status: forumImageState(media), startedAt: undefined, mediaId: media.id, errorText: undefined })
   } catch (cause) {
-    updateItem(key, { status: 'failed', errorText: errorTextOf(cause, t('mini.common.imageUploadFailed')) })
+    if (!current()) return
+    updateItem(key, { status: 'failed', errorText: errorTextOf(cause, t('mini.common.imageUploadFailed')), remedy: schoolActionRemedy(cause) })
   }
 }
 
@@ -1115,7 +1237,44 @@ function updateItem(key: string, patch: Partial<PublishMediaItem>): void {
 function retryMediaItem(key: string): void {
   const item = mediaItems.value.find((entry) => entry.key === key)
   if (!item || item.status === 'uploading') return
-  void uploadOne(item.key, item.filePath)
+  if (item.mediaId) { void refreshImage(key); return }
+  if (item.status === 'failed') void uploadOne(item.key, item)
+}
+
+function syncDraftOwner(): boolean {
+  const next = forumDraftScope()
+  if (next.session === draftSession || !activePage) return false
+  if (hasComposeContent() && state.value !== 'success') flushDraftNow()
+  resetForAnother(false)
+  leaveSheetVisible.value = false
+  leaveActionVersion.value += 1
+  advancedOpen.value = false
+  scheduleOpen.value = false
+  emojiOpen.value = false
+  mentionFollows.value = []
+  mentionFollowsLoaded.value = false
+  nickname.value = ''
+  isAuthorVerified.value = false
+  topicOptions.value = []
+  applyRestrictionFromProfile(null)
+  validationText.value = ''
+  draftOwner = next.owner
+  draftSession = next.session
+  restoreDraft()
+  loadPublishProjections()
+  return true
+}
+const stopOwnerWatch = onTokensLifecycle(syncDraftOwner)
+useDidShow(() => {
+  if (!syncDraftOwner()) refreshImages()
+})
+function deactivatePublishPage(): void {
+  if (!activePage) return
+  flushDraftIfEditing()
+  activePage = false
+  mediaEpoch += 1
+  stopOwnerWatch()
+  clearPendingDraftTimers()
 }
 
 function removeMediaItem(key: string): void {
@@ -1124,15 +1283,23 @@ function removeMediaItem(key: string): void {
 
 // ---------- 发布 ----------
 
+const mediaProblem = computed(() => {
+  if (mediaUploading.value) return t('mini.tpl.uploading-images-wait-before-posting')
+  if (mediaItems.value.some(item => item.status === 'failed')) return t('mini.tpl.some-images-failed-to-upload-retry-or-remove-the-2')
+  const unresolved = mediaItems.value.find(item => item.status !== 'done')
+  return unresolved ? t(imageStateLabels[unresolved.status]) : ''
+})
+watch(mediaProblem, (current, previous) => {
+  if (previous && validationText.value === previous) validationText.value = current
+})
+
 function validate(): string {
   if (!form.value.body.trim()) return t('mini.tpl.the-body-cannot-be-empty')
-  if (canAttachMedia.value) {
-    if (mediaUploading.value) return t('mini.tpl.uploading-images-wait-before-posting')
-    if (mediaItems.value.some((item) => item.status === 'failed')) return t('mini.tpl.some-images-failed-to-upload-retry-or-remove-the-2')
-    // 草稿引用的图片已被服务端判定不存在：把这种 mediaId 提交上去必然被打回，
-    // 不如在发布前拦住并说清——"需要重新添加图片"。
-    if (mediaItems.value.some((item) => item.unavailable)) return t('mini.tpl.some-images-expired-re-add-or-remove-them-before')
+  // VERIFIED_ONLY 仅已认证作者可选（后端 requireVerifiedVisibility 同口径）；未认证前置拦住，避免必败提交。
+  if (form.value.visibility === 'VERIFIED_ONLY' && !isAuthorVerified.value) {
+    return t('mini.tpl.verified-visibility-requires-verification')
   }
+  if (canAttachMedia.value && mediaProblem.value) return mediaProblem.value
   // 投票选项本地先按契约口径校验（2~4 项非空互异），与 handlePublish 构造载荷同口径（论坛审查
   // 2026-10-12 P2-5）：这段校验原先放在 state='submitting' 之后、失败即置 state='error'，而 error
   // 分支只渲染 errorText（此处为空串）→ 用户落进无原因、无返回编辑入口的空白错误页。改到校验链里，
@@ -1146,6 +1313,7 @@ function validate(): string {
   }
   // 组局本地校验（2026-10-24 组局发布闭环）：与契约 PartyFactsInput 同口径——
   // 时间必须未来（服务端时钟终审）、地点非空、capacity 在 2~500。
+  if (form.value.kind === 'LOST_AND_FOUND' && (!lost.value.itemCategory.trim() || !occurredAt.value || occurredAt.value.getTime() > Date.now())) return t('mini.publish.lostFieldsRequired')
   if (form.value.kind === 'PARTY') {
     if (!partyAt.value) return t('mini.tpl.party-time-required')
     if (partyAt.value.getTime() <= Date.now()) return t('mini.tpl.party-time-must-be-future')
@@ -1169,6 +1337,13 @@ const scheduledAt = ref<Date | null>(null)
 const scheduleDate = ref('')
 const scheduleTime = ref('')
 const emojiOpen = ref(false)
+
+watch([form, lost, selectedTopicIds, pollOptionInputs, scheduledAt, threadRootId,
+  partyDate, partyTime, partyLocation, partyCapacity], () => {
+  if (state.value === 'success') return
+  if (formDraftTimer) clearTimeout(formDraftTimer)
+  formDraftTimer = setTimeout(writeFormDraft, DRAFT_SAVE_DELAY)
+}, { deep: true })
 
 const todayIso = computed(() => {
   const now = new Date()
@@ -1237,6 +1412,7 @@ function clearSchedule(): void {
 }
 
 async function handlePublish(): Promise<void> {
+  const epoch = mediaEpoch
   const problem = validate()
   if (problem) {
     validationText.value = problem
@@ -1250,7 +1426,7 @@ async function handlePublish(): Promise<void> {
   }
   if (state.value === 'submitting' || isSubmitting.value) return
   // 禁言/拉黑写守卫：被禁言弹剩余时间、被拉黑弹限制使用，均直接拦截不发请求
-  if (!(await assertWriteAllowed())) return
+  if (!(await assertWriteAllowed()) || !currentMediaEpoch(epoch)) return
   validationText.value = ''
   errorText.value = ''
   state.value = 'submitting'
@@ -1278,6 +1454,9 @@ async function handlePublish(): Promise<void> {
     }
     // 组局事实（PARTY 专属）：validate() 已校验时间未来/地点非空/capacity 范围；
     // 只在 PARTY 时携带，非 PARTY 带 party 会被服务端 400。
+    if (form.value.kind === 'LOST_AND_FOUND' && occurredAt.value) {
+      payload.lostAndFound = { orientation: lost.value.orientation, itemCategory: lost.value.itemCategory.trim(), occurredAt: occurredAt.value.toISOString() }
+    }
     if (form.value.kind === 'PARTY' && partyAt.value) {
       payload.party = {
         partyAt: partyAt.value.toISOString(),
@@ -1295,12 +1474,14 @@ async function handlePublish(): Promise<void> {
       pendingPayloadSnapshot = snapshot
     }
 
-    published.value = await createContent(payload, { skipRetry: true, idempotencyKey: pendingIdempotencyKey })
+    const result = await createContent(payload, { skipRetry: true, idempotencyKey: pendingIdempotencyKey, ...forumWriteOptions(() => currentMediaEpoch(epoch)) })
+    if (!currentMediaEpoch(epoch)) return
+    published.value = result
     // 状态机必须先落 'success'：catch 分支退回的是 'loading'（回到可编辑态），
     // 缺这一步的话"发布成功"与"发布失败"在 state 上长得一模一样，成功页/完成键永不出场，
     // 而 watch(form) 的"成功后不再落盘"短路也跟着失效（成功后编辑会把草稿又写回来）。
     state.value = 'success'
-    void Taro.vibrateShort() // 发布成功：轻震动确认
+    void Taro.vibrateShort?.() // 发布成功：轻震动确认；宿主缺震动 API 不得把已落库帖子吞成发布失败（AN-01）
     // 发布成功才算草稿使命完成；失败一律保留
     pendingIdempotencyKey = ''
     pendingPayloadSnapshot = ''
@@ -1320,9 +1501,11 @@ async function handlePublish(): Promise<void> {
     }
     leaveComposer()
   } catch (cause) {
+    if (!currentMediaEpoch(epoch)) return
     // 2026-10-13 逻辑修复：失败不再切全屏错误页（用户看不到自己写的内容）。
     // 退回编辑态，错误以底部红条 + 就地重试呈现，草稿已防抖落盘不丢。
     errorText.value = errorTextOf(cause, t('mini.common.publishFailedDraftKept'))
+    publishRemedy.value = schoolActionRemedy(cause)
     state.value = 'loading'
   } finally {
     isSubmitting.value = false
@@ -1347,7 +1530,8 @@ function resumeEditing(): void {
   errorText.value = ''
 }
 
-function resetForAnother(): void {
+function resetForAnother(clearStored = true): void {
+  mediaEpoch += 1
   // 先掐定时器再动表单：清空表单本身也会触发防抖落盘，不掐的话定时器会把"空草稿"写回去
   clearPendingDraftTimers()
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
@@ -1361,13 +1545,14 @@ function resetForAnother(): void {
   scheduledAt.value = null
   threadRootId.value = ''
   // 组局字段一并复位（与投票/定时同口径：放弃草稿 = 整份发布意图清空）
+  lost.value = emptyLostDraft()
   partyDate.value = ''
   partyTime.value = ''
   partyLocation.value = ''
   partyCapacity.value = 10
   // 正文草稿同样要删：本函数是「取消/放弃」的唯一出口（空内容离开、放弃草稿），
   // 漏删 DRAFT_KEY 的话用户点了"放弃"，下次进页面草稿还在——按钮成了骗人的。
-  draftStore.clearDraft()
+  if (clearStored) draftStore.clearDraft(draftOwner)
   draftRestored.value = false
   published.value = null
   pendingIdempotencyKey = ''
@@ -1381,6 +1566,7 @@ function resetForAnother(): void {
 
 /** 一键清除冷启动恢复的草稿（用户主动放弃恢复）：清 storage + 表单复位，从头开始。 */
 function clearRestoredDraft(): void {
+  mediaEpoch += 1
   clearPendingDraftTimers()
   draftStore.clearDraft()
   form.value = { kind: 'POST', title: '', body: '', anonymous: false, visibility: 'SCHOOL_ONLY' }
@@ -1391,6 +1577,7 @@ function clearRestoredDraft(): void {
   scheduledAt.value = null
   threadRootId.value = ''
   // 组局字段一并复位
+  lost.value = emptyLostDraft()
   partyDate.value = ''
   partyTime.value = ''
   partyLocation.value = ''
@@ -1418,13 +1605,17 @@ function hasComposeContent(): boolean {
     || mediaItems.value.length > 0
     || selectedTopicIds.value.length > 0
     || scheduledAt.value !== null
-    || (form.value.kind === 'PARTY' && (partyDate.value !== '' || partyLocation.value.trim() !== ''))
+    || (form.value.kind === 'LOST_AND_FOUND' && Boolean(lost.value.itemCategory || lost.value.date || lost.value.time || lost.value.orientation === 'FOUND'))
+    || (form.value.kind === 'PARTY' && (partyDate.value !== '' || partyTime.value !== ''
+      || partyLocation.value.trim() !== '' || partyCapacity.value !== 10))
 }
 
 // F2 任务 4：取消必须明确区分「返回并保留草稿」与「放弃草稿」——两种意图后果相反，
 // 挤在一个按钮里，用户点下去并不知道自己选的是哪个。Taro.showModal 只有确认/取消两个按钮，
 // 给不出三种语义，故改用底部动作抽屉（保留 / 放弃 / 继续编辑）。
 const leaveSheetVisible = ref(false)
+const leaveActionVersion = ref(0)
+const onLeaveAction = shallowRef<(key: string) => void>(() => undefined)
 const leaveActions: SheetAction[] = [
   { key: 'keep', label: t('mini.tpl.back-and-keep-draft') },
   { key: 'discard', label: t('mini.tpl.discard-draft'), danger: true },
@@ -1438,10 +1629,16 @@ function cancelCompose(): void {
     leaveComposer()
     return
   }
+  const epoch = mediaEpoch
+  const version = ++leaveActionVersion.value
+  onLeaveAction.value = key => {
+    if (leaveSheetVisible.value && version === leaveActionVersion.value && currentMediaEpoch(epoch)) applyLeaveAction(key)
+  }
   leaveSheetVisible.value = true
 }
 
-function onLeaveAction(key: string): void {
+function applyLeaveAction(key: string): void {
+  leaveActionVersion.value += 1
   leaveSheetVisible.value = false
   if (key === 'keep') {
     // 保留：先冲刷防抖落盘再离开——草稿是延迟写的，不冲就走等于丢掉最后几秒的编辑
@@ -1488,6 +1685,8 @@ defineExpose({
   choosePublishImages,
   retryMediaItem,
   removeMediaItem,
+  isAuthorVerified,
+  pickVisibility,
   handlePublish,
   // F2 任务 6：失败态两个动作语义相反，用例要分别断言"只收条"与"同载荷重发"
   retryPublish,
@@ -1502,6 +1701,7 @@ defineExpose({
   threadRootId,
   MAX_TOPIC_COUNT,
   // 组局发布闭环（2026-10-24）：用例直接驱动组局字段与构造载荷
+  lost,
   partyDate,
   partyTime,
   partyLocation,
@@ -1521,6 +1721,7 @@ defineExpose({
 <style lang="scss">
 .v2-publish {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 28rpx;
   /* 底部留白 ≥ 固定创作栏实际高度（工具行 + 可见范围选择行 + 刘海安全区），
@@ -1570,7 +1771,7 @@ defineExpose({
     display: flex; align-items: center; justify-content: center;
   }
   &__ring-mask {
-    position: absolute; inset: 5rpx; border-radius: 50%;
+    position: absolute; top: 5rpx; right: 5rpx; bottom: 5rpx; left: 5rpx; border-radius: 50%;
     background: var(--feige-bg);
   }
   &__ring-num {
@@ -1645,7 +1846,12 @@ defineExpose({
         emoji 面板停靠在工具行上方并通栏（IG 键盘同位）；入场从屏幕外升入 ── */
   &__bottombar {
     position: fixed;
-    left: 0; right: 0; bottom: 0;
+    left: 50%; right: auto;
+    transform: translateX(-50%);
+    width: 100%;
+    max-width: var(--h5-app-w);
+    box-sizing: border-box;
+    bottom: 0;
     z-index: 20;
     display: flex; flex-direction: column; gap: 8rpx;
     background: var(--feige-bg);
@@ -1655,21 +1861,13 @@ defineExpose({
     /* H5 全局底栏（61PX）避让：整条抬到其上方；weapp 不启用 */
     &--h5nav { bottom: var(--h5-bottomnav-h, 61PX); }
   }
-  /* 宽屏：创作栏原来铺满整个视口（1307 实测 0–1307，发布键跑到 1281），
-     越出 640 主栏两侧各一大截，还压住左导航栏。收口到主栏 + 底栏高度。 */
-  @media screen and (min-width: 900px) {
-    &__bottombar {
-      left: var(--h5-col-left);
-      right: auto;
-      width: 640PX;
-      box-sizing: border-box;
-    }
-  }
-  /* 底部创作栏：从下方 20% 处升入 + 由 0.75 淡到 1。位移幅度刻意做小，
-     这样动画被冻结/被 reduced-motion 跳过时，栏体仍在视口内可点。 */
+  /* 宽屏也按 375 手机屏宽收口（桌面三栏已下线）。 */
+  /* 底部创作栏：只做透明度入场，**不做位移**。原来 from 里带 translateY(20%)，
+     动画被冻结/被系统跳过时整条栏停在下方 11px 处（约合 23rpx），发布键下缘掉出视口，
+     表现就是"最底下的按钮点了没反应"。透明度最坏情况只是偏淡，不会离开点击区域。 */
   @keyframes feige-composer-bar-in {
-    from { transform: translateY(20%); opacity: 0.75; }
-    to { transform: translateY(0); opacity: 1; }
+    from { opacity: 0.75; }
+    to { opacity: 1; }
   }
   /* emoji 面板通栏：抵消 bottombar 左右 padding，与系统键盘同宽 */
   &__emoji-dock { margin: 0 -28rpx; }
@@ -1726,6 +1924,10 @@ defineExpose({
     color: var(--feige-primary);
     font-weight: 600;
   }
+  &__visibility-chip--disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
   &__visibility-hint {
     width: 100%;
     font-size: calc(24rpx * var(--feige-font-scale, 1));
@@ -1756,10 +1958,16 @@ defineExpose({
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
   }
   &__party-pickers { display: flex; gap: 16rpx; flex: 1; }
+  /* flex:1 必须挂在 picker 自己身上：picker 内层 view 的父级只有一层 div，
+     在它上面写 flex 换不来宽度（390 实测两个选择器只有 79px，右侧留白 106px）。
+     H5 的 picker 根节点是 taro-picker-core，weapp 是原生 picker，类名两边都收得到。 */
+  &__party-pick { flex: 1; min-width: 0; display: block; }
   &__party-field {
+    width: 100%; box-sizing: border-box;
     height: 76rpx; line-height: 76rpx; padding: 0 24rpx;
     background: var(--feige-field-bg); border-radius: var(--feige-radius-lg);
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center;
   }
   &__party-input {
     flex: 1; height: 76rpx; padding: 0 24rpx;
@@ -1842,18 +2050,20 @@ defineExpose({
     width: 40rpx; height: 40rpx; line-height: 40rpx; text-align: center;
     font-size: 32rpx; color: var(--feige-text-tertiary); /* a11y:fixed: 清除按钮图标固定 */
   }
-  /* 发布失败错误条（底栏上方）：保留编辑器，红条 + 就地重试 */
+  /* 发布失败错误条（底栏上方）：保留编辑器，红条 + 就地重试。
+     底色必须走 --feige-danger-solid：--feige-danger(#ed4956) 压白字只有 3.69:1，
+     而这条恰恰是"解释为什么发不出去"的正文（24rpx）与两个动作键。 */
   &__error-bar {
     display: flex; align-items: center; gap: 20rpx;
     padding: 16rpx 24rpx;
-    background: var(--feige-danger);
+    background: var(--feige-danger-solid);
     border-radius: var(--feige-radius-md);
   }
-  &__error-msg { flex: 1; min-width: 0; color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4; }
+  &__error-msg { flex: 1; min-width: 0; color: var(--feige-on-danger); font-size: calc(24rpx * var(--feige-font-scale, 1)); line-height: 1.4; }
   /* 失败条两个动作同型：都是白字下划线，靠文案区分（继续编辑 vs 重试发布） */
   &__error-retry,
   &__error-action {
-    flex-shrink: 0; color: var(--feige-on-cta); font-size: calc(26rpx * var(--feige-font-scale, 1));
+    flex-shrink: 0; color: var(--feige-on-danger); font-size: calc(26rpx * var(--feige-font-scale, 1));
     font-weight: 700; text-decoration: underline;
   }
   /* 草稿已保存淡提示：底栏左侧极淡小字，2s 自隐 */
@@ -1863,8 +2073,7 @@ defineExpose({
     color: var(--feige-text-tertiary);
     opacity: 0.55;
   }
-  /* 位置标签已撤下：📍 toggle / 选地点抽屉样式随入口一并移除（&__location-pin 仍被"高级"齿轮按钮复用，保留） */
-  &__location-pin { font-size: calc(32rpx * var(--feige-font-scale, 1)); line-height: 1; }
+  /* 位置标签已撤下：📍 toggle / 选地点抽屉样式随入口一并移除；"高级"齿轮按钮已改用线性 feige-i-gear-gray（tool-icon 尺寸）。 */
 
   /* ── 高级选项（F2 任务 1）：匿名/定时/串文状态收在这里 ── */
   &__adv-row {
@@ -1889,8 +2098,11 @@ defineExpose({
   /* ── 定时发布抽屉（壳与动画走 FeigeBottomSheet，此处只留内容件） ── */
   &__schedule-note { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); margin-bottom: 18rpx; }
   &__schedule-pickers { display: flex; gap: 16rpx; margin-bottom: 18rpx; }
+  /* 同 __party-pick：宽度写在内层 field 上不生效，必须挂到 picker 根节点 */
+  &__schedule-pick { flex: 1; min-width: 0; display: block; }
   &__schedule-field {
-    flex: 1; height: 84rpx;
+    width: 100%; box-sizing: border-box;
+    height: 84rpx;
     display: flex; align-items: center; justify-content: center;
     background: var(--feige-field-bg); border-radius: var(--feige-radius-md);
     text { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-variant-numeric: tabular-nums; }
@@ -1941,23 +2153,27 @@ defineExpose({
     background: var(--feige-surface-muted);
   }
   &__media-mask {
-    position: absolute; inset: 0;
+    position: absolute; top: 0; right: 0; bottom: 0; left: 0;
     background: rgba(0, 0, 0, 0.45);
     display: flex; align-items: center; justify-content: center;
-    text { color: var(--feige-on-cta); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+    text { color: var(--feige-on-media); font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+  }
+  &__media-state {
+    position: absolute; bottom: 0; left: 0; right: 0; padding: 4rpx;
+    background: rgba(0, 0, 0, 0.65); color: white; font-size: calc(22rpx * var(--feige-font-scale, 1));
   }
   &__media-spinner {
     width: 40rpx; height: 40rpx;
     border-width: 4rpx;
     border-color: rgba(255, 255, 255, 0.35);
-    border-top-color: var(--feige-on-cta);
+    border-top-color: var(--feige-on-media);
   }
   &__media-remove {
     position: absolute; top: 4rpx; right: 4rpx;
     width: 40rpx; height: 40rpx; border-radius: 50%;
     background: rgba(0, 0, 0, 0.55);
     display: flex; align-items: center; justify-content: center;
-    text { color: var(--feige-on-cta); font-size: 32rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
+    text { color: var(--feige-on-media); font-size: 32rpx; line-height: 1; margin-top: -4rpx; } /* a11y:fixed: 删除按钮图标固定 */
   }
   &__option-btn {
     height: 80rpx; line-height: 80rpx; background: var(--feige-primary-soft); color: var(--feige-primary);

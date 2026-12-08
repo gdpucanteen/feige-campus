@@ -172,8 +172,13 @@ async function archive(row: AdminTopicSummary): Promise<void> {
         confirmButtonText: t('admin.v2.topic.archive'),
         cancelButtonText: t('admin.v2.common.cancel'),
         inputPlaceholder: t('admin.v2.topic.archiveReasonPlaceholder'),
-        inputValidator: (value: string) =>
-          (value ?? '').trim().length >= 2 ? true : t('admin.v2.topic.archiveReasonInvalid'),
+        inputValidator: (value: string) => {
+          const reason = (value ?? '').trim()
+          // 契约上限 512（对齐 sensitive-words 的理由输入）：只拦下限会让超长理由原样发出去、
+          // 被服务端 400 打回；上限复用同一条提示文案，不另开键。
+          if (reason.length < 2 || reason.length > 512) return t('admin.v2.topic.archiveReasonInvalid')
+          return true
+        },
         type: 'warning',
       },
     )

@@ -19,6 +19,6 @@
 #   - 如果接入 Sentry，上报域名是部署期决定的（占位 sentry.example.invalid），
 #     生产接入时替换为真实 ingest 域名，或改成 'self' 由同源反代转发。
 # =====================================================================================
-add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: https://sentry.example.invalid; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob: https: https://sentry.example.invalid; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
 # 观察期可选上报端点（当前后端没有接收路径，先注释；接入 Sentry 或自建 collector 后启用）：
 # add_header Reporting-Endpoints 'csp-endpoint="https://sentry.example.invalid/api/csp-report"' always;

@@ -13,8 +13,8 @@ import com.feige.v2.kernel.id.PublicId;
  * 二手信用分仓储：100 分制、交易事件驱动、处理幂等。
  *
  * <p>口径（执行文档 §1.5）：信用分与买家评价分开展示；事件消费至少一次，
- * 落库以 {@code (tenant, dedupe_key)} 唯一键挡重放——事件插入成功才动分值，
- * 冲突即"这条事实已计过分"，直接跳过。
+ * 落库以 {@code (tenant, dedupe_key)} 唯一键挡重放。应用服务在同一事务内
+ * 登记待应用事件、CAS 分值和标记完成；只有已提交的完成事件才允许跳过重放。
  */
 public interface SecondhandCreditRepository {
 
@@ -27,12 +27,24 @@ public interface SecondhandCreditRepository {
     /** 管理员 360 档案读取用户的信用事件，必须同时带租户和用户条件。 */
     List<Event> findEvents(long tenantId, PublicId userId);
 
+    /** 档案有界明细：数据库直接限制最新事件数量，不先加载全量再截断。 */
+    List<Event> findRecentEvents(long tenantId, PublicId userId, int limit);
+
     /**
-     * 记事件并同步分值：事件插入成功才加减分；重复事件（唯一键冲突）整体跳过。
+     * 登记待应用事件，或读取同一 dedupeKey 下尚未完成的事件。
      *
-     * @return true 表示本条事实首次计分
+     * <p>必须在调用方事务内执行。新插入与重放未完成事件都返回库中的事件事实；
+     * 已完成事件返回空。重复投递即使携带不同 delta，也只能使用首次入库的事实。
      */
-    boolean record(Event event);
+    Optional<Event> begin(Event event);
+
+    /** 当前读并锁定分值行，避免 MySQL RR 快照让 CAS 失败后的重读一直看到旧版本。 */
+    default Optional<Score> findForUpdate(long tenantId, PublicId userId) {
+        return find(tenantId, userId);
+    }
+
+    /** 只允许待应用事件完成；分值 CAS 成功后与分值变化同事务提交。 */
+    boolean markApplied(long tenantId, String dedupeKey, Instant at);
 
     /** @param newScore 已按 [0,100] 收敛后的新分值，CAS 在 (tenant,user) 行上执行 */
     boolean updateScore(long tenantId, PublicId userId, long expectedVersion, int newScore, Instant at);

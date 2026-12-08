@@ -45,6 +45,7 @@ vi.mock('./client', () => ({
 }))
 
 import * as admin from './admin'
+import { generateIdempotencyKey } from './client'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -52,6 +53,27 @@ beforeEach(() => {
 
 /** 写请求（幂等 + 不重试）的公共选项断言体。 */
 const WRITE_OPTS = { skipRetry: true, idempotencyKey: 'idem-fixed' }
+
+it('订单图片保全管理端出口使用本校路由、强写请求幂等并跳过自动重试', async () => {
+  await admin.getSecondhandOrderImageRetentionSettings()
+  expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/secondhand/order-image-retention/settings', undefined, undefined)
+
+  const update = { retentionDays: 90, expectedRevision: 2, reason: '学校订单图片期限设置' }
+  await admin.updateSecondhandOrderImageRetentionSettings(update as never)
+  expect(mocks.put).toHaveBeenCalledWith('/api/v2/admin/secondhand/order-image-retention/settings', update, WRITE_OPTS)
+
+  const hold = { type: 'LEGAL', reason: '法院要求保全' } as const
+  await admin.holdSecondhandOrderImages('0197a000-0000-7000-8000-000000000001', hold as never)
+  expect(mocks.post).toHaveBeenCalledWith(
+    '/api/v2/admin/secondhand/order-image-retention/orders/0197a000-0000-7000-8000-000000000001/holds',
+    hold, WRITE_OPTS,
+  )
+  await admin.releaseSecondhandOrderImageHold('0197a000-0000-7000-8000-000000000001', hold as never)
+  expect(mocks.post).toHaveBeenCalledWith(
+    '/api/v2/admin/secondhand/order-image-retention/orders/0197a000-0000-7000-8000-000000000001/holds/release',
+    hold, WRITE_OPTS,
+  )
+})
 
 // ─────────────────── 游标分页读取（page） ───────────────────
 const pageCases: Array<[string, () => unknown, string]> = [
@@ -81,6 +103,16 @@ const pageCases: Array<[string, () => unknown, string]> = [
 describe('admin.ts 游标分页出口', () => {
   it.each(pageCases)('%s → page(%s)', async (_name, call, path) => {
     await call()
+    // listAuditLogs 支持可选 options（治理视图跳读缓存），调用位多一枚 undefined 实参。
+    if (path === '/api/v2/admin/audit-logs') {
+      expect(mocks.page).toHaveBeenCalledWith(path, {}, undefined)
+      return
+    }
+    // 认证审核队列必须跳过缓存：审核人刚确认过材料版本，翻页时不能吃旧列表。
+    if (path === '/api/v2/admin/verifications' || path === '/api/v2/admin/errand/sla-tasks') {
+      expect(mocks.page).toHaveBeenCalledWith(path, {}, { skipCache: true })
+      return
+    }
     expect(mocks.page).toHaveBeenCalledWith(path, {})
   })
 
@@ -98,6 +130,64 @@ describe('admin.ts 游标分页出口', () => {
     const page = await admin.listSecondhandFeeSnapshots({ limit: 50 } as never)
     expect(page.platformRevenueTotalMinor).toBe(12_345)
     expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/secondhand/fee-snapshots', { limit: 50 }, undefined)
+  })
+
+  it('历史匿名商品实名重发审计透传分页、卖家筛选与必填查看理由', async () => {
+    const query = { limit: 50, sellerId: 'seller-1', reason: '核查历史同意记录' } as never
+    const options = { skipCache: true }
+    await admin.listSecondhandLegacyRepublishConsents(query, options)
+    expect(mocks.page).toHaveBeenCalledWith(
+      '/api/v2/admin/secondhand/legacy-republish-consents', query, options)
+  })
+})
+
+describe('跑腿财务事实只读出口', () => {
+  it('摘要、分类事实页和单条审计结果都使用 skipCache 且只接收订单范围参数', async () => {
+    await admin.getAdminErrandFinance('order-1')
+    await admin.listAdminErrandFinanceFacts('order-1', { kind: 'PAYMENTS', cursor: 'next', limit: 15 })
+    await admin.getAdminErrandFinanceAction('order-1', 'audit-1')
+
+    expect(mocks.get).toHaveBeenNthCalledWith(1,
+      '/api/v2/admin/errand/orders/order-1/finance', undefined, { skipCache: true })
+    expect(mocks.get).toHaveBeenNthCalledWith(2,
+      '/api/v2/admin/errand/orders/order-1/finance/facts',
+      { kind: 'PAYMENTS', cursor: 'next', limit: 15 }, { skipCache: true })
+    expect(mocks.get).toHaveBeenNthCalledWith(3,
+      '/api/v2/admin/errand/orders/order-1/finance/actions/audit-1', undefined, { skipCache: true })
+    expect(admin.ADMIN_PATHS.errandFinance('order-1')).toBe('/api/v2/admin/errand/orders/order-1/finance')
+    expect(admin.ADMIN_PATHS.errandFinanceFacts('order-1')).toBe('/api/v2/admin/errand/orders/order-1/finance/facts')
+    expect(admin.ADMIN_PATHS.errandFinanceAction('order-1', 'audit-1'))
+      .toBe('/api/v2/admin/errand/orders/order-1/finance/actions/audit-1')
+  })
+})
+
+describe('论坛互动治理出口', () => {
+  it('读取帖子与评论的真实数、修正值和展示数时强制回源', async () => {
+    await admin.getContentReactionAdjustment('content-id')
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/contents/content-id/reaction-adjustment', undefined,
+      { skipCache: true })
+
+    vi.clearAllMocks()
+    await admin.getCommentReactionAdjustment('comment-id')
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/comments/comment-id/reaction-adjustment', undefined,
+      { skipCache: true })
+  })
+
+  it('写入展示数修正使用契约请求体、幂等键并关闭自动重试', async () => {
+    const body = { adjustment: -2, expectedRevision: 4, reason: '核对历史活动数据' }
+    await admin.setContentReactionAdjustment('content-id', body)
+    expect(mocks.put).toHaveBeenCalledWith('/api/v2/admin/contents/content-id/reaction-adjustment', body,
+      WRITE_OPTS)
+  })
+
+  it('评论置顶与取消置顶携带内容归属和审计理由', async () => {
+    const body = { contentId: 'content-id', reason: '置顶官方答疑' }
+    await admin.pinComment('comment-id', body)
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/comments/comment-id/pin', body, WRITE_OPTS)
+
+    vi.clearAllMocks()
+    await admin.unpinComment('comment-id', body)
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/comments/comment-id/unpin', body, WRITE_OPTS)
   })
 })
 
@@ -119,17 +209,40 @@ describe('admin.ts GET 出口', () => {
     await call()
     expect(mocks.get).toHaveBeenCalledWith(path, undefined, undefined)
   })
+  it('previewSecondhandSellerCount 传递版本和候选口径', async () => {
+    const query = {
+      expectedVersion: 2, includeFullyRefunded: true, includePartiallyRefunded: false, includeFreeGifts: false,
+    }
+    await admin.previewSecondhandSellerCount(query)
+    expect(mocks.get).toHaveBeenCalledWith(
+      '/api/v2/admin/secondhand/settings/seller-count-preview', query, undefined)
+  })
 
   // 这三枚都走 skipCache（订单详情/配置板/证据 URL 必须拿最新），调用形状是 `get(path, undefined, { skipCache: true })`，
   // 因此不进上面"通用 get"表——否则通用表的 `undefined` 三参断言会把它们误判成红。
+  // 证据 URL 自 2026-11-29 起必须带 evidenceVersion（审核人看的是哪一版材料），因此单独断言查询参数。
   it.each<[string, () => unknown, string]>([
     ['getAdminErrandOrder', () => admin.getAdminErrandOrder('o-1'), '/api/v2/admin/errand/orders/o-1'],
+    ['getAdminErrandHandoffHistory', () => admin.getAdminErrandHandoffHistory('o-1'),
+      '/api/v2/admin/errand/orders/o-1/handoff/history'],
     ['getErrandConfig', () => admin.getErrandConfig(), '/api/v2/admin/errand/config'],
-    ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1'), '/api/v2/admin/verifications/v-1/evidence-url'],
     ['getAdminRiderEarnings', () => admin.getAdminRiderEarnings('r-1'), '/api/v2/admin/errand/riders/r-1/earnings'],
+    ['getAdminRiderFinance', () => admin.getAdminRiderFinance('r-1'), '/api/v2/admin/errand/riders/r-1/finance'],
   ])('%s → get(%s) 且跳过缓存', async (_name, call, path) => {
     await call()
     expect(mocks.get).toHaveBeenCalledWith(path, undefined, { skipCache: true })
+  })
+
+  it('getVerificationEvidenceUrl 带 evidenceVersion 且跳过缓存', async () => {
+    await admin.getVerificationEvidenceUrl('v-1', 3)
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/verifications/v-1/evidence-url',
+      { evidenceVersion: 3 }, { skipCache: true })
+  })
+
+  it('getAdminErrandActionPreview 带动作和金额查询且跳过缓存', async () => {
+    await admin.getAdminErrandActionPreview('o-1', 'FORCE_REFUND', 500, 'CNY')
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/errand/orders/o-1/action-preview',
+      { action: 'FORCE_REFUND', amountMinor: 500, currency: 'CNY' }, { skipCache: true })
   })
 
   it('getForumSettings 走 skipCache', async () => {
@@ -149,16 +262,10 @@ describe('admin.ts GET 出口', () => {
     expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/orders/o-1/conversation', { reason: '客诉取证' }, undefined)
   })
 
-  it('listUserDmConversations 带 reason + 游标查询且跳过缓存', async () => {
-    await admin.listUserDmConversations('u-1', '骚扰处置', { limit: 20 })
-    expect(mocks.page).toHaveBeenCalledWith('/api/v2/admin/users/u-1/dm-conversations',
-      { reason: '骚扰处置', limit: 20 }, { skipCache: true })
-  })
-
-  it('listUserDmMessages 带 reason + conversationId 且跳过缓存', async () => {
-    await admin.listUserDmMessages('u-1', '骚扰处置', 'c-1', 200)
-    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/users/u-1/dm-messages',
-      { reason: '骚扰处置', conversationId: 'c-1', limit: 200 }, { skipCache: true })
+  it('getAdminDmReportEvidence 按举报案件 ID 携带理由且跳过缓存', async () => {
+    await admin.getAdminDmReportEvidence('r-1', '复核私信举报')
+    expect(mocks.get).toHaveBeenCalledWith('/api/v2/admin/reports/r-1/dm-evidence',
+      { reason: '复核私信举报' }, { skipCache: true })
   })
 
   it('lookupSecondhandUserByPhone 带 phone+reason 且跳过缓存', async () => {
@@ -314,43 +421,48 @@ describe('admin.ts POST 出口', () => {
     expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/activities/a-1/settle', undefined, { skipRetry: true })
   })
 
-  it.each<[string, () => unknown]>([
-    ['getAdminCompensationCase', () => admin.getAdminCompensationCase('c-1')],
-    ['resolveAdminCompensationCase', () => admin.resolveAdminCompensationCase('c-1', {} as never)],
-    ['reverseAdminCompensationCase', () => admin.reverseAdminCompensationCase('c-1', {} as never)],
-    ['listAdminCompensationOriginalEvents', () => admin.listAdminCompensationOriginalEvents('c-1')],
-    ['retryAdminRefund', () => admin.retryAdminRefund('r-1')],
-    ['releaseAdminRefundReservation', () => admin.releaseAdminRefundReservation('r-1', {} as never)],
-    ['completeAdminWithdrawal', () => admin.completeAdminWithdrawal('w-1', '核对到账')],
-    ['rejectAdminWithdrawal', () => admin.rejectAdminWithdrawal('w-1', '资料不全')],
-    ['confirmAdminWithdrawalPayoutSucceeded', () => admin.confirmAdminWithdrawalPayoutSucceeded('w-1', '渠道已出款')],
-    ['confirmAdminWithdrawalPayoutFailed', () => admin.confirmAdminWithdrawalPayoutFailed('w-1', '渠道退票')],
-    ['listSensitiveWords', () => admin.listSensitiveWords()],
-    ['addSensitiveWords', () => admin.addSensitiveWords(['赌博'], '合规词库')],
-    ['setSensitiveWordState', () => admin.setSensitiveWordState('s-1', true, 1, '复核')],
-    ['removeSensitiveWord', () => admin.removeSensitiveWord('s-1', '误加')],
-    ['getPaymentChannelRuntime', () => admin.getPaymentChannelRuntime()],
-    ['savePaymentChannelConfig', () => admin.savePaymentChannelConfig('WECHAT', {} as never)],
-    ['enablePaymentChannel', () => admin.enablePaymentChannel('WECHAT', '恢复收款')],
-    ['disablePaymentChannel', () => admin.disablePaymentChannel('TIANQUE', '渠道维护')],
-    ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1')],
-    ['closeErrandSlaTask', () => admin.closeErrandSlaTask('t-1', {} as never)],
-    ['fileErrandRiskAppeal', () => admin.fileErrandRiskAppeal('o-1', {} as never)],
-    ['resolveErrandRiskAppeal', () => admin.resolveErrandRiskAppeal('a-1', {} as never)],
-    ['getErrandCampus', () => admin.getErrandCampus()],
-    ['createErrandZone', () => admin.createErrandZone({} as never)],
-    ['getSecurityPolicy', () => admin.getSecurityPolicy()],
-    ['updateSecurityPolicy', () => admin.updateSecurityPolicy({} as never)],
-    ['listSecurityIpWhitelist', () => admin.listSecurityIpWhitelist()],
-    ['createSecurityIpWhitelistEntry', () => admin.createSecurityIpWhitelistEntry({} as never)],
-    ['deleteSecurityIpWhitelistEntry', () => admin.deleteSecurityIpWhitelistEntry('ip-1')],
-    ['createAdSlot', () => admin.createAdSlot({} as never)],
-    ['activateAdSlot', () => admin.activateAdSlot('slot-1')],
-    ['pauseAdSlot', () => admin.pauseAdSlot('slot-1')],
-  ])('%s 真实发起请求', async (_name, call) => {
+  // 敏感资金/配置出口逐条钉死"HTTP 替身 + 精确路径 + 请求体 + 选项"：这些出口写错一处就是资金事故，
+  // 只断言"发过请求"不足以拦住路径漂移或 body 换形（与上文各表同口径）。
+  type SensitiveExitMock = typeof mocks.get | typeof mocks.post | typeof mocks.put | typeof mocks.del
+  const sensitiveExitCases: Array<[string, () => unknown, SensitiveExitMock, unknown[]]> = [
+    ['getAdminCompensationCase', () => admin.getAdminCompensationCase('c-1'), mocks.get, ['/api/v2/admin/funds/compensation-cases/c-1', undefined, { skipCache: true }]],
+    ['resolveAdminCompensationCase', () => admin.resolveAdminCompensationCase('c-1', {} as never), mocks.post, ['/api/v2/admin/funds/compensation-cases/c-1/resolve', {}, { skipRetry: true }]],
+    ['reverseAdminCompensationCase', () => admin.reverseAdminCompensationCase('c-1', {} as never), mocks.post, ['/api/v2/admin/funds/compensation-cases/c-1/reverse', {}, { skipRetry: true }]],
+    ['listAdminCompensationOriginalEvents', () => admin.listAdminCompensationOriginalEvents('c-1'), mocks.get, ['/api/v2/admin/funds/compensation-cases/c-1/original-events', undefined, { skipCache: true }]],
+    ['retryAdminRefund', () => admin.retryAdminRefund('r-1'), mocks.post, ['/api/v2/admin/funds/refunds/r-1/retry', undefined, { skipRetry: true }]],
+    ['releaseAdminRefundReservation', () => admin.releaseAdminRefundReservation('r-1', {} as never), mocks.post, ['/api/v2/admin/funds/refunds/r-1/release-reservation', {}, { skipRetry: true }]],
+    ['completeAdminWithdrawal', () => admin.completeAdminWithdrawal('w-1', '核对到账'), mocks.post, ['/api/v2/admin/withdrawals/w-1/complete', { reason: '核对到账' }, WRITE_OPTS]],
+    ['rejectAdminWithdrawal', () => admin.rejectAdminWithdrawal('w-1', '资料不全'), mocks.post, ['/api/v2/admin/withdrawals/w-1/reject', { reason: '资料不全' }, WRITE_OPTS]],
+    ['confirmAdminWithdrawalPayoutSucceeded', () => admin.confirmAdminWithdrawalPayoutSucceeded('w-1', '渠道已出款'), mocks.post, ['/api/v2/admin/withdrawals/w-1/payout-succeeded', { reason: '渠道已出款' }, WRITE_OPTS]],
+    ['confirmAdminWithdrawalPayoutFailed', () => admin.confirmAdminWithdrawalPayoutFailed('w-1', '渠道退票'), mocks.post, ['/api/v2/admin/withdrawals/w-1/payout-failed', { reason: '渠道退票' }, WRITE_OPTS]],
+    ['listSensitiveWords', () => admin.listSensitiveWords(), mocks.get, ['/api/v2/admin/sensitive-words', {}, { skipCache: true }]],
+    ['addSensitiveWords', () => admin.addSensitiveWords(['赌博'], '合规词库'), mocks.post, ['/api/v2/admin/sensitive-words', { words: ['赌博'], reason: '合规词库' }, WRITE_OPTS]],
+    ['setSensitiveWordState', () => admin.setSensitiveWordState('s-1', true, 1, '复核'), mocks.post, ['/api/v2/admin/sensitive-words/s-1/state', { enabled: true, expectedRevision: 1, reason: '复核' }, WRITE_OPTS]],
+    ['removeSensitiveWord', () => admin.removeSensitiveWord('s-1', '误加'), mocks.del, ['/api/v2/admin/sensitive-words/s-1', WRITE_OPTS, { reason: '误加' }]],
+    ['getPaymentChannelRuntime', () => admin.getPaymentChannelRuntime(), mocks.get, ['/api/v2/admin/settings/payment-channels/runtime', undefined, { skipCache: true }]],
+    ['savePaymentChannelConfig', () => admin.savePaymentChannelConfig('WECHAT', {} as never), mocks.put, ['/api/v2/admin/settings/payment-channels/WECHAT/config', {}, { skipRetry: true, skipCache: true, idempotencyKey: 'idem-fixed' }]],
+    ['enablePaymentChannel', () => admin.enablePaymentChannel('WECHAT', '恢复收款'), mocks.post, ['/api/v2/admin/settings/payment-channels/WECHAT/enable', { reason: '恢复收款' }, { skipRetry: true, skipCache: true, idempotencyKey: 'idem-fixed' }]],
+    ['disablePaymentChannel', () => admin.disablePaymentChannel('TIANQUE', '渠道维护'), mocks.post, ['/api/v2/admin/settings/payment-channels/TIANQUE/disable', { reason: '渠道维护' }, { skipRetry: true, skipCache: true, idempotencyKey: 'idem-fixed' }]],
+    ['getVerificationEvidenceUrl', () => admin.getVerificationEvidenceUrl('v-1', 3), mocks.get, ['/api/v2/admin/verifications/v-1/evidence-url', { evidenceVersion: 3 }, { skipCache: true }]],
+    ['closeErrandSlaTask', () => admin.closeErrandSlaTask('t-1', {} as never), mocks.post, ['/api/v2/admin/errand/sla-tasks/t-1/close', {}, WRITE_OPTS]],
+    ['fileErrandRiskAppeal', () => admin.fileErrandRiskAppeal('o-1', {} as never), mocks.post, ['/api/v2/admin/errand/orders/o-1/risk-appeals', {}, { skipRetry: true }]],
+    ['resolveErrandRiskAppeal', () => admin.resolveErrandRiskAppeal('a-1', {} as never), mocks.post, ['/api/v2/admin/errand/risk-appeals/a-1/resolve', {}, WRITE_OPTS]],
+    ['getErrandCampus', () => admin.getErrandCampus(), mocks.get, ['/api/v2/errand/campus', undefined, undefined]],
+    ['createErrandZone', () => admin.createErrandZone({} as never), mocks.post, ['/api/v2/admin/errand/zones', {}, WRITE_OPTS]],
+    ['getSecurityPolicy', () => admin.getSecurityPolicy(), mocks.get, ['/api/v2/admin/security/policy', undefined, { skipCache: true }]],
+    ['updateSecurityPolicy', () => admin.updateSecurityPolicy({} as never), mocks.put, ['/api/v2/admin/security/policy', {}, { skipRetry: true, idempotencyKey: 'idem-fixed' }]],
+    ['listSecurityIpWhitelist', () => admin.listSecurityIpWhitelist(), mocks.get, ['/api/v2/admin/security/ip-whitelist', undefined, { skipCache: true }]],
+    ['createSecurityIpWhitelistEntry', () => admin.createSecurityIpWhitelistEntry({} as never), mocks.post, ['/api/v2/admin/security/ip-whitelist', {}, WRITE_OPTS]],
+    ['deleteSecurityIpWhitelistEntry', () => admin.deleteSecurityIpWhitelistEntry('ip-1'), mocks.del, ['/api/v2/admin/security/ip-whitelist/ip-1', { skipRetry: true, idempotencyKey: 'idem-fixed' }]],
+    ['createAdSlot', () => admin.createAdSlot({} as never), mocks.post, ['/api/v2/admin/ad-slots', {}, WRITE_OPTS]],
+    ['activateAdSlot', () => admin.activateAdSlot('slot-1'), mocks.post, ['/api/v2/admin/ad-slots/slot-1/activate', {}, WRITE_OPTS]],
+    ['pauseAdSlot', () => admin.pauseAdSlot('slot-1'), mocks.post, ['/api/v2/admin/ad-slots/slot-1/pause', {}, WRITE_OPTS]],
+  ]
+
+  it.each(sensitiveExitCases)('%s 钉在确切端点上', async (_name, call, mockFn, expectedArgs) => {
     await call()
-    expect(mocks.get.mock.calls.length + mocks.post.mock.calls.length + mocks.put.mock.calls.length
-      + mocks.del.mock.calls.length).toBeGreaterThan(0)
+    expect(mockFn).toHaveBeenCalledTimes(1)
+    expect(mockFn).toHaveBeenCalledWith(...expectedArgs)
   })
 
   it('completeMediaUpload 以无 body 的 POST 收口', async () => {
@@ -488,11 +600,16 @@ describe('admin.ts aiMessagesRequest', () => {
     expect(request.headers['Last-Event-ID']).toBeUndefined()
   })
 
-  it('无显式 key 时用 currentIdempotencyKey，再退到生成器', () => {
-    mocks.apiClient.currentIdempotencyKey.mockReturnValueOnce('from-client')
-    expect(admin.aiMessagesRequest('c', {} as never).headers['Idempotency-Key']).toBe('from-client')
-    mocks.apiClient.currentIdempotencyKey.mockReturnValueOnce(null)
-    expect(admin.aiMessagesRequest('c', {} as never).headers['Idempotency-Key']).toBe('idem-fixed')
+  it('无显式 key 时总是新生成（不回落共享客户端上一次写请求的 key）', () => {
+    // 共享客户端刚完成过一次写（currentIdempotencyKey 有值）：SSE 请求不得复用那个 key，
+    // 否则两条不同业务的请求共享同一幂等意图，服务端按 key 去重会吞掉其中一条。
+    mocks.apiClient.currentIdempotencyKey.mockReturnValue('from-client')
+    vi.mocked(generateIdempotencyKey).mockReturnValueOnce('gen-first')
+    vi.mocked(generateIdempotencyKey).mockReturnValueOnce('gen-second')
+    expect(admin.aiMessagesRequest('c', {} as never).headers['Idempotency-Key']).toBe('gen-first')
+    expect(admin.aiMessagesRequest('c', {} as never).headers['Idempotency-Key']).toBe('gen-second')
+    // 两次无 key 调用拿到不同的新鲜 key，且从未查询共享客户端的"上一次写"key
+    expect(mocks.apiClient.currentIdempotencyKey).not.toHaveBeenCalled()
   })
 })
 
@@ -529,3 +646,41 @@ describe('admin.ts 路径常量', () => {
     expect(admin.ADMIN_PATHS_PAYMENT_CHANNELS).toBe('/api/v2/admin/settings/payment-channels')
   })
 })
+
+describe('个人处分申诉 API', () => {
+  it('读取当前学校待裁决申诉队列且不发送租户参数', async () => {
+    await admin.listSchoolSanctionAppeals({ cursor: 'cursor-1', limit: 15 })
+    expect(mocks.page).toHaveBeenCalledWith('/api/v2/admin/sanction-appeals',
+      { cursor: 'cursor-1', limit: 15 }, { skipCache: true })
+  })
+
+  it('按申诉 ID 裁决并带版本、MFA 与幂等键', async () => {
+    await admin.decideSchoolSanctionAppeal('appeal-1', {
+      expectedAppealVersion: 2,
+      expectedSanctionVersion: 4,
+      uphold: false,
+      reviewReason: '申诉材料不足',
+      otpCode: '123456',
+    })
+    expect(mocks.post).toHaveBeenCalledWith('/api/v2/admin/sanction-appeals/appeal-1/decision', {
+      expectedAppealVersion: 2,
+      expectedSanctionVersion: 4,
+      uphold: false,
+      reviewReason: '申诉材料不足',
+      otpCode: '123456',
+    }, WRITE_OPTS)
+  })
+})
+
+ it('跑腿资金专用入口保留原执行 key、会话断言和 MFA 头', async () => {
+   const assertCurrent=vi.fn()
+   const options={idempotencyKey:'original-errand-key',assertCurrent}
+   const functions=[admin.resolveErrandDispute,admin.resolveErrandPostCompletionDispute,admin.declareErrandRiderDefault]
+   for(const fn of functions) {
+     mocks.post.mockClear()
+     await (fn as (...args: unknown[])=>unknown)('o-1',{reason:'original'},'654321',options)
+     expect(mocks.post.mock.calls[0][2]).toEqual(expect.objectContaining({
+       skipRetry:true,idempotencyKey:'original-errand-key',assertCurrent,headers:{'X-MFA-Code':'654321'},
+     }))
+   }
+ })

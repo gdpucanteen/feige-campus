@@ -12,6 +12,7 @@
         <text class="v2-re__summary-label">{{ t('mini.errandEarnings.availableBalance') }}</text>
         <text v-if="wallet" class="v2-re__summary-balance feige-num">{{ formatMoney(wallet.availableAmountMinor, wallet.currency) }}</text>
         <text v-else class="v2-re__summary-balance v2-re__summary-balance--muted">{{ t('mini.common.notSet') }}</text>
+        <view v-if="wallet" class="v2-re__frozen">{{ t('mini.wallet.frozen') }}：{{ formatMoney(wallet.frozenAmountMinor, wallet.currency) }}</view>
         <view class="v2-re__buckets">
           <view class="v2-re__bucket">
             <text class="v2-re__bucket-label">{{ t('mini.errandEarnings.today', { count: earnings?.today.completedCount ?? 0, yuan: earningsYuan(earnings?.today.incomeMinor ?? 0) }) }}</text>
@@ -29,7 +30,7 @@
         </view>
       </view>
 
-      <!-- 配送明细：骑手接单游标列表；riderEarningAmountMinor 缺席 = 未结算，如实标注待结算。 -->
+      <!-- 配送明细：金额固化与资金结算分开显示；只有 SETTLED 才标注已结算。 -->
       <view class="v2-re__section-head">
         <text class="v2-re__section-title">{{ t('mini.errandEarnings.commissionList') }}</text>
       </view>
@@ -45,7 +46,8 @@
         </view>
         <view class="v2-re__row v2-re__row--sub">
           <text class="v2-re__order-time">{{ formatDateTime(item.createdAt) }}</text>
-          <text v-if="item.riderEarningAmountMinor !== undefined" class="v2-re__order-settled">{{ t('mini.errandEarnings.settled') }}</text>
+          <text v-if="item.riderEarningSettlementState === 'SETTLED'" class="v2-re__order-settled">{{ t('mini.errandEarnings.settled') }}</text>
+          <text v-else-if="item.riderEarningAmountMinor !== undefined" class="v2-re__order-fee--pending">{{ t('mini.errandEarnings.pendingSettlement') }}</text>
         </view>
       </view>
       <view v-if="ordersLoadingMore" class="feige-more">{{ t('mini.wallet.loadingMore') }}</view>
@@ -82,7 +84,8 @@ import { useFontScale } from '../../shared/theme'
  * 契约现状如实标注：
  *  - 可提现余额 = 钱包 getWallet().availableAmountMinor；
  *  - 今日/近7天/近30天 = GET /errand/riders/me/earnings 三桶（完结单结算口径）；
- *  - 每单佣金 = errandOrdersPager({ role: 'RIDER' }) 的 riderEarningAmountMinor（缺席=待结算）；
+ *  - 每单佣金金额 = errandOrdersPager({ role: 'RIDER' }) 的 riderEarningAmountMinor；
+ *    结算状态 = riderEarningSettlementState，仅 SETTLED 显示已结算，其他状态显示待结算；
  *  - 提现记录 = withdrawalsPager（全量页见 pages-trade/withdrawals）；
  *  - 全周期累计收入 = 同一端点 lifetime 桶（bucketOf(actor, EPOCH)，与今/周/月同口径完结结算聚合）。
  */
@@ -120,15 +123,19 @@ function earningsYuan(minor: number): string {
   return formatYuanMinor(minor)
 }
 
+// 对齐提现记录页（2026-11-06 P2 修复）：已知三态走词表，未知状态直出服务端原文 + 中性样式，
+// 新状态词表加入时老客户端不误标"已失败"终态。
 function withdrawStatusLabel(status: string): string {
   if (status === 'REQUESTED') return t('mini.withdrawals.status.REQUESTED')
   if (status === 'PAID') return t('mini.withdrawals.status.PAID')
-  return t('mini.withdrawals.status.FAILED')
+  if (status === 'FAILED') return t('mini.withdrawals.status.FAILED')
+  return status
 }
 function withdrawStatusClass(status: string): string {
   if (status === 'REQUESTED') return 'v2-re__withdraw-status--pending'
   if (status === 'PAID') return 'v2-re__withdraw-status--paid'
-  return 'v2-re__withdraw-status--failed'
+  if (status === 'FAILED') return 'v2-re__withdraw-status--failed'
+  return 'v2-re__withdraw-status--pending'
 }
 
 async function load(): Promise<void> {
@@ -187,7 +194,7 @@ onMounted(() => { void load() })
 </script>
 
 <style lang="scss">
-.v2-re { min-height: 100vh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
+.v2-re { min-height: 100ah; min-height: 100dvh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
 /* 顶栏改走公共 FeigeTopbar */
 
 .v2-re__summary { margin-top: 20rpx; padding: 32rpx 28rpx; background: var(--feige-surface-muted); border-radius: var(--feige-radius-lg); display: flex; flex-direction: column; gap: 12rpx; }

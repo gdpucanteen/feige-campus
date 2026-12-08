@@ -48,6 +48,17 @@ class JooqReactionRepositoryTest {
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final JooqReactionRepository repository = new JooqReactionRepository(db.dsl());
 
+    @Test
+    @DisplayName("公开表态总数使用单条 SQL，并限定租户、目标类型与有效公开档位")
+    void publicCountAggregatesInOneTenantScopedQuery() {
+        db.enqueueRows(new Field<?>[] {field(name("count"), Long.class)}, new Object[] {4L});
+        long count = repository.publicCount(TENANT, PublicId.random(), ReactionTargetType.COMMENT);
+        assertThat(count).isEqualTo(4L);
+        assertThat(db.statementCount()).isEqualTo(1);
+        assertThat(db.last().normalised()).contains("target_type", "tenant_id", "revoked_at", "kind` in");
+        assertThat(db.lastBindings()).contains(TENANT, "COMMENT", "LIKE", "THANKS", "AGREE", "INSIGHTFUL", "FUNNY", "SAD");
+    }
+
     private Reaction like() {
         return Reaction.apply(PublicId.random(), PublicId.random(), ReactionTargetType.CONTENT,
                 tenant(), TENANT, PublicId.random(), ReactionKind.LIKE, null, "actor:react:like:key-1", T0);

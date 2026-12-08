@@ -15,14 +15,13 @@
     <!-- 金额输入 -->
     <view class="v2-withdraw__amount">
       <text class="v2-withdraw__currency">¥</text>
-      <input
-        v-model="yuan"
+      <input v-model="yuan"
+        cursor-spacing="20"
         class="v2-withdraw__input feige-num"
         type="digit"
         :placeholder="t('mini.withdraw.inputPlaceholder')"
         placeholder-class="v2-withdraw__input-ph"
       />
-      <text v-if="!yuan" class="v2-withdraw__ph">{{ t('mini.withdraw.inputPlaceholder') }}</text>
     </view>
     <view class="v2-withdraw__quick">
       <view class="v2-withdraw__all feige-press" @tap="fillAll">{{ t('mini.withdraw.all') }}</view>
@@ -226,6 +225,7 @@ onMounted(() => { void loadWallet(); void loadCapability(); void loadMinAmount()
 <style lang="scss">
 .v2-withdraw {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx);
   box-sizing: border-box;
@@ -252,16 +252,9 @@ onMounted(() => { void loadWallet(); void loadCapability(); void loadMinAmount()
 .v2-withdraw__currency { font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-withdraw__input { flex: 1; height: 88rpx; font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
 .v2-withdraw__input-ph { color: var(--feige-text-placeholder); font-weight: 400; }
-.v2-withdraw__ph {
-  position: absolute; left: 64rpx; right: 8rpx; top: 0; bottom: 0;
-  display: flex; align-items: center;
-  font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 400;
-  color: var(--feige-text-placeholder); pointer-events: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .v2-withdraw__quick { display: flex; justify-content: flex-end; margin-top: 16rpx; }
 .v2-withdraw__all {
-  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-cta);
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary);
   padding: 8rpx 20rpx; border: 1PX solid var(--feige-cta); border-radius: var(--feige-radius-full);
 }
 

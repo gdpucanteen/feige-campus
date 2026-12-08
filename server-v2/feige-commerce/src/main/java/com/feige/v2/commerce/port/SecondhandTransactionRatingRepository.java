@@ -20,6 +20,9 @@ public interface SecondhandTransactionRatingRepository {
     /** 管理员 360 档案读取用户收到的评价，必须同时带租户和被评价用户条件。 */
     List<SecondhandTransactionRating> findForUser(long tenantId, PublicId userId);
 
+    /** 档案有界明细：数据库直接限制最新评价数量，不先加载全量再截断。 */
+    List<SecondhandTransactionRating> findRecentForUser(long tenantId, PublicId userId, int limit);
+
     /**
      * @param completedAt 订单完结时刻（COMPLETED 才有值）；评价窗口以它起算。
      *                    老调用方不传时为空，等价于"该单没有评价截止"——只用于不测窗口的夹具。

@@ -29,6 +29,6 @@ public final class JooqCommentMediaAdapter implements CommentMediaPort {
         if (mediaIds == null || mediaIds.isEmpty()) {
             return;
         }
-        media.requireAttachableImages(tenantId, actorId, mediaIds);
+        media.requireForumImages(tenantId, actorId, mediaIds);
     }
 }

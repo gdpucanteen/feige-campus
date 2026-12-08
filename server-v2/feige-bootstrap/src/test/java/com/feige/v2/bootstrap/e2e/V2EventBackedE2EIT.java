@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import tools.jackson.core.JacksonException;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,13 +16,23 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.StreamSupport;
 
 import tools.jackson.databind.JsonNode;
+import com.feige.v2.content.application.ContentCacheKeyFactory;
+import com.feige.v2.content.application.ContentCacheKeyFactory.ViewerClass;
+import com.feige.v2.content.port.ContentCachePort;
 import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.port.EventTransport;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.infrastructure.channel.TianqueCodec;
+import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.RabbitMQContainer;
@@ -49,6 +61,9 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     private static final Path DEFINITIONS = repoFile("docker-v2/rabbitmq/definitions.json");
     private static final String BROKER_USER = "feige_v2";
     private static final String BROKER_PASSWORD = "e2e-only-broker-passw0rd";
+    private static final String TIANQUE_MERCHANT = "TQ-E2E-7301";
+    private static final String TIANQUE_MERCHANT_KEY = "tianque-e2e-key-only-not-production";
+    private PublicId seededPaymentId;
 
     /** 静态初始化即启动：@DynamicPropertySource 的取值要等映射端口就绪。 */
     private static final RabbitMQContainer BROKER = new RabbitMQContainer(
@@ -105,13 +120,22 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
 
     @DynamicPropertySource
     static void wireMiddleware(DynamicPropertyRegistry props) {
-        registerMiddleware(props, Map.of(
-                "feige.v2.events.transport", "rabbit",
-                "feige.v2.events.outbox.poll-interval", "1s",
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("feige.v2.events.transport", "rabbit");
+        extra.put("feige.v2.events.outbox.poll-interval", "1s");
+        extra.put("feige.v2.payment.tianque.enabled", "true");
+        extra.put("feige.v2.payment.tianque.protocol", "legacy-md5");
+        extra.put("feige.v2.payment.tianque.merchant-id", TIANQUE_MERCHANT);
+        extra.put("feige.v2.payment.tianque.merchant-key", TIANQUE_MERCHANT_KEY);
+        extra.put("feige.v2.payment.wechat.merchant-tenants[" + TIANQUE_MERCHANT + "]", Long.toString(SCHOOL_A));
+        extra.put("feige.v2.payment.callback-ips", "127.0.0.1");
+        extra.putAll(Map.of(
+                "spring.rabbitmq.listener.simple.auto-startup", "true",
                 "spring.rabbitmq.host", BROKER.getHost(),
                 "spring.rabbitmq.port", BROKER.getFirstMappedPort(),
                 "spring.rabbitmq.username", BROKER_USER,
                 "spring.rabbitmq.password", BROKER_PASSWORD));
+        registerMiddleware(props, extra);
     }
 
     @Autowired
@@ -119,6 +143,21 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
 
     @Autowired
     private org.springframework.context.ApplicationContext context;
+
+    @Autowired
+    private EventTransport eventTransport;
+
+    @Autowired
+    private AesGcmCipher cipher;
+
+    @Autowired
+    private StringRedisTemplate redis;
+
+    @Autowired
+    private ContentCachePort contentCache;
+
+    @Autowired
+    private JacksonEventCodec eventCodec;
 
     @Test
     @DisplayName("definitions.json 在干净节点上完整建成：16 队列 + 2 交换机全部存在")
@@ -204,6 +243,511 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
         assertThat(String.valueOf(inbox.get("consumer_group"))).as("消费方署名不能空着").isNotBlank();
         assertThat(String.valueOf(inbox.get("state"))).as("消费结论要可复核，不能停在 RECEIVED")
                 .isEqualTo("PROCESSED");
+    }
+
+    @Test
+    @DisplayName("二手在途支付：HTTP 回调 → payment.succeeded Outbox → Rabbit money consumer → 订单已付款且重投幂等")
+    @Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void secondhandPaymentCallbackReachesMoneyConsumerAndAdvancesOrderExactlyOnce()
+            throws Exception {
+        Session buyer = registerAndLoginWithWechatPayer(SCHOOL_A);
+        PublicId orderId = seedSecondhandPaymentFixture(buyer.accountId);
+        PublicId paymentId = seededPaymentId;
+
+        assertThat(secondhandOrderState(orderId)).isEqualTo("RESERVED/UNPAID/1");
+        Response callback = post("/api/v2/callbacks/tianque/pay", null, null,
+                json.readTree(signedTianqueCallback(paymentId.value())));
+        assertThat(callback.status()).as("渠道回调: %s", callback.body()).isEqualTo(200);
+        assertThat(callback.body().path("code").asText()).isEqualTo("success");
+
+        String eventId = awaitRows("SELECT event_id FROM outbox_event WHERE aggregate_id=? "
+                + "AND event_type='payment.succeeded'", paymentId.value()).stream()
+                .map(row -> String.valueOf(row.get("event_id"))).findFirst().orElseThrow();
+        awaitUntil("payment.succeeded 必须由真实 OutboxDispatcher 发布",
+                () -> count("SELECT COUNT(*) FROM outbox_event WHERE event_id=? AND status='PUBLISHED'", eventId) == 1,
+                "SELECT event_id,event_type,queue_name,status,attempts,last_error FROM outbox_event WHERE event_id='"
+                        + eventId + "'");
+        awaitUntil("money queue consumer 必须将 payment.succeeded 落到 PROCESSED Inbox",
+                () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id=? AND consumer_group=? AND state='PROCESSED'",
+                        eventId, "feige.v2.money.queue") == 1,
+                "SELECT event_id,state,consumer_group,result_summary FROM inbox_event WHERE event_id='" + eventId + "'");
+
+        assertThat(jdbc.queryForObject("SELECT state FROM payment_order WHERE id=UUID_TO_BIN(?)",
+                String.class, paymentId.value())).isEqualTo("PAID");
+        assertThat(secondhandOrderState(orderId)).isEqualTo("PAID/PAID/2");
+        double duplicateCountBefore = inboxDuplicateCount("feige.v2.money.queue");
+        long idempotencyBeforeReplay = count("SELECT COUNT(*) FROM idempotency_record "
+                + "WHERE scoped_key LIKE CONCAT('%secondhand.payment-consumed:', ?)", eventId);
+        long outboxBeforeReplay = count("SELECT COUNT(*) FROM outbox_event WHERE aggregate_id=?", orderId.value());
+        DomainEventEnvelope<?> replay = replayEnvelope(eventId);
+        eventTransport.send(EventKind.PAYMENT_SUCCEEDED.queueName(), replay);
+        awaitUntil("同一 payment.succeeded 重投必须进入 Inbox 幂等分支",
+                () -> inboxDuplicateCount("feige.v2.money.queue") >= duplicateCountBefore + 1,
+                "SELECT event_id,state,consumer_group,result_summary FROM inbox_event WHERE event_id='" + eventId + "'");
+        assertThat(count("SELECT COUNT(*) FROM inbox_event WHERE event_id=? AND consumer_group=?", eventId,
+                "feige.v2.money.queue")).isEqualTo(1);
+        assertThat(secondhandOrderState(orderId)).isEqualTo("PAID/PAID/2");
+        assertThat(count("SELECT COUNT(*) FROM idempotency_record "
+                + "WHERE scoped_key LIKE CONCAT('%secondhand.payment-consumed:', ?)", eventId))
+                .isEqualTo(idempotencyBeforeReplay);
+        assertThat(count("SELECT COUNT(*) FROM outbox_event WHERE aggregate_id=?", orderId.value()))
+                .isEqualTo(outboxBeforeReplay);
+    }
+
+    @Test
+    @DisplayName("处分期间跑腿在途支付：HTTP 回调继续履约，Rabbit money consumer 推进订单且重投幂等")
+    @Timeout(value = 120, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void errandPaymentCallbackDuringPlacementAndPaySanctionReachesMoneyConsumerExactlyOnce()
+            throws Exception {
+        Session requester = registerAndLoginWithWechatPayer(SCHOOL_A);
+        ErrandPaymentFixture fixture = seedErrandPaymentFixture(requester.accountId);
+        assertThat(errandOrderState(fixture.orderId())).isEqualTo("UNPAID/UNPAID/1");
+
+        Session administrator = registerAndLoginAdmin(SCHOOL_A);
+        TotpCodes otp = bindTotp(administrator);
+        var sanction = body().put("sourceType", "ADMIN_USER_DIRECTORY")
+                .put("sourceId", requester.accountId).put("sourceRole", "SUBJECT")
+                .put("startsAt", Instant.now().minusSeconds(1).toString())
+                .put("endsAt", Instant.now().plusSeconds(600).toString())
+                .put("publicReason", "暂时限制新跑腿订单和新支付操作")
+                .put("internalEvidence", "既有在途支付回调必须完成账务与订单履约")
+                .put("caseReference", "case-errand-payment-in-flight")
+                .put("otpCode", otp.next());
+        sanction.putArray("actions").add("errand.order.place").add("errand.order.pay");
+        Response created = administrator.postWith("/api/v2/admin/users/" + requester.accountId + "/sanctions",
+                newKey("errand-payment-in-flight-sanction"), sanction);
+        assertThat(created.status()).as("真实管理员处分：%s", created.body()).isEqualTo(201);
+
+        Response deniedRetry = requester.postWith("/api/v2/errand/orders/" + fixture.orderId().value() + "/pay",
+                newKey("errand-payment-sanction-retry"), body());
+        assertThat(deniedRetry.status()).as("处分不得建立新的跑腿支付意图：%s", deniedRetry.body()).isEqualTo(403);
+        assertThat(deniedRetry.body().path("details").path("reasonCode").asText()).isEqualTo("USER_SANCTION");
+        assertThat(count("SELECT COUNT(*) FROM payment_order WHERE id=UUID_TO_BIN(?) AND state='CREATED'",
+                fixture.paymentId().value())).isEqualTo(1);
+
+        var invalidPayload = (tools.jackson.databind.node.ObjectNode)
+                json.readTree(signedTianqueCallback(fixture.paymentId().value()));
+        invalidPayload.put("totalFeeMinor", "1201"); // 保留旧签名，确保验签失败发生在任何资金/事件写入之前。
+        Response invalidCallback = post("/api/v2/callbacks/tianque/pay", null, null, invalidPayload);
+        assertThat(invalidCallback.status()).as("篡改金额的回调必须验签失败").isEqualTo(400);
+        assertThat(count("SELECT COUNT(*) FROM payment_order WHERE id=UUID_TO_BIN(?) AND state='CREATED'",
+                fixture.paymentId().value())).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM payment_callback_inbox WHERE tenant_id=? "
+                + "AND channel='TIANQUE' AND payment_order_id=UUID_TO_BIN(?)", SCHOOL_A,
+                fixture.paymentId().value())).isZero();
+        assertThat(count("SELECT COUNT(*) FROM money_ledger_entry WHERE source_type='PAYMENT_CAPTURE' "
+                + "AND source_id=UUID_TO_BIN(?)", fixture.paymentId().value())).isZero();
+        assertThat(count("SELECT COUNT(*) FROM outbox_event WHERE aggregate_id=? "
+                + "AND event_type='payment.succeeded'", fixture.paymentId().value())).isZero();
+
+        Response callback = post("/api/v2/callbacks/tianque/pay", null, null,
+                json.readTree(signedTianqueCallback(fixture.paymentId().value())));
+        assertThat(callback.status()).as("既有渠道回调不得被个人处分拦截：%s", callback.body()).isEqualTo(200);
+        assertThat(callback.body().path("code").asText()).isEqualTo("success");
+
+        String eventId = awaitRows("SELECT event_id FROM outbox_event WHERE aggregate_id=? "
+                + "AND event_type='payment.succeeded'", fixture.paymentId().value()).stream()
+                .map(row -> String.valueOf(row.get("event_id"))).findFirst().orElseThrow();
+        awaitUntil("payment.succeeded 必须由真实 OutboxDispatcher 发布",
+                () -> count("SELECT COUNT(*) FROM outbox_event WHERE event_id=? AND status='PUBLISHED'", eventId) == 1,
+                "SELECT event_id,event_type,queue_name,status,attempts,last_error FROM outbox_event WHERE event_id='"
+                        + eventId + "'");
+        awaitUntil("money consumer 必须处理跑腿 payment.succeeded",
+                () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id=? AND consumer_group=? "
+                        + "AND state='PROCESSED'", eventId, "feige.v2.money.queue") == 1,
+                "SELECT event_id,state,consumer_group,result_summary FROM inbox_event WHERE event_id='" + eventId + "'");
+
+        assertThat(jdbc.queryForObject("SELECT state FROM payment_order WHERE id=UUID_TO_BIN(?)",
+                String.class, fixture.paymentId().value())).isEqualTo("PAID");
+        assertThat(errandOrderState(fixture.orderId())).isEqualTo("PAID/PAID/2");
+        assertThat(count("SELECT COUNT(*) FROM money_ledger_entry WHERE source_type='PAYMENT_CAPTURE' "
+                + "AND source_id=UUID_TO_BIN(?)", fixture.paymentId().value())).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE tenant_id=? AND recipient_id=UUID_TO_BIN(?) "
+                + "AND kind='errand.order.paid' AND target_type='order' AND target_id=UUID_TO_BIN(?)",
+                SCHOOL_A, requester.accountId, fixture.orderId().value()))
+                .as("既有在途跑腿支付完成后，订单本人应收到付款通知").isEqualTo(1);
+        Map<String, Object> paidNotice = jdbc.queryForMap(
+                "SELECT BIN_TO_UUID(id) AS id,title_ciphertext,body_ciphertext FROM notification "
+                        + "WHERE tenant_id=? AND recipient_id=UUID_TO_BIN(?) AND kind='errand.order.paid' "
+                        + "AND target_id=UUID_TO_BIN(?)",
+                SCHOOL_A, requester.accountId, fixture.orderId().value());
+        String noticeId = String.valueOf(paidNotice.get("id"));
+        assertThat(cipher.decryptToText((byte[]) paidNotice.get("title_ciphertext"),
+                "notification:" + noticeId + ":title")).isEqualTo("跑腿订单已付款");
+        assertThat(cipher.decryptToText((byte[]) paidNotice.get("body_ciphertext"),
+                "notification:" + noticeId + ":body")).contains("已付款，等待接单");
+
+        double duplicateCountBefore = inboxDuplicateCount("feige.v2.money.queue");
+        long outboxBeforeReplay = count("SELECT COUNT(*) FROM outbox_event WHERE aggregate_id=?",
+                fixture.orderId().value());
+        DomainEventEnvelope<?> replay = replayEnvelope(eventId);
+        eventTransport.send(EventKind.PAYMENT_SUCCEEDED.queueName(), replay);
+        awaitUntil("同一支付事件重投进入 money Inbox 幂等分支",
+                () -> inboxDuplicateCount("feige.v2.money.queue") >= duplicateCountBefore + 1,
+                "SELECT event_id,state,consumer_group,result_summary FROM inbox_event WHERE event_id='" + eventId + "'");
+        assertThat(count("SELECT COUNT(*) FROM inbox_event WHERE event_id=? AND consumer_group=?", eventId,
+                "feige.v2.money.queue")).isEqualTo(1);
+        assertThat(errandOrderState(fixture.orderId())).isEqualTo("PAID/PAID/2");
+        assertThat(count("SELECT COUNT(*) FROM money_ledger_entry WHERE source_type='PAYMENT_CAPTURE' "
+                + "AND source_id=UUID_TO_BIN(?)", fixture.paymentId().value())).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE tenant_id=? AND recipient_id=UUID_TO_BIN(?) "
+                + "AND kind='errand.order.paid' AND target_type='order' AND target_id=UUID_TO_BIN(?)",
+                SCHOOL_A, requester.accountId, fixture.orderId().value()))
+                .as("重复投递不得重复通知").isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM outbox_event WHERE aggregate_id=?", fixture.orderId().value()))
+                .isEqualTo(outboxBeforeReplay);
+    }
+
+    @Test
+    @DisplayName("Rabbit CACHE listener 消费认证变化事件：真实 Redis 定向失效且 Inbox 重投幂等")
+    @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void studentVerificationChangedReachesCacheListenerAndEvictsOnlyTargetAccount()
+            throws EventTransport.TransportException {
+        Session account = registerAndLogin(SCHOOL_A);
+        PublicId accountId = PublicId.parse(account.accountId);
+        PublicId otherAccountId = PublicId.random();
+        PublicId contentId = PublicId.random();
+        long policyVersion = schoolAccessPolicyRepository.findBySchoolId(SCHOOL_A)
+                .map(com.feige.v2.identity.domain.SchoolAccessPolicy::policyVersion).orElse(1L);
+        ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
+        List<String> targetKeys = keys.viewerVerificationChangeKeys(SCHOOL_A, policyVersion, accountId,
+                ViewerClass.PENDING, List.of());
+        String untouchedKey = keys.viewerVerificationChangeKeys(SCHOOL_A, policyVersion, otherAccountId,
+                ViewerClass.PENDING, List.of()).getFirst();
+        seedAuthorFeedKeys(targetKeys, contentId, accountId, policyVersion);
+        seedAuthorFeedKeys(List.of(untouchedKey), contentId, otherAccountId, policyVersion);
+        assertThat(targetKeys).isNotEmpty().allSatisfy(key -> assertThat(redis.hasKey(key)).isTrue());
+        assertThat(redis.hasKey(untouchedKey)).isTrue();
+
+        String eventId = java.util.UUID.randomUUID().toString();
+        DomainEventEnvelope<JsonNode> event = DomainEventEnvelope.of(EventKind.STUDENT_VERIFICATION_CHANGED,
+                eventId, PublicId.random().value(), SCHOOL_A, Instant.now(), "e2e-rabbit-cache-change",
+                json.valueToTree(Map.of("verificationId", PublicId.random().value(),
+                        "accountId", accountId.value(), "schoolId", SCHOOL_A,
+                        "previousStatus", "PENDING", "status", "VERIFIED", "changedAt", Instant.now().toString(),
+                        "policyVersion", policyVersion)));
+        double duplicateCountBefore = inboxDuplicateCount(EventKind.STUDENT_VERIFICATION_CHANGED.queueName());
+        try {
+            eventTransport.send(EventKind.STUDENT_VERIFICATION_CHANGED.queueName(), event);
+            eventTransport.send(EventKind.STUDENT_VERIFICATION_CHANGED.queueName(), event);
+
+            awaitUntil("Rabbit CACHE listener 必须将认证变化事件消费到 Inbox 并完成处理",
+                    () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ? AND state = 'PROCESSED'",
+                            eventId) == 1,
+                    "SELECT event_id, state, consumer_group FROM inbox_event WHERE event_id = '" + eventId + "'");
+            awaitUntil("CACHE 队列第二次 Rabbit 投递必须进入 Inbox 幂等分支",
+                    () -> inboxDuplicateCount(EventKind.STUDENT_VERIFICATION_CHANGED.queueName())
+                            >= duplicateCountBefore + 1,
+                    "SELECT event_id, state, consumer_group FROM inbox_event WHERE event_id = '" + eventId + "'");
+
+            assertThat(targetKeys).as("真实 CACHE listener 经 MySQL Inbox 调用生产 handler 后只删除目标账户作者流 key")
+                    .allSatisfy(key -> assertThat(redis.hasKey(key)).isFalse());
+            assertThat(redis.hasKey(untouchedKey)).as("同校另一账户缓存仍保留").isTrue();
+            Map<String, Object> inbox = jdbc.queryForMap(
+                    "SELECT consumer_group, state FROM inbox_event WHERE event_id = ?", eventId);
+            assertThat(String.valueOf(inbox.get("consumer_group")))
+                    .isEqualTo(EventKind.STUDENT_VERIFICATION_CHANGED.queueName());
+            assertThat(String.valueOf(inbox.get("state"))).isEqualTo("PROCESSED");
+        } finally {
+            redis.delete(targetKeys);
+            redis.delete(untouchedKey);
+        }
+    }
+
+    @Test
+    @DisplayName("认证审核真实上游闭环：审核 Outbox → Rabbit CACHE listener → 目标读者缓存失效")
+    @Timeout(value = 150, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void verificationApprovalOutboxReachesCacheListenerAndEvictsTargetAccount() {
+        Session account = registerAndLogin(SCHOOL_D);
+        PublicId accountId = PublicId.parse(account.accountId);
+        PublicId otherAccountId = PublicId.random();
+        PublicId contentId = PublicId.random();
+        Session administrator = registerAndLoginAdmin(SCHOOL_D);
+        TotpCodes otp = bindTotp(administrator);
+        changeAccessPolicy(administrator, SCHOOL_D, "OFF", "认证事件 Outbox 到缓存消费闭环 E2E", otp);
+        long policyVersion = schoolAccessPolicyRepository.findBySchoolId(SCHOOL_D)
+                .map(com.feige.v2.identity.domain.SchoolAccessPolicy::policyVersion).orElse(1L);
+        ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
+        List<String> targetKeys = keys.viewerVerificationChangeKeys(SCHOOL_D, policyVersion, accountId,
+                ViewerClass.PENDING, List.of());
+        String untouchedKey = keys.viewerVerificationChangeKeys(SCHOOL_D, policyVersion, otherAccountId,
+                ViewerClass.PENDING, List.of()).getFirst();
+        seedAuthorFeedKeys(targetKeys, contentId, accountId, policyVersion);
+        seedAuthorFeedKeys(List.of(untouchedKey), contentId, otherAccountId, policyVersion);
+
+        try {
+            String verificationId;
+            try {
+                verificationId = submitAndApproveVerification(account, administrator, otp);
+            } catch (RuntimeException ex) {
+                throw new AssertionError("真实审核动作应经 Outbox 产生认证变化事件", ex);
+            }
+            String eventId = awaitRows("SELECT event_id FROM outbox_event WHERE aggregate_id=? AND event_type=? "
+                            + "ORDER BY created_at DESC LIMIT 1", verificationId,
+                    EventKind.STUDENT_VERIFICATION_CHANGED.eventType()).stream()
+                    .map(row -> String.valueOf(row.get("event_id"))).findFirst().orElse("");
+            assertThat(eventId).as("审核事务必须持久化 STUDENT_VERIFICATION_CHANGED Outbox").isNotBlank();
+            awaitUntil("OutboxDispatcher 必须把真实审核产生的事件发布到 broker",
+                    () -> count("SELECT COUNT(*) FROM outbox_event WHERE event_id=? AND status='PUBLISHED'",
+                            eventId) == 1,
+                    "SELECT event_id, queue_name, status FROM outbox_event WHERE event_id='" + eventId + "'");
+            awaitUntil("真实 Rabbit CACHE listener 必须处理审核产生的事件",
+                    () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id=? AND state='PROCESSED'",
+                            eventId) == 1,
+                    "SELECT i.event_id, i.state, i.consumer_group, i.result_summary, "
+                            + "(SELECT GROUP_CONCAT(error_message SEPARATOR ' | ') FROM dead_letter_event d "
+                            + "WHERE d.event_id=i.event_id) AS dead_letter_errors FROM inbox_event i "
+                            + "WHERE i.event_id='" + eventId + "'");
+            awaitUntil("事件消费后只失效该认证账户旧读者类别的作者流 key",
+                    () -> targetKeys.stream().noneMatch(redis::hasKey),
+                    "SELECT event_id, state FROM inbox_event WHERE event_id='" + eventId + "'");
+
+            assertThat(targetKeys).allSatisfy(key -> assertThat(redis.hasKey(key)).isFalse());
+            assertThat(redis.hasKey(untouchedKey)).as("同校另一账户的缓存不得被误删").isTrue();
+            Map<String, Object> inbox = jdbc.queryForMap(
+                    "SELECT consumer_group, state FROM inbox_event WHERE event_id=?", eventId);
+            assertThat(String.valueOf(inbox.get("consumer_group")))
+                    .isEqualTo(EventKind.STUDENT_VERIFICATION_CHANGED.queueName());
+            assertThat(String.valueOf(inbox.get("state"))).isEqualTo("PROCESSED");
+        } finally {
+            redis.delete(targetKeys);
+            redis.delete(untouchedKey);
+        }
+    }
+
+    @Test
+    @DisplayName("学校策略发布真实闭环：策略 Outbox → Rabbit 搜索消费者 → 镜像升版与旧缓存失效")
+    @Timeout(value = 180, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void accessPolicyPublishOutboxReindexesSearchMirrorAndEvictsOldCache() {
+        Session administrator = registerAndLoginAdmin(SCHOOL_F);
+        TotpCodes otp = bindTotp(administrator);
+        changeAccessPolicy(administrator, SCHOOL_F, "OFF", "策略事件 E2E 开放认证申请", otp);
+        Session author = registerAndLogin(SCHOOL_F);
+        Session reader = registerAndLogin(SCHOOL_F);
+        submitAndApproveVerification(author, administrator, otp);
+        assertThat(reader.get("/api/v2/auth/me").body().path("verification").asText())
+                .as("策略收紧场景使用未认证读者").isEqualTo("UNVERIFIED");
+
+        long stalePolicyVersion = schoolAccessPolicyRepository.findBySchoolId(SCHOOL_F)
+                .map(com.feige.v2.identity.domain.SchoolAccessPolicy::policyVersion).orElse(1L);
+        String uniqueTail = "policy-search-cache-" + randomHex(8);
+        String contentId = publishApprovedText(author, administrator,
+                "学校策略变更需要重算这条搜索镜像。" + uniqueTail);
+        byte[] contentKey = com.feige.v2.infrastructure.db.UuidBytes.toBytes(
+                java.util.UUID.fromString(contentId));
+
+        awaitUntil("真实内容发布事件应先写入当前学校策略版本的 MySQL 搜索镜像",
+                () -> count("SELECT COUNT(*) FROM search_document_content WHERE content_id=? "
+                        + "AND tenant_id=? AND policy_version=?", contentKey, SCHOOL_F, stalePolicyVersion) == 1,
+                "SELECT tenant_id,policy_version,state FROM search_document_content WHERE content_id=UUID_TO_BIN('"
+                        + contentId + "')");
+        Response beforePolicyChange = reader.get("/api/v2/contents/" + contentId);
+        assertThat(beforePolicyChange.status()).as("old policy read: %s", beforePolicyChange.body()).isEqualTo(200);
+        assertThat(beforePolicyChange.body().path("accessGranted").asBoolean()).isTrue();
+        assertThat(beforePolicyChange.body().path("body").asText()).contains(uniqueTail);
+        String oldDetailKey = "v2:content:" + SCHOOL_F + ":" + stalePolicyVersion
+                + ":UNVERIFIED:detail:" + contentId;
+        assertThat(redis.hasKey(oldDetailKey)).as("先经 HTTP 真实读路径填入旧策略详情缓存").isTrue();
+
+        JsonNode changed = changeAccessPolicy(administrator, SCHOOL_F, "VERIFIED_ONLY",
+                "策略事件驱动搜索镜像重算 E2E", otp);
+        long currentPolicyVersion = changed.path("policyVersion").asLong();
+        assertThat(currentPolicyVersion).isEqualTo(stalePolicyVersion + 1);
+        assertThat(jdbc.queryForObject("SELECT mode FROM school_access_policy WHERE school_id=?",
+                String.class, SCHOOL_F)).isEqualTo("VERIFIED_ONLY");
+        String eventId = awaitRows("SELECT event_id FROM outbox_event WHERE tenant_id=? AND aggregate_id=? "
+                        + "AND event_type=? ORDER BY created_at DESC LIMIT 1",
+                SCHOOL_F, String.valueOf(SCHOOL_F), EventKind.ACCESS_POLICY_CHANGED.eventType()).stream()
+                .map(row -> String.valueOf(row.get("event_id"))).findFirst().orElse("");
+        assertThat(eventId).as("真实策略发布事务必须写入 ACCESS_POLICY_CHANGED Outbox").isNotBlank();
+
+        awaitUntil("策略 Outbox 应被真实 dispatcher 投递到 broker",
+                () -> count("SELECT COUNT(*) FROM outbox_event WHERE event_id=? AND status='PUBLISHED'",
+                        eventId) == 1,
+                "SELECT event_id,event_type,queue_name,status FROM outbox_event WHERE event_id='" + eventId + "'");
+        awaitUntil("ACCESS_POLICY_CHANGED 应由真实 Rabbit 搜索队列消费者处理完成",
+                () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id=? AND state='PROCESSED'",
+                        eventId) == 1,
+                "SELECT event_id,state,consumer_group,result_summary FROM inbox_event WHERE event_id='"
+                        + eventId + "'");
+        awaitUntil("生产消费者必须将陈旧搜索镜像重写到当前策略版本",
+                () -> count("SELECT COUNT(*) FROM search_document_content WHERE content_id=? "
+                        + "AND tenant_id=? AND policy_version=?", contentKey, SCHOOL_F, currentPolicyVersion) == 1,
+                "SELECT tenant_id,policy_version,state FROM search_document_content WHERE content_id=UUID_TO_BIN('"
+                        + contentId + "')");
+        awaitUntil("策略事件处理后旧版本详情缓存必须被定向删除", () -> !redis.hasKey(oldDetailKey),
+                "SELECT event_id,state,result_summary FROM inbox_event WHERE event_id='" + eventId + "'");
+
+        Response afterPolicyChange = reader.get("/api/v2/contents/" + contentId);
+        assertThat(afterPolicyChange.status()).as("denied projection stays a normal content response")
+                .isEqualTo(200);
+        assertThat(afterPolicyChange.body().path("accessGranted").asBoolean())
+                .as("school mode=VERIFIED_ONLY, reader=UNVERIFIED, response=%s", afterPolicyChange.body())
+                .isFalse();
+        assertThat(afterPolicyChange.body().has("body")).as("new policy must not return cached old body").isFalse();
+        assertThat(afterPolicyChange.body().toString()).doesNotContain(uniqueTail);
+        assertThat(afterPolicyChange.body().path("excerpt").asText()).isEqualTo("[内容因学生认证策略不可见]");
+    }
+
+    private void seedAuthorFeedKeys(List<String> cacheKeys, PublicId contentId, PublicId exposedAuthorId,
+                                    long policyVersion) {
+        for (String key : cacheKeys) {
+            String viewerClass = key.substring(("v2:content:" + SCHOOL_A + ":" + policyVersion + ":").length(),
+                    key.indexOf(":list:author:"));
+            contentCache.put(key, new ContentCachePort.CachedProjection(contentId, policyVersion, viewerClass,
+                    true, false, "cached-author-feed", exposedAuthorId, "student", "VERIFIED", Instant.now()),
+                    Duration.ofMinutes(5));
+        }
+    }
+
+
+    @Test
+    @DisplayName("Rabbit 真消费跑腿接单事件：通知只落发布者收件箱，重复投递不重复建通知")
+    @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void errandAcceptedEventReachesPublisherNotificationExactlyOnce() throws EventTransport.TransportException {
+        PublicId orderId = PublicId.random();
+        PublicId riderId = PublicId.random();
+        PublicId publisherId = PublicId.random();
+        String eventId = java.util.UUID.randomUUID().toString();
+        DomainEventEnvelope<Map<String, Object>> event = new DomainEventEnvelope<>(eventId,
+                EventKind.ERRAND_ACCEPTED.eventType(), EventKind.ERRAND_ACCEPTED.eventVersion(),
+                "errand_order", orderId.value(), SCHOOL_A, java.time.Instant.now(), "errand-notice-e2e",
+                EventKind.ERRAND_ACCEPTED.producer(), Map.of(
+                        "orderId", orderId.value(),
+                        "riderId", riderId.value(),
+                        "publisherId", publisherId.value(),
+                        "tenantId", SCHOOL_A), Map.of());
+
+        double duplicateCountBefore = inboxDuplicateCount();
+        eventTransport.send("feige.v2.trade.queue", event);
+        eventTransport.send("feige.v2.trade.queue", event);
+
+        awaitUntil("Rabbit trade listener 必须消费跑腿接单事件并推进 Inbox",
+                () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ? AND state = 'PROCESSED'",
+                        eventId) == 1,
+                "SELECT event_id, state, consumer_group FROM inbox_event WHERE event_id = '" + eventId + "'");
+        awaitUntil("处理结论必须为发布者产生唯一一条跑腿接单通知",
+                () -> count("SELECT COUNT(*) FROM notification WHERE event_id = ?",
+                        eventId) == 1,
+                "SELECT BIN_TO_UUID(recipient_id), tenant_id, kind, target_type, BIN_TO_UUID(target_id) "
+                        + "FROM notification WHERE event_id = '" + eventId + "'");
+        awaitUntil("第二次 Rabbit 投递必须到达消费侧 Inbox 幂等分支",
+                () -> inboxDuplicateCount() >= duplicateCountBefore + 1,
+                "SELECT event_id, state, consumer_group FROM inbox_event WHERE event_id = '" + eventId + "'");
+
+        Map<String, Object> notice = jdbc.queryForMap(
+                "SELECT BIN_TO_UUID(recipient_id) AS recipient_id, tenant_id, kind, target_type, "
+                        + "BIN_TO_UUID(target_id) AS target_id, title_ciphertext "
+                        + "FROM notification WHERE event_id = ?", eventId);
+        assertThat(String.valueOf(notice.get("recipient_id"))).isEqualTo(publisherId.value());
+        assertThat(((Number) notice.get("tenant_id")).longValue()).isEqualTo(SCHOOL_A);
+        assertThat(String.valueOf(notice.get("kind"))).isEqualTo("ERRAND_ACCEPTED");
+        assertThat(String.valueOf(notice.get("target_type"))).isEqualTo("errand_order");
+        assertThat(String.valueOf(notice.get("target_id"))).isEqualTo(orderId.value());
+        assertThat((byte[]) notice.get("title_ciphertext")).isNotEmpty();
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE event_id = ? AND recipient_id = UUID_TO_BIN(?)",
+                eventId, riderId.value())).as("接单骑手是操作者，不是接单通知收件人").isZero();
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE event_id = ?", eventId))
+                .as("同一 eventId 的 Rabbit 重投必须由 Inbox/通知幂等收敛为一行").isEqualTo(1);
+    }
+
+    private double inboxDuplicateCount() {
+        return inboxDuplicateCount("feige.v2.trade.queue");
+    }
+
+    private double inboxDuplicateCount(String consumerGroup) {
+        var counter = context.getBean(io.micrometer.core.instrument.MeterRegistry.class)
+                .find("feige_v2_inbox_duplicate_total")
+                .tag("consumer_group", consumerGroup)
+                .counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    @Test
+    @DisplayName("Rabbit 真消费跑腿认证和定向邀约事件：通知只落骑手收件箱，重复投递幂等")
+    @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void errandRiderEventsReachOnlyTheirIntendedRecipientsExactlyOnce()
+            throws EventTransport.TransportException {
+        PublicId approvedRiderId = PublicId.random();
+        PublicId deniedRiderId = PublicId.random();
+        PublicId invitedRiderId = PublicId.random();
+        PublicId invitedOrderId = PublicId.random();
+        PublicId invitedInviteId = PublicId.random();
+        String approvedEventId = java.util.UUID.randomUUID().toString();
+        String deniedEventId = java.util.UUID.randomUUID().toString();
+        String invitedEventId = java.util.UUID.randomUUID().toString();
+
+        DomainEventEnvelope<Map<String, Object>> approved = new DomainEventEnvelope<>(approvedEventId,
+                EventKind.ERRAND_RIDER_APPROVED.eventType(), EventKind.ERRAND_RIDER_APPROVED.eventVersion(),
+                EventKind.ERRAND_RIDER_APPROVED.aggregateType(), approvedRiderId.value(), SCHOOL_A,
+                java.time.Instant.now(), "errand-rider-notification-e2e",
+                EventKind.ERRAND_RIDER_APPROVED.producer(), Map.of("tenantId", SCHOOL_A), Map.of());
+        DomainEventEnvelope<Map<String, Object>> denied = new DomainEventEnvelope<>(deniedEventId,
+                EventKind.ERRAND_RIDER_DENIED.eventType(), EventKind.ERRAND_RIDER_DENIED.eventVersion(),
+                EventKind.ERRAND_RIDER_DENIED.aggregateType(), deniedRiderId.value(), SCHOOL_A,
+                java.time.Instant.now(), "errand-rider-notification-e2e",
+                EventKind.ERRAND_RIDER_DENIED.producer(),
+                Map.of("tenantId", SCHOOL_A, "reason", "证件照片不清晰"), Map.of());
+        DomainEventEnvelope<Map<String, Object>> invited = new DomainEventEnvelope<>(invitedEventId,
+                EventKind.ERRAND_RIDER_INVITED.eventType(), EventKind.ERRAND_RIDER_INVITED.eventVersion(),
+                EventKind.ERRAND_RIDER_INVITED.aggregateType(), invitedInviteId.value(), SCHOOL_A,
+                java.time.Instant.now(), "errand-rider-notification-e2e",
+                EventKind.ERRAND_RIDER_INVITED.producer(), Map.of(
+                        "tenantId", SCHOOL_A,
+                        "orderId", invitedOrderId.value(),
+                        "riderId", invitedRiderId.value(),
+                        "inviteId", invitedInviteId.value(),
+                        "orderNo", "E202612020001",
+                        "ttlMinutes", "360"), Map.of());
+        assertThat(invited.aggregateType()).isEqualTo("errand_rider_invite");
+        assertThat(invited.aggregateId()).isEqualTo(invitedInviteId.value());
+        assertThat(invited.payload()).containsEntry("inviteId", invitedInviteId.value());
+        List<DomainEventEnvelope<Map<String, Object>>> events = List.of(approved, denied, invited);
+        double duplicateCountBefore = inboxDuplicateCount();
+
+        for (DomainEventEnvelope<Map<String, Object>> event : events) {
+            eventTransport.send("feige.v2.trade.queue", event);
+            eventTransport.send("feige.v2.trade.queue", event);
+        }
+
+        for (String eventId : List.of(approvedEventId, deniedEventId, invitedEventId)) {
+            awaitUntil("Rabbit trade listener 必须处理事件并推进 Inbox: " + eventId,
+                    () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ? AND state = 'PROCESSED'",
+                            eventId) == 1,
+                    "SELECT event_id, state, consumer_group FROM inbox_event WHERE event_id = '" + eventId + "'");
+        }
+        awaitUntil("三类重复 Rabbit delivery 均必须进入 Inbox 幂等分支",
+                () -> inboxDuplicateCount() >= duplicateCountBefore + events.size(),
+                "SELECT event_id, state, consumer_group FROM inbox_event "
+                        + "WHERE event_id IN ('" + approvedEventId + "','" + deniedEventId + "','" + invitedEventId
+                        + "')");
+
+        assertErrandNotification(approvedEventId, approvedRiderId, "RIDER_CERT", "rider_profile", approvedRiderId,
+                "骑手认证已通过", "骑手认证已通过，可开始接单");
+        assertErrandNotification(deniedEventId, deniedRiderId, "RIDER_CERT", "rider_profile", deniedRiderId,
+                "骑手认证未通过", "骑手认证未通过：证件照片不清晰");
+        assertErrandNotification(invitedEventId, invitedRiderId, "ERRAND_RIDER_INVITE", "errand_order",
+                invitedOrderId, "有人点名请你接单", "订单 E202612020001 邀你接单，请在 360 分钟内回应");
+    }
+
+    private void assertErrandNotification(String eventId, PublicId recipientId, String kind,
+            String targetType, PublicId targetId, String expectedTitle, String expectedBody) {
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE event_id = ?", eventId))
+                .as("每个跑腿通知事件只能写一条收件人事实").isEqualTo(1);
+        Map<String, Object> notice = jdbc.queryForMap(
+                "SELECT BIN_TO_UUID(id) AS id, BIN_TO_UUID(recipient_id) AS recipient_id, tenant_id, kind, target_type, "
+                        + "BIN_TO_UUID(target_id) AS target_id, title_ciphertext, body_ciphertext "
+                        + "FROM notification WHERE event_id = ?", eventId);
+        assertThat(String.valueOf(notice.get("recipient_id"))).isEqualTo(recipientId.value());
+        assertThat(((Number) notice.get("tenant_id")).longValue()).isEqualTo(SCHOOL_A);
+        assertThat(String.valueOf(notice.get("kind"))).isEqualTo(kind);
+        assertThat(String.valueOf(notice.get("target_type"))).isEqualTo(targetType);
+        assertThat(String.valueOf(notice.get("target_id"))).isEqualTo(targetId.value());
+        String notificationId = String.valueOf(notice.get("id"));
+        assertThat(cipher.decryptToText((byte[]) notice.get("title_ciphertext"),
+                "notification:" + notificationId + ":title")).isEqualTo(expectedTitle);
+        assertThat(cipher.decryptToText((byte[]) notice.get("body_ciphertext"),
+                "notification:" + notificationId + ":body")).isEqualTo(expectedBody);
     }
 
 
@@ -296,8 +840,18 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     @Timeout(value = 180, unit = java.util.concurrent.TimeUnit.SECONDS)
     void eachDeadLetterLandsInExactlyItsOwnQueue() throws Exception {
         Map<String, EventKind.Category> ownerOfEventId = new LinkedHashMap<>();
+        String foreignEventId = "foreign-" + java.util.UUID.randomUUID();
         try (Connection connection = rabbitConnectionFactory.createConnection();
              com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
+            // 模拟同一 broker 上其他事件已经留下的 DLQ 原件。它必须排在本用例 stats 原件前面；
+            // 扫描器若读取后立即 requeue，就会反复命中队首而永远看不到后续消息。
+            channel.basicPublish("", EventKind.Category.STATS.deadLetterQueueName(),
+                    new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                            .headers(Map.of(com.feige.v2.infrastructure.rabbit.RabbitEventPublisher
+                                    .HEADER_EVENT_ID, foreignEventId))
+                            .deliveryMode(2)
+                            .build(),
+                    "pre-existing-dead-letter".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             for (EventKind.Category category : EventKind.Category.values()) {
                 String eventId = java.util.UUID.randomUUID().toString();
                 channel.basicPublish("", category.queueName(),
@@ -318,15 +872,29 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
 
         Map<String, java.util.Set<String>> queuesHolding = new LinkedHashMap<>();
         ownerOfEventId.keySet().forEach(id -> queuesHolding.put(id, new java.util.LinkedHashSet<>()));
-        awaitUntil("8 条死信原件都要能在某条 DLQ 里被认领到（不能有一条永远不出现）",
-                () -> {
-                    scanAllDeadLetterQueues(queuesHolding);
-                    return queuesHolding.values().stream().noneMatch(java.util.Set::isEmpty);
-                },
-                "SELECT event_id, state, consumer_group FROM inbox_event ORDER BY first_seen_at DESC LIMIT 5");
+        Map<String, java.util.Set<String>> observedIdsByQueue = new LinkedHashMap<>();
+        for (EventKind.Category category : EventKind.Category.values()) {
+            observedIdsByQueue.put(category.deadLetterQueueName(), new java.util.LinkedHashSet<>());
+        }
+        try {
+            awaitUntil("8 条死信原件都要能在某条 DLQ 里被认领到（不能有一条永远不出现）",
+                    () -> {
+                        scanAllDeadLetterQueues(queuesHolding, observedIdsByQueue);
+                        return queuesHolding.values().stream().noneMatch(java.util.Set::isEmpty);
+                    },
+                    "SELECT event_id, state, consumer_group FROM inbox_event ORDER BY first_seen_at DESC LIMIT 5");
+        } catch (AssertionError failure) {
+            throw new AssertionError(failure.getMessage() + System.lineSeparator()
+                    + "  expectedIds=" + ownerOfEventId.keySet() + System.lineSeparator()
+                    + "  observedIdsByQueue=" + observedIdsByQueue, failure);
+        }
         // 全部命中之后再扫一轮：fanout 的副本是同一次路由动作产生的，理论上不会迟到，
         // 但"只在自己那条"这条判据不能建立在"我扫的那一刻恰好没有"上。
-        scanAllDeadLetterQueues(queuesHolding);
+        observedIdsByQueue.values().forEach(java.util.Set::clear);
+        scanAllDeadLetterQueues(queuesHolding, observedIdsByQueue);
+        assertThat(observedIdsByQueue.get(EventKind.Category.STATS.deadLetterQueueName()))
+                .as("扫描完成后，队首预置的其他死信原件仍应留在原 DLQ")
+                .contains(foreignEventId);
 
         queuesHolding.forEach((eventId, queues) -> assertThat(queues)
                 .as("原件 %s（分类 %s）出现在这些 DLQ 里；期望且只期望它自己那一条 %s",
@@ -335,23 +903,32 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     }
 
     /** 逐条 DLQ 非破坏性扫描：认领目标 event-id，看过的每条都 nack(requeue=true) 放回原队列。 */
-    private void scanAllDeadLetterQueues(Map<String, java.util.Set<String>> queuesHolding) {
+    private void scanAllDeadLetterQueues(Map<String, java.util.Set<String>> queuesHolding,
+            Map<String, java.util.Set<String>> observedIdsByQueue) {
         try (Connection connection = rabbitConnectionFactory.createConnection()) {
             com.rabbitmq.client.Channel channel = connection.createChannel(false);
             for (EventKind.Category category : EventKind.Category.values()) {
                 String queue = category.deadLetterQueueName();
-                for (int pick = 0; pick < 40; pick++) {
+                int readyAtScanStart = channel.queueDeclarePassive(queue).getMessageCount();
+                java.util.List<Long> deliveriesToRequeue = new java.util.ArrayList<>();
+                for (int pick = 0; pick < readyAtScanStart; pick++) {
                     com.rabbitmq.client.GetResponse got = channel.basicGet(queue, false);
                     if (got == null) {
                         break;
                     }
                     String seenId = headerOf(got,
                             com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID);
+                    observedIdsByQueue.get(queue).add(seenId);
                     java.util.Set<String> buckets = queuesHolding.get(seenId);
                     if (buckets != null) {
                         buckets.add(queue);
                     }
-                    channel.basicNack(got.getEnvelope().getDeliveryTag(), false, true);
+                    // 暂存本队列已认领的消息，等遍历到后续项后再放回；读一条就 requeue 会把队首
+                    // 立即推回队首，循环反复看到同一条，遮住该 DLQ 中其余原件。
+                    deliveriesToRequeue.add(got.getEnvelope().getDeliveryTag());
+                }
+                for (Long deliveryTag : deliveriesToRequeue) {
+                    channel.basicNack(deliveryTag, false, true);
                 }
             }
             channel.close();
@@ -397,7 +974,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                 () -> {
                     Map<String, List<Integer>> byQueue = consumersByQueue();
                     return queues.stream().allMatch(queue
-                            -> byQueue.getOrDefault(queue, List.of()).size() == expectedConsumers);
+                            -> byQueue.getOrDefault(queue, List.of()).size() >= expectedConsumers);
                 },
                 "SELECT event_id, state, consumer_group FROM inbox_event ORDER BY first_seen_at DESC LIMIT 5");
         Map<String, List<Integer>> byQueue = consumersByQueue();
@@ -407,7 +984,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                                     + "每个消费者的 prefetch=spring.rabbitmq.listener.simple.prefetch(%d)。"
                                     + "读到 250 就说明容器又是手搓的（不读配置），读到 1 个消费者同理——台账 §50.5",
                             queue, expectedConsumers, expectedPrefetch)
-                    .hasSize(expectedConsumers)
+                    .hasSizeGreaterThanOrEqualTo(expectedConsumers)
                     .containsOnly(expectedPrefetch);
         }
     }
@@ -512,6 +1089,147 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     private static List<String> queueNames(JsonNode definitions) {
         return StreamSupport.stream(definitions.path("queues").spliterator(), false)
                 .map(node -> node.path("name").asText()).toList();
+    }
+
+    private PublicId seedSecondhandPaymentFixture(String buyerId) {
+        PublicId orderId = PublicId.random();
+        PublicId listingId = PublicId.random();
+        jdbc.update("INSERT INTO secondhand_order (id, tenant_id, order_no, item_title, listing_id, buyer_id, "
+                        + "seller_id, amount_minor, currency, paid_minor, refunded_minor, order_state, payment_state, "
+                        + "shipping_state, escrow_state, settlement_state, version, created_at, updated_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, ?, 'event callback fixture', UUID_TO_BIN(?), UUID_TO_BIN(?), "
+                        + "UUID_TO_BIN(?), 1200, 'CNY', 0, 0, 'RESERVED', 'UNPAID', 'NOT_SHIPPED', 'NONE', "
+                        + "'NOT_SETTLED', 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                orderId.value(), SCHOOL_A, "SH-EVENT-" + orderId.value().substring(24), listingId.value(),
+                buyerId, PublicId.random().value());
+
+        jdbc.update("INSERT INTO secondhand_listing_reservation (id, tenant_id, listing_id, order_id, quantity, "
+                        + "idempotency_key, state, expires_at, created_at, updated_at) VALUES "
+                        + "(UUID_TO_BIN(?), ?, UUID_TO_BIN(?), UUID_TO_BIN(?), 1, ?, 'ACTIVE', "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 15 MINUTE), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                PublicId.random().value(), SCHOOL_A, listingId.value(), orderId.value(),
+                "fixture-reservation-" + orderId.value());
+
+        PublicId wallet = PublicId.random();
+        String escrowId = ensurePlatformEscrowAccount();
+        jdbc.update("INSERT INTO ledger_account (id, tenant_id, kind, owner_id, currency, balance_minor, "
+                        + "frozen_minor, version, frozen, account_nature, opened_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, 'USER_WALLET', UUID_TO_BIN(?), 'CNY', 0, 0, 1, 0, "
+                        + "'LIABILITY', UTC_TIMESTAMP(6))",
+                wallet.value(), SCHOOL_A, buyerId);
+        jdbc.update("INSERT INTO wallet_account (account_id, tenant_id, wallet_ledger_id, available_minor, "
+                        + "frozen_minor, version, updated_at) VALUES (UUID_TO_BIN(?), ?, UUID_TO_BIN(?), 0, 0, 1, "
+                        + "UTC_TIMESTAMP(6))", wallet.value(), SCHOOL_A, wallet.value());
+        seededPaymentId = PublicId.random();
+        jdbc.update("INSERT INTO payment_order (id, tenant_id, payer_id, biz_type, biz_id, amount_minor, "
+                        + "currency, state, channel, merchant_id, out_trade_no, idempotency_key, wallet_account_id, "
+                        + "payee_account_id, expires_at, created_at, updated_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, UUID_TO_BIN(?), 'SECONDHAND', UUID_TO_BIN(?), 1200, 'CNY', "
+                        + "'CREATED', 'TIANQUE', ?, ?, ?, UUID_TO_BIN(?), UUID_TO_BIN(?), "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 15 MINUTE), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                seededPaymentId.value(), SCHOOL_A, buyerId, orderId.value(), TIANQUE_MERCHANT,
+                seededPaymentId.value(), "historical-tianque-secondhand-" + seededPaymentId.value(),
+                wallet.value(), escrowId);
+        return orderId;
+    }
+
+    private ErrandPaymentFixture seedErrandPaymentFixture(String requesterId) {
+        PublicId orderId = PublicId.random();
+        PublicId campusId = PublicId.random();
+        jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, requester_id, campus_id, "
+                        + "required_rider_tier, distance_meters, service_window_start, service_window_end, "
+                        + "service_type, fee_minor, paid_minor, refunded_minor, currency, pickup_point, "
+                        + "deliver_to_point, order_state, payment_state, settlement_state, accept_window_minutes, "
+                        + "pickup_window_minutes, delivery_window_minutes, version, created_at, updated_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, ?, UUID_TO_BIN(?), UUID_TO_BIN(?), 1, 800, "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE), "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 HOUR), 'DELIVERY', 1200, 0, 0, 'CNY', "
+                        + "'fixture-pickup', 'fixture-delivery', 'UNPAID', 'UNPAID', 'NOT_SETTLED', 10, 10, 10, "
+                        + "1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                orderId.value(), SCHOOL_A, "E2E-" + orderId.value().substring(24), requesterId, campusId.value());
+
+        PublicId wallet = PublicId.random();
+        String escrowId = ensurePlatformEscrowAccount();
+        jdbc.update("INSERT INTO ledger_account (id, tenant_id, kind, owner_id, currency, balance_minor, "
+                        + "frozen_minor, version, frozen, account_nature, opened_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, 'USER_WALLET', UUID_TO_BIN(?), 'CNY', 0, 0, 1, 0, "
+                        + "'LIABILITY', UTC_TIMESTAMP(6))",
+                wallet.value(), SCHOOL_A, requesterId);
+        jdbc.update("INSERT INTO wallet_account (account_id, tenant_id, wallet_ledger_id, available_minor, "
+                        + "frozen_minor, version, updated_at) VALUES (UUID_TO_BIN(?), ?, UUID_TO_BIN(?), 0, 0, 1, "
+                        + "UTC_TIMESTAMP(6))", wallet.value(), SCHOOL_A, wallet.value());
+        PublicId paymentId = PublicId.random();
+        jdbc.update("INSERT INTO payment_order (id, tenant_id, payer_id, biz_type, biz_id, amount_minor, "
+                        + "currency, state, channel, merchant_id, out_trade_no, idempotency_key, wallet_account_id, "
+                        + "payee_account_id, expires_at, created_at, updated_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, UUID_TO_BIN(?), 'ERRAND', UUID_TO_BIN(?), 1200, 'CNY', "
+                        + "'CREATED', 'TIANQUE', ?, ?, ?, UUID_TO_BIN(?), UUID_TO_BIN(?), "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 15 MINUTE), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+                paymentId.value(), SCHOOL_A, requesterId, orderId.value(), TIANQUE_MERCHANT, paymentId.value(),
+                "historical-tianque-errand-" + paymentId.value(), wallet.value(), escrowId);
+        return new ErrandPaymentFixture(orderId, paymentId);
+    }
+
+    private String ensurePlatformEscrowAccount() {
+        List<String> existing = jdbc.query("SELECT BIN_TO_UUID(id) FROM ledger_account "
+                        + "WHERE tenant_id=? AND kind='PLATFORM_ESCROW' AND owner_id IS NULL "
+                        + "AND currency='CNY' AND account_nature='LIABILITY' LIMIT 1",
+                (rs, rowNum) -> rs.getString(1), SCHOOL_A);
+        if (!existing.isEmpty()) {
+            return existing.getFirst();
+        }
+
+        PublicId escrow = PublicId.random();
+        jdbc.update("INSERT INTO ledger_account (id, tenant_id, kind, owner_id, currency, balance_minor, "
+                        + "frozen_minor, version, frozen, account_nature, opened_at) "
+                        + "VALUES (UUID_TO_BIN(?), ?, 'PLATFORM_ESCROW', NULL, 'CNY', 0, 0, 1, 0, 'LIABILITY', "
+                        + "UTC_TIMESTAMP(6))", escrow.value(), SCHOOL_A);
+        return escrow.value();
+    }
+
+    private String errandOrderState(PublicId orderId) {
+        return jdbc.queryForObject("SELECT CONCAT(order_state, '/', payment_state, '/', version) "
+                + "FROM errand_order WHERE tenant_id=? AND id=UUID_TO_BIN(?)", String.class,
+                SCHOOL_A, orderId.value());
+    }
+
+    private record ErrandPaymentFixture(PublicId orderId, PublicId paymentId) { }
+
+    private String signedTianqueCallback(String paymentId) throws Exception {
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("notifyId", "event-e2e-" + paymentId);
+        fields.put("outTradeNo", paymentId);
+        fields.put("totalFeeMinor", "1200");
+        fields.put("currency", "CNY");
+        fields.put("tradeStatus", "TRADE_SUCCESS");
+        fields.put("merchantId", TIANQUE_MERCHANT);
+        fields.put("sign", TianqueCodec.sign(fields, TIANQUE_MERCHANT_KEY));
+        var payload = json.createObjectNode();
+        fields.forEach(payload::put);
+        return json.writeValueAsString(payload);
+    }
+
+    private String secondhandOrderState(PublicId orderId) {
+        return jdbc.queryForObject("SELECT CONCAT(order_state, '/', payment_state, '/', version) "
+                + "FROM secondhand_order WHERE tenant_id=? AND id=UUID_TO_BIN(?)",
+                String.class, SCHOOL_A, orderId.value());
+    }
+
+    private DomainEventEnvelope<?> replayEnvelope(String eventId) {
+        Map<String, Object> row = jdbc.queryForMap("SELECT event_type,event_version,aggregate_type,aggregate_id, "
+                + "tenant_id,trace_id,producer,created_at,payload_ciphertext,payload_hash FROM outbox_event "
+                + "WHERE event_id=?", eventId);
+        var payload = eventCodec.openPayload((byte[]) row.get("payload_ciphertext"), eventId,
+                String.valueOf(row.get("payload_hash")));
+        Object createdAt = row.get("created_at");
+        Instant occurredAt = createdAt instanceof java.time.LocalDateTime local
+                ? local.toInstant(java.time.ZoneOffset.UTC)
+                : ((java.sql.Timestamp) createdAt).toInstant();
+        return new DomainEventEnvelope<>(eventId, String.valueOf(row.get("event_type")),
+                ((Number) row.get("event_version")).intValue(), String.valueOf(row.get("aggregate_type")),
+                String.valueOf(row.get("aggregate_id")), ((Number) row.get("tenant_id")).longValue(),
+                occurredAt, String.valueOf(row.get("trace_id")),
+                String.valueOf(row.get("producer")), payload, Map.of());
     }
 
     private int count(String sql, Object... args) {

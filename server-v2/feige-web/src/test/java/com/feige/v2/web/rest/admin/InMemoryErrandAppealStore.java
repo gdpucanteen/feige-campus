@@ -53,6 +53,13 @@ final class InMemoryErrandAppealStore implements ErrandRiskAppealRepository {
     }
 
     @Override
+    public List<AppealSummary> summaries(long tenantId, AppealStatus status) {
+        return list(tenantId, status).stream().map(row -> new AppealSummary(row.id(), row.orderId(),
+                row.appealedBy(), row.status(), row.resolvedBy(), row.resolvedAt(),
+                row.createdAt(), row.updatedAt(), row.rowVersion())).toList();
+    }
+
+    @Override
     public List<AppealRow> list(long tenantId, AppealStatus status) {
         return store.values().stream()
                 .filter(row -> row.tenantId() == tenantId)

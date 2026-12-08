@@ -18,8 +18,10 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.fakes.CommerceFakes;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandLegacyRepublishPort;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -59,6 +61,7 @@ class SecondhandListingRelistDeleteTest {
             orders, reservations, idempotency, identifiers, time, policy,
             com.feige.v2.kernel.observability.V2Metrics.noop(),
             com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+    private final LegacyRepublishes legacyRepublishes = new LegacyRepublishes();
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();
@@ -93,6 +96,77 @@ class SecondhandListingRelistDeleteTest {
                 () -> removed.relistTo(State.REMOVED, removed.version() + 99L, State.ON_SALE, T0));
         assertThat(thrown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) thrown).errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+    }
+
+    @Test
+    @DisplayName("历史匿名商品不能走普通重新上架路径改变生命周期状态")
+    void anonymousListingCannotRelistWithoutIdentityConsent() {
+        SecondhandListing anonymousRemoved = new SecondhandListing(PublicId.random(), TENANT, seller,
+                "历史匿名商品", "描述", ConditionLevel.GOOD, PRICE, "books", List.of(),
+                ContactPolicy.DM_ONLY, true, State.REMOVED, 0L, T0, T0, 1L, null, null, null);
+        listings.insert(anonymousRemoved);
+
+        Throwable domainFailure = catchThrowable(() -> anonymousRemoved.relistTo(State.REMOVED,
+                anonymousRemoved.version(), State.ON_SALE, T0));
+        assertThat(domainFailure).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) domainFailure).errorCode()).isEqualTo(ErrorCode.CONFLICT);
+
+        Throwable serviceFailure = catchThrowable(() -> service.relist(sellerTenant(),
+                new RelistListing(TENANT, anonymousRemoved.listingId())));
+        assertThat(serviceFailure).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) serviceFailure).errorCode()).isEqualTo(ErrorCode.CONFLICT);
+        assertThat(listings.findById(anonymousRemoved.listingId()).orElseThrow().state())
+                .isEqualTo(State.REMOVED);
+    }
+
+    @Test
+    @DisplayName("历史匿名商品实名重发生成新商品，旧商品匿名事实保持不变")
+    void republishAnonymousListingCreatesIdentifiedCopyAndPreservesSource() {
+        SecondhandListing source = new SecondhandListing(PublicId.random(), TENANT, seller,
+                "历史匿名商品", "历史描述", ConditionLevel.GOOD, PRICE, "books", List.of(),
+                ContactPolicy.DM_ONLY, true, State.REMOVED, 42L, T0, T0, 3L, "图书馆", null, null);
+        PublicId republishedId = PublicId.random();
+
+        SecondhandListing copy = source.republishAsIdentified(republishedId, T0.plusSeconds(30), false);
+
+        assertThat(copy.listingId()).isEqualTo(republishedId);
+        assertThat(copy.sellerId()).isEqualTo(seller);
+        assertThat(copy.anonymous()).isFalse();
+        assertThat(copy.state()).isEqualTo(State.ON_SALE);
+        assertThat(copy.title()).isEqualTo(source.title());
+        assertThat(copy.description()).isEqualTo(source.description());
+        assertThat(source.anonymous()).isTrue();
+        assertThat(source.state()).isEqualTo(State.REMOVED);
+        assertThat(source.version()).isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("应用：作者明确实名重发创建新商品并保存不可变同意映射")
+    void republishFlowPersistsConsentAndLeavesAnonymousSourceUntouched() {
+        service.setLegacyRepublishPort(legacyRepublishes);
+        SecondhandListing source = new SecondhandListing(PublicId.random(), TENANT, seller,
+                "历史匿名商品", "历史描述", ConditionLevel.GOOD, PRICE, "books", List.of(),
+                ContactPolicy.DM_ONLY, true, State.REMOVED, 42L, T0, T0, 3L, "图书馆", null, null);
+        listings.insert(source);
+
+        SecondhandListing republished = service.republishAnonymous(sellerTenant(), source.listingId(),
+                com.feige.v2.contracts.idempotency.IdempotencyKey.of("legacy-republish-01"));
+
+        assertThat(republished.listingId()).isNotEqualTo(source.listingId());
+        assertThat(republished.anonymous()).isFalse();
+        assertThat(republished.state()).isEqualTo(State.ON_SALE);
+        assertThat(listings.findById(source.listingId()).orElseThrow()).isEqualTo(source);
+        assertThat(legacyRepublishes.findBySource(TENANT, source.listingId())).get()
+                .satisfies(record -> {
+                    assertThat(record.republishedListingId()).isEqualTo(republished.listingId());
+                    assertThat(record.sellerId()).isEqualTo(seller);
+                    assertThat(record.sourceVersion()).isEqualTo(source.version());
+                    assertThat(record.consentVersion()).isEqualTo("SECONDHAND_LEGACY_ANONYMOUS_REPUBLISH_V1");
+                });
+        SecondhandListing replay = service.republishAnonymous(sellerTenant(), source.listingId(),
+                com.feige.v2.contracts.idempotency.IdempotencyKey.of("legacy-republish-02"));
+        assertThat(replay.listingId()).isEqualTo(republished.listingId());
+        assertThat(legacyRepublishes.records).hasSize(1);
     }
 
     // ------------------------------------------------------------------ P2-3 原价不变式
@@ -130,6 +204,44 @@ class SecondhandListingRelistDeleteTest {
         assertThat(catchThrowable(() -> service.relist(strangerTenant(),
                 new RelistListing(TENANT, published.listingId()))))
                 .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("学校关闭二手发布后不允许恢复普通下架商品")
+    void cannotRelistWhenSchoolDisablesPublishing() {
+        SecondhandListing published = publish();
+        service.remove(sellerTenant(), new SecondhandListingApplicationService.RemoveListing(
+                TENANT, published.listingId(), null));
+        service.setPublishEnabled(() -> false);
+
+        Throwable failure = catchThrowable(() -> service.relist(sellerTenant(),
+                new RelistListing(TENANT, published.listingId())));
+
+        assertThat(failure).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) failure).errorCode()).isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(listings.findById(published.listingId()).orElseThrow().state()).isEqualTo(State.REMOVED);
+    }
+
+    @Test
+    @DisplayName("重新上架时保留已停用模板的既有披露快照")
+    void relistPreservesDisclosureWhenCurrentTemplateIsDisabled() {
+        var defaults = SecondhandGlobalSettings.defaults();
+        settings.put(4, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(),
+                defaults.expiryHandling(), defaults.notificationTemplates(), defaults.feePolicy(),
+                defaults.operational(), new SecondhandGlobalSettings.CategoryDisclosureTemplates(List.of(
+                        new SecondhandGlobalSettings.CategoryDisclosureTemplate("BOOKS", false, 9, List.of()))),
+                defaults.campaignSchedule(), defaults.handoffPolicy()));
+        var disclosure = new SecondhandListing.CategoryDisclosure("BOOKS", 8,
+                List.of(new SecondhandListing.DisclosureAnswer("EDITION", "第 3 版", List.of(), "版次", "第 3 版")));
+        SecondhandListing removed = new SecondhandListing(PublicId.random(), TENANT, seller, "历史教材", "描述",
+                ConditionLevel.GOOD, PRICE, "BOOKS", List.of(), ContactPolicy.DM_ONLY, false, State.REMOVED,
+                0L, T0, T0, 2L, null, null, null, 0, null, null, null, null, disclosure);
+        listings.insert(removed);
+
+        SecondhandListing relisted = service.relist(sellerTenant(), new RelistListing(TENANT, removed.listingId()));
+
+        assertThat(relisted.categoryDisclosure()).isEqualTo(disclosure);
     }
 
     @Test
@@ -260,6 +372,34 @@ class SecondhandListingRelistDeleteTest {
                 TENANT, "在架商品", "描述正文", ConditionLevel.GOOD, PRICE, "books", List.of(),
                 ContactPolicy.DM_ONLY, false, null, null, null),
                 com.feige.v2.contracts.idempotency.IdempotencyKey.of("publish-" + PublicId.random().value()));
+    }
+
+    private static final class LegacyRepublishes implements SecondhandLegacyRepublishPort {
+        private final java.util.Map<PublicId, ConsentRecord> records = new java.util.HashMap<>();
+
+        @Override
+        public java.util.Optional<ConsentRecord> findBySource(long tenantId, PublicId sourceListingId) {
+            return java.util.Optional.ofNullable(records.get(sourceListingId))
+                    .filter(record -> record.tenantId() == tenantId);
+        }
+
+        @Override
+        public boolean insert(ConsentRecord record) {
+            return records.putIfAbsent(record.sourceListingId(), record) == null;
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<ConsentRecord> page(
+                long tenantId, PublicId sellerId, PublicId cursor, int limit) {
+            return new com.feige.v2.kernel.pagination.CursorPage<>(records.values().stream()
+                    .filter(record -> record.tenantId() == tenantId)
+                    .filter(record -> sellerId == null || record.sellerId().equals(sellerId))
+                    .filter(record -> cursor == null
+                            || record.republishedListingId().value().compareTo(cursor.value()) < 0)
+                    .sorted(java.util.Comparator.comparing(record -> record.republishedListingId().value(),
+                            java.util.Comparator.reverseOrder()))
+                    .limit(limit).toList(), null, false);
+        }
     }
 
     private ActiveTenant sellerTenant() {

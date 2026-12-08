@@ -45,11 +45,51 @@ export function createDataSourceFetcher(
    */
   const pending = new Map<string, Promise<DataSourcePage>>()
 
+  /**
+   * 注册表里的字段名允许点号路径（如 `rider.handle`）：渲染层按 `item.rider?.handle` 读，
+   * 所以投影必须还原成嵌套结构。此前直接 `source[name]` 取值，点号键永远取不到，
+   * 跑腿/二手单的"发布者→骑手、买家、订单号、费用行"会静默变 undefined（2026-11-28 审查 P1-1）。
+   */
+  const UNSAFE_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'prototype', 'constructor'])
+
+  function readPath(source: Record<string, unknown>, path: string): unknown {
+    let current: unknown = source
+    for (const segment of path.split('.')) {
+      if (UNSAFE_SEGMENTS.has(segment)) return undefined
+      if (typeof current !== 'object' || current === null) return undefined
+      current = (current as Record<string, unknown>)[segment]
+    }
+    return current
+  }
+
+  function assignPath(target: Record<string, unknown>, path: string, value: unknown): void {
+    const segments = path.split('.')
+    let current = target
+    for (let index = 0; index < segments.length - 1; index += 1) {
+      const segment = segments[index]!
+      if (UNSAFE_SEGMENTS.has(segment)) return
+      const existing = current[segment]
+      if (existing === undefined) {
+        const created: Record<string, unknown> = {}
+        current[segment] = created
+        current = created
+        continue
+      }
+      // 前缀已被同层字段占用（如同时登记了 `seller` 与 `seller.nickname`）：保留先到者，不覆盖
+      if (typeof existing !== 'object' || existing === null || Array.isArray(existing)) return
+      current = existing as Record<string, unknown>
+    }
+    const last = segments[segments.length - 1]!
+    if (UNSAFE_SEGMENTS.has(last)) return
+    if (current[last] === undefined) current[last] = value
+  }
+
   function projectItem(registrationFieldNames: readonly string[], item: unknown): Record<string, unknown> {
     const source = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
     const projected: Record<string, unknown> = {}
     for (const name of registrationFieldNames) {
-      if (source[name] !== undefined) projected[name] = source[name]
+      const value = readPath(source, name)
+      if (value !== undefined) assignPath(projected, name, value)
     }
     return projected
   }
@@ -126,6 +166,16 @@ export function createDataSourceFetcher(
           const page = normalizeEnvelope(raw, fieldNames)
           cache.set(cacheKey, { at: now(), page })
           return page
+        } catch (error) {
+          // 注册表明确登记为“合法空态”的 HTTP 状态（目前只有钱包无账户的 404）：
+          // 按空页返回并缓存，调用方不会弹“部分内容加载失败”。其他状态/网络错误照旧抛出。
+          const status = (error as { httpStatus?: unknown }).httpStatus
+          if (typeof status === 'number' && registration.emptyOnHttpStatus?.includes(status)) {
+            const page: DataSourcePage = { items: [], nextCursor: null, hasMore: false }
+            cache.set(cacheKey, { at: now(), page })
+            return page
+          }
+          throw error
         } finally {
           // 失败也要摘除在途登记：否则一次网络错误会把该键永久钉在 rejected Promise 上。
           pending.delete(cacheKey)

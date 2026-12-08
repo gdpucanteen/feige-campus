@@ -125,6 +125,36 @@ function depsWith(task: FakeTask | FakeTask[], token: string | null = 'token-1')
   }
 }
 
+it('同源 H5 的空 API base 也传入绝对 websocket URL', async () => {
+  const configured = clientStub.V2_BASE_URL
+  clientStub.V2_BASE_URL = ''
+  const connect = vi.fn(() => fakeTask())
+  try {
+    startRealtimeNotifications({ connect, token: () => 'token' })
+    await settle()
+    expect(connect).toHaveBeenCalledWith(location.origin.replace(/^http/, 'ws') + '/api/v2/ws/chat', 'token')
+  } finally { stopRealtimeNotifications(); clientStub.V2_BASE_URL = configured }
+})
+
+it('非学生角色不发起必然 403 的握手，也不进入重连', async () => {
+  const claims = btoa(JSON.stringify({ sub: 'u-1', role: 'SCHOOL_ADMIN', exp: 9999999999 }))
+  const token = `h.${claims}.s`
+  const connect = vi.fn(() => fakeTask())
+  startRealtimeNotifications({ connect, token: () => token })
+  await settle()
+  expect(connect).not.toHaveBeenCalled()
+  expect(timers).toHaveLength(0)
+})
+
+it('学生角色照常建连（角色门只拦职工账号）', async () => {
+  const claims = btoa(JSON.stringify({ sub: 'u-2', role: 'STUDENT', exp: 9999999999 }))
+  const token = `h.${claims}.s`
+  const connect = vi.fn(() => fakeTask())
+  startRealtimeNotifications({ connect, token: () => token })
+  await settle()
+  expect(connect).toHaveBeenCalledTimes(1)
+})
+
 function fireTimer(index: number): void {
   timers[index]?.cb()
 }
@@ -253,9 +283,9 @@ describe('通道生命周期与派发', () => {
     first.opened()
     unsubscribe = onRealtimeNotification((n) => captured.push(n))
     first.errored()
-    const backoff = timers.find((t) => t.ms === 1_000)
+    const backoff = timers.find((t) => t.ms >= 1_000 && t.ms < 1_250)
     expect(backoff).toBeDefined()
-    fireTimer(timers.findIndex((t) => t.ms === 1_000))
+    fireTimer(timers.findIndex((t) => t.ms >= 1_000 && t.ms < 1_250))
     await settle()
     second.opened()
     second.frames({ data: notificationFrame('n-400') })
@@ -272,7 +302,7 @@ describe('通道生命周期与派发', () => {
     task.opened()
     token = null
     task.closed()
-    fireTimer(timers.findIndex((t) => t.ms === 1_000))
+    fireTimer(timers.findIndex((t) => t.ms >= 1_000 && t.ms < 1_250))
     await settle()
     // 停手 = 不再有新连接（连接已被系统拆掉，所以这里不要求再去 close 一次）；旧帧也不再派发
     expect(connect).toHaveBeenCalledTimes(1)

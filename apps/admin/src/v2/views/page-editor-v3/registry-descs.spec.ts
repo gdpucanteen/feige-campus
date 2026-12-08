@@ -92,10 +92,14 @@ describe('注册表层 B 描述文本 ↔ i18n 键一致性', () => {
     //   errand-order-card 26、secondhand-order-card 32、rider-onboarding-card 32、
     //   help-faq-list 28、feedback-thread-list 14 = 168 条属性说明）：311 → 479，
     //   其中组件属性说明 277 → 445、条目子属性说明 24（两组不变）、动作字段说明 10（不变）。
-    // 实跑基数：组件属性说明 445、条目子属性说明 24、动作字段说明 10（合计 479）。
-    expect(expected.size).toBe(479)
+    // 2026-11-27 基数订正：注册表 HEAD 实际是 480 / 组件属性说明 446（此前 spec 基数漏跟一条，
+    //   四条断言里只有 size 与 propFieldDescs 两条红；另两条前缀不变，说明多的确实是一条组件属性说明）。
+    // 2026-11-28 布局表达力补 6 条：button iconKey/block + container gap/align/justify/wrap；
+    // 同日按钮二次确认再补 1 条 confirmText。
+    // 2026-11-28 循环容器补 3 条 items/limit/emptyText；实跑基数：组件属性说明 456、条目子属性说明 24、动作字段说明 10（合计 490）。
+    expect(expected.size).toBe(490)
     const byPrefix = (prefix: string) => [...expected.keys()].filter((k) => k.startsWith(prefix)).length
-    expect(byPrefix('propFieldDescs.')).toBe(445)
+    expect(byPrefix('propFieldDescs.')).toBe(456)
     expect(byPrefix('propItemDescs.')).toBe(24)
     expect(byPrefix('actionFieldDescs.')).toBe(10)
   })

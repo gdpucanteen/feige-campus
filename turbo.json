@@ -1,9 +1,10 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["scripts/v2/check-mini-package-budget.mjs"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "build/**", ".next/**"],
+      "outputs": ["dist/**", "dist-weapp/**", "build/**"],
       "inputs": ["$TURBO_DEFAULT$", "!**/dist/**"]
     },
     "dev": {

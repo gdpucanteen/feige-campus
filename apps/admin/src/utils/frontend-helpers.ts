@@ -1,7 +1,12 @@
 /**
- * 前端通用工具 — 修复 C2/H7/H13/H14/H15/M2/M3/M4/M5/M6/M11 等批量前端Bug
+ * 前端通用工具库（opt-in 备用工具，诚实口径）：
+ *  - 本文件只是把 C2/H7/H13/H14/H15/M1/M4/M6/M11 等审计条目对应的**通用能力**导出备用，
+ *    并不表示那些审计发现已被修复——除 `setupNetworkMonitor` 已在 App.vue 接线外，
+ *    其余导出目前**没有任何视图/页面采用**，各审计发现的真实修复状态以各自页面的实际
+ *    实现与对应测试为准，不要引用本文件头部来证明"已修复"。
  */
 import { ref, type Ref } from 'vue'
+import i18n from '@feige/i18n'
 
 // ============ C2: 统一错误处理 ============
 
@@ -170,21 +175,32 @@ export function sanitizeForm<T extends Record<string, unknown>>(form: T): T {
 
 // ============ M6: 网络状态监听 ============
 
+/** `i18n.global.t` 是 Composer/Legacy 联合重载，TS 判不可调用，按 errors.ts 的口径先收窄 */
+type TranslateFn = (key: string) => string
+const translate = i18n.global.t as unknown as TranslateFn
+
 /**
  * 网络断开提示
  * 修复 M6: network断开无提示→用户干等
  */
-export function setupNetworkMonitor() {
-  window.addEventListener('offline', () => {
+export function setupNetworkMonitor(): () => void {
+  const onOffline = () => {
     import('element-plus').then(({ ElMessage }) => {
-      ElMessage.warning('网络已断开，请检查网络连接')
+      ElMessage.warning(translate('admin.v2.common.networkOffline'))
     }).catch(() => { /* element-plus 加载失败，忽略 */ })
-  })
-  window.addEventListener('online', () => {
+  }
+  const onOnline = () => {
     import('element-plus').then(({ ElMessage }) => {
-      ElMessage.success('网络已恢复')
+      ElMessage.success(translate('admin.v2.common.networkOnline'))
     }).catch(() => { /* element-plus 加载失败，忽略 */ })
-  })
+  }
+  window.addEventListener('offline', onOffline)
+  window.addEventListener('online', onOnline)
+  // 根组件卸载 / HMR 重建时摘掉监听：不返回清理句柄的话，监听会指向上一次闭包并叠加
+  return () => {
+    window.removeEventListener('offline', onOffline)
+    window.removeEventListener('online', onOnline)
+  }
 }
 
 // ============ M1: 删除确认 ============

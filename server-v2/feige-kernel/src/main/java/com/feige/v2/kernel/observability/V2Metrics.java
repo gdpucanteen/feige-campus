@@ -93,6 +93,12 @@ public interface V2Metrics {
     /** 表态成功次数（kind：like / bookmark / other；result：success）。 */
     void reaction(String kind, String result);
 
+    /** 展示数修正命令（targetType: CONTENT/COMMENT；outcome: success/conflict/failure）。 */
+    void reactionDisplayAdjustment(String targetType, String outcome);
+
+    /** 评论置顶命令（source: AUTHOR/ADMIN；action: PIN/UNPIN/DEACTIVATE；outcome: success/conflict/failure）。 */
+    void commentPin(String source, String action, String outcome);
+
     /** 二手退款申请结果（result：success / failure）。 */
     void refundRequest(String result);
 
@@ -186,6 +192,8 @@ public interface V2Metrics {
             @Override public void contentReview(String result) { }
             @Override public void commentCreate(String result, boolean anonymous) { }
             @Override public void reaction(String kind, String result) { }
+            @Override public void reactionDisplayAdjustment(String targetType, String outcome) { }
+            @Override public void commentPin(String source, String action, String outcome) { }
             @Override public void refundRequest(String result) { }
             @Override public void notificationSend(String type, String result) { }
             @Override public void followAction(String action, String result) { }

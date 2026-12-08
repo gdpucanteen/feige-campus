@@ -188,6 +188,8 @@ mysqldump 失败的根因也记在这里，避免回退：`--defaults-extra-file
   `U59` 只能恢复列结构，**被删的历史明文不可恢复**。回滚决策必须同时评估应用层版本（V56 形态的
   语义已变，单回滚 DDL 会让绑定表电话恒为 NULL）。今后破坏性 DDL 一律"先加新列/双写 → 迁移读路径 →
   下一次发布删旧列"，并在本节登记不可逆项与恢复边界。
+- **V217 不可逆迁移：删除私信正文明文搜索副本。** `V217__remove_dm_plaintext_search_copy.sql`
+  删除 `direct_message.body_search` 当前列值；`U217` 只恢复空兼容列，不能恢复已删除的明文。此次迁移不允许旧应用与新应用副本混跑：写入口冻结后，须先停止并确认所有仍含旧 `body_search` SQL 的 V2 实例已退出，再执行迁移并启动只读写密文的新版本；只有迁移版本、只读健康检查、数据库列清单及消息搜索/销毁冒烟均通过，才可按脚本开写。若任一验证失败，保持停写并按经账本校验的 V2 快照恢复，不得切回仍引用 `body_search` 的旧应用。生产上线前在生产同构快照上记录停写时间、迁移耗时/锁等待、恢复演练结果；备份、离线导出和快照中的旧明文必须按保留策略到期销毁并单独提供外部证据。
 - **字符集/排序规则属于环境就绪检查（审计 R-25）**：V2 迁移不逐表写 `DEFAULT CHARSET/COLLATE`，
   依赖库级默认；生产库必须显式钉 `utf8mb4` 且 collation 与 staging 一致（建议 `utf8mb4_0900_ai_ci`）。
   切换前留证：`SELECT @@character_set_server, @@collation_server;` 与
@@ -200,6 +202,9 @@ mysqldump 失败的根因也记在这里，避免回退：`--defaults-extra-file
   `SELECT COUNT(*) FROM secondhand_listing WHERE weight_grams IS NULL;`（应为 0）、
   `SHOW COLUMNS FROM secondhand_fee_snapshot LIKE 'errand_fee_minor';`（应有一行），
   再确认 `U169`/`U170` 在快照库可回滚（回滚演练不碰生产库）。
+- **二手支付金额历史审计**：在脱敏生产快照及目标环境执行
+  `scripts/v2/audit-secondhand-payment-amounts.sql` 和
+  `scripts/v2/audit-secondhand-payment-intents.sql`。分别记录订单与费用快照的缺失/差额，以及仍可收款或已有资金事实的支付单与订单、快照的金额/币种差异。按学校和状态留存原始查询结果；异常支付单逐笔核对渠道实扣、账本、退款和结算。所有待付异常必须处置并复跑至零；已支付异常由财务签署处置结论，不得仅修改订单价、支付单或快照掩盖差异。无目标环境查询与财务签核时保持 no-go。
   另：`V115` 之前必须按 §3.1 先做 `mysqldump user_credit`（`V115:28` 的 `DROP TABLE user_credit` 不可逆）。
   窗口内执行 `pwsh scripts/v2/dump-user-credit.ps1`（2026-11-10 新增）：表已不存在则显式 SKIP 并落证，
   存在则校验 dump 内 `CREATE TABLE` 恰好 1 条 + 落 sha256 与行数锚点；脚本自带

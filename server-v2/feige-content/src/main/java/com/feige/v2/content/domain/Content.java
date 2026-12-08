@@ -225,10 +225,9 @@ public final class Content {
         this.review = approval;
         Instant now = time.now();
         this.reviewDueAt = null;
-        if (scheduledAt != null && scheduledAt.isAfter(now)) {
-            // 定时发布（过审持有）：审核已通过但未到点，保持 UNDER_REVIEW（UNDER_REVIEW 天然不可见，
-            // 读路径零改动）；publish_at = 期望时刻，到点由调度扫描经 publishIfDue 翻 PUBLISHED。
-            publishAt = scheduledAt;
+        if (scheduledAt != null) {
+            // 晚于预约时刻完成审核时也交给调度器，以作者当前资格完成最后一次检查。
+            publishAt = scheduledAt.isAfter(now) ? scheduledAt : now;
             touch(time);
             return this;
         }
@@ -243,14 +242,24 @@ public final class Content {
      * 条件不满足返回 null（调度器干净跳过，与交易超时扫描同口径），绝不把迟到扫描覆盖到新状态上。
      */
     public Content publishIfDue(Instant now) {
-        if (status != ContentStatus.UNDER_REVIEW || review == null || !review.approved()
-                || publishAt == null || publishAt.isAfter(now)) {
+        if (!scheduledPublishDue(now)) {
             return null;
         }
         status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
         publishedAt = publishAt;
         touch(time(now));
         return this;
+    }
+
+    public boolean scheduledPublishDue(Instant now) {
+        return status == ContentStatus.UNDER_REVIEW && review != null && review.approved()
+                && publishAt != null && !publishAt.isAfter(now);
+    }
+
+    public void returnScheduledPostToDraft(ReviewRecord decision, TimeProvider time) {
+        reject(decision, time);
+        scheduledAt = null;
+        publishAt = null;
     }
 
     /** publishIfDue 的时间源：调度器传入的统一 now（同一批扫描同一时刻）。 */

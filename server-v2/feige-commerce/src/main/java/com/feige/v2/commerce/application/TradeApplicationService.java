@@ -1,14 +1,18 @@
 package com.feige.v2.commerce.application;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.commerce.config.CommercePolicy;
+import com.feige.v2.commerce.domain.policy.SecondhandPaymentRoute;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.trade.PriceChange;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOffer;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
@@ -56,6 +60,7 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  * </ul>
  */
 public class TradeApplicationService {
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
 
     private static final int MAX_SCAN_LIMIT = 200;
 
@@ -91,7 +96,67 @@ public class TradeApplicationService {
 
     public record PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
                                        String itemTitle, Money price, int quantity, String traceId,
-                                       String pickupAddress, String remark, Money errandFee) {
+                                       String pickupAddress, String remark, Money errandFee,
+                                       Integer errandPricingRevision, List<String> consentedAgreementRevisionIds,
+                                       Long observedListingVersion, Long confirmedListingVersion,
+                                       PublicId offerId, String quoteFingerprint, SecondhandPaymentRoute paymentRoute,
+                                       com.feige.v2.commerce.domain.trade.SecondhandMeetingPolicy.Selection meeting) {
+
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark, Money errandFee,
+                                    Integer errandPricingRevision, List<String> consentedAgreementRevisionIds,
+                                    Long observedListingVersion, Long confirmedListingVersion,
+                                    PublicId offerId, String quoteFingerprint, SecondhandPaymentRoute paymentRoute) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId, pickupAddress,
+                    remark, errandFee, errandPricingRevision, consentedAgreementRevisionIds, observedListingVersion,
+                    confirmedListingVersion, offerId, quoteFingerprint, paymentRoute, null);
+        }
+
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark, Money errandFee,
+                                    Integer errandPricingRevision, List<String> consentedAgreementRevisionIds,
+                                    Long observedListingVersion, Long confirmedListingVersion,
+                                    PublicId offerId, String quoteFingerprint) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId, pickupAddress,
+                    remark, errandFee, errandPricingRevision, consentedAgreementRevisionIds, observedListingVersion,
+                    confirmedListingVersion, offerId, quoteFingerprint, null);
+        }
+
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark, Money errandFee,
+                                    Integer errandPricingRevision, List<String> consentedAgreementRevisionIds,
+                                    Long observedListingVersion, Long confirmedListingVersion) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId, pickupAddress,
+                    remark, errandFee, errandPricingRevision, consentedAgreementRevisionIds,
+                    observedListingVersion, confirmedListingVersion, null, null);
+        }
+
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark, Money errandFee,
+                                    Integer errandPricingRevision, List<String> consentedAgreementRevisionIds) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId, pickupAddress,
+                    remark, errandFee, errandPricingRevision, consentedAgreementRevisionIds, null, null);
+        }
+
+        /** 旧调用形态没有版本快照；生产下单控制器会携带读取金额时的实际 revision。 */
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark, Money errandFee) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId,
+                    pickupAddress, remark, errandFee, null, List.of());
+        }
+
+        public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
+                                    String itemTitle, Money price, int quantity, String traceId,
+                                    String pickupAddress, String remark, Money errandFee,
+                                    Integer errandPricingRevision) {
+            this(tenantId, listingId, sellerId, buyerId, itemTitle, price, quantity, traceId,
+                    pickupAddress, remark, errandFee, errandPricingRevision, List.of());
+        }
 
         /** 不含跑腿费的旧口径：errandFee = 0，与本次合票改动前完全等价。 */
         public PlaceSecondhandOrder(long tenantId, PublicId listingId, PublicId sellerId, PublicId buyerId,
@@ -103,6 +168,21 @@ public class TradeApplicationService {
 
         public PlaceSecondhandOrder {
             if (errandFee == null) errandFee = Money.ZERO_CNY;
+            consentedAgreementRevisionIds = List.copyOf(consentedAgreementRevisionIds == null
+                    ? List.of() : consentedAgreementRevisionIds);
+            if (errandPricingRevision != null && errandPricingRevision < 0) {
+                throw new IllegalArgumentException("errandPricingRevision must be non-negative");
+            }
+        }
+    }
+
+    public record CheckoutQuote(long listingVersion, Money itemAmount, Money buyerServiceFee, Money errandFee,
+            Money buyerTotal, String quoteFingerprint, Instant expiresAt, String subsidyCampaignKey,
+            Money subsidyDiscount, long subsidySettingsRevision) {
+        public CheckoutQuote(long listingVersion, Money itemAmount, Money buyerServiceFee, Money errandFee,
+                Money buyerTotal, String quoteFingerprint, Instant expiresAt) {
+            this(listingVersion, itemAmount, buyerServiceFee, errandFee, buyerTotal, quoteFingerprint, expiresAt,
+                    null, Money.ZERO_CNY, 0);
         }
     }
 
@@ -172,7 +252,13 @@ public class TradeApplicationService {
     }
 
     public record SettlementReceipt(long tenantId, PublicId orderId, String businessEventId, boolean success,
-                                    String reason, String traceId) {
+                                    String reason, String traceId, Money amount, PublicId payeeAccountId) {
+
+        /** 旧六参回执保持兼容；新 worker 必须携带实际到账金额与收款账户以激活冻结/校验载荷。 */
+        public SettlementReceipt(long tenantId, PublicId orderId, String businessEventId, boolean success,
+                                 String reason, String traceId) {
+            this(tenantId, orderId, businessEventId, success, reason, traceId, null, null);
+        }
     }
 
     public record CancelOrder(long tenantId, PublicId orderId, String approvalRef, String reason, String traceId) {
@@ -199,6 +285,8 @@ public class TradeApplicationService {
     public enum TimeoutKind {
         /** 未付款超时关闭并释放库存。 */
         PAYMENT_TIMEOUT,
+        /** 免费赠送领取期限届满：关闭订单并释放被占用的商品。 */
+        FREE_GIFT_CLAIM_TIMEOUT,
         /** 卖家发货超时：买家可无责取消，资金进入待退款。 */
         SHIPMENT_OVERDUE,
         /** 买家沉默到期：系统自动确认收货。 */
@@ -264,6 +352,19 @@ public class TradeApplicationService {
         readService.setTradeNodeSettings(nodeSettings);
     }
 
+    public void setCheckoutQuoteSigner(SecondhandCheckoutQuoteSigner signer) {
+        orderWrites.setCheckoutQuoteSigner(signer);
+    }
+
+    public void setCampaignSubsidies(SecondhandCampaignSubsidyService service) {
+        orderWrites.setCampaignSubsidies(service);
+    }
+
+    public void setArbitrationEvidenceMedia(
+            com.feige.v2.commerce.port.SecondhandArbitrationEvidenceMediaPort evidenceMedia) {
+        arbitrationWrites.setEvidenceMedia(evidenceMedia);
+    }
+
     /** 跑腿取货判据（未收货取消窗口）转发；缺省不接线 = 严格 NOT_SHIPPED。 */
     public void setErrandPickup(com.feige.v2.commerce.port.SecondhandErrandPickupPort port) {
         orderWrites.setErrandPickup(port);
@@ -277,12 +378,80 @@ public class TradeApplicationService {
         orderWrites.setErrandInvalidation(port);
     }
 
-    /**
-     * 信用分服务后置接线（P1-S8）：compose 里 credit 晚于 trades 构造，用 setter 补线，
-     * 让仲裁裁决同事务落败诉扣分（{@code onArbitrationLoss} 从死代码变成生效规则）。
-     */
-    public void setCreditService(SecondhandCreditApplicationService credits) {
-        arbitrationWrites.setCredits(credits);
+    public void setOrderConversationLinks(
+            com.feige.v2.commerce.port.SecondhandOrderConversationLinkPort links) {
+        orderWrites.setOrderConversationLinks(links);
+    }
+
+    public void setSecondhandOffers(com.feige.v2.commerce.port.SecondhandOfferRepository offers) {
+        orderWrites.setSecondhandOffers(offers);
+    }
+
+    public void setOrderTerms(com.feige.v2.commerce.port.SecondhandOrderTermsPort orderTerms) {
+        orderWrites.setOrderTerms(orderTerms);
+    }
+
+    public void setListingSnapshots(com.feige.v2.commerce.port.SecondhandOrderListingSnapshotRepository snapshots) {
+        orderWrites.setListingSnapshots(snapshots);
+    }
+
+    public void setOrderImageRetentionSettings(
+            java.util.function.LongFunction<com.feige.v2.commerce.domain.policy.SecondhandOrderImageRetentionSettings> settings) {
+        orderWrites.setImageRetentionSettings(settings);
+    }
+
+    public void setSecondhandMeetings(SecondhandMeetingService meetings) {
+        orderWrites.setSecondhandMeetings(meetings);
+    }
+
+    public List<com.feige.v2.commerce.port.SecondhandOrderTermsPort.Evidence> currentOrderTerms() {
+        return unitOfWork.inTransaction(orderWrites::currentOrderTerms);
+    }
+
+    public List<com.feige.v2.commerce.port.SecondhandOrderTermsPort.Evidence> orderTerms(
+            ActiveTenant actor, PublicId orderId) {
+        return orderEvidence(actor, orderId).terms();
+    }
+
+    public OrderEvidence orderEvidence(ActiveTenant actor, PublicId orderId) {
+        SecondhandOrder order = findForActor(actor, orderId);
+        Invariant.check(actor.actorId().equals(order.buyerId()) || actor.actorId().equals(order.sellerId()),
+                ErrorCode.ACCESS_DENIED, "只有订单当事人可以读取本单成交记录");
+        return evidenceOf(order);
+    }
+
+    public OrderEvidence arbitrationOrderEvidence(ActiveTenant operator, PublicId orderId, PublicId caseId) {
+        Invariant.check(operator.role().administrative(), ErrorCode.ACCESS_DENIED, "仲裁取证需要管理员角色");
+        SecondhandOrder order = findForActor(operator, orderId);
+        Invariant.check(order.arbitrations().stream().anyMatch(entry -> entry.caseId().equals(caseId)),
+                ErrorCode.RESOURCE_NOT_FOUND, "该订单没有此仲裁案件");
+        return evidenceOf(order);
+    }
+
+    private com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms;
+
+    public void setSellerTerms(com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms) {
+        this.sellerTerms = java.util.Objects.requireNonNull(sellerTerms);
+    }
+
+    private OrderEvidence evidenceOf(SecondhandOrder order) {
+        var listing = orderWrites.listingSnapshot(order);
+        var publication = sellerTerms == null ? Optional.<com.feige.v2.commerce.port.SecondhandSellerTermsPort.Publication>empty()
+                : listing.flatMap(snapshot -> sellerTerms.find(order.tenantId(), order.listingId(), order.sellerId(), snapshot.listingVersion()));
+        return new OrderEvidence(orderWrites.orderTerms(order), listing, publication);
+    }
+
+    public record OrderEvidence(List<com.feige.v2.commerce.port.SecondhandOrderTermsPort.Evidence> terms,
+                                Optional<com.feige.v2.commerce.port.SecondhandOrderListingSnapshotRepository.Snapshot>
+                                        listingSnapshot,
+                                Optional<com.feige.v2.commerce.port.SecondhandSellerTermsPort.Publication> sellerPublication) {
+        public OrderEvidence(List<com.feige.v2.commerce.port.SecondhandOrderTermsPort.Evidence> terms,
+                Optional<com.feige.v2.commerce.port.SecondhandOrderListingSnapshotRepository.Snapshot> listingSnapshot) {
+            this(terms, listingSnapshot, Optional.empty());
+        }
+        public OrderEvidence {
+            terms = List.copyOf(terms);
+        }
     }
 
     /** 二手下单总开关（forum_setting commerce.secondhandOrderEnabled）：缺省=允许（既有单测行为不变）。 */
@@ -291,6 +460,10 @@ public class TradeApplicationService {
     /** 二手下单总开关注入（2026-10-28 backlog）：热读 forum_setting。false 时 placeOrder 如实拒绝。 */
     public void setOrderEnabled(java.util.function.BooleanSupplier orderEnabled) {
         this.orderEnabled = java.util.Objects.requireNonNull(orderEnabled, "orderEnabled");
+    }
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
     }
 
     /**
@@ -400,6 +573,41 @@ public class TradeApplicationService {
 
     // ------------------------------------------------------------------ 写路径：下单与支付
 
+    public Optional<SecondhandOrder> replayPlacedOrder(ActiveTenant actor, IdempotencyKey key, PublicId listingId,
+            Money submittedPrice, String pickupAddress, String remark, List<String> consentedRevisionIds,
+            Long confirmedListingVersion) {
+        return replayPlacedOrder(actor, key, listingId, submittedPrice, pickupAddress, remark, consentedRevisionIds,
+                confirmedListingVersion, null, null);
+    }
+
+    public Optional<SecondhandOrder> replayPlacedOrder(ActiveTenant actor, IdempotencyKey key, PublicId listingId,
+            Money submittedPrice, String pickupAddress, String remark, List<String> consentedRevisionIds,
+            Long confirmedListingVersion, PublicId offerId, String quoteFingerprint) {
+        return replayPlacedOrder(actor, key, listingId, submittedPrice, pickupAddress, remark, consentedRevisionIds,
+                confirmedListingVersion, offerId, quoteFingerprint, null);
+    }
+
+    public Optional<SecondhandOrder> replayPlacedOrder(ActiveTenant actor, IdempotencyKey key, PublicId listingId,
+            Money submittedPrice, String pickupAddress, String remark, List<String> consentedRevisionIds,
+            Long confirmedListingVersion, PublicId offerId, String quoteFingerprint,
+            com.feige.v2.commerce.domain.trade.SecondhandMeetingPolicy.Selection meeting) {
+        return orderWrites.replayPlacedOrder(actor, key, listingId, submittedPrice, pickupAddress, remark,
+                consentedRevisionIds, confirmedListingVersion, offerId, quoteFingerprint, meeting);
+    }
+
+    public CheckoutQuote quoteCheckout(ActiveTenant buyer, SecondhandListing listing, SecondhandOffer offer,
+                                       Money errandFee, Integer errandPricingRevision) {
+        return quoteCheckout(buyer, listing, offer, errandFee, errandPricingRevision, null);
+    }
+
+    public CheckoutQuote quoteCheckout(ActiveTenant buyer, SecondhandListing listing, SecondhandOffer offer,
+                                       Money errandFee, Integer errandPricingRevision,
+                                       SecondhandPaymentRoute paymentRoute) {
+        buyer.requireSameTenant(listing.tenantId());
+        requireOrderPlacementAllowed(buyer);
+        return orderWrites.quoteCheckout(buyer, listing, offer, errandFee, errandPricingRevision, paymentRoute);
+    }
+
     public SecondhandOrder placeOrder(PlaceSecondhandOrder command, ActiveTenant actor, IdempotencyKey idempotencyKey) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(actor, "actor");
@@ -410,14 +618,19 @@ public class TradeApplicationService {
         Invariant.check(command.quantity() > 0, ErrorCode.VALIDATION_FAILED, "购买数量必须为正");
         Invariant.check(command.price() != null && !command.price().isNegative(),
                 ErrorCode.VALIDATION_FAILED, "下单金额非法");
+        requireOrderPlacementAllowed(actor);
+        return unitOfWork.inTransaction(() -> orderWrites.placeOrderInTx(command, actor, idempotencyKey));
+    }
+
+    private void requireOrderPlacementAllowed(ActiveTenant actor) {
         // 二手下单总开关（commerce.secondhandOrderEnabled）：0=关闭下单。在买家认证/占库存/落订单事务之前
         // 如实抛 CONFLICT，绝不占库存没单。默认 true=行为不变。
         if (!orderEnabled.getAsBoolean()) {
             throw ErrorCode.CONFLICT.of("二手下单当前关闭，请稍后再试");
         }
-        orderWrites.requireCertifiedBuyer(actor);
-
-        return unitOfWork.inTransaction(() -> orderWrites.placeOrderInTx(command, actor, idempotencyKey));
+        SecondhandBuyerAccess.requireAllowed(actor, actionDecisions,
+                com.feige.v2.contracts.access.BusinessAction.SECONDHAND_ORDER_PLACE,
+                () -> orderWrites.requireCertifiedBuyer(actor));
     }
 
     /**
@@ -425,6 +638,11 @@ public class TradeApplicationService {
      * 先以 {@code messageId} 抢 Inbox，再回查支付上下文核对金额与账户，两者一致才推进状态机。
      */
     public SecondhandOrder consumePaymentSucceeded(PaymentSucceededNotice notice) {
+        return unitOfWork.inTransaction(() -> consumePaymentSucceededInTx(notice));
+    }
+
+    /** 事件处理器已在工作单元内时复用，避免 jOOQ ThreadLocalTransactionProvider 嵌套事务。 */
+    public SecondhandOrder consumePaymentSucceededInTx(PaymentSucceededNotice notice) {
         Objects.requireNonNull(notice, "notice");
         Invariant.requireText(notice.messageId(), ErrorCode.VALIDATION_FAILED, "支付事件缺少 messageId");
         SecondhandOrder order = orderWrites.load(notice.tenantId(), notice.orderId());
@@ -434,12 +652,11 @@ public class TradeApplicationService {
             return order;
         }
         if (order.terminal()) {
-            // 订单已终态而钱到账（超时关闭后旧支付页又付了一次）：这笔钱此刻挂在担保持有账户里，
-            // 而没有任何订单状态指向它。按"无事发生"返回就等于让它在对账里凭空消失——
-            // 至少落一条可查询的事实，退款要走工单，不由消费回调私自发起。
-            return unitOfWork.inTransaction(() -> orderWrites.recordOrphanedPayment(notice, order));
+            // 订单已终态而钱到账（超时关闭后旧支付页又付了一次）：先落可查询审计，
+            // 事件处理器随后在同一工作单元登记原路退款，资金不得只挂在担保持有账户。
+            return orderWrites.recordOrphanedPayment(notice, order);
         }
-        return unitOfWork.inTransaction(() -> orderWrites.consumePaymentSucceededInTx(notice));
+        return orderWrites.consumePaymentSucceededInTx(notice);
     }
 
     // ------------------------------------------------------------------ 写路径：履约
@@ -621,6 +838,14 @@ public class TradeApplicationService {
      */
     public SecondhandOrder findForActor(ActiveTenant actor, PublicId orderId) {
         return readService.findForActor(actor, orderId);
+    }
+
+    /** 必须在外层事务内调用；付款与卖家改价以同一订单行为序列化点。 */
+    public SecondhandOrder findForActorForUpdate(ActiveTenant actor, PublicId orderId) {
+        Invariant.check(unitOfWork.inTransaction(), ErrorCode.CONFLICT, "锁定订单读取必须处于事务内");
+        SecondhandOrder order = readService.findForActorForUpdate(actor, orderId);
+        orderWrites.requirePaymentAmountMatchesSnapshot(order);
+        return order;
     }
 
     /**

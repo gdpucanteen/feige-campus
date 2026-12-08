@@ -109,6 +109,24 @@ describe('v2 新消息发起页', () => {
     }
   })
 
+  it('卸载时清理在途防抖定时器：卸载后快进超时不再触发搜索', async () => {
+    vi.useFakeTimers()
+    try {
+      contentApi.searchUsers.mockResolvedValue({ items: [], hasMore: false, nextCursor: null })
+      const wrapper = await mountPage()
+      const vm = wrapper.vm as unknown as { keyword: string; onKeywordInput: () => void }
+      vm.keyword = '未发出'
+      vm.onKeywordInput()
+      expect(contentApi.searchUsers).not.toHaveBeenCalled()
+      wrapper.unmount()
+      vi.advanceTimersByTime(400)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flushPromises()
+    expect(contentApi.searchUsers).not.toHaveBeenCalled()
+  })
+
   it('空前缀回空态不发请求', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { keyword: string; search: () => Promise<void>; state: string }

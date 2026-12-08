@@ -7,7 +7,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,6 +52,10 @@ class V2AdminOrderControllerTest {
 
     private static final PublicId ORDER_ID = PublicId.random();
     private static final PublicId APPROVAL_ID = PublicId.random();
+    private static final PublicId CASE_ID = PublicId.random();
+    /** 免审批执行时写进迁移记录与审计的审批引用：前缀 + 本次管理员的账号 ID。 */
+    private static final String SELF_REF =
+            AdminOrderActions.SELF_APPROVED_PREFIX + V2AdminEndpointHarness.ADMIN.value();
 
     private TradeApplicationService trades;
     private ErrandApplicationService errands;
@@ -63,7 +66,14 @@ class V2AdminOrderControllerTest {
     private V2AdminEndpointHarness.RecordingDenials denials;
     private ApprovalApplicationService approvals;
     private com.feige.v2.identity.application.AdminMfaService adminMfa;
+    /** 进入工作单元的次数：免审批的强操作也必须跑在事务边界里（领域写与审计行同提交同回滚）。 */
+    private int[] transactions;
     private MockMvc mvc;
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder post(String path,Object... variables) {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path,variables)
+                .header("Idempotency-Key","controller-"+java.util.UUID.randomUUID());
+    }
 
     @BeforeEach
     void setUp() {
@@ -79,14 +89,40 @@ class V2AdminOrderControllerTest {
         approvals = mock(ApprovalApplicationService.class);
         doAnswer(invocation -> ((java.util.function.Supplier<?>) invocation.getArgument(3)).get())
                 .when(approvals).execute(any(), any(), any(), any());
+        doAnswer(invocation -> ((java.util.function.Supplier<?>) invocation.getArgument(5)).get())
+                .when(approvals).executeBound(any(),any(),any(),any(),any(),any(),any(),any());
         // P1-05：二次因子门禁由 AdminMfaService 自己的用例钉住；控制器测试只验证它被调用且不阻断。
         adminMfa = mock(com.feige.v2.identity.application.AdminMfaService.class);
+        // 记录型工作单元：直通执行，但数清"进来了几次"——审批层的替身自己放行不经过它，
+        // 所以这个计数只反映免审批路径有没有自己包事务。
+        transactions = new int[1];
+        com.feige.v2.kernel.tx.UnitOfWork unitOfWork = new com.feige.v2.kernel.tx.UnitOfWork() {
+            @Override
+            public <T> T inTransaction(java.util.function.Supplier<T> action) {
+                transactions[0] += 1;
+                return action.get();
+            }
+        };
         mvc = V2AdminEndpointHarness.mvc(
                 new V2AdminOrderController(trades, errands, schedule, directMessages, directMessageAdminRead,
                         V2AdminEndpointHarness.adminAudit(audit),
                         denials, approvals, adminMfa,
-                        com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0)),
+                        com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0), unitOfWork,
+                        V2AdminEndpointHarness.funds(approvals, adminMfa, denials)),
                 V2AdminEndpointHarness.tenants());
+    }
+
+    @Test
+    void sourceFundedRiderCompensationRequiresCancelAuthorityAndDisallowsClose() {
+        var order = mock(ErrandOrder.class);
+        when(order.paymentState()).thenReturn(com.feige.v2.commerce.domain.support.PaymentState.UNPAID);
+        when(order.compensatesRiderOnCancel()).thenReturn(true);
+        org.assertj.core.api.Assertions.assertThat(ErrandFundsGuard.permissionFor(
+                com.feige.v2.platform.operation.AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL,
+                order)).isEqualTo("errand.funds.cancel");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ErrandFundsGuard.permissionFor(
+                com.feige.v2.platform.operation.AdminAuditService.SensitiveAction.ORDER_CLOSE, order))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
     }
 
     private static SettlementSubmission submission(Outcome outcome) {
@@ -362,6 +398,297 @@ class V2AdminOrderControllerTest {
     }
 
     @Test
+    @DisplayName("分级（2026-11-27）：关闭订单不动钱，不带审批单凭理由直接执行——不过二次因子、不走审批")
+    void closeWithoutApprovalRunsOnReasonAlone() throws Exception {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        SecondhandOrder closed = secondhandOrder(buyer, seller);
+        when(closed.orderState()).thenReturn(com.feige.v2.commerce.domain.trade.TradeOrderState.CLOSED);
+        when(trades.close(any(), any())).thenReturn(closed);
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(noApprovalJson("CLOSE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        ArgumentCaptor<TradeApplicationService.CloseOrder> command =
+                ArgumentCaptor.forClass(TradeApplicationService.CloseOrder.class);
+        org.mockito.Mockito.verify(trades).close(command.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().approvalRef()).isEqualTo(SELF_REF);
+        org.mockito.Mockito.verify(adminMfa, org.mockito.Mockito.never())
+                .requireSecondFactor(any(), any(), any(), any());
+        // 没交到审批层，但成功照常落恰好一行审计，审批引用如实写 self: 而不是伪造一个审批单号
+        verifyNoInteractions(approvals);
+        org.assertj.core.api.Assertions.assertThat(onlyAuditRow().approvalRef()).isEqualTo(SELF_REF);
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("免审批不等于免事务：不动钱的动作也在同一工作单元里执行——领域写与审计行同提交同回滚")
+    void approvalFreeActionStillRunsInsideAUnitOfWork() throws Exception {
+        SecondhandOrder closed = secondhandOrder(PublicId.random(), PublicId.random());
+        when(closed.orderState()).thenReturn(com.feige.v2.commerce.domain.trade.TradeOrderState.CLOSED);
+        when(trades.close(any(), any())).thenReturn(closed);
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(noApprovalJson("CLOSE")))
+                .andExpect(status().isOk());
+
+        org.assertj.core.api.Assertions.assertThat(transactions[0])
+                .as("免审批路径绕开了审批层提供的事务，必须自己包一层工作单元：否则审计写失败时订单状态已经改了").isEqualTo(1);
+
+        // 对照：带审批单的路径由审批层提供事务，不经过这层——计数不增加
+        when(trades.releaseEscrow(any(), any())).thenReturn(submission(Outcome.ACCEPTED));
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(orderJson("SECONDHAND", "FORCE_RELEASE_ESCROW", null)))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(transactions[0])
+                .as("带审批单的路径不在审批层的事务之外再包一层").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("分级：已付款订单的强制取消会派生退款，属动钱——不带审批单 409，订单未动、拒绝留痕")
+    void cancellingPaidOrderStillNeedsApproval() throws Exception {
+        SecondhandOrder paid = secondhandOrder(PublicId.random(), PublicId.random());
+        when(paid.cancelsIntoRefund()).thenReturn(true);
+        when(trades.findForActor(any(), eq(ORDER_ID))).thenReturn(paid);
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(noApprovalJson("FORCE_CANCEL")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ADMIN_ACTION_REQUIRES_APPROVAL"));
+
+        org.mockito.Mockito.verify(trades, org.mockito.Mockito.never()).cancel(any(), any());
+        org.assertj.core.api.Assertions.assertThat(audit.appended).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("分级：未付款订单的强制取消只是释放库存——不带审批单直接执行，不触发退款")
+    void cancellingUnpaidOrderNeedsNoApproval() throws Exception {
+        SecondhandOrder unpaid = secondhandOrder(PublicId.random(), PublicId.random());
+        when(unpaid.cancelsIntoRefund()).thenReturn(false);
+        when(unpaid.orderState()).thenReturn(com.feige.v2.commerce.domain.trade.TradeOrderState.CANCELLED);
+        when(trades.findForActor(any(), eq(ORDER_ID))).thenReturn(unpaid);
+        when(trades.cancel(any(), any())).thenReturn(unpaid);
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(noApprovalJson("FORCE_CANCEL")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        ArgumentCaptor<TradeApplicationService.CancelOrder> command =
+                ArgumentCaptor.forClass(TradeApplicationService.CancelOrder.class);
+        org.mockito.Mockito.verify(trades).cancel(command.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().approvalRef()).isEqualTo(SELF_REF);
+        org.mockito.Mockito.verify(adminMfa, org.mockito.Mockito.never())
+                .requireSecondFactor(any(), any(), any(), any());
+        verifyNoInteractions(approvals);
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("分级：不动钱的裁决（继续履行）与它的执行不带审批单可直接做")
+    void nonRefundArbitrationNeedsNoApproval() throws Exception {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        SecondhandOrder shipped = secondhandOrder(buyer, seller);
+        when(shipped.orderState()).thenReturn(com.feige.v2.commerce.domain.trade.TradeOrderState.SHIPPED);
+        when(trades.ruleArbitration(any(), any())).thenReturn(shipped);
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(arbitrationNoApprovalJson("RULE_ARBITRATION", "CONTINUE_PERFORMANCE")))
+                .andExpect(status().isOk());
+        ArgumentCaptor<TradeApplicationService.RuleArbitration> rule =
+                ArgumentCaptor.forClass(TradeApplicationService.RuleArbitration.class);
+        org.mockito.Mockito.verify(trades).ruleArbitration(rule.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(rule.getValue().ruling())
+                .isEqualTo(com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling.CONTINUE_PERFORMANCE);
+        org.assertj.core.api.Assertions.assertThat(rule.getValue().approvalRef()).isEqualTo(SELF_REF);
+
+        // 执行它：案件已裁决为继续履行，执行同样不动钱
+        com.feige.v2.commerce.domain.support.ArbitrationCase ruledCase =
+                new com.feige.v2.commerce.domain.support.ArbitrationCase(CASE_ID, buyer, seller,
+                        "商品与描述不符",
+                        com.feige.v2.commerce.domain.support.ArbitrationCase.State.RULED,
+                        com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling.CONTINUE_PERFORMANCE, null,
+                        V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0.plusSeconds(3_600),
+                        V2AdminEndpointHarness.T0, V2AdminEndpointHarness.ADMIN, APPROVAL_ID.value(),
+                        List.of(), 1L);
+        when(shipped.arbitrations()).thenReturn(List.of(ruledCase));
+        // 订单是替身：按案号取案件的方法也要点名打桩，否则它回"查不到"——
+        // 而查不到案件时分级口径保守地按动钱处理（要走审批），那正是下面这条用例要绕开的前提
+        when(shipped.arbitration(eq(CASE_ID))).thenReturn(Optional.of(ruledCase));
+        when(trades.findForActor(any(), eq(ORDER_ID))).thenReturn(shipped);
+        when(trades.executeArbitration(any(), any())).thenReturn(Optional.empty());
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(arbitrationNoApprovalJson("EXECUTE_ARBITRATION", "CONTINUE_PERFORMANCE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("APPLIED"));
+
+        org.mockito.Mockito.verify(trades).executeArbitration(any(), any());
+        org.mockito.Mockito.verify(adminMfa, org.mockito.Mockito.never())
+                .requireSecondFactor(any(), any(), any(), any());
+        verifyNoInteractions(approvals);
+        // 裁决一次、执行一次：两步各落恰好一行审计
+        org.assertj.core.api.Assertions.assertThat(audit.appended).hasSize(2);
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("分级：退款类裁决动钱——不带审批单 409，案子没动、拒绝留痕")
+    void refundArbitrationStillNeedsApproval() throws Exception {
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(arbitrationNoApprovalJson("RULE_ARBITRATION", "REFUND_FULL")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ADMIN_ACTION_REQUIRES_APPROVAL"));
+
+        org.mockito.Mockito.verify(trades, org.mockito.Mockito.never()).ruleArbitration(any(), any());
+        verifyNoInteractions(approvals);
+        org.assertj.core.api.Assertions.assertThat(denials.denied()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}：处置全貌——交付方式/自取点/仲裁案卷与举证/可退余额/关联跑腿单逐项下发")
+    void readsOrderDetailWithHandlingFacts() throws Exception {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId caseId = PublicId.random();
+        PublicId evidenceId = PublicId.random();
+        PublicId mediaId = PublicId.random();
+        com.feige.v2.commerce.domain.support.OrderTimeoutPolicy timeouts =
+                new com.feige.v2.commerce.domain.support.OrderTimeoutPolicy(java.time.Duration.ofHours(1),
+                        java.time.Duration.ofHours(2), java.time.Duration.ofDays(3), java.time.Duration.ofHours(4),
+                        java.time.Duration.ofDays(7), java.time.Duration.ofDays(3), java.time.Duration.ofHours(2),
+                        java.time.Duration.ofHours(4));
+        // 走真实领域方法造单：锁定库存 → 已付款 → 当面交付 → 买家申请客服介入并上传一张举证
+        SecondhandOrder order = SecondhandOrder.open(new SecondhandOrder.NewOrder(ORDER_ID,
+                V2AdminEndpointHarness.TENANT_A, "NO-DETAIL-2", PublicId.random(), seller, buyer,
+                "九成新机械键盘", Money.ofCnyMinor(10_000L), V2AdminEndpointHarness.T0, "三食堂门口", "尽快面交"));
+        order = order.reserve(order.orderState(), order.version(), V2AdminEndpointHarness.T0);
+        com.feige.v2.commerce.domain.support.Supervision channel =
+                com.feige.v2.commerce.domain.support.Supervision.bySystem(PublicId.random(),
+                        "payment.succeeded:test", "evt-detail-2", V2AdminEndpointHarness.T0);
+        order = order.confirmPayment(new SecondhandOrder.PaymentConfirmation(PublicId.random(),
+                Money.ofCnyMinor(10_000L), PublicId.random(), PublicId.random(), V2AdminEndpointHarness.T0),
+                channel, order.orderState(), order.version());
+        com.feige.v2.commerce.domain.support.Supervision sellerShip =
+                new com.feige.v2.commerce.domain.support.Supervision(seller, ActorRole.STUDENT, "当面交付", null,
+                        V2AdminEndpointHarness.T0);
+        order = order.markShipped(new SecondhandOrder.ShipmentProof("IN_PERSON", null, "带上学生证",
+                V2AdminEndpointHarness.T0), sellerShip, order.orderState(), order.version());
+        com.feige.v2.commerce.domain.support.Supervision buyerAct =
+                new com.feige.v2.commerce.domain.support.Supervision(buyer, ActorRole.STUDENT, "申请客服介入", null,
+                        V2AdminEndpointHarness.T0);
+        order = order.openArbitration(new SecondhandOrder.ArbitrationFiling(caseId, buyer, seller,
+                "商品与描述不符", V2AdminEndpointHarness.T0), buyerAct, timeouts, order.orderState(), order.version());
+        order = order.submitArbitrationEvidence(caseId,
+                new com.feige.v2.commerce.domain.support.ArbitrationCase.Evidence(evidenceId, buyer,
+                        mediaId.value(), "开箱即破损", V2AdminEndpointHarness.T0, false),
+                buyerAct, order.orderState(), order.version());
+
+        when(trades.findForActor(any(), eq(ORDER_ID))).thenReturn(order);
+        when(trades.orderTimeline(any(), eq(ORDER_ID))).thenReturn(List.of());
+        when(trades.feeSnapshot(org.mockito.ArgumentMatchers.anyLong(), eq(ORDER_ID)))
+                .thenReturn(Optional.empty());
+        when(trades.payoutHoldUntilOf(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(java.util.Map.of());
+        when(errands.sourceLink(org.mockito.ArgumentMatchers.anyLong(), any(), any())).thenReturn(Optional.of(
+                new ErrandApplicationService.ErrandSourceLink("E-2026-03-0001",
+                        ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name(), V2AdminEndpointHarness.T0, true)));
+
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderState").value("SHIPPED"))
+                .andExpect(jsonPath("$.deliveryMode").value("IN_PERSON"))
+                .andExpect(jsonPath("$.pickupAddress").value("三食堂门口"))
+                .andExpect(jsonPath("$.shipNote").value("带上学生证"))
+                .andExpect(jsonPath("$.arbitrationCaseId").value(caseId.value()))
+                .andExpect(jsonPath("$.refundableMinor").value(10_000))
+                .andExpect(jsonPath("$.pendingRefundAmountMinor").doesNotExist())
+                .andExpect(jsonPath("$.arbitrations[0].caseId").value(caseId.value()))
+                .andExpect(jsonPath("$.arbitrations[0].claim").value("商品与描述不符"))
+                .andExpect(jsonPath("$.arbitrations[0].state").value("FILED"))
+                .andExpect(jsonPath("$.arbitrations[0].ruling").doesNotExist())
+                .andExpect(jsonPath("$.arbitrations[0].evidences[0].fileReference").value(mediaId.value()))
+                .andExpect(jsonPath("$.arbitrations[0].evidences[0].description").value("开箱即破损"))
+                .andExpect(jsonPath("$.arbitrations[0].evidences[0].lateSubmission").value(false))
+                // 没有到账期（钱还在担保户）：整格缺席，前端据此知道"仍可强制退款"
+                .andExpect(jsonPath("$.payoutHoldUntil").doesNotExist())
+                .andExpect(jsonPath("$.errand.orderNo").value("E-2026-03-0001"))
+                .andExpect(jsonPath("$.errand.state").value("DELIVERED_AWAITING_CONFIRMATION"));
+    }
+
+    @Test
+    @DisplayName("GET /orders/{id}：裁决退款的案卷——金额与币种同进同出（Money 的两半，不是常量补位）")
+    void ruledRefundCaseEmitsAmountWithCurrency() throws Exception {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId caseId = PublicId.random();
+        com.feige.v2.commerce.domain.support.OrderTimeoutPolicy timeouts =
+                new com.feige.v2.commerce.domain.support.OrderTimeoutPolicy(java.time.Duration.ofHours(1),
+                        java.time.Duration.ofHours(2), java.time.Duration.ofDays(3), java.time.Duration.ofHours(4),
+                        java.time.Duration.ofDays(7), java.time.Duration.ofDays(3), java.time.Duration.ofHours(2),
+                        java.time.Duration.ofHours(4));
+        SecondhandOrder order = SecondhandOrder.open(new SecondhandOrder.NewOrder(ORDER_ID,
+                V2AdminEndpointHarness.TENANT_A, "NO-DETAIL-3", PublicId.random(), seller, buyer,
+                "九成新机械键盘", Money.ofCnyMinor(10_000L), V2AdminEndpointHarness.T0, "三食堂门口", "尽快面交"));
+        order = order.reserve(order.orderState(), order.version(), V2AdminEndpointHarness.T0);
+        order = order.confirmPayment(new SecondhandOrder.PaymentConfirmation(PublicId.random(),
+                Money.ofCnyMinor(10_000L), PublicId.random(), PublicId.random(), V2AdminEndpointHarness.T0),
+                com.feige.v2.commerce.domain.support.Supervision.bySystem(PublicId.random(),
+                        "payment.succeeded:test", "evt-detail-3", V2AdminEndpointHarness.T0),
+                order.orderState(), order.version());
+        order = order.markShipped(new SecondhandOrder.ShipmentProof("IN_PERSON", null, "带上学生证",
+                        V2AdminEndpointHarness.T0),
+                new com.feige.v2.commerce.domain.support.Supervision(seller, ActorRole.STUDENT, "当面交付", null,
+                        V2AdminEndpointHarness.T0), order.orderState(), order.version());
+        order = order.openArbitration(new SecondhandOrder.ArbitrationFiling(caseId, buyer, seller,
+                "商品与描述不符", V2AdminEndpointHarness.T0),
+                new com.feige.v2.commerce.domain.support.Supervision(buyer, ActorRole.STUDENT, "申请客服介入", null,
+                        V2AdminEndpointHarness.T0), timeouts, order.orderState(), order.version());
+        // 管理员裁决部分退款：金额进 domain 的 Money，契约侧必须同时拿到 minor 与 currency
+        order = order.ruleArbitration(caseId,
+                com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling.REFUND_PARTIAL,
+                Money.ofCnyMinor(3_000L),
+                new com.feige.v2.commerce.domain.support.Supervision(V2AdminEndpointHarness.ADMIN,
+                        ActorRole.PLATFORM_ADMIN, "部分退款", "ARB-" + caseId.value(),
+                        V2AdminEndpointHarness.T0), order.orderState(), order.version());
+
+        when(trades.findForActor(any(), eq(ORDER_ID))).thenReturn(order);
+        when(trades.orderTimeline(any(), eq(ORDER_ID))).thenReturn(List.of());
+        when(trades.feeSnapshot(org.mockito.ArgumentMatchers.anyLong(), eq(ORDER_ID)))
+                .thenReturn(Optional.empty());
+        when(trades.payoutHoldUntilOf(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(java.util.Map.of());
+        when(errands.sourceLink(org.mockito.ArgumentMatchers.anyLong(), any(), any())).thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arbitrations[0].state").value("RULED"))
+                .andExpect(jsonPath("$.arbitrations[0].ruling").value("REFUND_PARTIAL"))
+                .andExpect(jsonPath("$.arbitrations[0].refundAmountMinor").value(3_000))
+                .andExpect(jsonPath("$.arbitrations[0].currency").value("CNY"));
+    }
+
+    @Test
     @DisplayName("POST /courses（JSON）：教务行解析进 importTerm，回执 202")
     void importsCourses() throws Exception {
         when(schedule.importTerm(any(), any())).thenReturn(new ScheduleApplicationService.ImportSummary(
@@ -428,28 +755,29 @@ class V2AdminOrderControllerTest {
     }
 
     @Test
-    @DisplayName("GET /orders/{id}/conversation：按订单买卖双方查会话，逐消息透出发送者（谁发了什么给谁）")
+    @DisplayName("GET /orders/{id}/conversation：只查询订单商品的咨询会话")
     void exposesOrderConversationWithSenders() throws Exception {
         PublicId buyerId = PublicId.random();
         PublicId sellerId = PublicId.random();
         // 先造好替身再打桩：在 when(...) 与 thenReturn(...) 之间调用会打桩的工厂方法，
         // 会把外层桩顶成 UnfinishedStubbing（与本文件既有约定一致）。
         SecondhandOrder order = secondhandOrder(buyerId, sellerId);
+        PublicId listingId = order.listingId();
         when(trades.findForActor(any(), any())).thenReturn(order);
         PublicId conversationId = PublicId.random();
-        when(directMessages.findBetweenForAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(buyerId), eq(sellerId)))
+        when(directMessages.findForOrderAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(ORDER_ID)))
                 .thenReturn(Optional.of(Conversation.open(conversationId, V2AdminEndpointHarness.TENANT_A,
-                        buyerId, sellerId, V2AdminEndpointHarness.T0)));
+                        buyerId, sellerId, V2AdminEndpointHarness.T0, false, listingId)));
         PublicId firstMessageId = PublicId.random();
         PublicId secondMessageId = PublicId.random();
-        when(directMessageAdminRead.pageOf(V2AdminEndpointHarness.TENANT_A, conversationId, 200)).thenReturn(
-                java.util.List.of(
+        when(directMessageAdminRead.pageOfOrder(V2AdminEndpointHarness.TENANT_A, ORDER_ID, conversationId, null, 200)).thenReturn(
+                new com.feige.v2.kernel.pagination.CursorPage<>(java.util.List.of(
                         new DirectMessageAdminReadPort.Message(firstMessageId, buyerId, "你好，还在吗？",
                                 V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0.plusSeconds(60),
                                 "AVAILABLE", false, null),
                         new DirectMessageAdminReadPort.Message(secondMessageId, sellerId, null,
                                 V2AdminEndpointHarness.T0.plusSeconds(120), null, "DESTROYED", false,
-                                V2AdminEndpointHarness.T0.plusSeconds(300))));
+                                V2AdminEndpointHarness.T0.plusSeconds(300))), null, false));
 
         mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
                         .header("Authorization", "Bearer admin-token")
@@ -479,8 +807,10 @@ class V2AdminOrderControllerTest {
         org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("secondhand_order");
         org.assertj.core.api.Assertions.assertThat(entry.targetId()).isEqualTo(ORDER_ID);
         org.assertj.core.api.Assertions.assertThat(entry.reason()).isEqualTo("客诉取证：核对买卖双方约定");
-        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("messages=2");
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("messages=2,cursor=FIRST");
         org.assertj.core.api.Assertions.assertThat(entry.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        org.mockito.Mockito.verify(directMessages)
+                .findForOrderAdmin(V2AdminEndpointHarness.TENANT_A, ORDER_ID);
     }
 
     @Test
@@ -489,8 +819,9 @@ class V2AdminOrderControllerTest {
         PublicId buyerId = PublicId.random();
         PublicId sellerId = PublicId.random();
         SecondhandOrder order = secondhandOrder(buyerId, sellerId);
+        PublicId listingId = order.listingId();
         when(trades.findForActor(any(), any())).thenReturn(order);
-        when(directMessages.findBetweenForAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(buyerId), eq(sellerId)))
+        when(directMessages.findForOrderAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(ORDER_ID)))
                 .thenReturn(Optional.empty());
 
         mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
@@ -503,7 +834,52 @@ class V2AdminOrderControllerTest {
                 .andExpect(jsonPath("$.messages").isEmpty());
         verifyNoInteractions(directMessageAdminRead);
 
-        org.assertj.core.api.Assertions.assertThat(onlyAuditRow().afterSummary()).isEqualTo("messages=0");
+        org.assertj.core.api.Assertions.assertThat(onlyAuditRow().afterSummary()).isEqualTo("messages=0,cursor=FIRST");
+    }
+
+    @Test
+    @DisplayName("订单聊天取证超过一页时返回续页游标，翻页再次核验订单并留痕")
+    void conversationEvidenceCanContinuePastFirstPage() throws Exception {
+        PublicId buyerId = PublicId.random();
+        PublicId sellerId = PublicId.random();
+        SecondhandOrder order = secondhandOrder(buyerId, sellerId);
+        PublicId conversationId = PublicId.random();
+        PublicId listingId = order.listingId();
+        when(trades.findForActor(any(), any())).thenReturn(order);
+        when(directMessages.findForOrderAdmin(eq(V2AdminEndpointHarness.TENANT_A), eq(ORDER_ID)))
+                .thenReturn(Optional.of(Conversation.open(conversationId,
+                V2AdminEndpointHarness.TENANT_A, buyerId, sellerId, V2AdminEndpointHarness.T0, false,
+                listingId)));
+        var firstPage = java.util.stream.IntStream.range(0, 200)
+                .mapToObj(index -> new DirectMessageAdminReadPort.Message(PublicId.random(), buyerId, "消息" + index,
+                        V2AdminEndpointHarness.T0.plusSeconds(index), null, "AVAILABLE", false, null))
+                .toList();
+        PublicId nextCursor = firstPage.get(0).id();
+        when(directMessageAdminRead.pageOfOrder(V2AdminEndpointHarness.TENANT_A, ORDER_ID, conversationId, null, 200))
+                .thenReturn(new com.feige.v2.kernel.pagination.CursorPage<>(firstPage, nextCursor.value(), true));
+        PublicId olderId = PublicId.random();
+        when(directMessageAdminRead.pageOfOrder(V2AdminEndpointHarness.TENANT_A, ORDER_ID, conversationId, nextCursor, 200))
+                .thenReturn(new com.feige.v2.kernel.pagination.CursorPage<>(java.util.List.of(
+                        new DirectMessageAdminReadPort.Message(olderId, buyerId, "更早消息",
+                                V2AdminEndpointHarness.T0.minusSeconds(1), null, "AVAILABLE", false, null)),
+                        null, false));
+
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
+                        .header("Authorization", "Bearer admin-token").param("reason", "首次取证"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(200))
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andExpect(jsonPath("$.nextCursor").value(nextCursor.value()));
+        mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value() + "/conversation")
+                        .header("Authorization", "Bearer admin-token").param("reason", "首次取证")
+                        .param("cursor", nextCursor.value()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].id").value(olderId.value()))
+                .andExpect(jsonPath("$.hasMore").value(false));
+        org.mockito.Mockito.verify(trades, org.mockito.Mockito.times(2)).findForActor(any(), eq(ORDER_ID));
+        org.assertj.core.api.Assertions.assertThat(audit.appended).hasSize(2);
+        org.assertj.core.api.Assertions.assertThat(audit.appended.get(1).afterSummary())
+                .isEqualTo("messages=1,cursor=" + nextCursor.value());
     }
 
     @Test
@@ -567,6 +943,7 @@ class V2AdminOrderControllerTest {
         when(order.tenantId()).thenReturn(V2AdminEndpointHarness.TENANT_A);
         when(order.buyerId()).thenReturn(buyerId);
         when(order.sellerId()).thenReturn(sellerId);
+        when(order.listingId()).thenReturn(PublicId.random());
         return order;
     }
 
@@ -574,6 +951,19 @@ class V2AdminOrderControllerTest {
         return "{\"orderId\":\"" + ORDER_ID.value() + "\",\"bizType\":\"" + bizType + "\",\"action\":\"" + action
                 + "\",\"reason\":\"管理端强制操作\",\"approvalId\":\"" + APPROVAL_ID.value() + "\""
                 + (amountMinor == null ? "" : ",\"amountMinor\":" + amountMinor) + "}";
+    }
+
+    /** 不带审批单的二手订单强操作请求：分级口径下只有"不动钱"的动作才凭理由放行。 */
+    private static String noApprovalJson(String action) {
+        return "{\"orderId\":\"" + ORDER_ID.value() + "\",\"bizType\":\"SECONDHAND\",\"action\":\"" + action
+                + "\",\"reason\":\"买家失联，未成交订单关闭\"}";
+    }
+
+    /** 不带审批单的仲裁动作请求：案号与结论必带。 */
+    private static String arbitrationNoApprovalJson(String action, String ruling) {
+        return "{\"orderId\":\"" + ORDER_ID.value() + "\",\"bizType\":\"SECONDHAND\",\"action\":\"" + action
+                + "\",\"caseId\":\"" + CASE_ID.value() + "\",\"ruling\":\"" + ruling
+                + "\",\"reason\":\"双方已线下和解\"}";
     }
 
     /** 恰好一行审计：多写=一次点击记成两次动作，少写=强操作无人可查，两种都判红。 */

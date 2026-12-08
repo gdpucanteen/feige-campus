@@ -107,6 +107,20 @@ public final class AdminQueryService {
         return read.queueOverview(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()), now);
     }
 
+    /**
+     * 运营驾驶舱存量事实（契约 {@code AdminOpsSnapshot}）：在售/待接单/当日 DAU。
+     *
+     * <p>收窄与总览同一条 self 规则：校级管理员只能看到本校的在售与待接单。
+     *
+     * @param dayStart 当日（UTC）00:00 的绝对时刻，只用于 DAU 口径
+     */
+    public AdminReadGateway.OpsSnapshot opsSnapshotWithinTenant(ActiveTenant tenant, Instant dayStart) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(dayStart, "dayStart");
+        return read.opsSnapshot(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
+                dayStart);
+    }
+
     /** 按天时间序列（V69）：窗口校验与总览同一闸（≤366 天）。 */
     public List<AdminReadGateway.DailySeriesRow> dailySeriesWithinTenant(ActiveTenant tenant,
                                                                         Instant from, Instant to) {
@@ -121,6 +135,22 @@ public final class AdminQueryService {
         Objects.requireNonNull(tenant, "tenant");
         requireWindow(from, to);
         return read.funnel(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()), from, to);
+    }
+
+    public AdminReadGateway.SecondhandEfficiency secondhandEfficiencyWithinTenant(ActiveTenant tenant,
+            Instant from, Instant asOf, AdminReadGateway.SecondhandEfficiencyFilter filter) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, asOf);
+        return read.secondhandEfficiency(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
+                from, asOf, filter);
+    }
+
+    public List<AdminReadGateway.SecondhandCompletionGroup> secondhandCompletionGroupsWithinTenant(
+            ActiveTenant tenant, Instant from, Instant asOf) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, asOf);
+        return read.secondhandCompletionGroups(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
+                from, asOf);
     }
 
     /** 留存队列（运营报表扩展）：窗口上限 92 天（足够覆盖次日 + 第 7 日判定）。 */

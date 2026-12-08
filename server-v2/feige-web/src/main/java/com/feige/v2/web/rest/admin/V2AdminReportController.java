@@ -11,6 +11,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.DirectMessageReportEvidenceService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.domain.Report;
 import com.feige.v2.web.error.TraceIdFilter;
@@ -52,13 +53,16 @@ public class V2AdminReportController {
     private final ReportApplicationService reports;
     private final StudentVerificationApplicationService profiles;
     private final AdminAuditService adminAudit;
+    private final DirectMessageReportEvidenceService dmEvidence;
 
     public V2AdminReportController(ReportApplicationService reports,
                                    StudentVerificationApplicationService profiles,
-                                   AdminAuditService adminAudit) {
+                                   AdminAuditService adminAudit,
+                                   DirectMessageReportEvidenceService dmEvidence) {
         this.reports = reports;
         this.profiles = profiles;
         this.adminAudit = adminAudit;
+        this.dmEvidence = dmEvidence;
     }
 
     @GetMapping("/reports")
@@ -87,6 +91,31 @@ public class V2AdminReportController {
                         preview.commentId()),
                 preview.anonymous(), mediaIds, preview.createdAt());
     }
+
+    /** 精确举报案件的单条私信证据；users.dm-view + 理由 + 每次查看审计。 */
+    @GetMapping("/reports/{id}/dm-evidence")
+    public AdminDmReportEvidence getDirectMessageEvidence(@PathVariable String id,
+                                                           @RequestParam(name = "reason") String reason,
+                                                           HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PublicId reportId = requireId(id);
+        requireReason(reason);
+        var message = dmEvidence.messageOf(admin.tenantId(), reportId);
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.DM_CHAT_VIEW,
+                "report", reportId, reason.strip(), null, null,
+                "message=" + message.id().value() + " state=" + message.contentState(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminDmReportEvidence(message.id().value(), message.senderId().value(), message.body(),
+                message.sentAt(), AdminStateVocabulary.requireEmitted("AdminDmReportEvidence.contentState",
+                        message.contentState(), reportId), message.attachmentPresent(), message.destroyedAt(),
+                entry.id().value());
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+    public record AdminDmReportEvidence(String messageId, String senderId,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+            String body, Instant sentAt, String contentState, boolean attachmentPresent, Instant destroyedAt,
+            String auditLogId) { }
 
     /** 契约 {@code AdminCommentDetail}（评论目标预览：正文对裁决人解密，状态过值域闸）。 */
     public record AdminCommentDetail(String commentId, String contentId, String body, String state,
@@ -200,6 +229,12 @@ public class V2AdminReportController {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报评论不存在");
         }
         return PublicId.parse(raw);
+    }
+
+    private static void requireReason(String reason) {
+        if (reason == null || reason.strip().length() < 2) {
+            throw ErrorCode.VALIDATION_FAILED.of("查看私信证据的理由必填（至少 2 字）");
+        }
     }
 
     private static String blankToNull(String raw) {

@@ -1,6 +1,7 @@
 package com.feige.v2.web.rest.trade;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -15,7 +16,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-import com.feige.v2.commerce.application.SecondhandCreditApplicationService;
 import com.feige.v2.commerce.application.SecondhandMembershipApplicationService;
 import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.domain.policy.PublishDecision;
@@ -50,8 +50,6 @@ class V2SecondhandPolicyControllerTest {
             Mockito.mock(SecondhandPolicyApplicationService.class);
     private final SecondhandMembershipApplicationService membership =
             Mockito.mock(SecondhandMembershipApplicationService.class);
-    private final SecondhandCreditApplicationService credit =
-            Mockito.mock(SecondhandCreditApplicationService.class);
     private final WalletApplicationService wallets = Mockito.mock(WalletApplicationService.class);
     private final LedgerApplicationService ledger = Mockito.mock(LedgerApplicationService.class);
     private final PaymentApplicationService payments = Mockito.mock(PaymentApplicationService.class);
@@ -61,10 +59,10 @@ class V2SecondhandPolicyControllerTest {
 
     @BeforeEach
     void setUp() {
-        Mockito.reset(policy, membership, credit, wallets, ledger, payments);
-        mvc = V2TradeEndpointHarness.mvc(new V2SecondhandPolicyController(policy, membership, credit,
+        Mockito.reset(policy, membership, wallets, ledger, payments);
+        mvc = V2TradeEndpointHarness.mvc(new V2SecondhandPolicyController(policy, membership,
                 wallets, ledger, payments,
-                com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L)));
+                com.feige.v2.web.rest.money.V2ChannelPaymentTestSupport.boundSupport(3301L), null, null, null));
     }
 
     private ActiveTenant actor() {
@@ -77,9 +75,12 @@ class V2SecondhandPolicyControllerTest {
     }
 
     @Test
-    @DisplayName("GET publish-policy：已认证+额度内 => canPublish=true 契约形状")
+    @DisplayName("GET publish-policy：已认证+额度内 => canPublish=true 契约形状（含两枚开关外显）")
     void publishPolicyOk() throws Exception {
         when(policy.publishPolicy(any())).thenReturn(okDecision());
+        // 2026-11-15 外显补齐：publishEnabled/reviewRequired 随同一响应下发
+        when(policy.publishSwitches(anyLong()))
+                .thenReturn(new SecondhandPolicyApplicationService.PublishSwitches(true, false));
 
         mvc.perform(get("/api/v2/secondhand/publish-policy")
                         .header("Authorization", "Bearer seller-token"))
@@ -89,7 +90,9 @@ class V2SecondhandPolicyControllerTest {
                 .andExpect(jsonPath("$.quota.freeQuota").value(4))
                 .andExpect(jsonPath("$.quota.graduationTitle").value("\\u6BD5\\u4E1A\\u5B63\\u6E05\\u4ED3"))
                 .andExpect(jsonPath("$.quota.graduationAnnouncement").value("\\u6BD5\\u4E1A\\u5B63\\u6D3B\\u52A8\\u8FDB\\u884C\\u4E2D"))
-                .andExpect(jsonPath("$.canPublish").value(true));
+                .andExpect(jsonPath("$.canPublish").value(true))
+                .andExpect(jsonPath("$.publishEnabled").value(true))
+                .andExpect(jsonPath("$.reviewRequired").value(false));
     }
 
     @Test
@@ -98,12 +101,15 @@ class V2SecondhandPolicyControllerTest {
         when(policy.publishPolicy(any())).thenReturn(new PublishDecision.Result(
                 VerificationStatus.UNVERIFIED, 0L, 4, 0, 4, false, false,
                 "\\u6BD5\\u4E1A\\u5B63\\u6E05\\u4ED3", "\\u6BD5\\u4E1A\\u5B63\\u6D3B\\u52A8\\u8FDB\\u884C\\u4E2D", null, false, "NOT_CERTIFIED"));
+        when(policy.publishSwitches(anyLong()))
+                .thenReturn(new SecondhandPolicyApplicationService.PublishSwitches(true, true));
 
         mvc.perform(get("/api/v2/secondhand/publish-policy")
                         .header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.canPublish").value(false))
-                .andExpect(jsonPath("$.reasonCode").value("NOT_CERTIFIED"));
+                .andExpect(jsonPath("$.reasonCode").value("NOT_CERTIFIED"))
+                .andExpect(jsonPath("$.reviewRequired").value(true));
     }
 
     @Test
@@ -130,16 +136,11 @@ class V2SecondhandPolicyControllerTest {
     }
 
     @Test
-    @DisplayName("GET credit-score：数据不足时 sufficientData=false，前端据此显示占位文案")
-    void creditScoreInsufficient() throws Exception {
-        when(credit.scoreOf(any())).thenReturn(new SecondhandCreditApplicationService.CreditScoreView(
-                PublicId.random(), 100, false, null));
-
+    @DisplayName("二手信用分接口已下线，不再对外提供独立信用分")
+    void creditScoreEndpointIsRemoved() throws Exception {
         mvc.perform(get("/api/v2/secondhand/credit-score")
                         .header("Authorization", "Bearer seller-token"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.score").value(100))
-                .andExpect(jsonPath("$.sufficientData").value(false));
+                .andExpect(status().isNotFound());
     }
 
     @Test

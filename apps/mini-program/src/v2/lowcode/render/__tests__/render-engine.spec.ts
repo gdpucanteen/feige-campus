@@ -33,7 +33,7 @@ describe('normalizeLowcodeStyle', () => {
       undefined,
     )
     expect(issues).toEqual([])
-    expect(style).toMatchObject({ width: '100%', height: '360rpx', padding: '12rpx', margin: '50%' })
+    expect(style).toMatchObject({ width: '100%', height: 'calc(360 * var(--feige-rpx))', padding: 'calc(12 * var(--feige-rpx))', margin: '50%' })
   })
 
   it('token 颜色经主题表解析', () => {
@@ -46,14 +46,14 @@ describe('normalizeLowcodeStyle', () => {
     const { style, issues } = normalizeLowcodeStyle({ color: 'token:missing', fontSize: 28 } as never, {})
     expect(style.color).toBeUndefined()
     // 字号跟随全局字体缩放（与组件内 calc(...) 同源），防止端上双字号混排
-    expect(style['font-size']).toBe('calc(28rpx * var(--feige-font-scale, 1))')
+    expect(style['font-size']).toBe('calc(28 * var(--feige-rpx) * var(--feige-font-scale, 1))')
     expect(issues).toHaveLength(1)
     expect(issues[0]).toContain('missing')
   })
 
   it('borderWidth + borderColor 组合为 border 简写；缺 borderColor 产出 issue', () => {
     const ok = normalizeLowcodeStyle({ borderWidth: 2, borderColor: '#dddddd' } as never, undefined)
-    expect(ok.style.border).toBe('2rpx solid #dddddd')
+    expect(ok.style.border).toBe('calc(2 * var(--feige-rpx)) solid #dddddd')
 
     const bad = normalizeLowcodeStyle({ borderWidth: 2 } as never, undefined)
     expect(bad.style.border).toBeUndefined()
@@ -66,17 +66,17 @@ describe('normalizeLowcodeStyle', () => {
       undefined,
     )
     expect(style).toMatchObject({
-      opacity: '0.8', overflow: 'hidden', 'font-weight': 'bold', 'text-align': 'center', 'border-radius': '16rpx',
+      opacity: '0.8', overflow: 'hidden', 'font-weight': 'bold', 'text-align': 'center', 'border-radius': 'calc(16 * var(--feige-rpx))',
     })
   })
 
   it('3.2 自由坐标：left/top 归一并自动注入 position:absolute（仅 left 也注入）', () => {
     const both = normalizeLowcodeStyle({ left: '120px', top: 88 } as never, undefined)
-    expect(both.style).toMatchObject({ left: '120px', top: '88rpx', position: 'absolute' })
+    expect(both.style).toMatchObject({ left: '120px', top: 'calc(88 * var(--feige-rpx))', position: 'absolute' })
     expect(both.issues).toEqual([])
 
     const onlyLeft = normalizeLowcodeStyle({ left: 24 } as never, undefined)
-    expect(onlyLeft.style).toMatchObject({ left: '24rpx', position: 'absolute' })
+    expect(onlyLeft.style).toMatchObject({ left: 'calc(24 * var(--feige-rpx))', position: 'absolute' })
 
     const none = normalizeLowcodeStyle({ width: 100 } as never, undefined)
     expect(none.style.position).toBeUndefined()
@@ -91,7 +91,7 @@ describe('computeNodeView', () => {
     )
     expect(view.status).toBe('ok')
     expect(view.manifest?.componentType).toBe('text')
-    expect(view.style.height).toBe('100rpx')
+    expect(view.style.height).toBe('calc(100 * var(--feige-rpx))')
     expect(IMPLEMENTED_COMPONENT_TYPES.has('text')).toBe(true)
   })
 
@@ -158,9 +158,9 @@ describe('computeNodeView', () => {
     )
     expect(view.status).toBe('ok')
     expect(view.manifest?.componentType).toBe('address-picker')
-    expect(view.style['font-size']).toBe('calc(26rpx * var(--feige-font-scale, 1))')
+    expect(view.style['font-size']).toBe('calc(26 * var(--feige-rpx) * var(--feige-font-scale, 1))')
     expect(view.style.width).toBe('100%')
-    expect(view.style.margin).toBe('16rpx')
+    expect(view.style.margin).toBe('calc(16 * var(--feige-rpx))')
     expect(IMPLEMENTED_COMPONENT_TYPES.has('address-picker')).toBe(true)
   })
 

@@ -4,21 +4,58 @@
       <template #header>
         <div class="v2-content-review__bar">
           <span class="v2-content-review__title">{{ t('admin.v2.contentReview.title') }}</span>
-          <el-select v-model="stateFilter" class="v2-content-review__select"
-                     :placeholder="t('admin.v2.common.allStates')">
-            <el-option :label="t('admin.v2.common.allStates')" value="" />
-            <el-option v-for="value in CONTENT_STATE_DOMAIN" :key="value" :value="value"
-                       :label="contentStateText(value)" />
-          </el-select>
-          <!-- 置顶筛选（2026-10-17 增强）：pinned 参数契约未登记，本地筛已加载行，localNote 已说明。 -->
-          <el-select v-model="pinnedFilter" class="v2-content-review__select"
-                     :placeholder="t('admin.v2.contentReview.allPinned')">
-            <el-option :label="t('admin.v2.contentReview.allPinned')" value="" />
-            <el-option :label="t('admin.v2.contentReview.pinnedOnly')" value="pinned" />
-            <el-option :label="t('admin.v2.contentReview.unpinnedOnly')" value="unpinned" />
-          </el-select>
-          <el-checkbox v-model="reviewOnly">{{ t('admin.v2.contentReview.reviewOnly') }}</el-checkbox>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+        </div>
+        <!-- 状态筛选改按钮排（2026-11-28 运营反馈）：下拉框要两次点击才换一个状态，
+             运营在待审/已删之间来回跳时按钮一击直达。state 是服务端参数，点击即查；
+             reviewOnly 复选框退役——它与「待审核」语义完全重合（契约注：reviewOnly ≡ state=UNDER_REVIEW），
+             两套入口等于两处口径。 -->
+        <div class="v2-content-review__filters" data-test="state-filter-row">
+          <el-radio-group v-model="stateFilter" size="small">
+            <el-radio-button value="">{{ t('admin.v2.common.allStates') }}</el-radio-button>
+            <el-radio-button v-for="value in CONTENT_STATE_DOMAIN" :key="value" :value="value"
+                             :data-test="`state-${value}`">{{ contentStateText(value) }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <!-- 置顶/类型/机审三行均为本地筛（契约未登记对应查询参数），沿用置顶筛选的
+             「发参数+本地筛+localNote 如实说明」三件套口径；服务端登记后删本地谓词即切回。 -->
+        <div class="v2-content-review__filters">
+          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.allPinned') }}</span>
+          <el-radio-group v-model="pinnedFilter" size="small">
+            <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
+            <el-radio-button value="pinned">{{ t('admin.v2.contentReview.pinnedOnly') }}</el-radio-button>
+            <el-radio-button value="unpinned">{{ t('admin.v2.contentReview.unpinnedOnly') }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="v2-content-review__filters">
+          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.kindLabel') }}</span>
+          <el-radio-group v-model="kindFilter" size="small">
+            <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
+            <el-radio-button v-for="value in ADMIN_CONTENT_KIND_DOMAIN" :key="value" :value="value">
+              {{ contentKindText(value) }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="v2-content-review__filters">
+          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.machineLabel') }}</span>
+          <el-radio-group v-model="machineFilter" size="small">
+            <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
+            <el-radio-button value="RISKY">{{ t('admin.v2.contentReview.machineRisky') }}</el-radio-button>
+            <el-radio-button value="ERROR">{{ t('admin.v2.contentReview.machineError') }}</el-radio-button>
+            <el-radio-button value="PASS">{{ t('admin.v2.contentReview.machinePass') }}</el-radio-button>
+            <el-radio-button value="NONE">{{ t('admin.v2.contentReview.machineNone') }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="v2-content-review__filters">
+          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.authorFilterLabel') }}</span>
+          <el-input v-model="authorFilter" class="v2-content-review__author-input" size="small"
+                    :placeholder="t('admin.v2.contentReview.authorFilterPlaceholder')" clearable />
+          <el-button size="small" :disabled="list.busy.value" @click="applyAuthorFilter">
+            {{ t('admin.v2.common.confirm') }}
+          </el-button>
+          <el-button v-if="appliedAuthorFilter !== ''" size="small" link type="primary" @click="clearAuthorFilter">
+            {{ t('admin.v2.common.clear') }}
+          </el-button>
         </div>
       </template>
 
@@ -47,7 +84,7 @@
             @click="openBatchDialog(action.action)"
           >{{ action.label }}</el-button>
         </div>
-        <el-table :data="list.rows.value" :fit="true" class="v2-content-review__table" @selection-change="onSelectionChange">
+        <el-table :data="list.pagedRows.value" :fit="true" class="v2-content-review__table" @selection-change="onSelectionChange">
           <!-- 2026-11-13：15 列最小合计 1996 对 1082，1440 屏横滚近 900px，作者/机审/SLA/租户/时间全被推出视口。
                按「一条内容要看的四组事实」合并成 8 列：内容、状态、作者/租户、机审/SLA、可见/举报、送审/创建。
                合并只改排版不删事实：类型、短 ID、认证、举报数、创建时间仍在行内，完整值挂 title/tooltip。 -->
@@ -141,10 +178,10 @@
               <!-- 破坏性动作（强制删除/恢复）与其余标志位动作收进下拉：
                    面上只留「查看正文 + 通过/驳回」这类高频处置，避免固定列盖住中间事实列。 -->
               <el-dropdown
-                v-if="overflowActions(asRow(row)).length > 0"
+                v-if="overflowActions(asRow(row)).length > 0 || asRow(row).state === 'PUBLISHED'"
                 trigger="click"
                 :disabled="list.busy.value"
-                @command="rowCommand(asRow(row))"
+                @command="(command: string) => rowCommand(asRow(row))(command)"
               >
                 <el-button link size="small">{{ t('admin.v2.common.moreActions') }}</el-button>
                 <template #dropdown>
@@ -155,6 +192,9 @@
                       :command="action"
                       :class="{ 'v2-content-review__dropdown-danger': action === 'DELETE' }"
                     >{{ actionLabel(action) }}</el-dropdown-item>
+                    <el-dropdown-item v-if="asRow(row).state === 'PUBLISHED'" command="__ENGAGEMENT_ADJUST">
+                      {{ t('admin.v2.comments.adjustCount') }}
+                    </el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -163,9 +203,17 @@
           </el-table-column>
         </el-table>
 
-        <div v-if="list.hasMore.value" class="v2-content-review__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
-        </div>
+        <!-- 页码式翻页条（2026-11-28）：每页条数 10~100 + 上一页/下一页；越过已加载末端自动续拉。
+             page/limit 同步进 URL 查询串，浏览器刷新后回到原页（运营反馈：刷新不许跳回第一页）。 -->
+        <CursorPager
+          :page="list.page.value"
+          :limit="list.limit.value"
+          :loaded-count="list.loadedCount.value"
+          :has-more="list.hasMore.value"
+          :loading="list.busy.value"
+          @update:page="onPageChange"
+          @update:limit="onLimitChange"
+        />
       </template>
     </el-card>
 
@@ -215,11 +263,54 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="bodyVisible" :title="t('admin.v2.contentReview.bodyDrawer')" size="560px">
+    <el-dialog v-model="engagementAdjustmentVisible" :close-on-click-modal="false"
+               :title="t('admin.v2.comments.adjustCount')" width="560px"
+               @closed="engagementFocus.restore">
+      <p class="v2-content-review__dialog-fact">
+        {{ t('admin.v2.comments.countFacts', {
+          actual: engagementForm.actualReactionCount,
+          displayed: engagementForm.reactionCount,
+        }) }}
+      </p>
+      <el-form v-loading="engagementLoading">
+        <el-form-item :label="t('admin.v2.comments.adjustmentValue')">
+          <el-input-number v-model="engagementForm.adjustment" :step="1" :precision="0" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.comments.reason')">
+          <el-input v-model="engagementReason" type="textarea" :rows="3" maxlength="500"
+                    :placeholder="t('admin.v2.comments.reasonPlaceholder')" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="engagementSaving" @click="engagementAdjustmentVisible = false">
+          {{ t('admin.v2.common.cancel') }}
+        </el-button>
+        <el-button type="primary" :loading="engagementSaving"
+                   :disabled="engagementLoading || engagementReason.trim().length < 2" @click="confirmEngagementAdjustment">
+          {{ t('admin.v2.comments.saveAdjustment') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="bodyVisible" :title="t('admin.v2.contentReview.bodyDrawer')" size="min(880px, 92vw)">
       <p class="v2-content-review__dialog-fact">
         {{ t('admin.v2.contentReview.dialogContent') }} {{ bodyRow?.id }} ·
         {{ t('admin.v2.contentReview.dialogSubmitted') }} {{ formatRfc3339(bodyRow?.createdAt) || t('admin.v2.common.notRecorded') }}
       </p>
+      <!-- 抽屉内直接处置（2026-11-28）：此前正文可看、动作却在列表行上——"看着正文做决定"
+           的路径被打断。动作集与行上同一张状态表（actionsFor 同源），提交走同一个
+           openAction 弹窗（理由/通知作者闸不重复造）。deep-link 打开（无行上下文）时
+           moderationState 也随详情下发，动作集照算。 -->
+      <div v-if="bodyModerationActions.length > 0" class="v2-content-review__drawer-actions" data-test="drawer-actions">
+        <el-button
+          v-for="action in bodyModerationActions"
+          :key="action"
+          size="small"
+          :type="buttonType(action)"
+          :disabled="list.busy.value"
+          @click="openBodyAction(action)"
+        >{{ actionLabel(action) }}</el-button>
+      </div>
       <p v-if="bodyLoading" class="v2-content-review__note">{{ t('admin.v2.common.loading') }}</p>
       <p v-else-if="bodyError" class="v2-content-review__phase--error">{{ bodyError }}</p>
       <template v-else>
@@ -267,8 +358,10 @@
                 </p>
               </div>
             </div>
-            <!-- D7 一键处置：真实 authorId 在手（揭示回执带出）才给禁言/拉黑，提交走既有端点（MFA + 理由必填） -->
-            <div class="v2-content-review__sanction-bar">
+            <!-- D7 一键处置：真实 authorId 在手（揭示回执带出）才给禁言/拉黑，提交走既有端点（MFA + 理由必填）。
+                 按钮同时受 users.act 权限门：本页权限是 forum.contents，端点要求 users.act，
+                 没有该权限的管理员点下去只会吃 403，不如不摆出来。 -->
+            <div v-if="canSanction" class="v2-content-review__sanction-bar">
               <el-button size="small" type="warning" plain :disabled="sanctionSubmitting"
                          data-test="sanction-mute" @click="openSanction('MUTE')">{{ t('admin.v2.users.actionMute') }}</el-button>
               <el-button size="small" type="danger" plain :disabled="sanctionSubmitting"
@@ -309,6 +402,9 @@
                     <span v-if="personaName(item) !== ''" class="v2-content-review__anon-name">{{ personaName(item) }}</span>
                   </template>
                   {{ t('admin.v2.contentReview.commentAuthor', { id: item.authorId.slice(0, 8) }) }}
+                  <!-- 楼中楼作者同样可点（2026-11-28）：治理动线"从任何楼层点人 → 档案"不断链。 -->
+                  <el-link type="primary" :underline="false" class="v2-content-review__comment-author-link"
+                           :title="item.authorId" @click="goCommentAuthor(item.authorId)">{{ t('admin.v2.contentReview.commentAuthorProfile') }}</el-link>
                   <el-tag v-if="item.anonymous" size="small" type="info">
                     {{ t('admin.v2.contentReview.commentAnonymous') }}
                   </el-tag>
@@ -334,11 +430,45 @@
             </div>
           </template>
         </div>
+        <!-- 处置记录（2026-11-28）：已删/已折叠的帖子必须能回答"谁、何时、什么理由、人为还是机审"。
+             数据源 = GET /admin/audit-logs?targetType=content&targetId=…（按目标列出所有操作者的行）；
+             机审结论不写 operation_audit（它随发布流落 content.review），行上的机审标签即机审事实，
+             删除动作恒为人工（机审只自动通过/转人工，从不删除）。 -->
+        <div class="v2-content-review__history">
+          <div class="v2-content-review__comments-head">
+            <h4 class="v2-content-review__comments-title">{{ t('admin.v2.contentReview.historyTitle') }}</h4>
+            <el-tag v-if="!historyLoading && !historyError" size="small" type="info">
+              {{ t('admin.v2.contentReview.commentsCount', { n: history.length }) }}
+            </el-tag>
+          </div>
+          <p v-if="historyLoading" class="v2-content-review__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="historyError" class="v2-content-review__phase--error">{{ historyError }}</p>
+          <el-empty v-else-if="history.length === 0" :description="t('admin.v2.contentReview.historyEmpty')" :image-size="48" />
+          <template v-else>
+            <div v-for="entry in history" :key="entry.id" class="v2-content-review__history-row">
+              <div class="v2-content-review__history-meta">
+                <el-tag size="small" :type="historyActionTag(entry.action)">{{ historyActionText(entry.action) }}</el-tag>
+                <span>{{ formatRfc3339(entry.occurredAt) || '—' }}</span>
+                <span :title="entry.actorId">{{ t('admin.v2.contentReview.historyOperator', { id: entry.actorId.slice(0, 8) }) }}</span>
+                <el-tag v-if="entry.state === 'DENIED'" size="small" type="warning">{{ t('admin.v2.contentReview.historyDenied') }}</el-tag>
+              </div>
+              <p v-if="entry.reason" class="v2-content-review__history-reason">{{ entry.reason }}</p>
+            </div>
+          </template>
+        </div>
         <!-- 媒体可见（论坛 B1.5）：带图违规内容必须能人工复核图片；地址按请求短时效签发 -->
-        <div v-if="bodyRow?.media?.length" class="v2-content-review__media">
+        <p v-if="!canViewMedia && bodyRow?.media?.length" class="v2-content-review__media-gate" data-test="media-gate">
+          {{ t('admin.v2.common.mediaGateTip') }}
+        </p>
+        <div v-else-if="bodyRow?.media?.length" class="v2-content-review__media">
           <el-image v-for="item in bodyRow.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
                     :preview-src-list="[item.url]" hide-on-click-modal
-                    class="v2-content-review__media-item" />
+                    class="v2-content-review__media-item">
+            <!-- 短时效签名 URL 在抽屉里坐一会儿就可能过期：加载失败必须可见，不能假装没配图 -->
+            <template #error>
+              <div class="v2-content-review__media-error">{{ t('admin.v2.contentReview.mediaLoadFailed') }}</div>
+            </template>
+          </el-image>
         </div>
       </template>
     </el-drawer>
@@ -411,25 +541,32 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { getAdminContent, listAdminContents, listAdminContentComments, moderateContent, batchModerateContents,
-  revealContentAuthorIdentity, muteUser, blacklistUser, adminDeleteComment } from '../../api/admin'
-import type { AdminContentDetail, AdminCommentRow, AdminContentAuthorIdentity } from '../../api/admin'
+  revealContentAuthorIdentity, muteUser, blacklistUser, adminDeleteComment, listAuditLogs,
+  getContentReactionAdjustment, setContentReactionAdjustment } from '../../api/admin'
+import type { AdminContentDetail, AdminCommentRow, AdminContentAuthorIdentity, AuditLog } from '../../api/admin'
 import { anonNameOr, anonymousAvatarSrc, isAnonAuthor } from '../shared/anonymous-display'
 import type { AnonAuthorLike } from '../shared/anonymous-display'
 import {
+  ADMIN_CONTENT_KIND_DOMAIN,
   CONTENT_STATE_DOMAIN,
+  actionReceiptStateText,
   contentKindText,
+  contentMachineDecisionTag,
+  contentMachineDecisionText,
   contentStateTag,
   contentStateText,
   formatRfc3339,
-  machineDecisionText,
   maskedOrDash,
   verificationStatusText,
 } from '../shared/format'
 import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
+import CursorPager from '../shared/CursorPager.vue'
 import { useCursorList } from '../shared/useCursorList'
+import { usePermissions } from '../../shared/permissions'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -437,7 +574,13 @@ type Schemas = components['schemas']
 type AuthorWithRealIdentity = Schemas['AdminContentRecord']['author']
 type ContentRow = Omit<Schemas['AdminContentRecord'], 'author'> & { author?: AuthorWithRealIdentity }
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
-type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean; pinned?: boolean }
+type ContentListFilter = {
+  state?: Schemas['AdminContentState']
+  pinned?: boolean
+  kind?: string
+  machine?: string
+  authorId?: string
+}
 
 const { t } = useI18n()
 
@@ -487,6 +630,12 @@ const FLAGGABLE_STATES: readonly Schemas['AdminContentState'][] = ['UNDER_REVIEW
 
 const route = useRoute()
 
+/** 处置弹窗焦点归还（2026-11-28）：从「更多操作」下拉进来，关掉后焦点回到触发按钮，
+ *  键盘动线不断、也杜绝关闭瞬间焦点落 body 引起的重渲染闪动。 */
+const actionFocus = useDialogFocusReturn()
+/** 互动数修正弹窗的焦点归还（与行操作弹窗分开记触发点）。 */
+const engagementFocus = useDialogFocusReturn()
+
 /**
  * 深链收窄：运营概况的「内容待审核 / 已超SLA」两枚计数卡带 `?state=`。
  * 白名单向域本身要（CONTENT_STATE_DOMAIN），不另抄一份枚举；域外一律当"没带"——
@@ -502,11 +651,13 @@ function stateFromQuery(): string {
 
 const stateFilter = ref(stateFromQuery())
 /**
- * 切片三把 state/reviewOnly 接进 SQL 之后，能力登记表里那条 `GET /api/v2/admin/contents#state`
- * 已整条删除 ⇒ state/reviewOnly 走服务端，本页不为它们挂本地谓词。
- * 置顶筛选（2026-10-17 增强）是唯一例外：`pinned` 查询参数契约还没登记，参数已随 filter 快照
- * 发出（服务端默认忽略未登记查询串），在接通前只能在已加载行上按行上的 pinned 标志本地筛，
- * localLabel 如实说明这一点。「加精/精选」标志契约里尚不存在，因此本页不提供该筛选选项。
+ * 筛选口径（2026-11-28 按钮排化）：
+ *  - state 走服务端（`GET /api/v2/admin/contents#state` 在 SQL 里），按钮一击直达。
+ *    reviewOnly 复选框退役：契约注明 reviewOnly ≡ state=UNDER_REVIEW，两套入口两处口径。
+ *  - pinned / kind / machine 三维契约未登记查询参数，沿用置顶筛选的既有三件套：
+ *    参数照发（服务端默认忽略未登记查询串）+ 本地谓词 + localLabel 如实说明；
+ *    服务端登记后删掉对应本地分支即切回服务端筛选。
+ *  - authorId 走服务端（V69 已下推 SQL），输完显式确认，避免每敲一个字符打一次列表。
  */
 const REVIEW_ACTIONS: readonly ContentAction[] = ['APPROVE', 'REJECT']
 
@@ -514,29 +665,57 @@ function isReviewAction(action: ContentAction | null): boolean {
   return action !== null && REVIEW_ACTIONS.includes(action)
 }
 
-const reviewOnly = ref(false)
-
 /** 置顶筛选：'' = 全部 / 'pinned' = 仅置顶 / 'unpinned' = 仅未置顶。 */
 const pinnedFilter = ref<'' | 'pinned' | 'unpinned'>('')
 
+/** 类型筛选：'' = 全部；值域 = 契约 AdminContentKind（与管理端 kind 文案同一张表）。 */
+const kindFilter = ref('')
+
+/** 机审筛选：'' = 全部 / RISKY / ERROR / PASS / NONE(未扫描)。 */
+const machineFilter = ref<'' | 'RISKY' | 'ERROR' | 'PASS' | 'NONE'>('')
+
+/** 作者筛选：输入框是草稿，确认后才进查询（appliedAuthorFilter 是真正下发的那枚）。 */
+const authorFilter = ref('')
+const appliedAuthorFilter = ref('')
+
 const list = useCursorList<ContentRow, ContentListFilter>({
-  // 整传 query（非新鲜对象）：pinned 这枚额外可选参数随之发出，服务端默认忽略未登记查询串；
-  // 契约补 pinned 参数后无需改这里，下面的本地谓词删掉即可切回服务端筛选。
+  // 整传 query（非新鲜对象）：pinned/kind 等额外可选参数随之发出，服务端默认忽略未登记查询串；
+  // 契约补参数后无需改这里，对应的本地谓词删掉即可切回服务端筛选。
   fetchPage: (query) => listAdminContents(query),
   filter: () => ({
     state: (stateFilter.value || undefined) as Schemas['AdminContentState'] | undefined,
-    reviewOnly: reviewOnly.value || undefined,
     pinned: pinnedFilter.value === '' ? undefined : pinnedFilter.value === 'pinned',
+    kind: kindFilter.value || undefined,
+    machine: machineFilter.value || undefined,
+    authorId: appliedAuthorFilter.value || undefined,
   }),
   local: (row, filter) => {
-    if (filter.pinned === undefined) return true
-    return filter.pinned ? Boolean(row.pinned) : !row.pinned
+    if (filter.pinned !== undefined && Boolean(row.pinned) !== filter.pinned) return false
+    if (filter.kind !== undefined && row.kind !== filter.kind) return false
+    if (filter.machine === 'NONE' && row.machineDecision) return false
+    if (filter.machine !== undefined && filter.machine !== 'NONE' && row.machineDecision !== filter.machine) return false
+    return true
   },
   localLabel: t('admin.v2.contentReview.localFilterNote'),
 })
 
 function asRow(row: unknown): ContentRow {
   return row as ContentRow
+}
+
+/** 作者筛选确认/清除：UUIDv7 形状校验交给服务端（非法值 400 明说），这里不抄第二份正则。 */
+function applyAuthorFilter(): void {
+  const trimmed = authorFilter.value.trim()
+  if (trimmed === appliedAuthorFilter.value) return
+  appliedAuthorFilter.value = trimmed
+  void list.reload()
+}
+
+function clearAuthorFilter(): void {
+  authorFilter.value = ''
+  if (appliedAuthorFilter.value === '') return
+  appliedAuthorFilter.value = ''
+  void list.reload()
 }
 
 /** 36 位内容 UUID 缩到 13 字符，全值挂 title；识别靠短值，取证/复制进详情。 */
@@ -555,7 +734,7 @@ function authorMeta(row: ContentRow): string {
  * 改筛选条件就重取：服务端筛选生效后，"沿用已加载的那几行再本地过一遍"是另一种假象——
  * 下一页的游标是在旧条件下排出来的，拿它配新条件会跳行或重复。
  */
-watch([stateFilter, reviewOnly, pinnedFilter], () => void list.reload())
+watch([stateFilter, pinnedFilter, kindFilter, machineFilter], () => void list.reload())
 
 // ---------- 批量处置（POST /admin/content/batch-action） ----------
 // 表格多选 + 批量删除/恢复/置顶/取消置顶；提交打到 admin.ts 的 batchModerateContents。
@@ -591,6 +770,12 @@ function openBatchDialog(action: ContentAction): void {
 async function confirmBatch(): Promise<void> {
   const ids = selectedRows.value.map((row) => row.contentId)
   if (ids.length === 0) return
+  // 契约 AdminContentBatchActionRequest.ids maxItems=100：跨页加载后选区可能超过上限，
+  // 与其等一轮注定 400 的服务端往返，不如在提交前把住并明示上限。
+  if (ids.length > 100) {
+    ElMessage.warning(t('admin.v2.contentReview.batchTooMany', { max: 100 }))
+    return
+  }
   const text = batchReason.value.trim()
   if (text.length < 2) {
     ElMessage.warning(t('admin.v2.contentReview.reasonTooShort'))
@@ -654,6 +839,10 @@ function overflowActions(row: ContentRow): readonly ContentAction[] {
 /** 下拉命令只接受登记过的内容动作，未知 command 不误开处置弹窗。 */
 function rowCommand(row: ContentRow): (command: string) => void {
   return (command: string) => {
+    if (command === '__ENGAGEMENT_ADJUST') {
+      void openEngagementAdjustment(row)
+      return
+    }
     if (!(command in ACTION_LABEL_KEY)) return
     openAction(row, command as ContentAction)
   }
@@ -693,31 +882,69 @@ function authorName(row: ContentRow): string {
 
 const router = useRouter()
 
-/** 行作者跳用户档案：author 快照在场才给链接；跳转失败不打断审核台本身。 */
+/** 行作者跳用户档案：author 快照在场才给链接；跳转失败不打断审核台本身。
+ *  keep-alive 会缓存本页实例：跳走前必须把正文抽屉关掉，否则它叠在目标页上不消失。 */
 function goAuthor(row: ContentRow): void {
   const authorId = row.author?.authorId
   if (!authorId) return
+  bodyVisible.value = false
   void router.push({ path: '/v2/users', query: { userId: authorId } })
 }
 
-/** 正文抽屉里的作者跳转：详情视图的 author 是脱敏投影，authorId 可能缺席（masked=true）。 */
+/** 评论区作者跳档案：楼中楼回复的作者ID同样是治理动线"从任何楼层点人 → 档案"的入口，不因"匿名/真实"分叉。 */
+function goCommentAuthor(authorId: string): void {
+  if (!authorId) return
+  bodyVisible.value = false
+  void router.push({ path: '/v2/users', query: { userId: authorId } })
+}
+
+/** 正文抽屉里的作者跳转：详情视图的 author 是脱敏投影，authorId 可能缺席（masked=true）。
+ *  与 goAuthor 同理：跳走前关抽屉（keep-alive 缓存页面实例，抽屉不会自己消失）。 */
 function goBodyAuthor(detail: AdminContentDetail): void {
   const authorId = detail.author?.authorId
   if (!authorId) return
+  bodyVisible.value = false
   void router.push({ path: '/v2/users', query: { userId: authorId } })
 }
 
-// ---------- 机审结论（V69）：PASS 自动结案 / REVIEW 转人工 / BLOCK 命中拦截 ----------
+// ---------- 抽屉内直接处置（2026-11-28）：看着正文做处置，不用先关抽屉 ----------
+
+/** 抽屉打开的是哪一行（或深链无行）：动作集与刷新回填都按它算。 */
+const bodySourceRow = ref<ContentRow | null>(null)
+
+/** 详情下发 moderationState（契约必发格）：抽屉动作集与列表行同一张状态表算出，口径不分叉。 */
+const bodyModerationActions = computed<readonly ContentAction[]>(() => {
+  const detail = bodyRow.value
+  if (!detail) return []
+  return actionsFor({
+    contentId: detail.id,
+    state: detail.moderationState,
+    pinned: detail.pinned,
+    collapsed: detail.collapsed,
+  } as ContentRow)
+})
+
+/** 抽屉动作按钮：合成行交给既有 openAction（理由/通知作者弹窗同源），处置成功后抽屉内自刷新。 */
+function openBodyAction(action: ContentAction): void {
+  const detail = bodyRow.value
+  if (!detail) return
+  bodySourceRow.value = {
+    contentId: detail.id,
+    state: detail.moderationState,
+    pinned: detail.pinned,
+    collapsed: detail.collapsed,
+  } as ContentRow
+  openAction(bodySourceRow.value, action)
+}
+
+// ---------- 机审结论（V69）：内容域词表 PASS/RISKY/ERROR，与媒体队列的 PASS/REVIEW/BLOCK 同形不同源 ----------
 
 function machineText(value: string | undefined): string {
-  return machineDecisionText(value)
+  return contentMachineDecisionText(value)
 }
 
 function machineTag(value: string | undefined): TagType {
-  if (value === 'PASS') return 'success'
-  if (value === 'REVIEW') return 'warning'
-  if (value === 'BLOCK') return 'danger'
-  return 'info'
+  return contentMachineDecisionTag(value)
 }
 
 // ---------- 审核时限（V69 SLA）：进入 UNDER_REVIEW 起 4 小时，出审即清空 ----------
@@ -822,12 +1049,17 @@ async function revealRealIdentity(): Promise<void> {
   const contentId = bodyRow.value?.id
   if (!contentId || realIdentityLoading.value) return
   realIdentityLoading.value = true
+  // P1 竞态修复：揭示在途时切到别的行，慢回来的 PII 绝不允许挂到当前行下面
+  // （否则禁言/拉黑按钮会对着另一个人的 authorId 动手）。
+  const seq = bodyRequestSeq
   try {
-    realIdentity.value = await revealContentAuthorIdentity(contentId)
+    const identity = await revealContentAuthorIdentity(contentId)
+    if (seq !== bodyRequestSeq) return
+    realIdentity.value = identity
   } catch (cause) {
-    ElMessage.error(describeActionFailure(cause))
+    if (seq === bodyRequestSeq) ElMessage.error(describeActionFailure(cause))
   } finally {
-    realIdentityLoading.value = false
+    if (seq === bodyRequestSeq) realIdentityLoading.value = false
   }
 }
 
@@ -846,6 +1078,15 @@ const sanctionDurationMinutes = ref(60)
 const sanctionReason = ref('')
 const sanctionOtpCode = ref('')
 const sanctionSubmitting = ref(false)
+
+// D7 处置按钮与端点权限解耦修正：本页挂的是 forum.contents，端点吃 users.act ——
+// 没有该权限点的管理员看着按钮点下去只会吃 403，不如按有效权限点把按钮藏掉
+// （权限未加载时按可见渲染，与全站 fail-open 口径一致；服务端仍是终审）。
+const { has: hasPermission } = usePermissions()
+const canSanction = computed(() => hasPermission('users.act'))
+// 媒体预览同口径：短时效签名地址端点在 /admin/media/** 下统一吃 media.review；
+// 没有该权限点的审核员看图只会整区静默失败，提前按权限点给出说明（fail-open 同全站口径）。
+const canViewMedia = computed(() => hasPermission('media.review'))
 /** 成功回执连同动作一起留在面板上（失败为 null）：处置是落了 operation_audit 的事实，要让后来者看见。 */
 const sanctionApplied = ref<{ kind: SanctionKind; receipt: Schemas['AdminActionReceipt'] } | null>(null)
 
@@ -886,6 +1127,7 @@ async function refreshBodyDetail(): Promise<void> {
     if (seq !== bodyRequestSeq) return
     bodyRow.value = detail
     void loadComments(contentId)
+    void loadHistory(contentId)
   } catch (cause) {
     // 刷新失败不打断成功态（处置回执已在手），只如实提示重读失败
     if (seq === bodyRequestSeq) ElMessage.warning(describeActionFailure(cause))
@@ -931,14 +1173,18 @@ async function openBody(row: { contentId: string }): Promise<void> {
   bodyError.value = ''
   bodyRow.value = null
   realIdentity.value = null
+  realIdentityLoading.value = false
   sanctionApplied.value = null
   resetComments()
+  history.value = []
+  historyError.value = ''
   try {
     const detail = await getAdminContent(row.contentId, { skipCache: true })
     // 已被更新的请求取代（又点了别的行 / 深链变化）：整包丢弃，不覆盖当前行。
     if (seq !== bodyRequestSeq) return
     bodyRow.value = detail
     void loadComments(row.contentId)
+    void loadHistory(row.contentId)
   } catch (cause) {
     if (seq !== bodyRequestSeq) return
     bodyError.value = describeActionFailure(cause)
@@ -959,21 +1205,35 @@ const deleteCommentErrorText = ref('')
 
 async function onDeleteComment(row: AdminCommentRow): Promise<void> {
   if (deletingCommentId.value) return
-  const reason = window.prompt(t('admin.v2.contentReview.commentDeleteReason'))
-  if (reason === null) return
-  const trimmed = reason.trim()
-  if (!trimmed) return
+  // window.prompt 两处不合规：无 maxlength（契约 reason 2..500 在客户端完全没闸住）、
+  // 失败分支把服务端错误吞成通用文案。改 ElMessageBox.prompt 把住边界并透传失败。
+  let trimmed: string
+  try {
+    const result = await ElMessageBox.prompt(
+      t('admin.v2.contentReview.commentDeleteReason'),
+      t('admin.v2.contentReview.commentDelete'),
+      {
+        confirmButtonText: t('admin.v2.common.confirm'),
+        cancelButtonText: t('admin.v2.common.cancel'),
+        inputPattern: /^[\s\S]{2,500}$/,
+        inputErrorMessage: t('admin.v2.contentReview.commentDeleteReasonBounds'),
+      },
+    )
+    trimmed = String(result.value ?? '').trim()
+  } catch {
+    return // 管理员取消输入：与其它 prompt 取消路径同语义，不发请求。
+  }
   deletingCommentId.value = row.commentId
   deleteCommentError.value = ''
   deleteCommentErrorText.value = ''
   try {
     await adminDeleteComment(row.commentId, trimmed)
     row.status = 'DELETED'
-    row.body = '[评论已删除]'
+    row.body = t('admin.v2.contentReview.commentBodyDeleted')
     ElMessage.success(t('admin.v2.contentReview.commentDeleteDone'))
-  } catch {
+  } catch (cause) {
     deleteCommentError.value = row.commentId
-    deleteCommentErrorText.value = t('admin.v2.contentReview.commentDeleteFailed')
+    deleteCommentErrorText.value = describeActionFailure(cause)
   } finally {
     deletingCommentId.value = ''
   }
@@ -1018,6 +1278,59 @@ function loadMoreComments(): void {
   void loadComments(contentId, commentsNextCursor.value)
 }
 
+// ---------- 处置记录（2026-11-28）：按目标查 operation_audit ----------
+
+const history = ref<AuditLog[]>([])
+const historyLoading = ref(false)
+const historyError = ref('')
+let historyRequestSeq = 0
+
+/** 内容处置动作码 → 文案：复用动作标签表，未登记的码原样显示（不编造）。 */
+const HISTORY_ACTION_KEY: Record<string, string> = {
+  CONTENT_APPROVE: 'admin.v2.contentReview.approve',
+  CONTENT_REJECT: 'admin.v2.contentReview.reject',
+  CONTENT_TOP: 'admin.v2.contentReview.action.top',
+  CONTENT_UNTOP: 'admin.v2.contentReview.action.untop',
+  CONTENT_FOLD: 'admin.v2.contentReview.action.fold',
+  CONTENT_UNFOLD: 'admin.v2.contentReview.action.unfold',
+  CONTENT_HIDE: 'admin.v2.contentReview.action.delete',
+  CONTENT_FORCE_DELETE: 'admin.v2.contentReview.action.delete',
+  CONTENT_RESTORE: 'admin.v2.contentReview.action.restore',
+  CONTENT_FEATURED: 'admin.v2.contentReview.action.featured',
+  CONTENT_UNFEATURED: 'admin.v2.contentReview.action.unfeatured',
+  CONTENT_AUTHOR_REVEAL: 'admin.v2.contentReview.revealRealIdentity',
+}
+
+function historyActionText(action: string): string {
+  const key = HISTORY_ACTION_KEY[action]
+  return key ? t(key) : action
+}
+
+function historyActionTag(action: string): TagType {
+  if (action === 'CONTENT_RESTORE' || action === 'CONTENT_APPROVE') return 'success'
+  if (action === 'CONTENT_HIDE' || action === 'CONTENT_FORCE_DELETE' || action === 'CONTENT_REJECT') return 'danger'
+  return 'info'
+}
+
+async function loadHistory(contentId: string): Promise<void> {
+  const seq = ++historyRequestSeq
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const page = await listAuditLogs(
+      { targetType: 'content', targetId: contentId, limit: 20 },
+      { skipCache: true },
+    )
+    if (seq !== historyRequestSeq) return
+    history.value = page.items
+  } catch (cause) {
+    if (seq !== historyRequestSeq) return
+    historyError.value = describeActionFailure(cause)
+  } finally {
+    if (seq === historyRequestSeq) historyLoading.value = false
+  }
+}
+
 const COMMENT_STATE_KEY: Record<string, string> = {
   VISIBLE: 'commentStateVisible',
   DELETED: 'commentStateDeleted',
@@ -1059,6 +1372,12 @@ const dialogVisible = ref(false)
 const activeRow = ref<ContentRow | null>(null)
 const activeAction = ref<ContentAction | null>(null)
 const reason = ref('')
+const engagementAdjustmentVisible = ref(false)
+const engagementLoading = ref(false)
+const engagementSaving = ref(false)
+const engagementTarget = ref<ContentRow | null>(null)
+const engagementReason = ref('')
+const engagementForm = ref({ actualReactionCount: 0, adjustment: 0, reactionCount: 0, revision: 0 })
 /** 审核结果是否通知作者：默认发（契约缺省 true），管理员可在通过/拒绝时显式关闭。 */
 const notifyAuthor = ref(true)
 
@@ -1082,11 +1401,69 @@ function applyReasonTemplate(key: string): void {
 
 const dialogTitle = computed(() => `${activeAction.value ? actionLabel(activeAction.value) : ''}`)
 
+async function openEngagementAdjustment(row: ContentRow): Promise<void> {
+  if (row.state !== 'PUBLISHED') {
+    ElMessage.warning(t('admin.v2.contentReview.actionUnavailable'))
+    return
+  }
+  engagementTarget.value = row
+  engagementReason.value = ''
+  engagementFocus.remember()
+  engagementAdjustmentVisible.value = true
+  engagementLoading.value = true
+  try {
+    const value = await getContentReactionAdjustment(row.contentId)
+    engagementForm.value = {
+      actualReactionCount: value.actualReactionCount,
+      adjustment: value.adjustment,
+      reactionCount: value.reactionCount,
+      revision: value.revision,
+    }
+  } catch (error) {
+    engagementAdjustmentVisible.value = false
+    ElMessage.error(describeActionFailure(error))
+  } finally {
+    engagementLoading.value = false
+  }
+}
+
+async function confirmEngagementAdjustment(): Promise<void> {
+  const target = engagementTarget.value
+  const form = engagementForm.value
+  const reasonText = engagementReason.value.trim()
+  if (!target || engagementSaving.value) return
+  if (!Number.isSafeInteger(form.adjustment) || reasonText.length < 2 || reasonText.length > 500) {
+    ElMessage.warning(t('admin.v2.comments.invalidAdjustment'))
+    return
+  }
+  engagementSaving.value = true
+  try {
+    const result = await setContentReactionAdjustment(target.contentId, {
+      adjustment: form.adjustment,
+      expectedRevision: form.revision,
+      reason: reasonText,
+    })
+    engagementForm.value = {
+      actualReactionCount: result.actualReactionCount,
+      adjustment: result.adjustment,
+      reactionCount: result.reactionCount,
+      revision: result.revision,
+    }
+    engagementAdjustmentVisible.value = false
+    ElMessage.success(t('admin.v2.comments.adjustmentSaved', { auditId: result.auditLogId ?? '—' }))
+  } catch (error) {
+    ElMessage.error(describeActionFailure(error))
+  } finally {
+    engagementSaving.value = false
+  }
+}
+
 function openAction(row: ContentRow, action: ContentAction): void {
   if (!actionsFor(row).includes(action)) {
     ElMessage.warning(t('admin.v2.contentReview.actionUnavailable'))
     return
   }
+  actionFocus.remember()
   activeRow.value = row
   activeAction.value = action
   reason.value = ''
@@ -1126,12 +1503,14 @@ async function confirm(): Promise<void> {
   activeRow.value = null
   activeAction.value = null
   ElMessage.success(receiptText(result.value))
+  // 抽屉正开着且处置的就是它：抽屉内自刷新（动作集/状态随之变），列表照常重载。
+  if (bodyVisible.value && bodyRow.value?.id === row.contentId) void refreshBodyDetail()
   await list.reload()
 }
 
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   const audit = receipt.auditLogId ?? ''
-  const parts = [t('admin.v2.contentReview.accepted', { state: receipt.state })]
+  const parts = [t('admin.v2.contentReview.accepted', { state: actionReceiptStateText(receipt.state) })]
   if (receipt.message) parts.push(receipt.message)
   parts.push(audit === ''
     ? t('admin.v2.contentReview.auditMissing')
@@ -1142,7 +1521,9 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
 defineExpose({
   list,
   stateFilter,
-  reviewOnly,
+  pinnedFilter,
+  kindFilter,
+  machineFilter,
   CONTENT_STATE_DOMAIN,
   dialogVisible,
   activeRow,
@@ -1186,6 +1567,11 @@ defineExpose({
   inlineActions,
   overflowActions,
   rowCommand,
+  engagementAdjustmentVisible,
+  engagementForm,
+  engagementReason,
+  openEngagementAdjustment,
+  confirmEngagementAdjustment,
   flagText,
   buttonType,
   authorText,
@@ -1200,7 +1586,6 @@ defineExpose({
   openAction,
   confirm,
   receiptText,
-  pinnedFilter,
   selectedRows,
   onSelectionChange,
   batchDialogVisible,
@@ -1211,8 +1596,44 @@ defineExpose({
   confirmBatch,
 })
 
-onMounted(() => {
-  void list.reload()
+// ---- 翻页位置的 URL 持久化（2026-11-28 运营反馈：刷新不许跳回第一页）----
+// page/limit 写进 ?page=&limit=，与 ?state/?contentId 深链共存（router.replace 不产生历史条目）。
+// 刷新后先按 limit 重拉首页，再把游标续拉到目标页——向前翻是内存切片，代价只有向后续拉那几次。
+
+function numericQuery(name: string): number {
+  const raw = route?.query?.[name]
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const parsed = typeof value === 'string' ? Number.parseInt(value, 10) : NaN
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+const initialPage = numericQuery('page')
+const initialLimit = numericQuery('limit')
+
+/** 翻页/换页大小 → 同步 URL（非法值交给 composable 钳制，这里只负责写回地址栏）。 */
+function syncPageQuery(): void {
+  const query = { ...route.query }
+  query.page = String(list.page.value)
+  query.limit = String(list.limit.value)
+  void router.replace({ query })
+}
+
+async function onPageChange(next: number): Promise<void> {
+  await list.setPage(next)
+  syncPageQuery()
+}
+
+async function onLimitChange(next: number): Promise<void> {
+  await list.setLimit(next)
+  syncPageQuery()
+}
+
+onMounted(async () => {
+  // 首屏必须先落地（limit 生效 + 第一页游标在手），深链页码的续拉才有正确的 hasMore 链；
+  // 并行发会撞出"setPage 在空列表上瞬间放弃、首屏回来只到第 1 页"的竞态。
+  if (initialLimit > 0 && initialLimit !== list.limit.value) await list.setLimit(initialLimit)
+  else await list.reload()
+  if (initialPage > 1) await list.setPage(initialPage)
 })
 </script>
 
@@ -1362,7 +1783,51 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .v2-content-review__comment-author { color: var(--feige-text-primary); }
+.v2-content-review__comment-author-link { font-size: 12px; }
 .v2-content-review__comment-time { color: var(--feige-text-secondary); margin-left: auto; }
+/* 抽屉内处置条（2026-11-28）：看着正文直接处置，动作随 moderationState 下发。 */
+.v2-content-review__drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+/* 筛选按钮排（2026-11-28）：状态/置顶/类型/机审/作者各占一行，一击直达。 */
+.v2-content-review__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.v2-content-review__filters-label {
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+  min-width: 56px;
+}
+.v2-content-review__author-input {
+  width: 260px;
+}
+/* 处置记录（2026-11-28）：按目标查 operation_audit 的时间线行。 */
+.v2-content-review__history { margin-top: 16px; }
+.v2-content-review__history-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--feige-border);
+}
+.v2-content-review__history-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--feige-text-secondary);
+}
+.v2-content-review__history-reason {
+  margin: 4px 0 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .v2-content-review__comment-body {
   margin: 4px 0 0;
   white-space: pre-wrap;
@@ -1378,6 +1843,7 @@ onMounted(() => {
 .v2-content-review__body-title { margin: 0 0 8px; font-size: 15px; }
 .v2-content-review__body-text { white-space: pre-wrap; word-break: break-word; line-height: 1.7; }
 .v2-content-review__media { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.v2-content-review__media-gate { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 12px; }
 .v2-content-review__media-item { width: 160px; height: 160px; border-radius: 8px; }
 .v2-content-review__dialog-fact {
   margin: 0 0 12px;

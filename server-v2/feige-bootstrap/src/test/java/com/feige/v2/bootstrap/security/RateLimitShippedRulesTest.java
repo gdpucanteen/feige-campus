@@ -95,7 +95,8 @@ class RateLimitShippedRulesTest {
                 + " + 2026-10-18 安全批次 3 条（课程评价/活动报名/媒体字节）"
                 + " + 2026-10-30 认证面 2 条（微信无感登陆/注册）"
                 + " + 2026-10-31 账号申诉 1 条（封禁态公开申诉，同样按 auth-recovery 限额）"
-                + " + 2026-11-06 资金域 2 条（提现/二手单支付，methods=[POST] 只拦写方法）").hasSize(25);
+                + " + 2026-11-06 资金域 2 条（提现/二手单支付，methods=[POST] 只拦写方法）"
+                + " + 二手 C 端写端点 19 条（按 HTTP 方法匹配）").hasSize(44);
 
         assertThat(rules).extracting(rule -> rule[0])
                 .containsExactlyInAnyOrder(
@@ -125,12 +126,33 @@ class RateLimitShippedRulesTest {
                         "/api/v2/account-appeals",
                         // 2026-11-06 资金域收口（频控 method 维度首批使用方）：只拦写方法
                         "/api/v2/withdrawals",
-                        "/api/v2/secondhand/orders/{id}/pay");
+                        "/api/v2/secondhand/orders/{id}/pay",
+                        // 2026-11-25 二手 C 端写端点：同一模板按 method 分档，GET/管理端不命中。
+                        "/api/v2/secondhand/listings",
+                        "/api/v2/secondhand/listings/{id}",
+                        "/api/v2/secondhand/listings/{id}",
+                        "/api/v2/secondhand/listings/{id}/remove",
+                        "/api/v2/secondhand/listings/{id}/relist",
+                        "/api/v2/secondhand/listings/{id}/confirm-on-sale",
+                        "/api/v2/secondhand/listings/{id}/sold-offline",
+                        "/api/v2/secondhand/listings/{id}/comments",
+                        "/api/v2/secondhand/listing-comments/{id}",
+                        "/api/v2/secondhand/listings/{id}/offers",
+                        "/api/v2/secondhand/offers/{id}/accept",
+                        "/api/v2/secondhand/offers/{id}/reject",
+                        "/api/v2/secondhand/offers/{id}/cancel",
+                        "/api/v2/secondhand/sellers/{id}/follow",
+                        "/api/v2/secondhand/sellers/{id}/follow",
+                        "/api/v2/secondhand/listings/{id}/want",
+                        "/api/v2/secondhand/listings/{id}/want",
+                        "/api/v2/secondhand/listings/{id}/reports",
+                        "/api/v2/secondhand/listings/{id}/inquire");
 
         // 前缀不串门：精确路径规则只应命中自身。
         List<String[]> exact = rules.stream().filter(rule -> !rule[0].endsWith("/")).toList();
         for (String[] rule : exact) {
-            assertThat(matches(exact, rule[0])).as("精确路径 %s 必须命中自身", rule[0]).containsExactly(rule[1]);
+            assertThat(matches(exact, rule[0])).as("精确路径 %s 必须只命中自身（同路径多 method 可同档重复）", rule[0])
+                    .containsOnly(rule[1]);
         }
         assertThat(matches(exact, "/api/v2/contents/{id}/comments"))
                 .as("发帖档不许顺手覆盖评论端点（两个不同档位）").containsExactly("comment");
@@ -147,6 +169,40 @@ class RateLimitShippedRulesTest {
         assertThat(matches(exact, "/api/v2/wallet/top-upX")).as("精确路径不串兄弟").isEmpty();
         assertThat(matches(exact, "/api/v2/contents//comments")).as("空参数段不许命中").isEmpty();
         assertThat(matches(exact, "/api/v2/contents/42/comments/99")).as("参数段不许跨 /").isEmpty();
+    }
+
+    @Test
+    @DisplayName("二手 C 端写端点精确挂档；GET/管理端不被同规则误伤")
+    void secondhandWriteEndpointsAreRuled() throws IOException {
+        assertRule(shipped(), "/api/v2/secondhand/listings", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}", "publish", "PATCH");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/remove", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/relist", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/confirm-on-sale", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/sold-offline", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}", "publish", "DELETE");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/reports", "report", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/want", "reaction", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/want", "reaction", "DELETE");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/comments", "comment", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/listing-comments/{id}", "comment", "DELETE");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/offers", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/offers/{id}/accept", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/offers/{id}/reject", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/offers/{id}/cancel", "publish", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/sellers/{id}/follow", "reaction", "POST");
+        assertRule(shipped(), "/api/v2/secondhand/sellers/{id}/follow", "reaction", "DELETE");
+        assertRule(shipped(), "/api/v2/secondhand/listings/{id}/inquire", "dm-send", "POST");
+        assertThat(shipped()).noneMatch(rule -> rule[0].startsWith("/api/v2/admin/"));
+    }
+
+    private static void assertRule(List<String[]> rules, String path, String scope, String methods) {
+        assertThat(rules).as("缺少二手写端点限流: %s %s", methods, path)
+                .anySatisfy(rule -> {
+                    assertThat(rule[0]).isEqualTo(path);
+                    assertThat(rule[1]).isEqualTo(scope);
+                    assertThat(rule[2]).isEqualTo(methods);
+                });
     }
 
     @Test

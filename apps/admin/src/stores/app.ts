@@ -9,11 +9,10 @@ type ThemePreference = 'auto' | 'light' | 'dark'
 
 /**
  * 应用全局状态管理
- * 侧边栏折叠、未读消息数、暗色模式等
+ * 侧边栏折叠、暗色模式等
  */
 export const useAppStore = defineStore('app', () => {
   const sidebarCollapsed = ref(false)
-  const unreadCount = ref<number | null>(0)
 
   // ===== P2: 暗色模式状态同步 =====
   const themePreference = ref<ThemePreference>(
@@ -98,17 +97,11 @@ export const useAppStore = defineStore('app', () => {
     sidebarCollapsed.value = !sidebarCollapsed.value
   }
 
-  function setUnreadCount(count: number | null) {
-    unreadCount.value = count
-  }
-
   return {
     sidebarCollapsed,
-    unreadCount,
     isDark,
     themePreference,
     toggleSidebar,
-    setUnreadCount,
     initTheme,
     setThemePreference,
     toggleDarkMode,

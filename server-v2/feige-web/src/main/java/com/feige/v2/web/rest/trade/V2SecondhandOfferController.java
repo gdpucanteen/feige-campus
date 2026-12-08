@@ -56,9 +56,14 @@ public class V2SecondhandOfferController {
     public OfferPageView mine(@RequestParam(required = false) String state,
                               @RequestParam(required = false) String cursor,
                               @RequestParam(defaultValue = "" + DEFAULT_LIMIT) int limit,
+                              @RequestParam(required = false) String listingId,
                               HttpServletRequest request) {
         ActiveTenant buyer = V2Requests.tenant(request);
-        return pageView(offers.mine(buyer, parseState(state), parseCursor(cursor), limit));
+        var filter = parseState(state);
+        var after = parseCursor(cursor);
+        return pageView(listingId == null
+                ? offers.mine(buyer, filter, after, limit)
+                : offers.mineForListing(buyer, requireId(listingId), filter, after, limit));
     }
 
     @GetMapping("/offers/received")
@@ -97,7 +102,7 @@ public class V2SecondhandOfferController {
     public record OfferView(String id, String listingId, String listingTitle, Long listingPriceMinor,
                             String buyerId, String sellerId, long amountMinor, String currency, String message,
                             String state, Instant createdAt, Instant expiresAt, Instant respondedAt,
-                            String orderId) {
+                            String orderId, boolean exclusiveReservation) {
     }
 
     public record OfferPageView(List<OfferView> items, String nextCursor, boolean hasMore) {
@@ -110,7 +115,7 @@ public class V2SecondhandOfferController {
                 offer.buyerId().value(), offer.sellerId().value(), offer.amount().minor(),
                 offer.amount().currency(), offer.message(), offer.state().name(), offer.createdAt(),
                 offer.expiresAt(), offer.respondedAt(),
-                offer.orderId() == null ? null : offer.orderId().value());
+                offer.orderId() == null ? null : offer.orderId().value(), offer.exclusiveReservation());
     }
 
     private static OfferPageView pageView(SecondhandOfferApplicationService.OfferPage page) {

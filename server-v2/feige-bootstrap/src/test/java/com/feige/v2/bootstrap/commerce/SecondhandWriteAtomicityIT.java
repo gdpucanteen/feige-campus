@@ -16,6 +16,7 @@ import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListingComment;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.SecondhandListingCommentRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
@@ -24,6 +25,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
 import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
 import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepository;
@@ -91,6 +93,7 @@ class SecondhandWriteAtomicityIT {
     private static SecondhandListingReviewRepository plainReviews;
     private static SecondhandListingCommentRepository plainComments;
     private static IdempotentCommandRepository idempotency;
+    private static NotificationPort notifications;
     private static UnitOfWork unitOfWork;
     private static TimeProvider time;
     private static SecondhandListingApplicationService listingService;
@@ -116,6 +119,7 @@ class SecondhandWriteAtomicityIT {
         plainReviews = new JooqSecondhandListingReviewRepository(dsl);
         plainComments = new JooqSecondhandListingCommentRepository(dsl, cipher);
         idempotency = new JooqIdempotentCommandRepository(dsl);
+        notifications = new JooqCommerceNotifier(dsl, cipher);
         reviewPolicy = new SecondhandPolicyApplicationService(listings,
                 new JooqSecondhandGlobalSettingRepository(dsl),
                 new JooqSecondhandMembershipEntitlementRepository(dsl), verifications(), time);
@@ -140,7 +144,7 @@ class SecondhandWriteAtomicityIT {
     void failedReviewRollsBackListingState() {
         SecondhandListing pending = seed(SecondhandListing.State.REVIEWING);
         SecondhandListingReviewApplicationService service = new SecondhandListingReviewApplicationService(listings,
-                new ExplodingReviews(), noopFeeSnapshots(), reviewPolicy, time, unitOfWork);
+                new ExplodingReviews(), noopFeeSnapshots(), reviewPolicy, time, unitOfWork, idempotency, notifications);
 
         assertThatThrownBy(() -> service.review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -158,7 +162,7 @@ class SecondhandWriteAtomicityIT {
     void successfulReviewPersistsBothFacts() {
         SecondhandListing pending = seed(SecondhandListing.State.REVIEWING);
         SecondhandListingReviewApplicationService service = new SecondhandListingReviewApplicationService(listings,
-                plainReviews, noopFeeSnapshots(), reviewPolicy, time, unitOfWork);
+                plainReviews, noopFeeSnapshots(), reviewPolicy, time, unitOfWork, idempotency, notifications);
 
         SecondhandListing after = service.review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
@@ -167,6 +171,121 @@ class SecondhandWriteAtomicityIT {
         assertThat(after.state()).isEqualTo(SecondhandListing.State.ON_SALE);
         assertThat(stateOf(pending.listingId())).isEqualTo("ON_SALE");
         assertThat(count("secondhand_listing_review")).as("决策留痕真进的是这张表").isEqualTo(1);
+    }
+
+    @Test
+    void takedownClosesExpiredListingAccessAndRetainsHistoryOnAuditFailure() {
+        var seeded = seed(SecondhandListing.State.REMOVED);
+        var id = seeded.listingId();
+        jdbc.update("UPDATE secondhand_listing SET sale_expired_at=UTC_TIMESTAMP(6) WHERE id=UUID_TO_BIN(?)", id.value());
+        var viewer = new ActiveTenant(PublicId.random(), TENANT, TENANT, ActorRole.STUDENT, 1L, null);
+        var admin = admin();
+        var command = new SecondhandListingReviewApplicationService.AdminDelistCommand(TENANT, id, "核实为平台禁售物品", 1L);
+        var key = IdempotencyKey.of("it-moderate-expired-listing");
+        var expiredAt = listingService.detail(viewer, id).saleExpiredAt();
+        assertThat(expiredAt).isNotNull();
+        assertThat(listingService.expiredListingSummary(viewer, id, SELLER)).isPresent();
+        assertThat(listingService.coverMediaIdsIn(TENANT, List.of(id))).containsKey(id);
+
+        var failure = new SecondhandListingReviewApplicationService(listings, new ExplodingReviews(),
+                noopFeeSnapshots(), reviewPolicy, time, unitOfWork, idempotency, notifications);
+        assertThatThrownBy(() -> failure.adminDelist(admin, command, key)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("IT 注入");
+        assertThat(listingService.detail(viewer, id).saleExpiredAt()).isEqualTo(expiredAt);
+        assertThat(count("secondhand_listing_review")).isZero();
+        assertThat(count("commerce_command_claim")).isZero();
+
+        var service = new SecondhandListingReviewApplicationService(listings, plainReviews, noopFeeSnapshots(),
+                reviewPolicy, time, unitOfWork, idempotency, notifications);
+        assertThatThrownBy(() -> unitOfWork.inTransaction(() -> {
+            service.adminDelist(admin, command, key);
+            throw new IllegalStateException("operation audit unavailable");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("operation audit unavailable");
+        assertThat(count("secondhand_listing_review")).isZero();
+        assertThat(count("commerce_command_claim")).isZero();
+        assertThat(takedownNotices(id)).isZero();
+
+        var result = service.adminDelist(admin, command, key);
+        assertThat(result.replayed()).isFalse();
+        assertThat(result.listing().saleExpiredAt()).isEqualTo(expiredAt);
+        assertThat(result.listing().takedownAt()).isNotNull();
+        assertThat(result.listing().version()).isEqualTo(2);
+        var replay = service.adminDelist(admin, command, key);
+        assertThat(replay.replayed()).isTrue();
+        assertThat(replay.listing().takedownAt()).isEqualTo(result.listing().takedownAt());
+        assertThatThrownBy(() -> service.adminDelist(admin,
+                new SecondhandListingReviewApplicationService.AdminDelistCommand(TENANT, id, "另一份违规处置理由", 1L), key))
+                .isInstanceOfSatisfying(com.feige.v2.kernel.error.V2Exception.class, ex ->
+                        assertThat(ex.errorCode()).isEqualTo(com.feige.v2.kernel.error.ErrorCode.IDEMPOTENT_KEY_REUSED));
+        assertThat(listingService.expiredListingSummary(viewer, id, SELLER)).isEmpty();
+        assertThat(listingService.coverMediaIdsIn(TENANT, List.of(id))).isEmpty();
+        assertThatThrownBy(() -> listingService.detail(viewer, id))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> listingService.relist(student(),
+                new SecondhandListingApplicationService.RelistListing(TENANT, id)))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThat(count("secondhand_listing_review")).isEqualTo(1);
+        assertThat(takedownNotices(id)).isEqualTo(1);
+    }
+
+    @Test
+    void firstPublicSaleIsRecordedOnInsertOrApprovalAndPreservedAcrossRelist() {
+        var live = seed(SecondhandListing.State.ON_SALE);
+        assertThat(firstSaleAt(live.listingId())).isEqualTo(live.createdAt());
+        assertThat(firstSaleCategory(live.listingId())).isEqualTo("books");
+        jdbc.update("UPDATE secondhand_listing SET category='other', trade_mode='EXPRESS' WHERE id=UUID_TO_BIN(?)",
+                live.listingId().value());
+        var edited = listings.findByIdInTenant(live.listingId(), TENANT).orElseThrow();
+        var removed = edited.remove(edited.state(), edited.version(), edited.updatedAt().plusSeconds(10));
+        assertThat(listings.compareAndSet(removed, live.state(), live.version())).isTrue();
+        var relisted = removed.relistTo(removed.state(), removed.version(), SecondhandListing.State.ON_SALE,
+                removed.updatedAt().plusSeconds(10));
+        assertThat(listings.compareAndSet(relisted, removed.state(), removed.version())).isTrue();
+        assertThat(firstSaleAt(live.listingId())).isEqualTo(live.createdAt());
+        assertThat(firstSaleCategory(live.listingId())).isEqualTo("books");
+        assertThat(firstSaleMode(live.listingId())).isNull();
+
+        var pending = seed(SecondhandListing.State.REVIEWING);
+        assertThat(firstSaleAt(pending.listingId())).isNull();
+        jdbc.update("UPDATE secondhand_listing SET trade_mode='F2F' WHERE id=UUID_TO_BIN(?)",
+                pending.listingId().value());
+        var service = new SecondhandListingReviewApplicationService(listings, plainReviews, noopFeeSnapshots(),
+                reviewPolicy, time, unitOfWork, idempotency, notifications);
+        var approved = service.review(admin(), new SecondhandListingReviewApplicationService.ReviewCommand(
+                TENANT, pending.listingId(), SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE,
+                "审核确认商品符合规则"));
+        assertThat(firstSaleAt(pending.listingId())).isEqualTo(approved.updatedAt());
+        assertThat(firstSaleCategory(pending.listingId())).isEqualTo("books");
+        assertThat(firstSaleMode(pending.listingId())).isEqualTo("F2F");
+
+        var legacy = seed(SecondhandListing.State.REMOVED);
+        jdbc.update("UPDATE secondhand_listing SET first_sale_observed=0 WHERE id=UUID_TO_BIN(?)",
+                legacy.listingId().value());
+        var legacyRelist = legacy.relistTo(legacy.state(), legacy.version(), SecondhandListing.State.ON_SALE,
+                legacy.updatedAt().plusSeconds(10));
+        assertThat(listings.compareAndSet(legacyRelist, legacy.state(), legacy.version())).isTrue();
+        assertThat(firstSaleAt(legacy.listingId())).isNull();
+    }
+
+    private Instant firstSaleAt(PublicId id) {
+        var seeded = jdbc.queryForObject("SELECT first_on_sale_at FROM secondhand_listing WHERE id=UUID_TO_BIN(?)",
+                java.time.LocalDateTime.class, id.value());
+        return seeded == null ? null : seeded.toInstant(java.time.ZoneOffset.UTC);
+    }
+
+    private String firstSaleCategory(PublicId id) {
+        return jdbc.queryForObject("SELECT first_on_sale_category FROM secondhand_listing WHERE id=UUID_TO_BIN(?)",
+                String.class, id.value());
+    }
+
+    private String firstSaleMode(PublicId id) {
+        return jdbc.queryForObject("SELECT first_on_sale_trade_mode FROM secondhand_listing WHERE id=UUID_TO_BIN(?)",
+                String.class, id.value());
+    }
+
+    private int takedownNotices(PublicId listingId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE kind='secondhand.sale.takedown' "
+                + "AND target_id=UUID_TO_BIN(?)", Integer.class, listingId.value());
     }
 
     @Test
@@ -215,14 +334,14 @@ class SecondhandWriteAtomicityIT {
         UnitOfWork noBoundary = UnitOfWork.passthrough();
 
         assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, new ExplodingReviews(),
-                noopFeeSnapshots(), reviewPolicy, time, noBoundary).review(admin(),
+                noopFeeSnapshots(), reviewPolicy, time, noBoundary, idempotency, notifications).review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
                         SecondhandListingReviewRepository.ReviewRecord.Decision.APPROVE, "成色与描述一致")))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(stateOf(pending.listingId())).as("半条事实：状态已迁移而决策行没落").isEqualTo("ON_SALE");
         assertThat(count("secondhand_listing_review")).isZero();
         assertThatThrownBy(() -> new SecondhandListingReviewApplicationService(listings, plainReviews, noopFeeSnapshots(), reviewPolicy, time,
-                noBoundary).review(admin(),
+                noBoundary, idempotency, notifications).review(admin(),
                 new SecondhandListingReviewApplicationService.ReviewCommand(TENANT, pending.listingId(),
                         SecondhandListingReviewRepository.ReviewRecord.Decision.REJECT, "补一条审计")))
                 .as("重放补不上审计：商品已非 REVIEWING，先被状态闸挡住")
@@ -304,6 +423,24 @@ class SecondhandWriteAtomicityIT {
         }
 
         @Override
+        public CursorPage<SecondhandListingComment> findPublicPageByListing(long tenantId, PublicId listingId,
+                                                                            String cursor, int limit) {
+            return plainComments.findPublicPageByListing(tenantId, listingId, cursor, limit);
+        }
+
+        @Override
+        public CursorPage<SecondhandListingComment> findLegacyAnonymousPageByAuthor(long tenantId, PublicId authorId,
+                                                                                     String cursor, int limit) {
+            return plainComments.findLegacyAnonymousPageByAuthor(tenantId, authorId, cursor, limit);
+        }
+
+        @Override
+        public CursorPage<SecondhandListingCommentRepository.LegacyCommentNotice> findLegacyAnonymousNoticePage(
+                String cursor, int limit) {
+            return plainComments.findLegacyAnonymousNoticePage(cursor, limit);
+        }
+
+        @Override
         public Optional<SecondhandListingComment> findById(PublicId commentId) {
             return plainComments.findById(commentId);
         }
@@ -321,6 +458,12 @@ class SecondhandWriteAtomicityIT {
         @Override
         public long countAuthoredSince(long tenantId, PublicId authorId, Instant since) {
             return plainComments.countAuthoredSince(tenantId, authorId, since);
+        }
+
+        @Override
+        public <T> T withAuthorCadenceLock(long tenantId, PublicId authorId,
+                                           java.util.function.Supplier<T> action) {
+            return plainComments.withAuthorCadenceLock(tenantId, authorId, action);
         }
     }
     /** noop 快照端口替身：审核回滚用例不触碰费用快照面。 */

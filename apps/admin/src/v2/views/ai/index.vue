@@ -96,6 +96,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import { DataLine, Plus, Promotion, RefreshRight, VideoPause } from '@element-plus/icons-vue'
 import { createAiConversation, listAiUsage, streamAiMessage, type AiSseEvent } from '../../api/admin'
 import { apiClient, generateIdempotencyKey, IDEMPOTENCY_KEY_PATTERN, V2ApiError } from '../../api/client'
@@ -320,6 +321,9 @@ async function loadMoreUsage(): Promise<void> {
   } catch (cause) {
     if (generation !== usageGeneration) return
     usageError.value = describeActionFailure(cause) || t('admin.v2.ai.usageLoadFailed')
+    // 表里已有行时 usageError 区块不渲染（它只挂在空态分支上），失败会完全不可见——
+    // 追加一页失败必须同时弹一条 toast，否则管理员以为后面没有更多了。
+    ElMessage.error(usageError.value)
   } finally {
     if (generation === usageGeneration) usageLoading.value = false
   }

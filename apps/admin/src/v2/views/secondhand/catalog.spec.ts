@@ -1,7 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { ElMessageBox } from 'element-plus'
+import { defineComponent } from 'vue'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Catalog from './catalog.vue'
+
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  onBeforeRouteLeave: vi.fn(),
+}))
 
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
@@ -17,6 +24,7 @@ vi.mock('../../api/admin', () => ({
   createSecondhandCondition: vi.fn(),
   updateSecondhandCondition: vi.fn(),
   deleteSecondhandCondition: vi.fn(),
+  getSecondhandGlobalSettings: vi.fn(),
 }))
 
 const mockAdminApi = vi.mocked(await import('../../api/admin'), true)
@@ -36,11 +44,86 @@ async function mountPage() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(ElMessageBox.confirm).mockReset().mockResolvedValue('confirm')
   mockAdminApi.listSecondhandCategories.mockResolvedValue(categoryItems as never)
   mockAdminApi.listSecondhandConditions.mockResolvedValue({ items: [] } as never)
 })
 
 describe('二手类目/成色维护（P2-5）', () => {
+  it('打开品类披露页时可读取并编辑已有模板', async () => {
+    mockAdminApi.getSecondhandGlobalSettings.mockResolvedValueOnce({
+      categoryDisclosureTemplates: { categories: [{ categoryCode: 'DIGITAL', enabled: true, version: 3, fields: [] }] },
+    } as never)
+    const wrapper = await mountPage()
+    try {
+      wrapper.vm.activeTab = 'disclosure'
+      ;(wrapper.vm as unknown as { onTabChange: () => void }).onTabChange()
+      await flushPromises()
+
+      expect(wrapper.vm.phase).toBe('ready')
+      expect(wrapper.get('[data-test="disclosure-editor"]').text()).toContain('模板版本 3')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('在披露页刷新时重读模板和类目', async () => {
+    mockAdminApi.getSecondhandGlobalSettings.mockResolvedValueOnce({
+      categoryDisclosureTemplates: { categories: [] },
+    } as never)
+    const wrapper = await mountPage()
+    try {
+      wrapper.vm.activeTab = 'disclosure'
+      await wrapper.vm.reload()
+
+      expect(mockAdminApi.getSecondhandGlobalSettings).toHaveBeenCalledWith({ skipCache: true })
+      expect(mockAdminApi.listSecondhandCategories).toHaveBeenCalledWith({ skipCache: true })
+      expect(mockAdminApi.listSecondhandConditions).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('有未保存的披露模板时，取消切换品类或刷新会保留草稿', async () => {
+    mockAdminApi.getSecondhandGlobalSettings.mockResolvedValue({
+      categoryDisclosureTemplates: { categories: [{ categoryCode: 'DIGITAL', enabled: false, version: 3, fields: [] }] },
+    } as never)
+    const selector = defineComponent({ name: 'DisclosureCategorySelect', props: ['modelValue'], template: '<select />' })
+    const toggle = defineComponent({ name: 'DisclosureSwitch', props: ['modelValue'], template: '<input type="checkbox" />' })
+    const button = defineComponent({ template: '<button><slot /></button>' })
+    const wrapper = mount(Catalog, createGlobalConfig({ stubs: { ElSelect: selector, ElSwitch: toggle, ElButton: button } }))
+    await flushPromises()
+    try {
+      wrapper.vm.activeTab = 'disclosure'
+      await wrapper.vm.reload()
+      wrapper.getComponent(toggle).vm.$emit('update:modelValue', true)
+      await flushPromises()
+      const unload = new Event('beforeunload', { cancelable: true })
+      expect(window.dispatchEvent(unload)).toBe(false)
+
+      vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+      wrapper.getComponent(selector).vm.$emit('update:modelValue', 'BOOKS')
+      await flushPromises()
+      expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+      expect(wrapper.get('[data-test="disclosure-editor"]').text()).toContain('模板版本 3')
+
+      vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+      await wrapper.get('.v2-sh-catalog__bar button').trigger('click')
+      await flushPromises()
+      expect(ElMessageBox.confirm).toHaveBeenCalledTimes(2)
+      expect(mockAdminApi.getSecondhandGlobalSettings).toHaveBeenCalledTimes(1)
+      expect(wrapper.getComponent(toggle).props('modelValue')).toBe(true)
+
+      wrapper.getComponent(selector).vm.$emit('update:modelValue', 'BOOKS')
+      await flushPromises()
+      expect(wrapper.getComponent(selector).props('modelValue')).toBe('BOOKS')
+      expect(wrapper.getComponent(toggle).props('modelValue')).toBe(false)
+      expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('停用口径提示常驻（不误导管理员以为停用能拦发布）', async () => {
     const wrapper = await mountPage()
     expect(wrapper.find('[data-test="catalog-enabled-scope"]').exists()).toBe(true)

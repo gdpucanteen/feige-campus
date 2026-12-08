@@ -99,8 +99,11 @@ public final class AdminStateVocabulary {
      * 出处：{@link com.feige.v2.platform.moderation.ModerationItem.Machine} 三格。
      *
      * <p>与 {@link #MACHINE_DECISION}（{@code content.domain.MachineDecision}）同形但不同源：
-     * 队列条目那一列的写入方是 {@code submitMachineDecision} / 媒体上传入队，而内容那一列是
-     * 内容域的机审投影。两处共用一个常量会让"内容改了机审枚举"顺手改掉审核队列的值域。
+     * 队列条目那一列的<b>实际生产写入方只有媒体上传入队</b>（{@code MediaApplicationService.submitForModeration}
+     * 经 {@code ModerationQueueRepository.insert} 直插 MEDIA 条目）；{@code submitMachineDecision}
+     * 的 CONTENT 路径在生产代码中无调用点——内容机审结论（RISKY/ERROR）落 content 行、人工审核走
+     * content 表直查，从不进本队列（审查 F11 登记的口径缺口，2026-11-15 核实）。两处共用一个常量
+     * 会让"内容改了机审枚举"顺手改掉审核队列的值域。
      */
     public static final List<String> MODERATION_MACHINE_DECISION = names(
             com.feige.v2.platform.moderation.ModerationItem.Machine.values());
@@ -140,7 +143,9 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> APPROVAL_ACTION = List.of("FORCE_REFUND", "ESCROW_RELEASE",
             "ORDER_FORCE_COMPLETE", "ORDER_FORCE_CANCEL", "ORDER_CLOSE", "ARBITRATION_RULE",
-            "ARBITRATION_EXECUTE", "ERRAND_DISPUTE_RESOLVE", "ERRAND_RIDER_DEFAULT");
+            "ARBITRATION_EXECUTE", "ERRAND_DISPUTE_RESOLVE", "ERRAND_RIDER_DEFAULT",
+            "ERRAND_CONFIRM_DISPUTE_UPHOLD","ERRAND_CONFIRM_DISPUTE_REJECT",
+            "ERRAND_POSTSALE_DISPUTE_UPHOLD","ERRAND_POSTSALE_DISPUTE_REJECT");
 
     /**
      * 出处：审批目标的出参表名（V129）。与 {@code operation_audit.target_type}、
@@ -207,6 +212,16 @@ public final class AdminStateVocabulary {
     /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.State} 全部枚举（含 DRAFT——保留枚举但无入口）。 */
     public static final List<String> SECONDHAND_LISTING_STATE =
             names(com.feige.v2.commerce.domain.trade.SecondhandListing.State.values());
+
+    /** 商品申诉的终局裁决值域，事实源为申诉仓储端口枚举。 */
+    public static final List<String> SECONDHAND_LISTING_APPEAL_OUTCOME =
+            names(com.feige.v2.commerce.port.SecondhandListingAppealRepository.Outcome.values());
+
+    /** 出处：二手渠道人工投诉工作流封闭状态。 */
+    public static final List<String> SECONDHAND_COMPLAINT_CHANNEL = List.of("WECHAT", "TIANQUE");
+    public static final List<String> SECONDHAND_COMPLAINT_LOCAL = List.of("OPEN", "IN_PROGRESS", "CLOSED");
+    public static final List<String> SECONDHAND_COMPLAINT_CHANNEL_STATUS =
+            List.of("RECEIVED", "ACTION_REQUIRED", "PROCESSING", "CLOSED");
 
     /** 审核队列的筛选值域（契约 {@code AdminSecondhandListingState}）：全集去掉不可筛的 DRAFT。 */
     public static final List<String> SECONDHAND_LISTING_FILTER = SECONDHAND_LISTING_STATE.stream()
@@ -365,6 +380,8 @@ public final class AdminStateVocabulary {
     public static final List<String> ACCOUNT_STATUS = names(AccountStatus.values());
 
     /** 出处：{@link SchoolAccessPolicyMode}——准入策略那一列的唯一写入方。 */
+    public static final List<String> POLICY_DRAFT_STATUS = List.of("DRAFT","PUBLISHED","SCHEDULED","CANCELLED","SUPERSEDED","FAILED");
+
     public static final List<String> ACCESS_MODE = names(SchoolAccessPolicyMode.values());
 
     /**
@@ -375,6 +392,7 @@ public final class AdminStateVocabulary {
      * 按注释拼值会先在 {@code VerificationType#fromStorage} 上炸。历史导入照的是这一枚枚举，不是注释。
      */
     public static final List<String> VERIFICATION_TYPE = names(VerificationType.values());
+    public static final List<String> VERIFICATION_PROGRESS = names(com.feige.v2.identity.domain.StudentVerification.Progress.values());
 
     /**
      * 出处：契约 {@code Rating.targetType} 四格。评价读路径今天只出 {@code COURSE}
@@ -386,11 +404,33 @@ public final class AdminStateVocabulary {
     /** 出处：{@link Report.Status}——举报状态机的唯一写入方是社交举报聚合。 */
     public static final List<String> REPORT_STATUS = names(Report.Status.values());
 
-    /** 出处：{@link ReactionTargetType} 的对外子集（举报目标只有内容与评论可及）。 */
-    public static final List<String> REPORT_TARGET_TYPE = List.of("CONTENT", "COMMENT");
+    /** 出处：{@link ReactionTargetType} 的公开举报入口子集；COURSE 尚无公开入口。 */
+    public static final List<String> REPORT_TARGET_TYPE =
+            List.of("CONTENT", "COMMENT", "USER", "LISTING", "DIRECT_MESSAGE");
+
+    /** 举报案件私信证据状态：不包含正文，只有可读、撤回和销毁三种内容态。 */
+    public static final List<String> DM_REPORT_CONTENT_STATE = List.of("AVAILABLE", "REVOKED", "DESTROYED");
 
     /** 出处：{@link Report.Reason} 六格（8→6 入口映射后的存储域）。 */
     public static final List<String> REPORT_REASON = names(Report.Reason.values());
+
+    /** 出处：{@link com.feige.v2.social.domain.Appeal.Status} 三格（OPEN/UPHELD/REJECTED，终态不可翻转）。 */
+    public static final List<String> APPEAL_STATUS =
+            List.of(com.feige.v2.social.domain.Appeal.Status.OPEN.name(),
+                    com.feige.v2.social.domain.Appeal.Status.UPHELD.name(),
+                    com.feige.v2.social.domain.Appeal.Status.REJECTED.name());
+
+    /** 出处：{@link com.feige.v2.social.domain.Appeal.TargetType} 两格（内容/评论）。 */
+    public static final List<String> APPEAL_TARGET_TYPE =
+            List.of(com.feige.v2.social.domain.Appeal.TargetType.CONTENT.name(),
+                    com.feige.v2.social.domain.Appeal.TargetType.COMMENT.name());
+
+    /** 裁决回执只有终态两格（OPEN 不可能出现在裁决回执里）。 */
+    public static final List<String> APPEAL_DECISION_STATUS =
+            List.of(com.feige.v2.social.domain.Appeal.Status.UPHELD.name(),
+                    com.feige.v2.social.domain.Appeal.Status.REJECTED.name());
+
+    public static final List<String> FEEDBACK_SECONDHAND_SOURCE = List.of("SECONDHAND_LISTING", "SECONDHAND_ORDER");
 
     /**
      * 出处：契约 {@code Feedback.category} 五格。这一列今天<b>没有任何值域约束</b>：
@@ -421,6 +461,8 @@ public final class AdminStateVocabulary {
      * {@code PENDING_APPROVAL} 留着是因为契约宣传它——双签流程真接上时不必先改闸门。
      */
     public static final List<String> ACTION_RECEIPT_STATE = List.of("APPLIED", "PENDING_APPROVAL", "REJECTED", "NO_OP");
+    /** 评论置顶回执：领域两个来源槽以及取消后的无置顶状态。 */
+    public static final List<String> COMMENT_PIN_SOURCE = List.of("AUTHOR", "ADMIN", "NONE");
 
     /** 出处：契约 {@code CourseImportReceipt.state}。今天只会发 RUNNING/SUCCEEDED（dryRun 二分）。 */
     public static final List<String> IMPORT_RECEIPT_STATE = List.of("RUNNING", "SUCCEEDED", "PARTIAL", "FAILED");
@@ -440,6 +482,12 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code NavItemConfig.badge} 的封闭枚举（V107 底部导航未读红点语义，只有 unread 一格）。 */
     public static final List<String> NAV_BADGE = List.of("unread");
 
+    /** 出处：契约 {@code NavItemConfig.activeStyle} 的封闭枚举（逐项选中态形状；缺省=inherit 跟随整栏）。 */
+    public static final List<String> NAV_ACTIVE_STYLE = List.of("inherit", "underline", "pill", "glow", "none");
+
+    /** 出处：契约 {@code NavItemConfig.idleStyle} 的封闭枚举（逐项未选中形状；缺省=none 不画形状）。 */
+    public static final List<String> NAV_IDLE_STYLE = List.of("none", "pill", "underline");
+
     public static final List<String> EXPORT_JOB_STATE = List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "EXPIRED");
 
     /** 出处：契约 {@code ExportJob.format} / {@code ExportCreateRequest.format} 两格（CSV 同步写出、XLSX 走 OOXML）。 */
@@ -449,6 +497,11 @@ public final class AdminStateVocabulary {
     public static final List<String> ERRAND_BLOCK_REASON = List.of("NONE", "HIGH_RISK", "EVIDENCE_INCOMPLETE",
             "LOCATION_ANOMALY", "USER_DISPUTE", "REFUND_PENDING", "ARBITRATION_PENDING", "LOST_OR_DAMAGED",
             "RESPONSIBILITY_UNRESOLVED", "CONTACT_FAILURE", "MANUAL_HOLD");
+
+    /** 出处：阻断原因映射到工作台只读下一步提示；不代表认领或动作已发生。 */
+    public static final List<String> ERRAND_NEXT_STEP_REASON = List.of("REVIEW_RISK", "REVIEW_EVIDENCE",
+            "VERIFY_LOCATION", "RESOLVE_DISPUTE", "VERIFY_REFUND", "REVIEW_ARBITRATION",
+            "VERIFY_LOSS_OR_DAMAGE", "ASSESS_RESPONSIBILITY", "RESTORE_CONTACT", "REVIEW_MANUAL_HOLD");
 
     /** 出处：契约 {@code ErrandRiskLevel} 四格。 */
     public static final List<String> ERRAND_RISK = List.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
@@ -475,6 +528,10 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code AdminErrandOrderRow.closeKind} 行内五格（原 EXPIRED 折叠事实）。 */
     public static final List<String> ERRAND_CLOSE_KIND = List.of("NONE", "USER_CANCEL", "ADMIN_CANCEL",
             "EXPIRED_NO_PAYMENT", "EXPIRED_NO_RIDER", "RIDER_DEFAULT", "SOURCE_INVALIDATED");
+
+    /** 出处：{@link ErrandOrderState} 中允许发起中转的两个进行中阶段。 */
+    public static final List<String> ERRAND_HANDOFF_STAGE = List.of(ErrandOrderState.ACCEPTED.name(),
+            ErrandOrderState.PICKED_UP.name());
 
     /** 出处：契约 {@code ErrandOrderCreateRequest.itemType} / {@code AdminErrandOrderRow.itemType} 九格（V74 物品类型，逐字同序）。 */
     public static final List<String> ERRAND_ITEM_TYPE = List.of("CATERING", "DOCUMENT", "FRESH", "CAKE",
@@ -546,6 +603,18 @@ public final class AdminStateVocabulary {
     public static final List<String> ARBITRATION_RULING = names(
             com.feige.v2.commerce.domain.support.ArbitrationCase.Ruling.values());
 
+    /**
+     * 出处：契约 {@code SecondhandShipRequest.deliveryMode} 四格（发货时冻结进订单的 {@code carrierCode}）。
+     * 校内自取 / 当面交付 / 校园跑腿代送 / 快递——最后一格是历史保留，业务口径只做前三格。
+     */
+    public static final List<String> SECONDHAND_DELIVERY_MODE =
+            List.of("CAMPUS_PICKUP", "IN_PERSON", "ERRAND", "EXPRESS");
+    public static final List<String> SECONDHAND_COMPLETION_DELIVERY_MODE =
+            java.util.stream.Stream.concat(SECONDHAND_DELIVERY_MODE.stream(), java.util.stream.Stream.of("UNKNOWN"))
+                    .toList();
+    public static final List<String> SECONDHAND_COMPLETION_PAYMENT_CHANNEL =
+            List.of("WECHAT", "WECHAT_FALLBACK", "TIANQUE", "NO_PAYMENT", "UNKNOWN");
+
     /** 出处：契约 {@code AdminPushTaskView.state} 六格（V126 运营推送状态机；PREVIEW 为 dryRun 预览行）。 */
     public static final List<String> PUSH_TASK_STATE = List.of("PREVIEW", "PENDING", "RUNNING",
             "DONE", "FAILED");
@@ -553,8 +622,11 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code AdminPushTaskView.targetType} 三格（V126 目标范围类型）。 */
     public static final List<String> PUSH_TARGET_TYPE = List.of("ALL", "SCHOOLS", "TIER");
 
-    /** 出处：契约 {@code AdminErrandRiderInviteRow.state} 两格（V175 定向邀约；过期不落库，见 EMITTED 注释）。 */
-    public static final List<String> INVITE_STATE = List.of("PENDING", "DECLINED");
+    /** 出处：契约 {@code AdminErrandRiderInviteRow.state} 六格；终态由订单事实/时间读时推导。 */
+    public static final List<String> CANDIDATE_REASON = List.of("ELIGIBLE", "RIDER_INACTIVE", "RIDER_BANNED", "RIDER_DENIED", "RIDER_OFFLINE", "TIER_TOO_LOW", "CAMPUS_MISMATCH", "OUT_OF_SERVICE_WINDOW", "ZONE_NOT_ALLOWED", "DISTANCE_EXCEEDED", "DAILY_QUOTA_EXCEEDED", "ORDER_PARTICIPANT");
+
+    public static final List<String> INVITE_STATE =
+            List.of("PENDING", "DECLINED", "EXPIRED", "ACCEPTED", "TAKEN", "ORDER_CLOSED");
 
     /**
      * 出处：{@link com.feige.v2.kernel.anon.AnonymousPersonaCatalog#AVATARS} 16 个匿名头像 key。
@@ -564,16 +636,29 @@ public final class AdminStateVocabulary {
     public static final List<String> ANONYMOUS_AVATAR =
             com.feige.v2.kernel.anon.AnonymousPersonaCatalog.AVATARS;
 
-    /** 出处：契约 {@code AgreementDocKey} 四格（V109 协议/政策文档键；新增键必须同步迁移与 AgreementService.KNOWN_KEYS）。 */
+    /** 固定核心协议键；文章键由 AgreementService 使用服务端格式校验并动态生成。 */
     public static final List<String> AGREEMENT_DOC_KEY = List.of(
             com.feige.v2.platform.operation.AgreementDocument.KEY_USER_AGREEMENT,
             com.feige.v2.platform.operation.AgreementDocument.KEY_PRIVACY_POLICY,
             com.feige.v2.platform.operation.AgreementDocument.KEY_RIDER_AGREEMENT,
-            com.feige.v2.platform.operation.AgreementDocument.KEY_MEMBERSHIP_AGREEMENT);
+            com.feige.v2.platform.operation.AgreementDocument.KEY_MEMBERSHIP_AGREEMENT,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_COMMUNITY_CONVENTION,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_TRADING_RULES,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_ERRAND_RULES,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_DISPUTE_RULES,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_MINOR_PROTECTION,
+            com.feige.v2.platform.operation.AgreementDocument.KEY_PLATFORM_INFO);
+
+    public static final List<String> AGREEMENT_ACTION_KEY = List.of(
+            com.feige.v2.platform.operation.AgreementActionPolicy.SECONDHAND_ORDER_CREATE,
+            com.feige.v2.platform.operation.AgreementActionPolicy.SECONDHAND_LISTING_PUBLISH);
 
     /** 出处：{@link com.feige.v2.platform.operation.AgreementDocument.Status} 三格（V109 文档状态机）。 */
     public static final List<String> AGREEMENT_STATUS =
             names(com.feige.v2.platform.operation.AgreementDocument.Status.values());
+
+    public static final List<String> AGREEMENT_SCHEDULE_STATUS =
+            names(com.feige.v2.platform.operation.AgreementPublicationSchedule.Status.values());
 
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
@@ -589,7 +674,38 @@ public final class AdminStateVocabulary {
      * {@code field} 类，由门禁 H 段按键追问），或者契约根本没声明过这一格。"发出去但不判值域"
      * 不在合法去处里——那正是本类要堵死的事，所以未登记的键在这里一律 500 而不是放行。
      */
+    public static final List<String> ERRAND_PREVIEW_ACTION = names(com.feige.v2.commerce.application.ErrandFundsPreview.Action.values());
+    public static final List<String> ERRAND_FINANCE_FUNDING_PATH = List.of("DIRECT", "SOURCE_TICKET", "SELLER_ADVANCE");
+    public static final List<String> ERRAND_FINANCE_SELLER_RECOVERY = List.of("UNVERIFIED", "NOT_APPLICABLE");
+    public static final List<String> ERRAND_FINANCE_WITHDRAWAL_ATTRIBUTION = List.of("NO_ORDER_ALLOCATION");
+    public static final List<String> ERRAND_FINANCE_RIDER_COVERAGE = List.of("CURRENT_CONFIRMED_HANDOFF_AND_RECORDED_MOVES");
+    public static final List<String> ERRAND_FINANCE_SCOPE = List.of("ERRAND_ORDER", "SOURCE_TICKET");
+    public static final List<String> ERRAND_FINANCE_FACT_TYPE = List.of("PAYMENT", "REFUND", "COMMAND", "SETTLEMENT", "COMPENSATION_CASE", "ENTRY", "HANDOFF", "MOVE", "AUDIT");
+    public static final List<String> SCHOOL_SANCTION_APPEAL_STATUS = List.of("OPEN", "UPHELD", "REJECTED");
+    /** 二手 legacy 匿名提示策略的"逾期动作"：GET/PUT 同一枚必发格，值域只有两档。 */
+    public static final List<String> LEGACY_NOTICE_OVERDUE_ACTION = List.of("KEEP_PRIVATE", "SOFT_DELETE");
+
+    /** 历史匿名内容软删除审批申请状态机。 */
+    public static final List<String> SECONDHAND_LEGACY_POLICY_APPROVAL_STATE =
+            names(com.feige.v2.commerce.port.SecondhandLegacyPolicyApprovalRepository.State.values());
+
+    /** 匿名逾期处置审计动作。 */
+    public static final List<String> SECONDHAND_LEGACY_OVERDUE_ACTION =
+            names(com.feige.v2.commerce.port.LegacyContentOverdueAuditRepository.Action.values());
+
+    /** 匿名逾期处置审计内容类型。 */
+    public static final List<String> SECONDHAND_LEGACY_CONTENT_FAMILY =
+            names(com.feige.v2.commerce.port.LegacyContentOverdueAuditRepository.ContentFamily.values());
+
     private static final Map<String, List<String>> EMITTED = Map.ofEntries(
+            Map.entry("AdminErrandActionPreview.action", ERRAND_PREVIEW_ACTION),
+            Map.entry("AdminSchoolSanctionAppeal.status", SCHOOL_SANCTION_APPEAL_STATUS),
+            Map.entry("AdminErrandFinanceSummary.fundingPath", ERRAND_FINANCE_FUNDING_PATH),
+            Map.entry("AdminErrandFinanceSummary.sellerRecoveryStatus", ERRAND_FINANCE_SELLER_RECOVERY),
+            Map.entry("AdminErrandFinanceSummary.withdrawalAttribution", ERRAND_FINANCE_WITHDRAWAL_ATTRIBUTION),
+            Map.entry("AdminErrandFinanceSummary.riderHistoryCoverage", ERRAND_FINANCE_RIDER_COVERAGE),
+            Map.entry("AdminErrandFinanceFact.scope", ERRAND_FINANCE_SCOPE),
+            Map.entry("AdminErrandFinanceFact.factType", ERRAND_FINANCE_FACT_TYPE),
             Map.entry("AdminContentRecord.kind", CONTENT_KIND),
             Map.entry("AdminContentRecord.state", CONTENT),
             Map.entry("AdminContentDetail.kind", CONTENT_KIND),
@@ -631,9 +747,16 @@ public final class AdminStateVocabulary {
             Map.entry("AdminReport.status", REPORT_STATUS),
             Map.entry("AdminReport.targetType", REPORT_TARGET_TYPE),
             Map.entry("AdminReport.reason", REPORT_REASON),
+            Map.entry("AdminDmReportEvidence.contentState", DM_REPORT_CONTENT_STATE),
+            Map.entry("FeedbackDmEvidence.contentState", DM_REPORT_CONTENT_STATE),
+            // W2-I-P1-002 内容治理申诉：状态机三格 + 目标类型两格 + 裁决回执状态格（均必发）
+            Map.entry("AdminAppeal.status", APPEAL_STATUS),
+            Map.entry("AdminAppeal.targetType", APPEAL_TARGET_TYPE),
+            Map.entry("AdminAppealDecisionReceipt.status", APPEAL_DECISION_STATUS),
             Map.entry("Feedback.state", FEEDBACK),
             Map.entry("Feedback.outcome", FEEDBACK_OUTCOME),
             Map.entry("Feedback.category", FEEDBACK_CATEGORY),
+            Map.entry("FeedbackSecondhandSource.type", FEEDBACK_SECONDHAND_SOURCE),
             Map.entry("Board.state", BOARD_STATE),
             Map.entry("AuditLog.actorRole", ROLE),
             // W2-T-P1-001 论坛设置变更历史：actorRole 是可选格，出参走 emitOrOmit（值域同审计页）
@@ -644,8 +767,11 @@ public final class AdminStateVocabulary {
             Map.entry("StudentVerification.status", VERIFICATION),
             Map.entry("AdminVerificationGrantResult.status", VERIFICATION),
             Map.entry("StudentVerification.verificationType", VERIFICATION_TYPE),
+            Map.entry("StudentVerification.evidenceProgress", VERIFICATION_PROGRESS),
             Map.entry("SchoolAccessPolicy.mode", ACCESS_MODE),
+            Map.entry("SchoolPolicyDraft.status", POLICY_DRAFT_STATUS),
             Map.entry("AdminActionReceipt.state", ACTION_RECEIPT_STATE),
+            Map.entry("CommentPinReceipt.source", COMMENT_PIN_SOURCE),
             Map.entry("CourseImportReceipt.state", IMPORT_RECEIPT_STATE),
             Map.entry("PageReleaseReceipt.state", PAGE_RELEASE_STATE),
             Map.entry("PageDraft.state", PAGE_DRAFT_STATE),
@@ -661,18 +787,30 @@ public final class AdminStateVocabulary {
             // （ExportJob.state 保持登记表末条且以 `));` 收口——自证探针 S70/S71/S74 以它为锚点）
             Map.entry("AdminErrandOrderRow.state", ORDER_STATE),
             Map.entry("AdminErrandOrderRow.blockReason", ERRAND_BLOCK_REASON),
+            Map.entry("AdminErrandOrderRow.nextStepReason", ERRAND_NEXT_STEP_REASON),
             // 二手商品（V41/V43 审核流）：管理端队列与决策回执共用 C 端商品行形状
+            Map.entry("AdminSecondhandChannelComplaint.channel", SECONDHAND_COMPLAINT_CHANNEL),
+            Map.entry("AdminSecondhandChannelComplaint.localStatus", SECONDHAND_COMPLAINT_LOCAL),
+            Map.entry("AdminSecondhandChannelComplaintObservation.status", SECONDHAND_COMPLAINT_CHANNEL_STATUS),
             Map.entry("SecondhandListing.state", SECONDHAND_LISTING_STATE),
+            Map.entry("SecondhandAppealDecisionReceipt.listingState", SECONDHAND_LISTING_STATE),
+            Map.entry("SecondhandAppealDecisionReceipt.outcome", SECONDHAND_LISTING_APPEAL_OUTCOME),
+            Map.entry("SecondhandListingAppeal.outcome", SECONDHAND_LISTING_APPEAL_OUTCOME),
             Map.entry("SecondhandListing.conditionLevel", SECONDHAND_LISTING_CONDITION),
+            Map.entry("SecondhandOrderListingSnapshot.conditionLevel", SECONDHAND_LISTING_CONDITION),
             Map.entry("SecondhandListing.contactPolicy", SECONDHAND_LISTING_CONTACT_POLICY),
             // P2-8 交易方式（可选格，emitOrOmit：历史商品无此口径，省略合法）
             Map.entry("SecondhandListing.tradeMode", SECONDHAND_LISTING_TRADE_MODE),
+            Map.entry("AdminSecondhandEfficiency.tradeMode", SECONDHAND_LISTING_TRADE_MODE),
+            Map.entry("AdminSecondhandCompletionGroup.deliveryMode", SECONDHAND_COMPLETION_DELIVERY_MODE),
+            Map.entry("AdminSecondhandCompletionGroup.paymentChannel", SECONDHAND_COMPLETION_PAYMENT_CHANNEL),
             // 二手用户 360° 档案（V45）：认证快照格与最近商品行状态格
             Map.entry("SecondhandUserProfile.verification", VERIFICATION),
             Map.entry("AdminErrandOrderRow.riskLevel", ERRAND_RISK),
             Map.entry("AdminErrandOrderRow.disputeStatus", ERRAND_DISPUTE),
             Map.entry("AdminErrandOrderRow.completionMethod", ERRAND_COMPLETION),
             Map.entry("AdminErrandOrderRow.closeKind", ERRAND_CLOSE_KIND),
+            Map.entry("AdminErrandHandoffLocationSegment.stage", ERRAND_HANDOFF_STAGE),
             // V74 物品类型（跑腿行视图可选格：历史单省略）
             Map.entry("AdminErrandOrderRow.itemType", ERRAND_ITEM_TYPE),
         Map.entry("AdminErrandOrderRow.sourceKind", ERRAND_SOURCE_KIND),
@@ -706,16 +844,17 @@ public final class AdminStateVocabulary {
             Map.entry("AdminCommentRow.status", COMMENT_STATE),
             // V107 底部导航：槽位未读红点语义（可选格，emitOrOmit；只有 unread 一格）
             Map.entry("NavItemConfig.badge", NAV_BADGE),
-            // V109 协议/政策文档：详情行（AgreementDocument）与列表行（AgreementDocumentSummary）
-            // 故意差一格（operator vs updatedBy），但两枚行的 docKey/status 枚举格值域相同。
-            Map.entry("AgreementDocument.docKey", AGREEMENT_DOC_KEY),
+            Map.entry("NavItemConfig.activeStyle", NAV_ACTIVE_STYLE),
+            Map.entry("NavItemConfig.idleStyle", NAV_IDLE_STYLE),
             Map.entry("AgreementDocument.status", AGREEMENT_STATUS),
-            Map.entry("AgreementDocumentSummary.docKey", AGREEMENT_DOC_KEY),
             Map.entry("AgreementDocumentSummary.status", AGREEMENT_STATUS),
+            Map.entry("AgreementActionPolicy.actionKey", AGREEMENT_ACTION_KEY),
+            Map.entry("AgreementPublicationSchedule.status", AGREEMENT_SCHEDULE_STATUS),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE),
             Map.entry("ExportJob.format", EXPORT_JOB_FORMAT),
-            // 二手纠纷仲裁：队列行与裁决回执的状态/结论枚举格
-            Map.entry("DisputeQueueList.state", ARBITRATION_STATE),
+            // 二手纠纷仲裁：队列行（DisputeQueueRow）与裁决回执（DisputeRuling）的状态/结论枚举格
+            Map.entry("DisputeQueueRow.state", ARBITRATION_STATE),
+            Map.entry("DisputeQueueRow.ruling", ARBITRATION_RULING),
             Map.entry("DisputeRuling.state", ARBITRATION_STATE),
             Map.entry("DisputeRuling.ruling", ARBITRATION_RULING),
             // V119 渠道保险柜：运行时行与保存/启停回执（渠道/来源两枚枚举格同域）
@@ -730,9 +869,20 @@ public final class AdminStateVocabulary {
             // 状态格契约侧命名 pushState：与二手商品行 {id,title,state,createdAt} 形状消歧
             Map.entry("AdminPushTaskView.pushState", PUSH_TASK_STATE),
             Map.entry("AdminPushTaskView.targetType", PUSH_TARGET_TYPE),
-            // V175 定向邀约：邀约行状态（PENDING/DECLINED）。过期不落库，故 EXPIRED 不在值域里——
-            // 它由读时的 expiresAt 比较推导成 expired 布尔，不是这枚格的值。
-            Map.entry("AdminErrandRiderInviteRow.state", INVITE_STATE));
+            // V175 定向邀约：列表值包含邀约本身与订单当前状态的读时投影，不写回邀约状态列。
+            Map.entry("AdminErrandRiderCandidate.qualification", RIDER_QUALIFICATION),
+            Map.entry("AdminErrandRiderCandidate.eligibilityReason", CANDIDATE_REASON),
+            Map.entry("AdminErrandRiderInviteRow.state", INVITE_STATE),
+            // 2026-11-27 仲裁工作台：订单详情里的仲裁案卷（状态/结论与 DisputeRuling 同域同词表）
+            Map.entry("AdminArbitrationCase.state", ARBITRATION_STATE),
+            Map.entry("AdminArbitrationCase.ruling", ARBITRATION_RULING),
+            // 交付方式：订单冻结的 carrierCode，与契约 SecondhandShipRequest.deliveryMode 四格同源
+            Map.entry("AdminOrderDetail.deliveryMode", SECONDHAND_DELIVERY_MODE),
+            // legacy 匿名历史内容的提示策略：逾期动作只有"保持私密 / 软删除"两档，GET 与 PUT 同域
+            Map.entry("SecondhandLegacyNoticePolicy.overdueAction", LEGACY_NOTICE_OVERDUE_ACTION),
+            Map.entry("SecondhandLegacyPolicyApproval.state", SECONDHAND_LEGACY_POLICY_APPROVAL_STATE),
+            Map.entry("SecondhandLegacyOverdueAudit.action", SECONDHAND_LEGACY_OVERDUE_ACTION),
+            Map.entry("SecondhandLegacyOverdueAudit.contentFamily", SECONDHAND_LEGACY_CONTENT_FAMILY));
 
     /**
      * 必发格（契约 {@code required} 里的那几枚）的下发闸：域外的值当场 500 并点名是哪一行。
@@ -758,6 +908,14 @@ public final class AdminStateVocabulary {
         if (raw == null || !domain.contains(raw)) {
             throw ErrorCode.INTERNAL_ERROR.of(cellName(cell) + "是契约说不出来的值 \"" + raw
                     + "\"，本次响应无法下发；可发的值是 " + domain + "）");
+        }
+        return raw;
+    }
+
+    /** docKey 是有界安全标识符而非枚举：规则中心允许运营创建任意文章。 */
+    public static String requireAgreementDocKey(String raw) {
+        if (raw == null || !raw.matches("[A-Z][A-Z0-9_-]{0,63}")) {
+            throw ErrorCode.INTERNAL_ERROR.of("Agreement docKey 不符合公开契约格式");
         }
         return raw;
     }

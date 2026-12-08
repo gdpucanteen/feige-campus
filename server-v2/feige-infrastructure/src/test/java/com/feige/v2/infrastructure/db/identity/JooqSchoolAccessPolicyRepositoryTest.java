@@ -42,7 +42,7 @@ class JooqSchoolAccessPolicyRepositoryTest {
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
-    private final JooqSchoolAccessPolicyRepository repository = new JooqSchoolAccessPolicyRepository(db.dsl());
+    private final JooqSchoolAccessPolicyRepository repository = new JooqSchoolAccessPolicyRepository(db.dsl(), com.feige.v2.kernel.tx.UnitOfWork.passthrough());
 
     private static SchoolAccessPolicy policy(long schoolId, SchoolAccessPolicyMode mode, boolean enabled,
                                              long version, PublicId updatedBy) {
@@ -71,7 +71,7 @@ class JooqSchoolAccessPolicyRepositoryTest {
     }
 
     @Test
-    @DisplayName("开关关掉时库里 mode 仍被原样读回：判定收敛为 OFF 是聚合的事，存储不覆写意图")
+    @DisplayName("开关关掉时库里 mode 仍被原样读回：阅读沿用所存模式")
     void readsBackStoredModeEvenWhenSwitchIsOff() {
         db.enqueueRows(ROW, new Object[] {12L, "VERIFIED_ONLY", false, 2L,
                 LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null, "临时停用"});
@@ -79,7 +79,7 @@ class JooqSchoolAccessPolicyRepositoryTest {
         SchoolAccessPolicy loaded = repository.findBySchoolId(12L).orElseThrow();
 
         assertThat(loaded.mode()).isEqualTo(SchoolAccessPolicyMode.VERIFIED_ONLY);
-        assertThat(loaded.effectiveMode()).isEqualTo(SchoolAccessPolicyMode.OFF);
+        assertThat(loaded.effectiveMode()).isEqualTo(SchoolAccessPolicyMode.VERIFIED_ONLY);
         assertThat(loaded.updatedBy()).isNull();
     }
 
@@ -129,10 +129,11 @@ class JooqSchoolAccessPolicyRepositoryTest {
     void insertWritesFullRow() {
         PublicId admin = PublicId.random();
         db.enqueueUpdateCount(1);
+        db.enqueueUpdateCount(1);
 
         repository.insert(policy(14L, SchoolAccessPolicyMode.VERIFIED_ONLY, true, 1L, admin));
 
-        assertThat(db.lastBindings()).containsExactly(14L, "VERIFIED_ONLY", true, 1L,
+        assertThat(db.executed().getFirst().bindings()).containsExactly(14L, "VERIFIED_ONLY", true, 1L,
                 LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), UuidBytes.toBytes(admin.uuid()),
                 "开学季放开");
     }
@@ -149,18 +150,19 @@ class JooqSchoolAccessPolicyRepositoryTest {
     @DisplayName("CAS：SET policy_version = expected + 1，WHERE school_id = ? AND policy_version = ?")
     void updateBindsVersionPredicate() {
         db.enqueueUpdateCount(1);
+        db.enqueueUpdateCount(1);
         PublicId admin = PublicId.random();
 
         repository.update(policy(16L, SchoolAccessPolicyMode.VERIFIED_ONLY, true, 6L, admin), 5L);
 
-        String sql = db.lastSql().toLowerCase(java.util.Locale.ROOT);
+        String sql = db.executed().getFirst().normalised().toLowerCase(java.util.Locale.ROOT);
         assertThat(sql).startsWith("update `school_access_policy` set");
-        assertThat(db.wherePart()).as("版本谓词必须在 WHERE 里：同一条语句完成 CAS，不先查后改")
+        assertThat(sql.substring(sql.indexOf(" where "))).as("版本谓词必须在 WHERE 里：同一条语句完成 CAS，不先查后改")
                 .contains("`school_id` = ?").contains("`policy_version` = ?");
-        assertThat(db.setPart()).as("版本自增写在 SET 里").contains("`policy_version` = ?");
+        assertThat(sql.substring(0,sql.indexOf(" where "))).as("版本自增写在 SET 里").contains("`policy_version` = ?");
         assertThat(sql).doesNotContain("select");
         // 绑定顺序即语义：版本自增写在 SET 末尾之前，谓词两个值收在尾部。
-        assertThat(db.lastBindings()).containsExactly("VERIFIED_ONLY", true, 6L,
+        assertThat(db.executed().getFirst().bindings()).containsExactly("VERIFIED_ONLY", true, 6L,
                 LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), UuidBytes.toBytes(admin.uuid()),
                 "开学季放开", 16L, 5L);
     }
@@ -197,11 +199,12 @@ class JooqSchoolAccessPolicyRepositoryTest {
     @DisplayName("原因文本超出列宽时截断写入，不让整笔事务因长度失败")
     void oversizedReasonIsTruncated() {
         db.enqueueUpdateCount(1);
+        db.enqueueUpdateCount(1);
         String longReason = "为".repeat(JooqSchoolAccessPolicyRepository.REASON_WIDTH + 40);
 
         repository.insert(new SchoolAccessPolicy(20L, SchoolAccessPolicyMode.OFF, false, 1L, T0, null, longReason));
 
-        assertThat((String) db.lastBindings()[6]).hasSize(JooqSchoolAccessPolicyRepository.REASON_WIDTH);
+        assertThat((String) db.executed().getFirst().bindings()[6]).hasSize(JooqSchoolAccessPolicyRepository.REASON_WIDTH);
     }
 
     private static void assertThatThrownByIllegalState(ThrowingCallable call) {

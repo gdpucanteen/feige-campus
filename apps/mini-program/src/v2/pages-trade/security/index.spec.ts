@@ -12,6 +12,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { t } from '../../i18n'
+import { resetToastDedupeForTest } from '../../shared/toast'
 
 const { identityApi, taro, silentAuth } = vi.hoisted(() => ({
   identityApi: {
@@ -30,6 +32,7 @@ const { identityApi, taro, silentAuth } = vi.hoisted(() => ({
     redirectTo: vi.fn(),
     showModal: vi.fn(),
     showToast: vi.fn(),
+    setClipboardData: vi.fn(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
@@ -83,6 +86,9 @@ beforeEach(() => {
   identityApi.enrollSecurityQuestions.mockReset()
   taro.redirectTo.mockReset()
   taro.showModal.mockReset()
+  taro.showToast.mockReset()
+  taro.setClipboardData.mockReset()
+  resetToastDedupeForTest()
   // 页面 onMounted 就会拉会话列表：默认给空列表，改密用例不关心它
   identityApi.listSessions.mockResolvedValue({ items: [], hasMore: false })
   // V72：密保目录 + 登记状态（改密用例不关心，密保用例各自覆写）
@@ -430,6 +436,47 @@ describe('V72 密保问题登记', () => {
     await flushPromises()
     expect(String(vm.mfaStep)).toBe('challenge')
     expect(String(vm.mfaSecret)).toBe('ABC123XYZ')
+    wrapper.unmount()
+  })
+
+  it('复制绑定密钥走统一剪贴板出口：成功提示已复制（J-9）', async () => {
+    identityApi.myPermissions.mockResolvedValue({ isAdmin: true, keys: [], permissions: [], source: 'BUILTIN' })
+    identityApi.mfaStatus.mockResolvedValue({ enrolled: false, method: 'TOTP' })
+    identityApi.enrollMfa.mockResolvedValue({
+      challengeId: 'challenge-j9',
+      verifyRequired: true,
+      provisioningUri: 'otpauth://totp/feige?secret=JBSWY3DPEHPK3PXP',
+      expiresAt: '2026-11-27T12:00:00Z',
+    })
+    taro.setClipboardData.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    vm.mfaPassword = 'Passw0rd-2026'
+    await vm.startMfaEnroll()
+    await flushPromises()
+    await vm.copyMfaSecret()
+    expect(taro.setClipboardData).toHaveBeenCalledWith({ data: 'JBSWY3DPEHPK3PXP' })
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: t('mini.common.copied') }))
+    wrapper.unmount()
+  })
+
+  it('复制绑定密钥失败不再静默：抛错也要给可执行指引（J-9）', async () => {
+    identityApi.myPermissions.mockResolvedValue({ isAdmin: true, keys: [], permissions: [], source: 'BUILTIN' })
+    identityApi.mfaStatus.mockResolvedValue({ enrolled: false, method: 'TOTP' })
+    identityApi.enrollMfa.mockResolvedValue({
+      challengeId: 'challenge-j9b',
+      verifyRequired: true,
+      provisioningUri: 'otpauth://totp/feige?secret=JBSWY3DPEHPK3PXP',
+      expiresAt: '2026-11-27T12:00:00Z',
+    })
+    taro.setClipboardData.mockRejectedValueOnce(new Error('clipboard blocked'))
+    const wrapper = await mountPage()
+    const vm = expose(wrapper)
+    vm.mfaPassword = 'Passw0rd-2026'
+    await vm.startMfaEnroll()
+    await flushPromises()
+    await vm.copyMfaSecret()
+    expect(taro.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: t('mini.misc.copyFailed') }))
     wrapper.unmount()
   })
 })

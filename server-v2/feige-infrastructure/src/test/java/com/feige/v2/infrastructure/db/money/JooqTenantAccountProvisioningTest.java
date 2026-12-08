@@ -60,6 +60,26 @@ class JooqTenantAccountProvisioningTest {
     }
 
     @Test
+    @DisplayName("建校同时开户补贴负债科目：按租户确定性派生且初始余额为零")
+    void provisionsPlatformSubsidyLiability() {
+        provisioning.provisionPlatformSubsidy(TENANT, T0);
+
+        Object[] binds = db.lastBindings();
+        assertThat(binds).hasSize(10);
+        assertThat((byte[]) binds[0]).isEqualTo(com.feige.v2.infrastructure.db.UuidBytes.toBytes(
+                JooqTenantAccountProvisioning.subsidyAccountIdOf(TENANT).uuid()));
+        assertThat(binds[1]).isEqualTo(TENANT);
+        assertThat(binds[2]).isEqualTo("PLATFORM_SUBSIDY");
+        assertThat(binds[3]).isEqualTo("CNY");
+        assertThat(binds[4]).isEqualTo("LIABILITY");
+        assertThat(binds[5]).isEqualTo(0L);
+        assertThat(binds[6]).isEqualTo(0L);
+        assertThat(binds[7]).isEqualTo(1L);
+        assertThat(binds[8]).isEqualTo(false);
+        assertThat(binds[9]).isEqualTo(LocalDateTime.ofInstant(T0, ZoneOffset.UTC));
+    }
+
+    @Test
     @DisplayName("id 派生是合法 UUIDv7 且按租户唯一：重复开户撞同一主键按已开户吞掉，其余失败照抛")
     void duplicateKeyIsIdempotentAndOtherFailuresPropagate() {
         String expected = String.format("00000000-0000-7000-8000-%012x", TENANT);

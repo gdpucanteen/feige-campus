@@ -22,6 +22,7 @@ import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
 import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
@@ -126,10 +127,11 @@ class JooqErrandOrderRepositoryTest {
             field(name("delivery_window_minutes"), Integer.class),
             field(name("platform_commission_bps"), Integer.class),
             field(name("rider_default_bps"), Integer.class),
-            // V154 来源三列同样追加在投影尾部：历史/直接发单三列全 NULL，与聚合的"无来源"一一对应
+            // V154/V199 来源事实与取价 revision 追加在投影尾部：旧来源 revision 可为 NULL
             field(name("source_kind"), String.class),
             field(name("source_order_id"), byte[].class),
-            field(name("source_counterparty_id"), byte[].class)};
+            field(name("source_counterparty_id"), byte[].class),
+            field(name("source_pricing_revision"), Integer.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -146,6 +148,37 @@ class JooqErrandOrderRepositoryTest {
     private final JooqErrandOrderRepository repository = new JooqErrandOrderRepository(db.dsl());
 
     @Test
+    void historicalSourcePickupQueryKeepsTenantAndFactsAcrossTerminalStates() {
+        PublicId sourceOrder = PublicId.random();
+        db.enqueueEmptySelect();
+
+        assertThat(repository.findPickedUpBySource(1001L, ErrandOrder.ErrandSource.SECONDHAND_ORDER, sourceOrder))
+                .isEmpty();
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`source_kind` = ?", "`source_order_id` = ?",
+                "`picked_up_at` is not null", "`delivered_at` is not null", "`completed_at` is not null");
+        assertThat(db.lastBindings()).contains(1001L, ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                UuidBytes.toBytes(sourceOrder.uuid()), "COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN",
+                "POST_COMPLETION_DISPUTE");
+        assertThat(db.wherePart()).doesNotContain("`picked_up_at` is null", "`order_state` <>");
+    }
+
+    @Test
+    void unresolvedSourceRefundQueryKeepsScopeAndCancellationBalanceAfterPartialReceipt() {
+        PublicId sourceOrder = PublicId.random();
+        db.enqueueEmptySelect();
+
+        assertThat(repository.findUnresolvedRefundBySource(1001L, ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                sourceOrder)).isEmpty();
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`source_kind` = ?", "`source_order_id` = ?",
+                "`payment_state` = ?", "`order_state` = ?", "`covered_by_source_order` = ?",
+                "`seller_payout_advance` = ?", "`paid_minor` > `errand_order`.`refunded_minor`");
+        assertThat(db.lastBindings()).contains(1001L, ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                UuidBytes.toBytes(sourceOrder.uuid()), "REFUND_REQUESTED", "CANCELLED", (byte) 0);
+    }
+
+    @Test
     @DisplayName("insert 绑定开单事实：订单号/校园/服务窗/取送点 + V4 策略快照，service_type 写 OTHER，version=1")
     void insertBindsEveryAggregateFact() {
         ErrandOrder order = newOrder(PublicId.random());
@@ -158,7 +191,7 @@ class JooqErrandOrderRepositoryTest {
                 .contains("`deliver_to_point`").contains("`rider_debit_minor`")
                 .contains("`policy_version`").contains("`auto_complete_hours`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(69);
+        assertThat(bindings).hasSize(70);
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("ER-1001-20260919-00000001");
         assertThat(bindings[5]).isEqualTo(UuidBytes.toBytes(CAMPUS.uuid()));
@@ -168,27 +201,38 @@ class JooqErrandOrderRepositoryTest {
         assertThat(bindings[12]).isEqualTo("CATERING");
         assertThat(bindings[13]).isEqualTo("一杯热奶茶");
         assertThat(bindings[14]).isEqualTo(1_200L);
-        // V154 来源三列紧跟物品三列（按 .set() 顺序绑定）：直接发单整组 NULL，不能写空串/零字节
-        assertThat(Arrays.copyOfRange(bindings, 15, 18))
-                .as("直接发单必须把来源三列写成 NULL，而不是 'NONE' 之类的哨兵值")
+        // V154/V199 来源事实与 revision 紧跟物品三列；直接发单整组 NULL
+        assertThat(Arrays.copyOfRange(bindings, 15, 19))
+                .as("直接发单必须把来源事实与取价 revision 全写成 NULL，而不是哨兵值")
                 .containsOnlyNulls();
-        assertThat(bindings[18]).isEqualTo("OTHER");
-        assertThat(bindings[19]).isEqualTo(300L);
-        assertThat(bindings[29]).isEqualTo("UNPAID");
+        assertThat(bindings[19]).isEqualTo("OTHER");
+        assertThat(bindings[20]).isEqualTo(300L);
         assertThat(bindings[30]).isEqualTo("UNPAID");
-        assertThat(bindings[31]).isEqualTo("NOT_SETTLED");
-        assertThat((byte[]) bindings[40]).as("开单没有在途退款命令，工单列必须留 NULL 而不是零值字节")
+        assertThat(bindings[31]).isEqualTo("UNPAID");
+        assertThat(bindings[32]).isEqualTo("NOT_SETTLED");
+        assertThat((byte[]) bindings[41]).as("开单没有在途退款命令，工单列必须留 NULL 而不是零值字节")
                 .isNull();
-        assertThat(bindings[41]).isEqualTo(1L);
-        assertThat(bindings[42]).isEqualTo(1);
-        assertThat(bindings[43]).isEqualTo("REQUIRED");
-        assertThat(bindings[50]).isEqualTo(48);
-        assertThat(bindings[54]).isEqualTo(false);
-        assertThat(bindings[57]).isEqualTo("LOW");
-        assertThat(bindings[58]).as("非取消态不带关闭原因").isNull();
-        assertThat(bindings[59]).isEqualTo("NONE");
+        assertThat(bindings[42]).isEqualTo(1L);
+        assertThat(bindings[43]).isEqualTo(1);
+        assertThat(bindings[44]).isEqualTo("REQUIRED");
+        assertThat(bindings[51]).isEqualTo(48);
+        assertThat(bindings[55]).isEqualTo(false);
+        assertThat(bindings[58]).isEqualTo("LOW");
+        assertThat(bindings[59]).as("非取消态不带关闭原因").isNull();
+        assertThat(bindings[60]).isEqualTo("NONE");
         // V147 快照五列追加在尾部：接单/取货/送达窗口 + 抽成 + 违约比例随开单冻结
-        assertThat(Arrays.copyOfRange(bindings, 64, 69)).containsExactly(120, 120, 240, 300, 100);
+        assertThat(Arrays.copyOfRange(bindings, 65, 70)).containsExactly(120, 120, 240, 300, 100);
+    }
+
+    @Test
+    @DisplayName("insert 冻结来源二手跑腿取价 revision，与来源 ID 同行持久化")
+    void insertBindsSourcePricingRevision() {
+        ErrandOrder order = newOrder(PublicId.random(), 9);
+
+        assertThat(repository.insert(order)).isTrue();
+
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).contains("`source_pricing_revision`");
+        assertThat(db.lastBindings()[18]).isEqualTo(9);
     }
 
     @Test
@@ -238,13 +282,38 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
+    @DisplayName("订单写锁读取先验租户，再对同租户当前行加 FOR UPDATE")
+    void inviteWriteLookupLocksTheTenantScopedCurrentOrder() {
+        PublicId orderId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {field(name("tenant_id"), Long.class)}, new Object[] {1001L});
+        db.enqueueRows(ROW, paidUnacceptedRow(orderId));
+
+        assertThat(repository.findByIdInTenantForUpdate(orderId, 1001L)).isPresent();
+
+        assertThat(db.executed()).hasSize(2);
+        assertThat(db.executed().get(0).normalised())
+                .contains("select `errand_order`.`tenant_id`").contains("`id` = ?");
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT))
+                .contains("from `errand_order`")
+                .contains("left outer join `errand_completion_fact`")
+                .contains("`tenant_id` = ?")
+                .endsWith("for update");
+        assertThat(db.lastBindings()).containsExactly(UuidBytes.toBytes(orderId.uuid()), 1001L);
+    }
+
+    @Test
     @DisplayName("findById 还原接单态聚合：骑手、金额账户、三轴状态与 V4 履约快照都要对得上")
     void findByIdMapsRowBack() {
         PublicId orderId = PublicId.random();
         PublicId riderId = PublicId.random();
         PublicId payer = PublicId.random();
         PublicId holding = PublicId.random();
-        db.enqueueRows(ROW, acceptedRow(orderId, riderId, payer, holding));
+        Object[] row = acceptedRow(orderId, riderId, payer, holding);
+        row[columnIndex("source_kind")] = ErrandOrder.ErrandSource.SECONDHAND_ORDER;
+        row[columnIndex("source_order_id")] = UuidBytes.toBytes(PublicId.random().uuid());
+        row[columnIndex("source_counterparty_id")] = UuidBytes.toBytes(PublicId.random().uuid());
+        row[columnIndex("source_pricing_revision")] = 7;
+        db.enqueueRows(ROW, row);
 
         ErrandOrder loaded = repository.findById(orderId).orElseThrow();
 
@@ -262,6 +331,7 @@ class JooqErrandOrderRepositoryTest {
         assertThat(loaded.blockReason()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason.NONE);
         assertThat(loaded.riskLevel()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandRiskLevel.LOW);
         assertThat(loaded.dispute().status()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandDisputeStatus.NONE);
+        assertThat(loaded.source().pricingRevision()).isEqualTo(7);
     }
 
     @Test
@@ -341,23 +411,60 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
+    void adminPageAppliesNumberPartyCampusAndDateFiltersWithinTenant() {
+        PublicId rider = PublicId.random();
+        PublicId campus = PublicId.random();
+        Instant from = T0.minusSeconds(3600);
+        Instant to = T0.plusSeconds(3600);
+        db.enqueueEmptySelect();
+
+        repository.findAdminPage(1001L, new ErrandOrderRepository.AdminFilter(
+                null, null, null, null, null, T0, null, null, null,
+                "ER-1001-20260919-00000001", "SH-1001-20260919-00000001",
+                rider, campus, from, to), null, 20);
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`order_no` = ?", "`rider_id` = ?",
+                "`campus_id` = ?", "`created_at` >= ?", "`created_at` < ?",
+                "`secondhand_order`.`tenant_id` = ?", "`secondhand_order`.`order_no` = ?");
+        assertThat(db.lastBindings()).contains(1001L, "ER-1001-20260919-00000001",
+                UuidBytes.toBytes(rider.uuid()), UuidBytes.toBytes(campus.uuid()), 1001L,
+                "SH-1001-20260919-00000001", 21L);
+    }
+
+    @Test
+    void rescueCursorDoesNotRestrictNullDeadlineRowsByDatedCursorId() {
+        PublicId lastDatedId = PublicId.random();
+        db.enqueueEmptySelect();
+        long deadlineMicros = Math.addExact(Math.multiplyExact(T0.getEpochSecond(), 1_000_000L),
+                T0.getNano() / 1_000L);
+
+        repository.findRescueQueue(1001L, null, "u" + deadlineMicros + "|" + lastDatedId.value(), 20, T0, java.time.Duration.ofMinutes(10));
+
+        assertThat(Arrays.stream(db.lastBindings())
+                .filter(value -> value instanceof byte[] bytes
+                        && Arrays.equals(bytes, UuidBytes.toBytes(lastDatedId.uuid())))
+                .count()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("当日接单量：租户 + 骑手两把锁，窗口是半开区间 [from, to)")
     void riderQuotaCountsInsideHalfOpenWindow() {
         PublicId riderId = PublicId.random();
         Instant from = T0;
         Instant to = T0.plusSeconds(86_400);
-        db.enqueueRows(new Field<?>[] { field(name("count"), Integer.class) }, new Object[] { 7 });
+        db.enqueueRows(new Field<?>[] { field(name("rider"), byte[].class), field(name("count"), Integer.class) },
+                new Object[] { UuidBytes.toBytes(riderId.uuid()), 7 });
 
         assertThat(repository.countAcceptedBetween(1001L, riderId, from, to))
                 .as("count 的返回值必须原样交给配额判定，不能在仓储层被改写")
                 .isEqualTo(7);
 
-        String where = db.wherePart();
-        assertThat(where).contains("`tenant_id` = ?").contains("`rider_id` = ?")
-                .contains("`accepted_at` >= ?").contains("`accepted_at` < ?");
+        String where = db.lastSql().toLowerCase(Locale.ROOT).replace("`", "");
+        assertThat(where).contains("tenant_id = ?")
+                .contains("quota_at >= ?").contains("quota_at < ?");
         // 闭区间会把跨日边界那一秒重复计入相邻两天：接单—取消—再接单因此能刷穿配额。
-        assertThat(where).doesNotContain("`accepted_at` <= ?");
-        assertThat(db.lastBindings()).containsExactly(1001L, UuidBytes.toBytes(riderId.uuid()),
+        assertThat(where).doesNotContain("quota_at <= ?");
+        assertThat(db.lastBindings()).contains(1001L, UuidBytes.toBytes(riderId.uuid()),
                 LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(to, ZoneOffset.UTC));
     }
 
@@ -443,9 +550,16 @@ class JooqErrandOrderRepositoryTest {
     // ------------------------------------------------------------------ 造数
 
     private static ErrandOrder newOrder(PublicId orderId) {
+        return newOrder(orderId, null);
+    }
+
+    private static ErrandOrder newOrder(PublicId orderId, Integer pricingRevision) {
+        ErrandOrder.ErrandSource source = pricingRevision == null ? null
+                : new ErrandOrder.ErrandSource(ErrandOrder.ErrandSource.SECONDHAND_ORDER,
+                PublicId.random(), PublicId.random(), pricingRevision);
         return ErrandOrder.open(new ErrandOrder.NewErrandOrder(orderId, 1001L, "ER-1001-20260919-00000001",
                 PublicId.random(), CAMPUS, 1, 800, T0, T0.plusSeconds(7200), "东门菜鸟驿站", "17 号楼 502",
-                "CATERING", "一杯热奶茶", 1_200L, Money.ofCnyMinor(300), V4_POLICY, T0));
+                "CATERING", "一杯热奶茶", 1_200L, Money.ofCnyMinor(300), V4_POLICY, T0, source));
     }
 
     private static ErrandOrder paidOrder() {

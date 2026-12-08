@@ -142,6 +142,25 @@ describe('useLowcodeDocument', () => {
     expect(again.ok).toBe(true)
   })
 
+  it('剪贴板：多选复制一次粘贴落两个副本，顺序与选中一致（AD-3）', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const before = editor.page.value!.regions[0].nodes.map((n) => String(n.id))
+    const copied = editor.copyNodes(before.slice(0, 2))
+    expect(copied.ok).toBe(true)
+    expect(copied.message).toContain('2 个节点')
+
+    const pasted = editor.pasteNode(null, null, 'header-region')
+    expect(pasted.ok).toBe(true)
+    expect(pasted.nodeId).toBeDefined()
+    const after = editor.page.value!.regions[0].nodes.map((n) => String(n.id))
+    expect(after.length).toBe(before.length + 2)
+    // 两个副本都插在锚点之后，id 不与任何现存节点冲突
+    expect(new Set(after).size).toBe(after.length)
+    expect(after).toEqual(expect.arrayContaining([pasted.nodeId!]))
+    expect(editor.copyNodes([]).ok).toBe(false)
+  })
+
   it('上移/下移交换位置，越界为无操作', () => {
     const editor = freshEditor()
     editor.instantiateFromTemplate('campus-home-v1')
@@ -176,6 +195,48 @@ describe('useLowcodeDocument', () => {
     expect(editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)).toBe(countBefore)
     editor.redo()
     expect(editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)).toBe(countAfter)
+  })
+
+  /**
+   * 历史面板跳转（restoreTo）回归：跳转后必须维持 `states = history + [page]` 不变量。
+   * 旧实现 `page.value = history[index]` 只读不取——目标状态同时留在撤销栈与当前页，
+   * 被复制成两份：历史面板多出一条同状态记录，且紧随的 undo/redo 标签错位（露出兜底"步骤 N"）。
+   */
+  it('restoreTo：跳转后历史/当前/重做形状正确，undo/redo 标签保持对齐', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const count0 = editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)
+    const nodeCount = () => editor.nodeSummaries.value.reduce((s, r) => s + r.nodes.length, 0)
+    // 4 次提交 → 共 5 个状态（history 4 + page 1），每次提交节点数 +1 便于区分状态
+    for (let i = 0; i < 4; i += 1) editor.addNode('badge')
+    expect(editor.historyEntries.value.length).toBe(5)
+    expect(editor.historyEntries.value[4]?.current).toBe(true)
+    expect(editor.canRedo.value).toBe(false)
+
+    // 跳到状态 1（只有第一个 badge）：history=[s0]、page=s1、future=[s4,s3,s2]
+    editor.restoreTo(1)
+    expect(editor.historyEntries.value.length).toBe(2)
+    expect(editor.historyEntries.value[1]?.current).toBe(true)
+    expect(nodeCount()).toBe(count0 + 1)
+    expect(editor.canUndo.value).toBe(true)
+    expect(editor.canRedo.value).toBe(true)
+    // 标签序列无兜底"步骤 N"（露出兜底说明 states 与 labels 失联）
+    expect(editor.historyEntries.value.every((e) => e.label.code.startsWith('historySteps.'))).toBe(true)
+    expect(editor.historyEntries.value.some((e) => /^步骤 \d+$/.test(e.label.text))).toBe(false)
+
+    // 跳转后 undo 一步回到初始态（状态未被复制 ⇒ 不出现"重复页"），redo 按序走回
+    editor.undo()
+    expect(editor.historyEntries.value.length).toBe(1)
+    expect(editor.historyEntries.value[0]?.current).toBe(true)
+    expect(nodeCount()).toBe(count0)
+    editor.redo()
+    expect(nodeCount()).toBe(count0 + 1)
+    expect(editor.historyEntries.value.length).toBe(2)
+    editor.redo()
+    expect(nodeCount()).toBe(count0 + 2)
+    expect(editor.historyEntries.value.length).toBe(3)
+    expect(editor.historyEntries.value[2]?.current).toBe(true)
+    expect(editor.historyEntries.value.some((e) => /^步骤 \d+$/.test(e.label.text))).toBe(false)
   })
 
   it('注册表阻断问题进入 errors，端降级进入 warnings', () => {
@@ -217,6 +278,23 @@ describe('useLowcodeDocument', () => {
     const broken = other.loadFromJson('not-json')
     expect(broken.ok).toBe(false)
   })
+
+  it('载入旧草稿时把 compatibility 抬到平台当前上限', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('activity-detail-v1')
+    const legacy = JSON.parse(editor.toJson()) as {
+      compatibility: { maxNodes: number; maxSchemaBytes: number }
+    }
+    legacy.compatibility.maxNodes = 300
+    legacy.compatibility.maxSchemaBytes = 262144
+
+    const other = freshEditor()
+    const loaded = other.loadFromJson(JSON.stringify(legacy))
+    expect(loaded.ok).toBe(true)
+    expect(other.page.value?.compatibility.maxNodes).toBe(LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL)
+    expect(other.page.value?.compatibility.maxSchemaBytes).toBe(LOWCODE_SCHEMA_LIMITS.MAX_SCHEMA_BYTES)
+  })
+
 
   it('未知模板抛出显式错误', () => {
     const editor = freshEditor()
@@ -577,6 +655,27 @@ describe('useLowcodeDocument · 事件与动作编排', () => {
     editor.undo()
     expect(editor.pageDataBindings.value).toHaveLength(1)
     expect(editor.removeDataBinding('ghost').ok).toBe(false)
+  })
+
+  it('循环容器：props.items 在绑定面内，子节点可写 $item. 模板', () => {
+    const editor = freshEditor()
+    editor.instantiateFromTemplate('campus-home-v1')
+    const repeat = editor.addNode('repeat-container')
+    expect(repeat.ok).toBe(true)
+    const repeatId = repeat.params!.id as string
+    const text = editor.addNode('text', { content: '$item.title' }, null, repeatId)
+    expect(text.ok).toBe(true)
+    const textId = text.params!.id as string
+    expect(editor.ancestorChain(textId).map((node) => node.componentType)).toEqual(['repeat-container', 'text'])
+    expect(editor.ancestorChain(repeatId).map((node) => node.componentType)).toEqual(['repeat-container'])
+    const binding = editor.upsertDataBinding(repeatId, 'ds-activity-list', [{ from: 'items', to: 'props.items' }])
+    expect(binding.ok).toBe(true)
+    expect(editor.pageDataBindings.value.some((b) => String(b.targetNodeId) === repeatId)).toBe(true)
+    const condition = editor.updateNodeVisibleWhen(textId, { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' })
+    expect(condition.ok).toBe(true)
+    const outside = editor.updateNodeVisibleWhen(repeatId, { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' })
+    expect(outside.ok).toBe(false)
+    expect(outside.code).toBe('messages.conditionItemFieldOutsideRepeat')
   })
 
   it('删除带数据绑定的节点会同步清理其绑定（回归：removeNode 遗留悬垂 dataBinding）', () => {

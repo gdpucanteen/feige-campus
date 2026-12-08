@@ -29,6 +29,14 @@ const ALLOWLIST: Record<string, { width: number; why: string }> = {
     width: 860,
     why: '协议正文编辑器：长段落 + 富文本，压到 720 会出现横向滚动条，阅读体验更差',
   },
+  'views/forum/ProfileMenuDesigner.vue': {
+    width: 1040,
+    why: '四组入口并排编排：卡片同时放名称输入与目标页下拉，压到 720 会挤压字段并频繁换行，无法一屏比较跨组拖拽落点',
+  },
+  'views/nav-config/index.vue': {
+    width: 880,
+    why: '底栏模板库需要三列并排比较五入口预览；720px 只能容纳两列，增加运营反复滚动',
+  },
 }
 
 function walkVue(dir: string, acc: string[] = []): string[] {

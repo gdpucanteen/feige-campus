@@ -63,6 +63,23 @@ class DirectMessageGovernanceServiceTest {
     }
 
     @Test
+    @DisplayName("跨校账号私信治理查询统一 404，不能用空会话页探测账号是否存在")
+    void crossTenantAccountIsNotFoundForConversationListingAndMessageRead() {
+        assertThatThrownBy(() -> service().conversationsOf(SocialFixtures.SCHOOL_B,
+                SocialFixtures.DM_RECEIVER, null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+
+        assertThatThrownBy(() -> service().messagesOf(SocialFixtures.SCHOOL_B,
+                SocialFixtures.DM_RECEIVER, PublicId.random(), 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(pageCalls.get()).as("跨校拒绝不得触碰消息正文端口").isZero();
+    }
+
+    @Test
     @DisplayName("会话列表 limit 收口：超出 100 的请求按 100 下传仓储，防 reason 之外的整表扫")
     void conversationLimitClamped() {
         AtomicInteger repoLimit = new AtomicInteger();
@@ -164,10 +181,28 @@ class DirectMessageGovernanceServiceTest {
         final AtomicInteger lastLimit = new AtomicInteger(-1);
 
         @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Message> pageOf(long tenantId, PublicId conversationId,
+                                                                           PublicId before, int limit) {
+            return new com.feige.v2.kernel.pagination.CursorPage<>(pageOf(tenantId, conversationId, limit),
+                    null, false);
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Message> pageOfOrder(long tenantId, PublicId orderId,
+                PublicId conversationId, PublicId before, int limit) {
+            return pageOf(tenantId, conversationId, before, limit);
+        }
+
+        @Override
         public List<Message> pageOf(long tenantId, PublicId conversationId, int limit) {
             lastLimit.set(limit);
             return List.of(new Message(PublicId.random(), SocialFixtures.DM_SENDER, "正文",
                     Instant.parse("2026-10-24T08:00:00Z"), null, "ACTIVE", false, null));
+        }
+
+        @Override
+        public List<Metadata> metadataPageOf(long tenantId, PublicId conversationId, int limit) {
+            return List.of();
         }
     }
 }

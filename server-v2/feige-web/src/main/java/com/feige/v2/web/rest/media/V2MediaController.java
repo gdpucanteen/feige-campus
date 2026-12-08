@@ -65,16 +65,33 @@ public class V2MediaController {
         // 隐私：公开可见图（发帖 CONTENT_IMAGE、头像 AVATAR；二手商品图复用 CONTENT_IMAGE）
         // 入库前剥离 JPEG EXIF（GPS/机型/拍摄时间）。证件类 VERIFICATION_PROOF 保留原件供审核，
         // 跑腿凭证/聊天/AI 文档暂不剥离（证据或非公开场景）。
-        boolean stripExif = body.purpose() == Purpose.CONTENT_IMAGE || body.purpose() == Purpose.AVATAR;
+        boolean stripExif = body.purpose() == Purpose.FORUM_IMAGE || body.purpose() == Purpose.CONTENT_IMAGE
+                || body.purpose() == Purpose.AVATAR || body.purpose() == Purpose.AGREEMENT_IMAGE;
         MediaApplicationService.UploadPreparation prepared = media.prepareUpload(tenant,
                 new MediaApplicationService.MediaUploadPreparation(tenant.actorId(), body.fileName(), body.mimeType(),
-                        body.sizeBytes(), body.checksumSha256(), stripExif), key);
+                        body.sizeBytes(), body.checksumSha256(), stripExif, body.purpose().name()), key);
         MediaObject object = media.require(prepared.mediaId());
         BlobStorageGateway.SignedUrl upload = prepared.uploadUrl();
         return new MediaView(prepared.mediaId().value(), mediaState(object), prepared.mimeType(), prepared.sizeBytes(),
                 prepared.expectedSha256(), body.purpose().name(), upload == null ? null : upload.url(),
                 upload == null ? null : upload.expiresAt(), moderationVerdict(object), null, object.createdAt());
     }
+
+    @GetMapping("/{id}/status")
+    public MediaStatusView ownStatus(@PathVariable String id, HttpServletRequest request,
+                                     jakarta.servlet.http.HttpServletResponse response) {
+        ActiveTenant tenant = V2Requests.tenant(request);
+        PublicId mediaId = requireId(id);
+        MediaObject object = media.require(mediaId);
+        if (object.tenantId() != tenant.tenantId() || !object.ownerId().equals(tenant.actorId())) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId);
+        }
+        response.setHeader("Cache-Control", "private, no-store");
+        return new MediaStatusView(id, mediaState(object),
+                object.distributable() && object.mimeType() != null && object.mimeType().startsWith("image/"));
+    }
+
+    public record MediaStatusView(String id, String state, boolean attachable) {}
 
     @PostMapping("/{id}/complete")
     public MediaView completeMedia(@PathVariable String id, HttpServletRequest request) {
@@ -116,6 +133,16 @@ public class V2MediaController {
         MediaObject object = media.require(mediaId);
         return new MediaView(mediaId.value(), mediaState(object), object.mimeType(), object.byteSize(), object.sha256(),
                 null, null, null, moderationVerdict(object), null, object.createdAt());
+    }
+
+    @GetMapping("/{id}/content")
+    public org.springframework.http.ResponseEntity<Resource> readImage(@PathVariable String id, HttpServletRequest request) {
+        var image = media.readImage(requireId(id), viewer(V2Requests.tenant(request)));
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Cache-Control", "private, no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.parseMediaType(image.mimeType())).contentLength(image.size())
+                .body(new org.springframework.core.io.InputStreamResource(image.body()));
     }
 
     @GetMapping("/{id}/download-url")
@@ -181,7 +208,7 @@ public class V2MediaController {
     }
 
     public enum Purpose {
-        CONTENT_IMAGE, AVATAR, VERIFICATION_PROOF, ERRAND_PROOF, CHAT_MEDIA, AI_DOCUMENT
+        FORUM_IMAGE, CONTENT_IMAGE, AVATAR, VERIFICATION_PROOF, ERRAND_PROOF, CHAT_MEDIA, AI_DOCUMENT, AGREEMENT_IMAGE
     }
 
     public record MediaView(String id, String state, String mimeType, long sizeBytes, String checksumSha256,

@@ -4,7 +4,7 @@
       <template #header>
         <div class="v2-users__bar">
           <span class="v2-users__title">{{ t('admin.v2.users.title') }}</span>
-          <el-input v-model="keyword" class="v2-users__keyword" :placeholder="t('admin.v2.users.keywordPlaceholder')" clearable
+          <el-input v-model="keyword" class="v2-users__keyword" :maxlength="64" :placeholder="t('admin.v2.users.keywordPlaceholder')" clearable
                     @keyup.enter="list.reload()" @clear="list.reload()" />
           <!-- 认证那一枚走服务端筛选（§70：它是 student_verification 的跨表推导值，六格恒有值）；keyword 自 §32 起
                也走服务端，只搜 display_name 明文（手机号是 HMAC 掩码列，不参与 LIKE），回车/清空重新拉一页。 -->
@@ -153,7 +153,7 @@
         <el-table-column :label="t('admin.v2.exportDrawer.state')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'SUCCEEDED' ? 'success' : row.state === 'FAILED' ? 'danger' : 'info'">
-              {{ row.state }}
+              {{ exportStateText(row.state) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -327,7 +327,7 @@
          档案行有两源：当前已加载列表行优先（字段最全），深链且本页没有该行时由
          GET /admin/users/{id} 合成（昵称/角色/认证/注册时间/账号状态）。
          两源都拿不到才提示"档案读取失败"，不再把深链做成死链。 -->
-    <el-drawer v-model="detailVisible" :title="t('admin.v2.users.drawerTitle')" size="640px">
+    <el-drawer v-model="detailVisible" :title="t('admin.v2.users.drawerTitle')" size="min(880px, 92vw)">
       <template v-if="detailUser">
         <!-- 顶部档案卡（2026-10-17）：头像 + 昵称/ID + 注册年限；禁言/拉黑横幅只在扩展字段下发时出现，不下发就不渲染。 -->
         <div class="v2-users__profile">
@@ -402,6 +402,8 @@
           <!-- 追责链路（2026-10-24）：TA 在后台干过什么 → 操作审计（按操作者预筛）；TA 从哪登录
                → 登录日志（按脱敏标识自行检索）。深链到页内的筛选框，不再让管理员自己抄 ID。 -->
           <el-button size="small" plain type="primary" @click="goAuditLogs(detailUser)">{{ t('admin.v2.users.goAuditLogs') }}</el-button>
+          <el-button v-if="permissionsLoaded && hasPermission('users.sanctions.read')" size="small"
+            :loading="sanctionDirectoryLoading" @click="openSchoolSanctions(detailUser)">{{ t('admin.schoolSanctions.title') }}</el-button>
           <el-button size="small" plain @click="goLoginLogs">{{ t('admin.v2.users.goLoginLogs') }}</el-button>
         </div>
         <p class="v2-users__note">{{ t('admin.v2.users.detailActionsNote') }}</p>
@@ -578,82 +580,103 @@
             </el-table-column>
           </el-table>
         </el-tab-pane>
-        <!-- 私信治理（2026-10-24）：理由必填（进 DM_CONVERSATIONS_VIEW 审计）→ 会话列表 → 消息正文。
-             需要权限键 users.dm-view；无权用户看不到这个 tab（服务端拦截器兜底）。 -->
+        <!-- 私信正文只允许从具体举报案件进入，用户档案不提供账号级会话浏览。 -->
         <el-tab-pane v-if="canViewDm" :label="t('admin.v2.users.dmTab')" name="dm" lazy>
-          <div v-if="!dmUnlocked" class="v2-users__dm-gate">
-            <p class="v2-users__note">{{ t('admin.v2.users.dmGateNote') }}</p>
-            <el-input v-model="dmReason" type="textarea" :rows="2" maxlength="500"
-                      :placeholder="t('admin.v2.users.dmReasonPlaceholder')" />
-            <el-button type="warning" :disabled="dmReason.trim().length < 2 || dmLoading"
-                       @click="unlockDm(detailUserId)">{{ t('admin.v2.users.dmUnlock') }}</el-button>
-          </div>
-          <template v-else>
-            <p v-if="dmLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
-            <p v-else-if="dmError" class="v2-users__phase--error">{{ dmError }}</p>
-            <el-empty v-else-if="dmConversations.length === 0" :description="t('admin.v2.users.dmEmpty')" />
-            <el-table v-else :data="dmConversations" class="v2-users__posts-table">
-              <el-table-column :label="t('admin.v2.users.dmCounterpart')" min-width="220">
-                <template #default="{ row }">
-                  {{ t('admin.v2.users.dmCounterpartValue', { id: asDmConversation(row).counterpartId.slice(0, 8) }) }}
-                  <el-tag v-if="asDmConversation(row).pendingRequest" size="small" type="warning">
-                    {{ t('admin.v2.users.dmPendingRequest') }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('admin.v2.users.dmLastMessageAt')" min-width="150">
-                <template #default="{ row }">{{ formatRfc3339(asDmConversation(row).lastMessageAt ?? undefined) || '—' }}</template>
-              </el-table-column>
-              <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="150">
-                <template #default="{ row }">{{ formatRfc3339(asDmConversation(row).createdAt) || '—' }}</template>
-              </el-table-column>
-              <el-table-column :label="t('admin.v2.common.colActions')" width="130" fixed="right">
-                <template #default="{ row }">
-                  <el-button size="small" :disabled="dmMessagesLoading"
-                             @click="openDmMessages(asDmConversation(row))">{{ t('admin.v2.users.dmViewMessages') }}</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </template>
+          <p class="v2-users__note">{{ t('admin.v2.users.dmCaseOnly') }}</p>
         </el-tab-pane>
       </el-tabs>
-
-      <!-- 私信正文对话框（治理视角）：已销毁消息只回元数据（正文列显示"已销毁"） -->
-      <el-dialog v-model="dmMessagesVisible" :title="t('admin.v2.users.dmMessagesTitle')" width="720px" append-to-body>
-        <p v-if="dmMessagesLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
-        <p v-else-if="dmMessagesError" class="v2-users__phase--error">{{ dmMessagesError }}</p>
-        <el-empty v-else-if="dmMessages.length === 0" :description="t('admin.v2.users.dmMessagesEmpty')" />
-        <div v-else class="v2-users__dm-messages">
-          <div v-for="message in dmMessages" :key="message.id" class="v2-users__dm-message"
-               :class="{ 'v2-users__dm-message--destroyed': message.destroyedAt }">
-            <div class="v2-users__dm-message-meta">
-              <span>{{ t('admin.v2.users.dmSender', { id: message.senderId.slice(0, 8) }) }}</span>
-              <span>{{ formatRfc3339(message.sentAt) || '—' }}</span>
-              <el-tag v-if="message.destroyedAt" size="small" type="info">{{ t('admin.v2.users.dmDestroyed') }}</el-tag>
-            </div>
-            <p class="v2-users__dm-message-body">{{ message.body ?? '' }}</p>
-          </div>
-        </div>
-        <template #footer>
-          <el-button :disabled="dmMessagesLoading" @click="dmMessagesVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
-        </template>
-      </el-dialog>
     </el-drawer>
 
-    <!-- 档案内的正文查看：与内容审核台同一 /admin/contents/{id} 详情，正文+媒体一并复核 -->
-    <el-dialog v-model="postBodyVisible" :title="t('admin.v2.users.viewBody')" width="560px">
+    <!-- 档案内的正文查看（2026-11-28 增强）：与内容审核台同一 /admin/contents/{id} 详情，
+         正文+媒体+治理评论区一并复核，抽屉内可直接处置（动作集按 moderationState 同一张状态表）。
+         720=弹窗三档门禁的"宽内容"档；destroy-on-close 保证关闭后不留残影（关闭闪动修复）。 -->
+    <el-dialog v-model="postBodyVisible" :title="t('admin.v2.users.viewBody')" width="720px" destroy-on-close>
       <p v-if="postBodyLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
       <p v-else-if="postBodyError" class="v2-users__phase--error">{{ postBodyError }}</p>
       <template v-else>
+        <p class="v2-users__dialog-fact">
+          {{ t('admin.v2.contentReview.dialogContent') }} {{ postBody?.id }} ·
+          <el-tag :type="contentStateTag(postBody?.moderationState ?? 'DRAFT')">{{ contentStateText(postBody?.moderationState ?? 'DRAFT') }}</el-tag>
+        </p>
+        <div v-if="postModerationActions.length > 0" class="v2-users__post-actions" data-test="profile-post-actions">
+          <el-button v-for="action in postModerationActions" :key="action"
+                     size="small" :type="postActionButtonType(action)"
+                     :disabled="postModerating" @click="openPostAction(action)">{{ postActionLabel(action) }}</el-button>
+        </div>
         <h4 class="v2-users__post-title">{{ postBody?.title || t('admin.v2.contentReview.noTitle') }}</h4>
         <p class="v2-users__post-body">{{ postBody?.body }}</p>
         <div v-if="postBody?.media?.length" class="v2-users__media">
           <el-image v-for="item in postBody.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
-                    :preview-src-list="[item.url]" hide-on-click-modal class="v2-users__media-item" />
+                    :preview-src-list="[item.url]" hide-on-click-modal class="v2-users__media-item">
+            <template #error>
+              <div class="v2-users__media-error">{{ t('admin.v2.contentReview.mediaLoadFailed') }}</div>
+            </template>
+          </el-image>
+        </div>
+        <div class="v2-users__post-comments">
+          <div class="v2-users__comments-head">
+            <h4 class="v2-users__posts-title">{{ t('admin.v2.contentReview.commentsTitle') }}</h4>
+            <el-tag v-if="!postCommentsLoading && !postCommentsError" size="small" type="info">
+              {{ t('admin.v2.contentReview.commentsCount', { n: postComments.length }) }}
+            </el-tag>
+          </div>
+          <p v-if="postCommentsLoading" class="v2-users__note">{{ t('admin.v2.common.loading') }}</p>
+          <p v-else-if="postCommentsError" class="v2-users__phase--error">{{ postCommentsError }}</p>
+          <el-empty v-else-if="postComments.length === 0" :description="t('admin.v2.contentReview.commentsEmpty')" :image-size="48" />
+          <template v-else>
+            <div v-for="item in postComments" :key="item.commentId"
+                 class="v2-users__post-comment" :class="{ 'v2-users__post-comment--reply': item.parentId }">
+              <div class="v2-users__post-comment-meta">
+                <span class="v2-users__post-comment-author">
+                  <template v-if="isAnonAuthor(item)">
+                    <img v-if="anonAvatarOf(item)" :src="anonAvatarOf(item) ?? undefined" class="v2-users__anon-avatar" alt="" />
+                    <span v-if="anonNameOr(item, '') !== ''" class="v2-users__anon-name">{{ anonNameOr(item, '') }}</span>
+                  </template>
+                  {{ t('admin.v2.contentReview.commentAuthor', { id: item.authorId.slice(0, 8) }) }}
+                  <el-link type="primary" :underline="false" :title="item.authorId"
+                           @click="goCommentAuthor(item.authorId)">{{ t('admin.v2.contentReview.commentAuthorProfile') }}</el-link>
+                  <el-tag v-if="item.anonymous" size="small" type="info">{{ t('admin.v2.contentReview.commentAnonymous') }}</el-tag>
+                </span>
+                <el-tag size="small" :type="commentStateTag(item.status)">{{ commentStateText(item.status) }}</el-tag>
+                <span>{{ formatRfc3339(item.createdAt) || '—' }}</span>
+              </div>
+              <p class="v2-users__post-comment-body">{{ item.body }}</p>
+              <div v-if="item.status === 'VISIBLE'" class="v2-users__post-comment-actions">
+                <el-button size="small" type="danger" plain :loading="deletingPostCommentId === item.commentId"
+                           @click="onDeletePostComment(item)">{{ t('admin.v2.contentReview.commentDelete') }}</el-button>
+              </div>
+            </div>
+            <div v-if="postCommentsHasMore" class="v2-users__comments-more">
+              <el-button size="small" :loading="postCommentsLoading" @click="loadMorePostComments">{{ t('admin.v2.common.loadMore') }}</el-button>
+            </div>
+          </template>
         </div>
       </template>
       <template #footer>
         <el-button :disabled="postBodyLoading" @click="postBodyVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 档案内帖子处置弹窗（2026-11-28）：与内容审核台同一套动作/理由闸，提交走同一 moderateContent。 -->
+    <el-dialog v-model="postActionVisible" :close-on-click-modal="false" :title="postActionTitle" width="560px"
+               append-to-body @closed="postActionFocus.restore()">
+      <p class="v2-users__dialog-fact">
+        {{ t('admin.v2.contentReview.dialogContent') }} {{ postActionRow?.contentId }} ·
+        {{ contentStateText(postActionRow?.state ?? 'DRAFT') }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.contentReview.labelReason')">
+          <el-input v-model="postActionReason" type="textarea" :rows="3" maxlength="500"
+                    :placeholder="t('admin.v2.contentReview.reasonPlaceholder')" />
+        </el-form-item>
+        <el-form-item v-if="postActionIsReview" :label="t('admin.v2.contentReview.labelNotifyAuthor')">
+          <el-switch v-model="postActionNotifyAuthor" />
+        </el-form-item>
+      </el-form>
+      <p v-if="postActionAction === 'DELETE'" class="v2-users__dialog-note">{{ t('admin.v2.contentReview.deleteIrreversible') }}</p>
+      <template #footer>
+        <el-button :disabled="postModerating" @click="postActionVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="postModerating" @click="confirmPostAction">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
 
@@ -682,6 +705,13 @@
         <el-button :disabled="timelineDetailLoading" @click="timelineDetailVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
       </template>
     </el-dialog>
+    <el-dialog :model-value="Boolean(sanctionPanelSubject)" :title="t('admin.schoolSanctions.title')"
+      width="720px" destroy-on-close @closed="sanctionFocus.restore()" @update:model-value="sanctionPanelSubject = ''">
+      <p v-if="sanctionDirectoryError" role="alert">{{ sanctionDirectoryError }}</p>
+      <SchoolSanctionPanel v-if="sanctionPanelSubject && permissionsLoaded && hasPermission('users.sanctions.read')"
+        :key="sanctionPanelSubject" :subject-id="sanctionPanelSubject"
+        :can-manage="hasPermission('users.sanctions.manage')" :action-options="sanctionActions" />
+    </el-dialog>
   </div>
 </template>
 
@@ -709,15 +739,16 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { actOnUser, getAdminContent, getAdminOrderDetail, getAdminErrandOrder, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, grantAdminUserVerification, listUserTimeline, listUserDmConversations, listUserDmMessages, type AdminTimelineItem, type AdminDmConversationView, type AdminDmMessageView, type AdminUserDetailView, getAdminUserGrowth, getUserRating } from '../../api/admin'
-import type { AdminContentDetail, AdminErrandOrderDetail } from '../../api/admin'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { actOnUser, getAdminContent, getAdminOrderDetail, getAdminErrandOrder, listAdminContents, listAdminUsers, assignAccountRole, getAccountRole, listAdminRoles, type AdminRoleViewRow, muteUser, unmuteUser, blacklistUser, unblacklistUser, getAdminUserDetail, grantAdminUserVerification, listUserTimeline, type AdminTimelineItem, type AdminUserDetailView, getAdminUserGrowth, getUserRating, moderateContent, listAdminContentComments, adminDeleteComment, listUserSanctions } from '../../api/admin'
+import type { AdminContentDetail, AdminCommentRow, AdminErrandOrderDetail } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityNotice } from '../shared/capability'
 import {
   VERIFICATION_STATUS_DOMAIN,
   accountStatusTag,
   accountStatusText,
+  actionReceiptStateText,
   actorRoleText,
   contentKindText,
   contentStateTag,
@@ -728,12 +759,17 @@ import {
   maskedOrDash,
   orderStateText,
   verificationStatusText,
+  exportStateText,
 } from '../shared/format'
 import type { TagType } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
+import { anonNameOr, anonymousAvatarSrc, isAnonAuthor } from '../shared/anonymous-display'
+import type { AnonAuthorLike } from '../shared/anonymous-display'
+import { useDialogFocusReturn } from '../../shared/dialog-focus'
 import { useCursorList } from '../shared/useCursorList'
 import { useExportJob } from '../shared/useExportJob'
 import { usePermissions } from '../../shared/permissions'
+import SchoolSanctionPanel from './SchoolSanctionPanel.vue'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -757,7 +793,38 @@ type UserRowExt = UserRow & {
 const { t } = useI18n()
 
 // V72：指派入口按有效权限显隐（roles.assign）。
-const { has: hasPermission, reloadPermissions } = usePermissions()
+const { has: hasPermission, loaded: permissionsLoaded, reloadPermissions } = usePermissions()
+const sanctionPanelSubject = ref('')
+const sanctionFocus = useDialogFocusReturn()
+const sanctionDirectoryError = ref('')
+const sanctionDirectoryLoading = ref(false)
+const sanctionActions = ref<Array<{ key: string; label: string; requirements: string; baseline: string; authorized: boolean }>>([])
+let sanctionDirectorySequence = 0
+
+async function openSchoolSanctions(user: UserRow): Promise<void> {
+  sanctionFocus.remember()
+  const sequence = ++sanctionDirectorySequence
+  sanctionPanelSubject.value = user.userId
+  sanctionActions.value = []
+  sanctionDirectoryError.value = ''
+  sanctionDirectoryLoading.value = true
+  try {
+    const history = await listUserSanctions(user.userId, { limit: 1 }, { skipCache: true })
+    if (sequence !== sanctionDirectorySequence) return
+    sanctionActions.value = history.actions.map(action => ({
+      key: action.key,
+      label: action.label,
+      requirements: action.requirements,
+      baseline: `${action.unverified} / ${action.verified}`,
+      authorized: hasPermission(`users.sanction.${action.key}`),
+    }))
+  } catch (cause) {
+    if (sequence !== sanctionDirectorySequence) return
+    sanctionDirectoryError.value = describeActionFailure(cause)
+  } finally {
+    if (sequence === sanctionDirectorySequence) sanctionDirectoryLoading.value = false
+  }
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -1040,7 +1107,7 @@ async function confirm(): Promise<void> {
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   const audit = receipt.auditLogId ?? ''
   const auditPart = audit === '' ? t('admin.v2.users.auditNotBackfilled') : t('admin.v2.users.auditPrefix', { audit: audit })
-  const statePart = receipt.state === 'PENDING_APPROVAL' ? t('admin.v2.users.pendingSecondApproval') : t('admin.v2.users.acceptedWithState', { state: receipt.state })
+  const statePart = receipt.state === 'PENDING_APPROVAL' ? t('admin.v2.users.pendingSecondApproval') : t('admin.v2.users.acceptedWithState', { state: actionReceiptStateText(receipt.state) })
   return `${statePart}；${auditPart}`
 }
 
@@ -1286,18 +1353,25 @@ const authorPosts = ref<ContentRow[]>([])
 const postsLoading = ref(false)
 const postsError = ref('')
 
+/** 帖子列表的过期响应闸（与 useCursorList 的 generation 同思路）：抽屉可快速连续切换目标，
+ *  先发出的慢响应若在目标切换后落地，不得覆盖新目标的帖子/错误态。 */
+let postsSeq = 0
+
 async function loadAuthorPosts(userId: string): Promise<void> {
+  const seq = ++postsSeq
   postsLoading.value = true
   postsError.value = ''
   authorPosts.value = []
   try {
     const page = await listAdminContents({ authorId: userId, limit: 20 })
+    if (seq !== postsSeq) return // 过期响应：目标已切换，丢弃
     authorPosts.value = page.items
   } catch (cause) {
+    if (seq !== postsSeq) return
     // 非法 userId 服务端 400；档案抽屉不因此关掉，错误就地呈现
     postsError.value = describeActionFailure(cause)
   } finally {
-    postsLoading.value = false
+    if (seq === postsSeq) postsLoading.value = false
   }
 }
 
@@ -1307,12 +1381,18 @@ async function loadAuthorPosts(userId: string): Promise<void> {
 const userDetail = ref<AdminUserDetailView | null>(null)
 /** 档案详情读取中：区分"还没读回来"与"读回来也没有这个人"，避免深链一开就闪一屏"未找到"。 */
 const detailLoading = ref(false)
+/** 详情的过期响应闸（与 useCursorList 的 generation 同思路）：目标切换后迟到的旧档案响应不得覆盖。 */
+let detailSeq = 0
 
 async function loadUserDetail(userId: string): Promise<void> {
+  const seq = ++detailSeq
   detailLoading.value = true
   try {
-    userDetail.value = await getAdminUserDetail(userId, { skipCache: true })
+    const detail = await getAdminUserDetail(userId, { skipCache: true })
+    if (seq !== detailSeq) return // 过期响应：档案已切到别的用户，丢弃
+    userDetail.value = detail
   } catch {
+    if (seq !== detailSeq) return
     userDetail.value = null
   } finally {
     if (detailUserId.value === userId) detailLoading.value = false
@@ -1510,60 +1590,8 @@ function onTimelineTabChange(name: string | number): void {
   if (detailUserId.value !== '') void loadTimelineTab(tab, detailUserId.value)
 }
 
-// ── 私信治理查看（2026-10-24）────────────────────────────────
-// 权限键 users.dm-view（角色目录单列）：无权时 tab 都不渲染。理由必填——
-// 服务端按 DM_CONVERSATIONS_VIEW / DM_CHAT_VIEW 落操作审计，前端不预写审计，只收口理由。
-
+// ── 私信正文只从具体举报案件读取 ─────────────────────────────
 const canViewDm = ref(false)
-const dmUnlocked = ref(false)
-const dmReason = ref('')
-const dmLoading = ref(false)
-const dmError = ref('')
-const dmConversations = ref<AdminDmConversationView[]>([])
-const dmMessagesVisible = ref(false)
-const dmMessagesLoading = ref(false)
-const dmMessagesError = ref('')
-const dmMessages = ref<AdminDmMessageView[]>([])
-
-function asDmConversation(row: unknown): AdminDmConversationView {
-  return row as AdminDmConversationView
-}
-
-async function unlockDm(userId: string): Promise<void> {
-  if (!isUuidV7(userId) || dmLoading.value) return
-  const reason = dmReason.value.trim()
-  if (reason.length < 2) return
-  dmLoading.value = true
-  dmError.value = ''
-  try {
-    const page = await listUserDmConversations(userId, reason, { limit: 20 })
-    dmConversations.value = page.items
-    dmUnlocked.value = true
-  } catch (cause) {
-    // 403（无 users.dm-view）/ 404（查无此人）原样透出，不假装会话为空。
-    dmError.value = describeActionFailure(cause)
-  } finally {
-    dmLoading.value = false
-  }
-}
-
-async function openDmMessages(conversation: AdminDmConversationView): Promise<void> {
-  const userId = detailUserId.value
-  if (!isUuidV7(userId) || dmMessagesLoading.value) return
-  const reason = dmReason.value.trim()
-  dmMessagesVisible.value = true
-  dmMessagesLoading.value = true
-  dmMessagesError.value = ''
-  dmMessages.value = []
-  try {
-    const result = await listUserDmMessages(userId, reason, conversation.conversationId, 200)
-    dmMessages.value = result.items
-  } catch (cause) {
-    dmMessagesError.value = describeActionFailure(cause)
-  } finally {
-    dmMessagesLoading.value = false
-  }
-}
 
 // ── 追责链路深链（2026-10-24）────────────────────────────────
 
@@ -1589,11 +1617,6 @@ function openDetail(userId: string): void {
   activeTimelineTab.value = 'forum'
   errandRows.value = []; errandError.value = ''
   secondhandRows.value = []; secondhandError.value = ''
-  // 私信治理同样按人隔离：换档案必须重新过理由闸（理由是审计行的事实，不能跨人复用）。
-  dmUnlocked.value = false
-  dmReason.value = ''
-  dmConversations.value = []
-  dmError.value = ''
   if (!isUuidV7(userId)) {
     // 契约注明非法 UUIDv7 直接 400：形状不对就不发请求，把话说明白
     postsError.value = t('admin.v2.users.badUserIdSkipped')
@@ -1643,6 +1666,7 @@ async function loadContentBody(contentId: string): Promise<void> {
 
 async function openPostBody(row: ContentRow): Promise<void> {
   await loadContentBody(row.contentId)
+  void loadPostComments(row.contentId)
 }
 
 /** 评论/举报时间线行 → 原帖正文：refId 是评论所属内容号（举报行是 CONTENT 目标号）。 */
@@ -1650,6 +1674,205 @@ async function openTimelineContent(row: AdminTimelineItem): Promise<void> {
   const contentId = row.refId
   if (!contentId || !isUuidV7(contentId)) return
   await loadContentBody(contentId)
+  void loadPostComments(contentId)
+}
+
+// ---------- 档案内帖子处置（2026-11-28）：动作集与内容审核台同一张状态表 ----------
+
+type PostAction = Schemas['AdminContentModerationRequest']['action']
+
+/** 状态 → 可执行动作：与内容审核台 ACTION_BY_STATE 同口径（服务端仍是终审）。 */
+const POST_ACTION_BY_STATE: Record<string, readonly PostAction[]> = {
+  DRAFT: [],
+  UNDER_REVIEW: ['APPROVE', 'REJECT', 'DELETE'],
+  PUBLISHED: ['DELETE', 'FOLD', 'UNFOLD', 'TOP', 'UNTOP'],
+  HIDDEN: ['RESTORE'],
+  DELETED: [],
+  ARCHIVED: [],
+}
+
+const POST_ACTION_LABEL_KEY: Record<PostAction, string> = {
+  APPROVE: 'admin.v2.contentReview.approve',
+  REJECT: 'admin.v2.contentReview.reject',
+  FOLD: 'admin.v2.contentReview.action.fold',
+  UNFOLD: 'admin.v2.contentReview.action.unfold',
+  TOP: 'admin.v2.contentReview.action.top',
+  UNTOP: 'admin.v2.contentReview.action.untop',
+  FEATURED: 'admin.v2.contentReview.action.featured',
+  UNFEATURED: 'admin.v2.contentReview.action.unfeatured',
+  DELETE: 'admin.v2.contentReview.action.delete',
+  RESTORE: 'admin.v2.contentReview.action.restore',
+}
+
+function postActionLabel(action: PostAction): string {
+  return t(POST_ACTION_LABEL_KEY[action])
+}
+
+function postActionButtonType(action: PostAction): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  if (action === 'APPROVE' || action === 'RESTORE') return 'success'
+  if (action === 'REJECT' || action === 'UNFOLD' || action === 'UNTOP') return 'warning'
+  if (action === 'DELETE') return 'danger'
+  return 'primary'
+}
+
+const postModerationActions = computed<readonly PostAction[]>(() => {
+  const detail = postBody.value
+  if (!detail) return []
+  const stateful = POST_ACTION_BY_STATE[detail.moderationState] ?? []
+  if (detail.moderationState !== 'PUBLISHED') return stateful
+  // 已发布：删除 + 按标志位二选一的折叠/置顶（与内容审核台 actionsFor 同口径）
+  return ['DELETE', detail.collapsed ? 'UNFOLD' : 'FOLD', detail.pinned ? 'UNTOP' : 'TOP']
+})
+
+const postActionVisible = ref(false)
+const postActionRow = ref<{ contentId: string; state: string } | null>(null)
+const postActionAction = ref<PostAction>('DELETE')
+const postActionReason = ref('')
+const postActionNotifyAuthor = ref(true)
+const postModerating = ref(false)
+const postActionIsReview = computed(() => postActionAction.value === 'APPROVE' || postActionAction.value === 'REJECT')
+const postActionTitle = computed(() => postActionLabel(postActionAction.value))
+/** 焦点归还：处置弹窗从档案抽屉里的动作按钮打开，关掉后焦点回到那颗按钮。 */
+const postActionFocus = useDialogFocusReturn()
+
+function openPostAction(action: PostAction): void {
+  const detail = postBody.value
+  if (!detail) return
+  postActionFocus.remember()
+  postActionRow.value = { contentId: detail.id, state: detail.moderationState }
+  postActionAction.value = action
+  postActionReason.value = ''
+  postActionNotifyAuthor.value = true
+  postActionVisible.value = true
+}
+
+async function confirmPostAction(): Promise<void> {
+  const target = postActionRow.value
+  const action = postActionAction.value
+  if (!target || postModerating.value) return
+  const text = postActionReason.value.trim()
+  if (text.length < 2) {
+    ElMessage.warning(t('admin.v2.contentReview.reasonTooShort'))
+    return
+  }
+  if (text.length > 500) {
+    ElMessage.warning(t('admin.v2.contentReview.reasonTooLong'))
+    return
+  }
+  postModerating.value = true
+  try {
+    const receipt = await moderateContent({
+      contentId: target.contentId,
+      action,
+      reason: text,
+      notifyAuthor: postActionIsReview.value ? postActionNotifyAuthor.value : true,
+    })
+    postActionVisible.value = false
+    ElMessage.success(actionReceiptStateText(receipt.state))
+    // 处置成功：重读详情（状态/标志位变了 → 动作集随之变），时间线的帖子列表也刷新。
+    await loadContentBody(target.contentId)
+    void loadPostComments(target.contentId)
+    if (detailUserId.value) void loadAuthorPosts(detailUserId.value)
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    postModerating.value = false
+  }
+}
+
+// ---------- 档案内帖子的治理评论区（2026-11-28）：与内容审核台同一 adminThread 端点 ----------
+
+const postComments = ref<AdminCommentRow[]>([])
+const postCommentsLoading = ref(false)
+const postCommentsError = ref('')
+const postCommentsHasMore = ref(false)
+const postCommentsNextCursor = ref('')
+const deletingPostCommentId = ref('')
+let postCommentsRequestSeq = 0
+
+async function loadPostComments(contentId: string, cursor?: string): Promise<void> {
+  const seq = ++postCommentsRequestSeq
+  postCommentsLoading.value = true
+  if (cursor === undefined) postCommentsError.value = ''
+  try {
+    const page = await listAdminContentComments(contentId,
+      { ...(cursor ? { cursor } : {}), limit: 20 }, { skipCache: true })
+    if (seq !== postCommentsRequestSeq) return
+    postComments.value = cursor ? [...postComments.value, ...page.items] : page.items
+    postCommentsHasMore.value = page.hasMore
+    postCommentsNextCursor.value = page.nextCursor ?? ''
+  } catch (cause) {
+    if (seq !== postCommentsRequestSeq) return
+    postCommentsError.value = describeActionFailure(cause)
+  } finally {
+    if (seq === postCommentsRequestSeq) postCommentsLoading.value = false
+  }
+}
+
+function loadMorePostComments(): void {
+  const contentId = postBody.value?.id
+  if (!contentId || !postCommentsHasMore.value) return
+  void loadPostComments(contentId, postCommentsNextCursor.value)
+}
+
+async function onDeletePostComment(row: AdminCommentRow): Promise<void> {
+  if (deletingPostCommentId.value) return
+  let trimmed: string
+  try {
+    const result = await ElMessageBox.prompt(
+      t('admin.v2.contentReview.commentDeleteReason'),
+      t('admin.v2.contentReview.commentDelete'),
+      {
+        confirmButtonText: t('admin.v2.common.confirm'),
+        cancelButtonText: t('admin.v2.common.cancel'),
+        inputPattern: /^[\s\S]{2,500}$/,
+        inputErrorMessage: t('admin.v2.contentReview.commentDeleteReasonBounds'),
+      },
+    )
+    trimmed = String(result.value ?? '').trim()
+  } catch {
+    return
+  }
+  deletingPostCommentId.value = row.commentId
+  try {
+    await adminDeleteComment(row.commentId, trimmed)
+    row.status = 'DELETED'
+    row.body = t('admin.v2.contentReview.commentBodyDeleted')
+    ElMessage.success(t('admin.v2.contentReview.commentDeleteDone'))
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    deletingPostCommentId.value = ''
+  }
+}
+
+const COMMENT_STATE_KEY: Record<string, string> = {
+  VISIBLE: 'commentStateVisible',
+  DELETED: 'commentStateDeleted',
+  HIDDEN_BY_REPORT: 'commentStateHidden',
+}
+
+function commentStateText(status: string): string {
+  const key = COMMENT_STATE_KEY[status]
+  return key ? t(`admin.v2.contentReview.${key}`) : status
+}
+
+function commentStateTag(status: string): TagType {
+  if (status === 'VISIBLE') return 'success'
+  if (status === 'HIDDEN_BY_REPORT') return 'warning'
+  return 'info'
+}
+
+/** 匿名 persona 展示与内容审核台同一张表（shared/anonymous-display）。 */
+function anonAvatarOf(author: AnonAuthorLike | null | undefined): string | null {
+  return anonymousAvatarSrc(author?.anonymousAvatar)
+}
+
+/** 评论区点作者 → 原地切换档案（抽屉重开为那个人），治理动线"从楼层点人"不断链。 */
+function goCommentAuthor(authorId: string): void {
+  if (!authorId) return
+  postBodyVisible.value = false
+  openDetail(authorId)
 }
 
 // ---------- 档案内的订单/任务详情 ----------
@@ -1732,9 +1955,9 @@ async function openErrandDetail(row: AdminTimelineItem): Promise<void> {
       fact(t('admin.v2.users.timelineDispute'), detail.dispute.status
         + (detail.dispute.category ? ` · ${detail.dispute.category}` : '')),
       fact(t('admin.v2.users.timelineDisputeDetail'), detail.dispute.description),
-      fact(t('admin.v2.users.timelineLocation'), detail.location.status
-        + (detail.location.anomalyReason ? ` · ${detail.location.anomalyReason}` : '')),
-      fact(t('admin.v2.users.timelineEvidence'), String(detail.evidence.length)),
+      fact(t('admin.v2.users.timelineLocation'), detail.location && (detail.location.status
+        + (detail.location.anomalyReason ? ` · ${detail.location.anomalyReason}` : ''))),
+      fact(t('admin.v2.users.timelineEvidence'), detail.evidence && String(detail.evidence.length)),
       fact(t('admin.v2.common.colCreatedAt'), formatRfc3339(detail.createdAt)),
       fact(t('admin.v2.users.timelineDeliveredAt'), formatRfc3339(detail.deliveredAt)),
       fact(t('admin.v2.users.timelineCompletedAt'), formatRfc3339(detail.completedAt)),
@@ -1836,6 +2059,7 @@ defineExpose({
   LIVE_ACTIONS,
   ROLE_GATE_NOTICE,
   canIssueRoles,
+  canAssignRoles,
   verifyVisible,
   verifyTarget,
   verifyStudentNumber,
@@ -1881,13 +2105,6 @@ defineExpose({
   openSanction,
   confirmSanction,
   canViewDm,
-  dmUnlocked,
-  dmReason,
-  unlockDm,
-  dmConversations,
-  dmMessagesVisible,
-  dmMessages,
-  openDmMessages,
   goAuditLogs,
   goLoginLogs,
   activeTimelineTab,
@@ -1917,9 +2134,12 @@ onMounted(() => {
     canGrantVerification.value = user.role === 'SCHOOL_ADMIN' || user.role === 'PLATFORM_ADMIN'
     // V72：指派按钮按有效权限键显隐（持有 roles.assign 才可见；服务端拦截器兜底）。
     void reloadPermissions().then(() => {
-      canAssignRoles.value = hasPermission('roles.assign')
+      // fail-closed：/auth/permissions 拉取失败时 loaded=false，而 has() 对侧边栏是 fail-open
+      // （宁多点一次 403 也不藏菜单）。这里是页面内的动作/页签闸，权限未确认前一律按 false，
+      // 服务端始终是强制方。
+      canAssignRoles.value = permissionsLoaded.value && hasPermission('roles.assign')
       // 私信治理 tab 同口径（users.dm-view；无权用户看不到入口，服务端拦截器兜底）。
-      canViewDm.value = hasPermission('users.dm-view')
+      canViewDm.value = permissionsLoaded.value && hasPermission('users.dm-view')
     })
   }).catch(() => {
     selfId.value = ''
@@ -2127,5 +2347,74 @@ onMounted(() => {
   width: 140px;
   height: 140px;
   border-radius: 8px;
+}
+.v2-users__media-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+/* 档案内帖子处置条（2026-11-28）：动作随 moderationState 下发，条形排列贴在状态行下。 */
+.v2-users__post-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+/* 治理评论区：楼中楼缩进 + 匿名 persona 头像，口径与内容审核台一致。 */
+.v2-users__post-comments {
+  margin-top: 16px;
+}
+.v2-users__comments-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.v2-users__post-comment {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.v2-users__post-comment--reply {
+  margin-left: 24px;
+  border-left: 2px solid var(--el-border-color-lighter);
+  padding-left: 12px;
+}
+.v2-users__post-comment-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.v2-users__post-comment-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.v2-users__post-comment-body {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
+.v2-users__post-comment-actions {
+  display: flex;
+  gap: 8px;
+}
+.v2-users__anon-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  vertical-align: -4px;
+}
+.v2-users__comments-more {
+  margin-top: 8px;
+  text-align: center;
 }
 </style>

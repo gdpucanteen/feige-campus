@@ -15,8 +15,10 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed, ref, watch, type CSSProperties } from 'vue'
 import { useMiniI18n } from '../../../i18n'
+import { safeImageSrc } from '../../safe-link'
 
 const { t } = useMiniI18n()
 
@@ -42,7 +44,7 @@ const mode = computed(() => (props.fit === 'contain' ? 'aspectFit' : props.fit =
 const lazyLoad = computed(() => props.lazy !== false)
 /** 圆角 + 裁剪：确保 borderRadius 作用于图片本体而非外层容器。 */
 const imageStyle = computed<CSSProperties>(() =>
-  props.radius !== undefined ? { borderRadius: `${props.radius}rpx`, overflow: 'hidden' } : {},
+  props.radius !== undefined ? { borderRadius: `${rpxLength(props.radius)}`, overflow: 'hidden' } : {},
 )
 
 watch(
@@ -59,7 +61,8 @@ watch(
     try {
       const value = await resolver(assetId)
       if (currentRequestId !== requestId) return
-      resolvedSrc.value = typeof value === 'string' ? value : ''
+      // 素材解析结果同样来自服务端配置，过一遍 scheme 收窄：data:/blob:/file: 一律当解析失败。
+      resolvedSrc.value = safeImageSrc(typeof value === 'string' ? value : '') ?? ''
       if (!resolvedSrc.value) {
         failed.value = true
         emit('asset-failed', t('mini.lowcode.assetResolveFailed', { assetId }))

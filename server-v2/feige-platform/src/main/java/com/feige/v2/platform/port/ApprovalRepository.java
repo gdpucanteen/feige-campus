@@ -25,7 +25,34 @@ public interface ApprovalRepository {
     /** 按租户读取：跨校审批单与不存在同形（404），不暴露"别校有这张单"。 */
     Optional<ApprovalRequest> find(long tenantId, PublicId approvalId);
 
+    default Optional<ApprovalRequest> findForUpdate(long tenantId, PublicId approvalId) {
+        throw new UnsupportedOperationException("Approval row locking is required");
+    }
+
+    record ExecutionReceipt(PublicId actor, String keyHash, String fingerprint, String json) {}
+    default Optional<ExecutionReceipt> executionReceipt(long tenantId, PublicId approvalId) {
+        return Optional.empty();
+    }
+    default void saveExecutionReceipt(long tenantId, PublicId approvalId, ExecutionReceipt receipt) {
+        throw new UnsupportedOperationException("Approval receipt storage is required");
+    }
+
     void insert(ApprovalRequest request);
+
+    record ErrandCommitment(long orderVersion, String impactRevision, String decisionJson) {
+        public boolean matches(long currentOrderVersion, String currentImpactRevision) {
+            return orderVersion == currentOrderVersion
+                    && java.util.Objects.equals(impactRevision, currentImpactRevision);
+        }
+    }
+
+    default void insertErrandCommitment(ApprovalRequest request, ErrandCommitment commitment) {
+        throw new UnsupportedOperationException("审批存储未配置跑腿承诺");
+    }
+
+    default Optional<ErrandCommitment> errandCommitment(long tenantId, PublicId approvalId) {
+        return Optional.empty();
+    }
 
     /** CAS 更新（仅 PENDING 可推进）；{@code version = expectedVersion} 命中才写。 */
     boolean update(ApprovalRequest request, long expectedVersion, Instant now);

@@ -1,7 +1,8 @@
 import { createApp } from 'vue'
 import Taro from '@tarojs/taro'
 import './app.scss'
-import { initFontScale, initTheme } from './v2/shared/theme'
+import { applySkinPolicy, initFontScale, initTheme } from './v2/shared/theme'
+import { skinChrome, type SkinId } from './v2/shared/ui-skins'
 import { navThemeColors } from './v2/shared/nav-theme'
 import { recordCrash } from './v2/shared/crash-buffer'
 // V120 客户端错误监控：JS 错误 / API 失败 / 渲染异常统一上报到 /api/v2/client/errors。
@@ -12,6 +13,7 @@ import { subscribeShellChanges } from './v2/shared/shell-events'
 import { installH5PullRefresh } from './v2/shared/pull-refresh-gesture'
 import { initOfflineBanner } from './v2/shared/offline-banner'
 import { feigeToast } from './v2/shared/toast'
+import { __setNavGuardDeps, installNavGuard } from './v2/shared/nav-guard'
 // R-12 小程序 i18n：入口初始化一次（本地存储 → 系统语言 → zh-CN），页面用 useMiniI18n().t。
 import { initMiniI18n } from './v2/i18n'
 import {
@@ -26,15 +28,16 @@ import {
 // 从 config/ 引入而不是 src/：同一份常量要同时喂给 Taro 的 customRoutes 与本文件的
 // chromeless 判定；Taro 的 config 加载器走 CJS，常量只能落在 config/ 下（见 config/index.ts 注释）。
 import { H5_EDITOR_PREVIEW_ALIAS, H5_LOWCODE_ALIASES } from '../config/h5-routes'
-import { apiClient, onTokensLifecycle } from './v2/services/api/client'
+import { apiClient, currentAccessToken, onTokensLifecycle } from './v2/services/api/client'
 // 登录优化批次：weapp 无感登录唯一实现（启动预登录 + 死会话原地恢复共用）。
 import { attemptSilentWechatLogin } from './v2/services/auth/silent-login'
 // R-15 第一刀：Pinia 应用级实例（模块内已 setActivePinia；此处挂到 app 以接入 devtools/插件生命周期）。
 import { appPinia } from './v2/stores/pinia'
 // R-15 第三刀：token 生命周期（登录/401 刷新成功 saved、登出/会话死亡 cleared）→ session store 内存态。
 import { syncSessionWithTokensEvent } from './v2/stores/session'
-import { onRealtimeNotification, startRealtimeNotifications, stopRealtimeNotifications } from './v2/services/realtime-notify'
-import { refreshWeappNotifDot } from './v2/shared/tabbar-badge'
+import { onRealtimeNotification, subscribeRealtimeChat, startRealtimeNotifications, stopRealtimeNotifications } from './v2/services/realtime-notify'
+import { forumDraftScope } from './v2/stores/forum-draft-owner'
+import { refreshWeappNotifDot, invalidateBadge, onBadgeChange, readNavBadge } from './v2/shared/tabbar-badge'
 import { refreshPageSkins } from './v2/shared/page-skin'
 
 initMiniI18n()
@@ -58,14 +61,38 @@ installErrorReporter()
 // 冷启动未登录时拉取 401 会回落本地默认，登录后补拉保证刚上线的配置即时生效。
 // H5 外壳通过 h5NavConfigSink 拿到生效配置即时重绘（weapp 由原生组件读 storage，sink 为 null）。
 let h5NavConfigSink: ((cfg: NavConfigRuntime) => void) | null = null
+// 无令牌时不发起"注定 401"的启动拉取：底栏/皮肤都是登录后才有的租户配置，
+// 未登录一律回落本地缺省（原有回落行为不变），登录 saved 分支会补拉。
+// 好处是匿名 H5 与编辑器画布（iframe 内没有管理端会话）不再往后端打必败请求，
+// 控制台里那几条 401 也随之消失。
+const signedIn = () => Boolean(currentAccessToken())
 const pullNavConfig = () => {
-  void refreshNavConfig().then((cfg) => { h5NavConfigSink?.(cfg) })
+  if (!signedIn()) return
+  void refreshNavConfig().then((cfg) => {
+    // 皮肤策略随底栏配置下发：先合成生效皮肤，再交外壳重绘（weapp 由页面/page-meta 自行响应）。
+    applySkinPolicy(cfg.skinPolicy)
+    h5NavConfigSink?.(cfg)
+  })
 }
 // 原生页皮肤（V159）：与底栏同一条"保存即生效"通道；401/网络失败静默回落缺省令牌。
 const pullPageSkins = () => {
+  if (!signedIn()) return
   void refreshPageSkins(true)
 }
+let badgeSession = forumDraftScope().session
+function alignBadgeSession() {
+  const session = forumDraftScope().session
+  const stored = Taro.getStorageSync?.('feige_dm_badge_v1')
+  if (stored && stored.session !== session) Taro.removeStorageSync?.('feige_dm_badge_v1')
+  if (session !== badgeSession) {
+    badgeSession = session
+    if (typeof document !== 'undefined') document.querySelectorAll<HTMLElement>('.h5-nav-dot').forEach(dot => { dot.style.display = 'none' })
+    invalidateBadge()
+  }
+}
+alignBadgeSession()
 onTokensLifecycle?.((event) => {
+  alignBadgeSession()
   syncSessionWithTokensEvent(event)
   // #59：实时通知通道跟着会话走。登录/刷新成功即连（通道自己会读新令牌），
   // 登出或会话死亡即停手——留一条已失效令牌的 socket 只会不断 401 重连。
@@ -84,11 +111,11 @@ pullPageSkins()
 // 冷启动时令牌可能已在 storage 里，这里直接 start：没令牌它自己就不连，不排空转的重连。
 // 帧到的动作两端各一份但口径相同：weapp 写自定义 tabBar 的 notifDot，H5 由外壳即时重绘。
 startRealtimeNotifications()
-if (process.env.TARO_ENV === 'weapp') {
-  onRealtimeNotification(() => {
-    void refreshWeappNotifDot()
-  })
-}
+onRealtimeNotification(invalidateBadge)
+subscribeRealtimeChat((data) => {
+  try { if (JSON.parse(data)?.type === 'chat.message') invalidateBadge() } catch { /* malformed frame */ }
+}, () => undefined)
+if (process.env.TARO_ENV === 'weapp') onBadgeChange(refreshWeappNotifDot)
 
 // 登录优化批次：weapp 启动预登录 + 死会话原地恢复，两者共用 silent-login 服务（单飞去重）。
 //  - 启动预登录：无令牌时后台 wx.login → wechat/session 换会话——老客冷启动即有会话，
@@ -102,6 +129,21 @@ if (process.env.TARO_ENV === 'weapp') {
   void attemptSilentWechatLogin().then((result) => {
     if (result.outcome === 'failed') recordCrash('silentLogin.startupFailed', result.error)
   })
+}
+
+// 跳转兜底（weapp）：页面栈满（第 10 层 navigateTo 直接 fail）、误用 navigateTo 跳 tab 页、
+// fail 后界面毫无反馈——三种"点了跳不动"的现象统一在一处收口，见 shared/nav-guard.ts。
+// 只装 weapp：H5 路由没有这两条硬限制，替换只会带来回归面。
+if (process.env.TARO_ENV === 'weapp') {
+  __setNavGuardDeps({
+    onStackFallback: (url) => { recordCrash('navigateTo.stackFull', { url }) },
+    onFailure: (error, url) => {
+      recordCrash('navigateTo.fail', { url, error: String(error) })
+      // 用户视角的兜底：跳不过去必须有反馈，不能点了像没点
+      feigeToast('页面打开失败，请重试')
+    },
+  })
+  installNavGuard()
 }
 
 // 全局兜底：渲染异常与未处理拒绝进错误缓冲（上报等 telemetry 契约）；
@@ -241,12 +283,117 @@ if (process.env.TARO_ENV === 'h5') {
   const title = document.createElement('span')
   title.id = 'h5-page-chrome-title'
   bar.append(back, title)
-  const syncChrome = () => {
-    const path = location.hash.replace(/^#/, '').split('?')[0]
+  /**
+   * 底部玻璃栏留给页面的"避让高度"：从栏顶到视口底的距离。
+   * 栏是悬浮的（底边还留 8px + 安全区），只测 height 会让页面内容被玻璃压住一截；
+   * 取 rect.top 到视口底的差值，把悬浮间隙与安全区一次算进去（隐藏时写 0）。
+   */
+  const navReservePx = (el: HTMLElement): number => {
+    const rect = el.getBoundingClientRect()
+    if (rect.height === 0 || getComputedStyle(el).display === 'none') return 0
+    return Math.max(0, Math.round((window.innerHeight || rect.bottom) - rect.top))
+  }
+
+  /** 只记路由栈，不改任何外壳显隐——hashchange 当场旧页还在屏上，
+     此刻切底栏/返回栏会让用户先看到"旧页面掉了一条栏"，再看到新页面（话题广场右侧闪帧的根因）。 */
+  const noteRoute = () => {
     if (location.hash !== lastSeenHash) {
       if (lastSeenHash !== null) routeStack.push(location.hash)
       lastSeenHash = location.hash
     }
+  }
+
+  /** Taro H5 的页面容器把路由写进 id（/v2/pages/topics/index?stamp=AB），
+      用它可以精确找到"这一路由对应的那一页"，而不是盲取第一个/最后一个 .taro_page。 */
+  const pagePathOf = (el: HTMLElement): string => (el.id || '').split('?')[0]
+  const findRoutePage = (path: string): { pages: HTMLElement[]; index: number } => {
+    const pages = Array.from(document.querySelectorAll<HTMLElement>('.taro_page'))
+    return { pages, index: pages.findIndex(el => pagePathOf(el) === path) }
+  }
+  /** 目标页已经挂上 taro_page_show，并且它后面没有仍处于 show 的页面（返回时旧页还没移除时不算就绪）。 */
+  const routePageReady = (path: string): boolean => {
+    const { pages, index } = findRoutePage(path)
+    if (index < 0) {
+      // 低代码别名（#/home）与宿主页的真实 id 不是 hash 路径：目标一定是最新页，
+      // 只要页面数量已增加且最后一页已 show，就按就绪处理；hash 刚变、新页还没建时不能抢跑。
+      // The route observer closes over this baseline before the handler is initialized.
+      // eslint-disable-next-line no-use-before-define
+      if (pages.length <= routeStartPageCount) return false
+      const last = pages[pages.length - 1]
+      return Boolean(last?.classList.contains('taro_page_show'))
+    }
+    if (!pages[index].classList.contains('taro_page_show')) return false
+    for (let i = index + 1; i < pages.length; i += 1) {
+      if (pages[i].classList.contains('taro_page_show')) return false
+    }
+    return true
+  }
+
+  // 路由切换不是"hash 一变就换外壳"：Taro 先把新页停在视口右侧、再给 show、最后才隐藏旧页。
+  // 旧页还在屏上时提前摘底栏/返回栏，会出现"旧页面掉一条栏 + 右侧闪白边"的单帧闪动
+  // （2026-11-22 话题广场 390×844 逐帧复现，旧页 x0 仍可见、底栏已 display:none）。
+  // 这里把外壳显隐压到目标页真正 show 的那一拍，MutationObserver 在 paint 前执行，
+  // 新旧页与底栏在同一帧完成交接；1200ms 兜底防 Taro 异常时外壳永久不更新。
+  let pendingRouteHash: string | null = null
+  let routeFallbackTimer: number | null = null
+  let routeStartPageCount = 0
+
+  const applyRouteChrome = () => {
+    if (pendingRouteHash === null) return
+    pendingRouteHash = null
+    if (routeFallbackTimer !== null) {
+      window.clearTimeout(routeFallbackTimer)
+      routeFallbackTimer = null
+    }
+    noteRoute()
+    // These handlers are initialized below and only invoked after mount.
+    // eslint-disable-next-line no-use-before-define
+    syncChrome()
+    // eslint-disable-next-line no-use-before-define
+    syncNav()
+    // eslint-disable-next-line no-use-before-define
+    refreshNotifBadge()
+  }
+
+  const tryApplyRouteChrome = () => {
+    if (pendingRouteHash === null) return
+    if (location.hash !== pendingRouteHash) return
+    const path = pendingRouteHash.replace(/^#/, '').split('?')[0]
+    if (routePageReady(path)) applyRouteChrome()
+  }
+
+  const scheduleRouteChrome = () => {
+    noteRoute()
+    // 同一目标可能先被 title 事件触发一次、再被 hashchange 触发一次；
+    // 起跑页数只能在"新目标"时采样，否则第二次会把已建好的页算进基线，别名页永远判不就绪。
+    if (pendingRouteHash !== location.hash) {
+      routeStartPageCount = document.querySelectorAll('.taro_page').length
+    }
+    pendingRouteHash = location.hash
+    if (routeFallbackTimer !== null) window.clearTimeout(routeFallbackTimer)
+    const expected = pendingRouteHash
+    routeFallbackTimer = window.setTimeout(() => {
+      routeFallbackTimer = null
+      if (pendingRouteHash === expected && location.hash === expected) applyRouteChrome()
+    }, 1200)
+    // 单元测试/宿主尚未挂载任何 .taro_page 时没有"旧页在屏"的闪帧可言，
+    // 且没有 show 事件可等；直接同步落定，避免把外壳拖到 1200ms 兜底。
+    if (document.querySelectorAll('.taro_page').length === 0) {
+      applyRouteChrome()
+      return
+    }
+    tryApplyRouteChrome()
+  }
+
+  const syncChrome = () => {
+    // hash 已变但路由事件还没到（Taro 在同一个 task 里先建页/写标题，hashchange 是后到的宏任务），
+    // 或路由换页尚未 show：一律不落显隐，交给 scheduleRouteChrome 在目标页真正就绪时统一应用。
+    if (pendingRouteHash !== null) return
+    if (location.hash !== lastSeenHash) {
+      scheduleRouteChrome()
+      return
+    }
+    const path = location.hash.replace(/^#/, '').split('?')[0]
     // 编辑器画布/预览宿主：iframe 里只渲染页面本体，
     // 应用的底栏与返回栏都会污染画布/预览——挂类交由 app.scss 统一隐藏。
     const embedPreview = path.startsWith(H5_EDITOR_PREVIEW_ALIAS)
@@ -325,7 +472,7 @@ if (process.env.TARO_ENV === 'h5') {
     // 底栏真实高度（含安全区）同步给页面：非 tab 页写 0，
     // 让「发帖/详情/发布」这类页面自己的底条能贴着视口底边，不留 61PX 死白条。
     const navEl = document.querySelector<HTMLElement>('#h5-bottomnav')
-    const navH = tabOn && navEl ? Math.round(navEl.getBoundingClientRect().height) : 0
+    const navH = tabOn && navEl ? navReservePx(navEl) : 0
     document.documentElement.style.setProperty('--h5-bottomnav-h', `${navH}px`)
     if (show) {
       title.textContent = document.title || ''
@@ -347,7 +494,10 @@ if (process.env.TARO_ENV === 'h5') {
   function markOwnTitle(): void {
     const want = (document.title || '').trim()
     if (!want) return
-    const page = document.querySelector<HTMLElement>('.taro_page')
+    const path = location.hash.replace(/^#/, '').split('?')[0]
+    const { pages, index } = findRoutePage(path)
+    // 换页时旧页可能还在 DOM 里；必须查目标路由页，否则会拿上一页的标题结构误判新页的判重结果。
+    const page = index >= 0 ? pages[index] : pages[pages.length - 1]
     if (!page) return
     let own = false
     const nodes = page.querySelectorAll<HTMLElement>('*')
@@ -371,47 +521,15 @@ if (process.env.TARO_ENV === 'h5') {
     document.body.prepend(bar)
     // 刷新时机统一交给 mountNav 末尾的 subscribeShellChanges（路由/标题/主题三类事件）；
     // 这里不再挂 hashchange、更不再起 setInterval（P2-3：常驻定时器在移动端持续耗电）。
+    noteRoute()
     syncChrome()
   }
   if (document.body) mount()
   else document.addEventListener('DOMContentLoaded', mount)
 
-  const rail = document.createElement('nav')
-  rail.id = 'h5-rail'
-  rail.setAttribute('aria-label', '主导航')
-  const railLogo = document.createElement('div')
-  railLogo.id = 'h5-rail-logo'
-  railLogo.textContent = '肥哥'
-  railLogo.setAttribute('role', 'link')
-  railLogo.setAttribute('aria-label', '肥哥校园，回到广场')
-  railLogo.tabIndex = 0
-  railLogo.addEventListener('click', () => { location.replace('#/v2/pages/feed/index') })
-  railLogo.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return
-    e.preventDefault()
-    location.replace('#/v2/pages/feed/index')
-  })
-  rail.append(railLogo)
-  const railIcons = document.createElement('div')
-  railIcons.id = 'h5-rail-icons'
-  rail.append(railIcons)
-  const railAvatar = document.createElement('div')
-  railAvatar.id = 'h5-rail-avatar'
-  railAvatar.textContent = '我'
-  railAvatar.setAttribute('role', 'link')
-  railAvatar.setAttribute('aria-label', '我，去个人主页')
-  railAvatar.tabIndex = 0
-  railAvatar.addEventListener('click', () => { location.replace('#/v2/pages/profile/index') })
-  railAvatar.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return
-    e.preventDefault()
-    location.replace('#/v2/pages/profile/index')
-  })
-  const railFoot = document.createElement('div')
-  railFoot.id = 'h5-rail-foot'
-  railFoot.append(railAvatar)
-  rail.append(railFoot)
-
+  // 2026-11-23：H5 外壳只保留小程序形态（单列 + 底部菜单），不再注入桌面左栏。
+  // 左栏（肥哥 brand + 图标列）会随视口宽度出现/改宽，同一页面在 1024 与 1383 下结构不同；
+  // 用户要求"无论窗口多大都按小程序来"，因此整条左栏从 DOM 与样式里一起移除。
   const bottom = document.createElement('nav')
   bottom.id = 'h5-bottomnav'
   const bottomItems: HTMLDivElement[] = []
@@ -457,7 +575,7 @@ if (process.env.TARO_ENV === 'h5') {
             void Taro.redirectTo({ url })
           }
         },
-        fail: () => { /* 用户取消选择：不打断，停留在原页 */ },
+        fail: () => undefined, // 用户取消选择：不打断，停留在原页
       }).catch(() => undefined)
       return
     }
@@ -470,91 +588,203 @@ if (process.env.TARO_ENV === 'h5') {
     }
   }
 
-  // 底栏/左栏槽位重建（V107）：初始挂载与服务端配置到位后共用；先清空再按当前 NAV 重建。
+  // 底栏槽位重建（V107）：初始挂载与服务端配置到位后共用；先清空再按当前 NAV 重建。
   const buildNavItems = () => {
-    railIcons.replaceChildren()
     bottom.replaceChildren()
     bottomItems.length = 0
+    // 折射是叠在"普通模糊"之上的一层位移滤镜：Chromium 的 backdrop-filter 链里
+    // `url(...) blur(...)` 会丢掉 blur，所以父层保持 blur+saturate，本层只做边缘折射。
+    // 这样图标文字下面是糊成色块的背景，而不是能读出来的正文（Apple 玻璃的可读性来源）。
+    const refractLayer = document.createElement('div')
+    refractLayer.className = 'h5-bottomnav-refract'
+    refractLayer.setAttribute('aria-hidden', 'true')
+    bottom.append(refractLayer)
     for (const item of NAV) {
-      // 左栏图标
-      const rIcon = document.createElement('div')
-      rIcon.className = 'h5-rail-icon'
-      rIcon.dataset.nav = item.key
-      rIcon.title = item.label || '发布'
-      // 桌面端 H5 的左栏此前只有鼠标可点：补语义 + 键盘可达（Tab 聚焦、Enter/空格激活）
-      rIcon.setAttribute('role', 'link')
-      rIcon.setAttribute('aria-label', rIcon.title)
-      rIcon.tabIndex = 0
-      rIcon.addEventListener('click', () => navTo(item))
-      rIcon.addEventListener('keydown', (e) => {
+      const bItem = document.createElement('div')
+      bItem.className = 'h5-bottomnav-item'
+      bItem.dataset.nav = item.key
+      // 底栏是 H5 唯一常驻导航：补齐语义与键盘可达（此前只有鼠标/触屏可点）
+      bItem.title = item.label || '发布'
+      bItem.setAttribute('role', 'link')
+      bItem.setAttribute('aria-label', bItem.title)
+      bItem.tabIndex = 0
+      if (item.raised) bItem.classList.add('h5-bottomnav-item--create')
+      if (item.badge === 'unread') bItem.dataset.badge = 'unread'
+      // 逐项选中态形状：inherit=跟随整栏；凸起发布键保持自己的固定形态，不参与覆盖。
+      const activeStyle = item.raised ? 'inherit' : (item.activeStyle ?? 'inherit')
+      bItem.dataset.activeStyle = activeStyle
+      // 未选中形状：颜色跟本槽未选中色，浓度单独可调；凸起发布键不参与。
+      bItem.dataset.idleStyle = item.raised ? 'none' : (item.idleStyle ?? 'none')
+      bItem.style.setProperty('--nav-item-idle-opacity', String(Math.max(20, Math.min(100, item.idleOpacity ?? 100)) / 100))
+      if (item.slotWidth && item.slotWidth > 0) {
+        bItem.style.flex = `0 0 ${Math.round(rpx2px(item.slotWidth))}px`
+        bItem.style.width = `${Math.round(rpx2px(item.slotWidth))}px`
+      }
+      const bIcon = document.createElement('div')
+      bIcon.className = 'h5-bottomnav-icon'
+      const bLabel = document.createElement('div')
+      bLabel.className = 'h5-bottomnav-label'
+      bLabel.textContent = item.label
+      const showLabel = item.label && (item.labelVisible !== false) && (NAV_CONFIG.glass?.labelVisible !== false)
+      if (showLabel) {
+        if (item.labelFontSize) bLabel.style.fontSize = `${Math.round(rpx2px(item.labelFontSize) * 10) / 10}px`
+      } else {
+        // 保留 label 节点并隐藏：发布槽的 CSS（.h5-bottomnav-item--create .h5-bottomnav-label）
+        // 以及配置项 labelVisible=false 都靠同一节点控制，别在不同构建路径里删节点导致结构漂移。
+        bLabel.style.display = 'none'
+      }
+      bItem.append(bIcon, bLabel)
+      if (item.badge === 'unread' || item.key === 'dm') {
+        const dot = document.createElement('span')
+        dot.className = 'h5-nav-dot'
+        const badgeSize = item.badgeSize && item.badgeSize > 0 ? item.badgeSize : NAV_CONFIG.glass?.badgeSize
+        const badgeColor = item.badgeColor || NAV_CONFIG.glass?.badgeColor
+        if (badgeSize) {
+          dot.style.width = `${Math.round(rpx2px(badgeSize) * 10) / 10}px`
+          dot.style.height = dot.style.width
+        }
+        if (badgeColor) dot.style.background = badgeColor
+        bIcon.append(dot)
+      }
+      bItem.addEventListener('click', () => navTo(item))
+      bItem.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return
         e.preventDefault()
         navTo(item)
       })
-      railIcons.append(rIcon)
-    // 底部条目
-    const bItem = document.createElement('div')
-    bItem.className = 'h5-bottomnav-item'
-    bItem.dataset.nav = item.key
-    if (item.raised) bItem.classList.add('h5-bottomnav-item--create')
-    if (item.badge === 'unread') bItem.dataset.badge = 'unread'
-    const bIcon = document.createElement('div')
-    bIcon.className = 'h5-bottomnav-icon'
-    const bLabel = document.createElement('div')
-    bLabel.className = 'h5-bottomnav-label'
-    bLabel.textContent = item.label
-    bItem.append(bIcon, bLabel)
-    if (item.badge === 'unread') {
-      const dot = document.createElement('span')
-      dot.className = 'h5-nav-dot'
-      bIcon.append(dot)
+      bottom.append(bItem)
+      bottomItems.push(bItem)
     }
-    bItem.addEventListener('click', () => navTo(item))
-    bottom.append(bItem)
-    bottomItems.push(bItem)
-  }
   }
 
   // 通知未读红点：60 秒节流拉一次 unreadCount（进通知页清零后由下一次刷新收敛）
   let notifBadgeAt = 0
   const refreshNotifBadge = (force = false) => {
+    // 无令牌不发：未读数是"我的"数据，匿名拉取只会拿回 401（红点本来就该隐藏）。
+    if (!signedIn()) return
     const now = Date.now()
     if (!force && now - notifBadgeAt < 60000) return
     notifBadgeAt = now
-    void (async () => {
-      try {
-        const { listNotifications } = await import('./v2/services/api/content')
-        const page = await listNotifications({ limit: 1 })
-        const unread = typeof page.unreadCount === 'number' && page.unreadCount > 0
-        document.querySelectorAll<HTMLElement>('#h5-bottomnav [data-badge="unread"] .h5-nav-dot').forEach((el) => {
-          el.style.display = unread ? 'block' : 'none'
-        })
-      } catch {
-        // 未登录/离线：不显示红点
-      }
-    })()
+    return readNavBadge().then((badge) => {
+      if (!badge) return
+      document.querySelectorAll<HTMLElement>('#h5-bottomnav .h5-nav-dot').forEach(el => {
+        const item = el.closest<HTMLElement>('[data-nav]')
+        const visible = item?.dataset.badge === 'unread' ? badge.notifDot : badge.dmDot
+        el.style.display = visible ? 'block' : 'none'
+      })
+    })
   }
-
-  // #59：通知实时帧到达即重画未读红点（force=true 绕过 60s 节流）。
-  // 面板自身还有一份订阅：那份刷的是列表，这份刷的是角标，两者不是同一件事。
-  onRealtimeNotification(() => refreshNotifBadge(true))
+  onBadgeChange(() => refreshNotifBadge(true))
 
   // 全局样式落地（V107）：背景色/高度随配置；页面高度扣减用 --feige-nav-height（渲染后的真实高度）。
   // 上边框（borderStyle）：black=深色分隔线、white=浅色分隔线、none=无分隔线（对标微信 tabBar borderStyle）。
+  const rgbaHex = (hex: string, percent: number): string => {
+    const h = hex.replace('#', '')
+    const r = parseInt(h.slice(0, 2), 16)
+    const g = parseInt(h.slice(2, 4), 16)
+    const b = parseInt(h.slice(4, 6), 16)
+    return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(100, percent)) / 100})`
+  }
+
+  const applyGlassVars = (dark: boolean) => {
+    const glass = NAV_CONFIG.glass
+    if (!glass) return
+    const s = bottom.style
+    const len = (rpx: number) => `${Math.round(rpx2px(rpx) * 10) / 10}px`
+    s.setProperty('--glass-fill', rgbaHex(dark ? glass.darkFillColor : glass.fillColor,
+      dark ? glass.darkFillOpacity : glass.fillOpacity))
+    s.setProperty('--glass-tint', rgbaHex(dark ? glass.darkTintColor : glass.tintColor,
+      dark ? glass.darkTintOpacity : glass.tintOpacity))
+    s.setProperty('--glass-border', rgbaHex(dark ? glass.darkBorderColor : glass.borderColor,
+      dark ? glass.darkBorderOpacity : glass.borderOpacity))
+    s.setProperty('--glass-hairline', rgbaHex(dark ? glass.darkHairlineColor : glass.hairlineColor,
+      dark ? glass.darkHairlineOpacity : glass.hairlineOpacity))
+    s.setProperty('--glass-shadow', rgbaHex(dark ? glass.darkShadowColor : glass.shadowColor,
+      dark ? glass.darkShadowOpacity : glass.shadowOpacity))
+    s.setProperty('--glass-highlight', rgbaHex('#FFFFFF', glass.highlightOpacity))
+    s.setProperty('--glass-active-fill', rgbaHex(glass.activeFillColor,
+      dark ? Math.max(glass.activeFillOpacity, 16) : glass.activeFillOpacity))
+    s.setProperty('--glass-active-border', rgbaHex(glass.activeFillColor, glass.activeBorderOpacity))
+    s.setProperty('--glass-create-fill', rgbaHex(glass.activeFillColor,
+      dark ? Math.max(glass.createFillOpacity, 16) : glass.createFillOpacity))
+    s.setProperty('--glass-blur', `${glass.blur}px`)
+    s.setProperty('--glass-saturate', `${glass.saturation}%`)
+    s.setProperty('--glass-material-opacity', `${glass.materialOpacity / 100}`)
+    s.setProperty('--glass-radius', len(glass.radius))
+    s.setProperty('--glass-side-margin', len(glass.sideMargin))
+    s.setProperty('--glass-bottom-gap', len(glass.bottomGap))
+    s.setProperty('--glass-border-width', `${Math.max(0, glass.borderWidth / 2)}px`)
+    s.setProperty('--glass-shadow-blur', len(glass.shadowBlur))
+    s.setProperty('--glass-shadow-y', len(glass.shadowY))
+    s.setProperty('--glass-active-radius', len(glass.activeRadius))
+    s.setProperty('--glass-active-scale', `${glass.activeIconScale / 100}`)
+    s.setProperty('--glass-create-width', len(glass.createWidth))
+    s.setProperty('--glass-create-radius', len(glass.createRadius))
+    s.setProperty('--glass-badge-size', len(glass.badgeSize))
+    s.setProperty('--glass-badge-color', glass.badgeColor)
+    s.setProperty('--glass-label-size', len(glass.labelFontSize))
+    s.setProperty('--glass-label-weight', String(glass.labelWeight))
+    s.setProperty('--glass-icon-gap', len(glass.iconLabelGap))
+    s.setProperty('--glass-item-gap', len(glass.itemGap))
+    s.setProperty('--glass-item-pad-y', len(glass.itemPaddingY))
+    s.setProperty('--glass-item-radius', len(glass.itemRadius))
+  }
+
+  const currentDark = () => {
+    const explicit = document.documentElement.dataset.theme
+    return explicit ? explicit === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
+  }
+
+  /** 管理端开了"底栏跟随皮肤"时返回当前皮肤色板；否则 null（用底栏自己的配色）。 */
+  const navFollowChrome = () => {
+    if (NAV_CONFIG.skinPolicy?.tabBarFollowSkin !== true) return null
+    const skin = (document.documentElement.dataset.skin || 'threads') as SkinId
+    return skinChrome(skin, currentDark())
+  }
+
+  const applyNavReserve = () => {
+    const reserve = navReservePx(bottom)
+    document.documentElement.style.setProperty('--feige-nav-height', `${reserve}px`)
+    document.documentElement.style.setProperty('--h5-bottomnav-h', `${reserve}px`)
+  }
   const applyNavChromeStyle = () => {
     const heightPx = Math.max(44, Math.round(rpx2px(NAV_CONFIG.height)))
-    bottom.style.background = NAV_CONFIG.backgroundColor
-    bottom.style.height = `${heightPx}px`
-    // 上边框（borderStyle/borderWidth/borderColor/borderLineStyle）：与 weapp 自定义底栏同一口径
-    bottom.style.borderTop = navBorderCss(NAV_CONFIG)
-    // 用渲染后的真实高度（含上下 padding、边框与安全区），页面 max-height 只扣这一个值：
-    // 配置高度 98px 与真实 111px 的空间差会让内容被底栏压住；再叠 env(safe-area) 又会重复扣。
-    const measured = bottom.getBoundingClientRect().height
-    // 非 tab 页底栏被 CSS 隐藏（body:not(.h5-tab-on) #h5-bottomnav{display:none}）：
-    // 这时不能再回退到配置高度，否则页面 max-height 会白扣 62px，在固定创作栏上方留一条空带。
-    const navHidden = getComputedStyle(bottom).display === 'none' || measured === 0
-    const renderedHeight = navHidden ? 0 : (Math.round(measured) || heightPx)
-    document.documentElement.style.setProperty('--feige-nav-height', `${renderedHeight}px`)
+    const glass = NAV_CONFIG.glass
+    const glassEnabled = glass?.enabled !== false
+    const followChrome = navFollowChrome()
+    // 材质开关必须落到 DOM：否则关掉 enabled 后 H5 仍保留 backdrop-filter/高光伪元素，
+    // 视觉上还是液态，运营以为开关没生效。is-solid 在 app.scss 里清掉整套玻璃层。
+    bottom.classList.toggle('is-solid', !glassEnabled)
+    bottom.classList.toggle('is-glass', glassEnabled)
+    // 玻璃态由 --feige-glass-nav-* 令牌（已随皮肤写入）负责，实底才需要皮肤底色。
+    bottom.style.background = glassEnabled ? '' : (followChrome?.bg || NAV_CONFIG.backgroundColor)
+    // 高度是下限而不是硬裁切线：8px 描边 + 120% 选中图标时内容会比配置高度多 5px，
+    // 硬写 height 会把选中胶囊的底边和标签压出视口（实测 390 宽下右下角被切）。
+    // 用 min-height 保留运营设置，内容真的放不下时让栏体向上长，不向下溢出屏幕。
+    bottom.style.height = 'auto'
+    bottom.style.minHeight = `${heightPx}px`
+    // 上边框：玻璃底栏的边框/高光由 `--feige-glass-nav-border/sheen` 提供，
+    // 默认 black 预设那根 `rgba(0,0,0,.08)` 会横穿玻璃顶边、把"液态"压成塑料条（深色下尤其明显）。
+    // 只有管理端明确要求 none/white/自定义色时才写内联覆盖；默认配置交给玻璃令牌。
+    const disabledBorder = NAV_CONFIG.borderStyle === 'none' || (NAV_CONFIG.borderWidth ?? 0) <= 0
+    if (followChrome && !disabledBorder) {
+      // 跟随皮肤时分隔线取皮肤描边色（底栏自身配色的 black/white 预设会被强皮肤色盖住）
+      const widthPx = Math.max(1, (NAV_CONFIG.borderWidth ?? 1) / 2)
+      bottom.style.borderTop = `${widthPx}px ${NAV_CONFIG.borderLineStyle || 'solid'} ${followChrome.border}`
+    } else {
+      const explicitBorder = disabledBorder
+        || NAV_CONFIG.borderStyle === 'white'
+        || !!NAV_CONFIG.borderColor
+      bottom.style.borderTop = explicitBorder ? navBorderCss(NAV_CONFIG) : ''
+    }
+    // 布局/字号/红点/发布键这些共用参数在普通实底也要落到 DOM：
+    // 以前只在开启液态时写变量，关掉玻璃后 itemGap/labelFontSize/badgeSize/createWidth
+    // 全部回落到 CSS 硬编码值，后台滑杆看起来能调、端上却没反应。
+    applyGlassVars(false)
+    // 用渲染后栏顶到视口底的距离（含悬浮间隙/安全区/边框）作为页面避让值：
+    // 配置高度（98rpx）与真实渲染高度并不相等，写配置值会让内容被玻璃压住。
+    // 选中态会换更大的选中图标/加粗描边，真实高度在 syncNav 之后才稳定，这里先落一次。
+    applyNavReserve()
     // 底栏高度只经 CSS 变量交给 .taro_page 的 max-height 扣减；**不要**再给 body 加 padding——
     // body 的 min-height 已是 100vh/dvh，再叠一份底栏留白会多出约 98px 的幽灵外层滚动，
     // 切页/滚动时整页被顶起再回弹（用户反馈的"抖动"就是这个）。
@@ -565,13 +795,24 @@ if (process.env.TARO_ENV === 'h5') {
   // 全局色留空（''，未配置/历史数组形态）时整链落到主题兜底——主题切换对默认底栏仍有可见效果。
   // 图标：内置键按当前状态色渲染 SVG；自定义图标（URL）按选中/未选中态各用一张图，不做重着色。
   const applyNavTheme = () => {
-    const explicit = document.documentElement.dataset.theme
-    const dark = explicit ? explicit === 'dark'
-      : window.matchMedia('(prefers-color-scheme: dark)').matches
+    const dark = currentDark()
+    if (NAV_CONFIG.glass?.enabled !== false) applyGlassVars(dark)
     // 兜底色取自 nav-theme（与 weapp custom-tab-bar 同一份常量）；取值理由写在那里，避免两端各改各的。
-    const { foreground: themeFg, muted: themeMut } = navThemeColors(dark)
+    const { foreground: baseFg, muted: baseMut } = navThemeColors(dark)
+    // 跟随皮肤：选中/未选中色改吃皮肤主色与三级文字色；槽位自定色仍然优先。
+    const followChrome = navFollowChrome()
+    const themeFg = followChrome?.primary ?? baseFg
+    const themeMut = followChrome?.muted ?? baseMut
+    const solidActive = followChrome
+      ? followChrome.primary
+      : (typeof NAV_CONFIG.selectedColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(NAV_CONFIG.selectedColor)
+        ? NAV_CONFIG.selectedColor
+        : themeFg)
+    bottom.style.setProperty('--nav-solid-active', solidActive)
     const stateColor = (on: boolean, item: NavItemRuntime) => {
-      const global = on ? NAV_CONFIG.selectedColor : NAV_CONFIG.color
+      const global = followChrome
+        ? (on ? followChrome.primary : followChrome.muted)
+        : (on ? NAV_CONFIG.selectedColor : NAV_CONFIG.color)
       const color = on ? (item.selectedColor ?? global) : (item.color ?? global)
       return typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : (on ? themeFg : themeMut)
     }
@@ -583,31 +824,49 @@ if (process.env.TARO_ENV === 'h5') {
         : ''
       return toDataUri(iconSvg(d, color))
     }
-    // boxed=false：只把图标画成 size 大小（用 background-size），元素自身的宽高交给 CSS。
-    // 桌面左导航栏必须这样——CSS 给它 56PX 的圆形热区，若在这里写内联 width/height，
-    // 内联样式会盖掉 CSS，图标框只剩 29px（远低于 44px 可点下限），实测就是这个 bug。
-    const paintIcon = (el: HTMLElement, on: boolean, item: NavItemRuntime, boxed = true) => {
+    // 图标：按钮自身尺寸由 CSS 决定（26PX 的方块），这里只画背景图，不写内联宽高。
+    const paintIcon = (el: HTMLElement, on: boolean, item: NavItemRuntime) => {
       const icon = on && item.selectedIcon ? item.selectedIcon : item.icon
       el.style.backgroundImage = iconImage(icon, stateColor(on, item))
-      const size = Math.max(20, Math.round(rpx2px(item.iconSize ?? DEFAULT_ICON_SIZE)))
-      if (boxed) {
-        el.style.width = `${size}px`
-        el.style.height = `${size}px`
-      } else {
-        el.style.backgroundSize = `${size}px ${size}px`
-      }
+      const baseSize = on && (item.selectedIconSize ?? 0) > 0 ? item.selectedIconSize! : (item.iconSize ?? DEFAULT_ICON_SIZE)
+      const size = Math.max(20, Math.round(rpx2px(baseSize)))
+      el.style.width = `${size}px`
+      el.style.height = `${size}px`
     }
-    document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
-      const on = el.classList.contains('h5-rail-icon--on')
-      const item = NAV.find(n => n.key === el.dataset.nav)
-      if (item) paintIcon(el, on, item, false)
-      // 游离/未知节点（不在当前 NAV 内）：按空路径回退主题色占位，不抛错
-      else el.style.backgroundImage = iconImage('', on ? themeFg : themeMut)
-    })
     document.querySelectorAll<HTMLElement>('.h5-bottomnav-item').forEach((el) => {
       const on = el.classList.contains('is-active')
       const item = NAV.find(n => n.key === el.dataset.nav)
       if (!item) return
+      const onColor = stateColor(true, item)
+      const shapeColor = item.activeBgColor || onColor
+      const shapeFillOpacity = typeof item.activeBgOpacity === 'number' ? item.activeBgOpacity : 16
+      const shapeBorderOpacity = typeof item.activeBorderOpacity === 'number' ? item.activeBorderOpacity : 36
+      const borderColor = item.activeBorderColor || shapeColor
+      const borderWidth = typeof item.activeBorderWidth === 'number' ? item.activeBorderWidth : 1
+      const underlineWidth = typeof item.underlineWidth === 'number' ? item.underlineWidth : 2
+      const glowOpacity = typeof item.glowOpacity === 'number' ? item.glowOpacity : 42
+      const glowRadius = typeof item.glowRadius === 'number' ? item.glowRadius : 5
+      el.style.setProperty('--nav-item-active', shapeColor)
+      el.style.setProperty('--nav-item-active-soft', rgbaHex(shapeColor, shapeFillOpacity))
+      el.style.setProperty('--nav-item-active-border', rgbaHex(borderColor, shapeBorderOpacity))
+      el.style.setProperty('--nav-item-active-border-width', `${borderWidth}px`)
+      el.style.setProperty('--nav-item-active-glow', rgbaHex(shapeColor, glowOpacity))
+      el.style.setProperty('--nav-item-glow-radius', `${glowRadius}px`)
+      el.style.setProperty('--nav-item-underline-width', `${underlineWidth}px`)
+      el.style.setProperty('--nav-item-underline-line', underlineWidth > 0 ? 'underline' : 'none')
+      const idleShapeOpacity = typeof item.idleBgOpacity === 'number' ? item.idleBgOpacity : 20
+      const idleShapeColor = item.idleBgColor || stateColor(false, item)
+      el.style.setProperty('--nav-item-idle-soft', rgbaHex(idleShapeColor, idleShapeOpacity))
+      // 未选中 pill 的描边：颜色缺省跟随形状色，粗细 0 = 不画边框（存量配置外观不变）。
+      const idleBorderWidth = typeof item.idleBorderWidth === 'number' ? item.idleBorderWidth : 0
+      const idleBorderOpacity = typeof item.idleBorderOpacity === 'number' ? item.idleBorderOpacity : 36
+      el.style.setProperty('--nav-item-idle-border', rgbaHex(item.idleBorderColor || idleShapeColor, idleBorderOpacity))
+      el.style.setProperty('--nav-item-idle-border-width', `${idleBorderWidth}px`)
+      // 普通实底的发布键不再借用玻璃底色（白底风格下 activeFillColor 也是白，会直接隐形）：
+      // 取本槽选中形状色，浓度/描边由后台的发布键参数控制。
+      el.style.setProperty('--nav-create-fill', rgbaHex(shapeColor, NAV_CONFIG.glass?.createFillOpacity ?? 14))
+      el.style.setProperty('--nav-create-border', rgbaHex(borderColor, shapeBorderOpacity))
+      el.style.setProperty('--nav-create-border-width', `${borderWidth}px`)
       const icon = el.querySelector<HTMLElement>('.h5-bottomnav-icon')
       if (icon) paintIcon(icon, on, item)
       const label = el.querySelector<HTMLElement>('.h5-bottomnav-label')
@@ -619,23 +878,24 @@ if (process.env.TARO_ENV === 'h5') {
   const syncNav = () => {
     const path = location.hash.replace(/^#/, '').split('?')[0]
     const current = NAV.find(n => path.startsWith(n.path))?.key ?? ''
-    // 宽屏成组居中口径：feed 带右侧栏，需要按 1080 组（导航+主栏+间距+侧栏）排；
-    // 其它页面只有"导航+主栏"760 组。用当前路由判定，而不是页面里挂载/卸载时打标记——
-    // Taro H5 是页面栈，离开 feed 时它并不卸载，标记会留在 body 上（1307px 实测过）。
-    // 注意必须按**完整页路径**比，不能写 startsWith('/v2/pages/feed')——
-    // 那样 `/v2/pages/feedback/index`（意见反馈）也会命中，被排成 1080 组：
-    // 主栏落到 218–858、右侧空出 336px，而它根本没有右侧栏（1307 实测）。
-    document.body.classList.toggle('h5-aside-on', path === '/v2/pages/feed/index')
-    document.querySelectorAll<HTMLElement>('.h5-rail-icon').forEach((el) => {
-      el.classList.toggle('h5-rail-icon--on', el.dataset.nav === current)
-    })
     bottomItems.forEach((el) => el.classList.toggle('is-active', el.dataset.nav === current))
     applyNavTheme()
+    // 选中态换图标尺寸/描边粗细会改变真实栏高；避让值必须按最终布局重算，
+    // 否则大字号+大图标会把页面内容压在栏下一截。
+    applyNavReserve()
   }
 
   const rebuildNavChrome = () => {
+    // The navigation builder runs after all chrome helpers are initialized.
+    // eslint-disable-next-line no-use-before-define
+    ensureLiquidRefraction()
     buildNavItems()
     applyNavChromeStyle()
+    // 配置响应恰好落在换页途中时，不抢跑外壳显隐/高亮；settle 后会按新配置统一落定。
+    if (pendingRouteHash !== null || location.hash !== lastSeenHash) {
+      scheduleRouteChrome()
+      return
+    }
     syncChrome()
     syncNav()
     refreshNotifBadge(true)
@@ -643,8 +903,13 @@ if (process.env.TARO_ENV === 'h5') {
   h5NavConfigSink = (cfg: NavConfigRuntime) => {
     NAV_CONFIG = cfg
     NAV = cfg.items
-    if (railIcons.isConnected) rebuildNavChrome()
+    if (bottom.isConnected) rebuildNavChrome()
   }
+
+  // 设置页切换皮肤后，外壳底栏立即换色（不等下一次路由/配置拉取）。
+  window.addEventListener('feige:skin-changed', () => {
+    if (bottom.isConnected) rebuildNavChrome()
+  })
 
   /**
    * H5 自绘底部选择表（替代 Taro.showActionSheet）。
@@ -689,32 +954,158 @@ if (process.env.TARO_ENV === 'h5') {
     document.body.append(mask)
   }
 
+  // 液态玻璃折射（渐进增强）：Chromium 支持把 SVG 滤镜当作 backdrop-filter。
+  // Apple 的玻璃是"中心清晰、靠近圆角边缘才弯折"的透镜，不是整条随机噪点；
+  // 所以这里用运行时生成的边缘位移图（中心 R/G=128 不位移，越靠边位移越大），
+  // 并在同一个 SVG 滤镜里先高斯模糊、再位移、再提高饱和/亮度。
+  // Safari/iOS 不支持该组合，CSS.supports 判定失败时保留 CSS 里的纯 blur 降级。
+  const ensureLiquidRefraction = () => {
+    const glass = NAV_CONFIG.glass
+    let supported: boolean
+    try {
+      supported = typeof CSS !== 'undefined'
+        && typeof CSS.supports === 'function'
+        && CSS.supports('backdrop-filter', 'url(#h5-liquid-refraction)')
+    } catch {
+      supported = false
+    }
+    if (supported && !document.getElementById('h5-liquid-refraction-svg')) {
+      const edgeMap = (() => {
+        const width = 256
+        const height = 80
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return ''
+        const image = ctx.createImageData(width, height)
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const nx = (x / (width - 1)) * 2 - 1
+            const ny = (y / (height - 1)) * 2 - 1
+            // 三次幂把位移压在边缘：中间完全不弯，左右圆角处才像透镜一样折背景。
+            const edge = Math.pow(Math.max(Math.abs(nx), Math.abs(ny)), 3)
+            const offsetX = nx * edge
+            const offsetY = ny * edge
+            const index = (y * width + x) * 4
+            image.data[index] = Math.round(128 + offsetX * 127)
+            image.data[index + 1] = Math.round(128 + offsetY * 127)
+            image.data[index + 2] = 128
+            image.data[index + 3] = 255
+          }
+        }
+        ctx.putImageData(image, 0, 0)
+        return canvas.toDataURL('image/png')
+      })()
+      if (edgeMap) {
+        const ns = 'http://www.w3.org/2000/svg'
+        const svg = document.createElementNS(ns, 'svg')
+        svg.id = 'h5-liquid-refraction-svg'
+        svg.setAttribute('width', '0')
+        svg.setAttribute('height', '0')
+        svg.setAttribute('aria-hidden', 'true')
+        svg.style.position = 'absolute'
+        svg.style.pointerEvents = 'none'
+        const filter = document.createElementNS(ns, 'filter')
+        filter.id = 'h5-liquid-refraction'
+        filter.setAttribute('x', '0')
+        filter.setAttribute('y', '0')
+        filter.setAttribute('width', '100%')
+        filter.setAttribute('height', '100%')
+        filter.setAttribute('color-interpolation-filters', 'sRGB')
+        const blur = document.createElementNS(ns, 'feGaussianBlur')
+        blur.setAttribute('in', 'SourceGraphic')
+        blur.setAttribute('stdDeviation', '12')
+        blur.setAttribute('result', 'blurred')
+        const map = document.createElementNS(ns, 'feImage')
+        map.setAttribute('href', edgeMap)
+        map.setAttribute('x', '0')
+        map.setAttribute('y', '0')
+        map.setAttribute('width', '100%')
+        map.setAttribute('height', '100%')
+        map.setAttribute('preserveAspectRatio', 'none')
+        map.setAttribute('result', 'map')
+        const displace = document.createElementNS(ns, 'feDisplacementMap')
+        displace.setAttribute('in', 'blurred')
+        displace.setAttribute('in2', 'map')
+        displace.setAttribute('scale', '36')
+        displace.setAttribute('xChannelSelector', 'R')
+        displace.setAttribute('yChannelSelector', 'G')
+        displace.setAttribute('result', 'refracted')
+        const saturate = document.createElementNS(ns, 'feColorMatrix')
+        saturate.setAttribute('in', 'refracted')
+        saturate.setAttribute('type', 'saturate')
+        saturate.setAttribute('values', '2.1')
+        saturate.setAttribute('result', 'saturated')
+        const brighten = document.createElementNS(ns, 'feComponentTransfer')
+        brighten.setAttribute('in', 'saturated')
+        for (const channel of ['R', 'G', 'B']) {
+          const func = document.createElementNS(ns, `feFunc${channel}`)
+          func.setAttribute('type', 'linear')
+          func.setAttribute('slope', '1.04')
+          brighten.append(func)
+        }
+        filter.append(blur, map, displace, saturate, brighten)
+        svg.append(filter)
+        document.body.append(svg)
+      }
+    }
+    if (document.getElementById('h5-liquid-refraction-svg')) {
+      const filter = document.getElementById('h5-liquid-refraction') as SVGFilterElement | null
+      if (filter) {
+        const blurNode = filter.querySelector('feGaussianBlur')
+        if (blurNode) blurNode.setAttribute('stdDeviation', String(glass?.blur ?? 12))
+        const displaceNode = filter.querySelector('feDisplacementMap')
+        if (displaceNode) displaceNode.setAttribute('scale', String(glass?.refraction ?? 36))
+        const satNode = filter.querySelector('feColorMatrix')
+        if (satNode) satNode.setAttribute('values', String((glass?.saturation ?? 210) / 100))
+      }
+      const enabled = glass?.enabled !== false && glass?.refractionEnabled !== false
+      bottom.classList.toggle('is-liquid-refract', Boolean(supported && enabled))
+    }
+  }
+
   const mountNav = () => {
-    document.body.append(rail, bottom)
+    ensureLiquidRefraction()
+    document.body.append(bottom)
     buildNavItems()
     applyNavChromeStyle()
     // 外壳刷新改为事件驱动（P2-3）：
-    //   route  → hashchange/popstate，重算返回栏可见性、底栏高亮，并顺带刷未读红点；
+    //   route  → hashchange/popstate，记录路由栈，但显隐等目标页 show 后再落（见 scheduleRouteChrome）；
     //   title  → Taro 路由渲染完写 document.title 的那一拍（原来靠 800ms 轮询兜住）；
     //   theme  → 显式切主题或系统配色变化，重绘图标颜色。
     // 未读红点自身有 60s 节流（refreshNotifBadge），路由切换时调用不会产生额外请求。
     subscribeShellChanges((reason) => {
+      if (reason === 'route') {
+        scheduleRouteChrome()
+        return
+      }
+      // 标题/主题在换页途中到达时不要抢跑：等目标页 show 后一次对齐，
+      // 否则返回栏标题、判重高度会先按新页算、却仍贴在旧页上。
+      if (pendingRouteHash !== null) return
+      if (location.hash !== lastSeenHash) {
+        scheduleRouteChrome()
+        return
+      }
       syncChrome()
       syncNav()
-      if (reason === 'route') refreshNotifBadge()
     })
+    // page show / 旧页移除都只改 class 或 DOM；Observer 在浏览器绘制前同步执行，
+    // 保证外壳显隐与页面交接同一帧落定（不会出现新页已出现、底栏还晚一帧的状态）。
+    if (typeof MutationObserver !== 'undefined') {
+      const pageObserver = new MutationObserver(() => {
+        tryApplyRouteChrome()
+      })
+      pageObserver.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class'],
+      })
+    }
     syncChrome()
     syncNav()
     refreshNotifBadge(true)
-    void (async () => {
-      try {
-        const { me } = await import('./v2/services/api/identity')
-        const user = await me()
-        if (user?.nickname) railAvatar.textContent = user.nickname.slice(0, 1)
-      } catch {
-        // 未登录：占位字保持
-      }
-    })()
   }
   if (document.body) mountNav()
   else document.addEventListener('DOMContentLoaded', mountNav)

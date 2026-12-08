@@ -27,8 +27,10 @@ import com.feige.v2.kernel.pagination.CursorPage;
 final class ContentValues {
 
     /** 游标排序语义代次：排序规则/游标形状变更时升版，旧游标全部自然失效（见 {@link #encodeCursor}）。
-     *  v3：串文游标从"仅 id"升级为 (createdAt 微秒, id) 复合键，v2 的串文游标语义不可继续沿用。 */
-    private static final String CURSOR_VERSION = "v3";
+     *  v4：公共列表引入折叠沉底（collapsed 参与排序），(pinned,id) 二键游标升级为
+     *  (pinned, collapsed, id) 三键；热榜同步加折叠沉底，(score,id) 升级为 (score, collapsed, id)。
+     *  v3 及更早的游标在解码处即拒（游标是会话内短生命周期，按设计不需兼容分支）。 */
+    private static final String CURSOR_VERSION = "v4";
     private static final String CURSOR_FIELD_SEPARATOR = ":";
 
     /**
@@ -195,13 +197,14 @@ final class ContentValues {
     }
 
     /**
-     * 公共列表的复合 keyset 游标负载：{@code (pinned, id)}。
+     * 公共列表的复合 keyset 游标负载：{@code (pinned, collapsed, id)}。
      *
-     * <p>公共信息流按 {@code pinned DESC, id DESC} 排序，keyset 必须同时携带本页末行的 pinned
-     * 布尔值——只带 id 会在"置顶段 → 非置顶段"的交界处重复或漏读。payload =
-     * {@code base64url("{0|1}:{uuid}")}，与单键游标同一套版本/流键自签自验。
+     * <p>公共信息流按 {@code pinned DESC, collapsed ASC, id DESC} 排序（折叠沉底，A7a），
+     * keyset 必须同时携带本页末行的两个布尔值——只带 (pinned, id) 会在折叠边界处重复或漏读。
+     * payload = {@code base64url("{0|1}{0|1}:{uuid}")}（首位 pinned、次位 collapsed），
+     * 与单键游标同一套版本/流键自签自验。
      */
-    record PinnedCursor(boolean pinned, PublicId id) {
+    record PinnedCursor(boolean pinned, boolean collapsed, PublicId id) {
     }
 
     /**
@@ -274,14 +277,17 @@ final class ContentValues {
      * 只带 id 会在同分邻接页之间重复或漏读。score 是 SQL 实时计算的非负整数分，payload =
      * {@code base64url("{score}:{uuid}")}，与 pinned 游标同构。
      */
-    record HotCursor(long score, PublicId id) {
+    /** 热门流的复合 keyset 游标负载：{@code (score, collapsed, id)}。折叠沉底（A7a）后
+     *  排序为 {@code HOT_SCORE DESC, COLLAPSED ASC, ID DESC}，游标随行携带折叠位。 */
+    record HotCursor(long score, boolean collapsed, PublicId id) {
     }
 
-    /** 编码复合游标（pinned 布尔 + 行 id），格式与单键游标同构，仅负载多一位 pinned。 */
+    /** 编码复合游标（pinned/collapsed 双布尔 + 行 id），格式与单键游标同构。 */
     static String encodePinnedCursor(long tenantId, ContentListQuery.Scope scope, boolean pinned,
-                                    PublicId lastId) {
+                                     boolean collapsed, PublicId lastId) {
         Objects.requireNonNull(lastId, "lastId");
-        String payload = (pinned ? "1" : "0") + CURSOR_FIELD_SEPARATOR + lastId.value();
+        String payload = (pinned ? "1" : "0") + (collapsed ? "1" : "0")
+                + CURSOR_FIELD_SEPARATOR + lastId.value();
         String encoded = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         return CURSOR_VERSION + CURSOR_FIELD_SEPARATOR
@@ -307,32 +313,33 @@ final class ContentValues {
             payload = new String(Base64.getUrlDecoder().decode(cursor.substring(last + 1)),
                     java.nio.charset.StandardCharsets.US_ASCII);
         } catch (IllegalArgumentException ex) {
-            throw ErrorCode.VALIDATION_FAILED.of("游标编码非法");
-        }
-        int sep = payload.indexOf(CURSOR_FIELD_SEPARATOR);
-        if (sep <= 0) {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
-        String flag = payload.substring(0, sep);
-        boolean pinned;
-        if ("1".equals(flag)) {
-            pinned = true;
-        } else if ("0".equals(flag)) {
-            pinned = false;
-        } else {
+        int sep = payload.indexOf(CURSOR_FIELD_SEPARATOR);
+        if (sep != 2) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        String flags = payload.substring(0, 2);
+        if (!"0".equals(flags.substring(0, 1)) && !"1".equals(flags.substring(0, 1))) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        if (!"0".equals(flags.substring(1)) && !"1".equals(flags.substring(1))) {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
         String uuid = payload.substring(sep + 1);
         if (!PublicId.isValid(uuid)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
-        return new PinnedCursor(pinned, PublicId.parse(uuid));
+        return new PinnedCursor("1".equals(flags.substring(0, 1)), "1".equals(flags.substring(1)),
+                PublicId.parse(uuid));
     }
 
-    /** 编码热门流复合游标（热度分 + 行 id），格式与 pinned 游标同构，仅负载首段为十进制分数。 */
-    static String encodeHotCursor(long tenantId, ContentListQuery.Scope scope, long score, PublicId lastId) {
+    /** 编码热门流复合游标（热度分 + 折叠位 + 行 id），格式与 pinned 游标同构。 */
+    static String encodeHotCursor(long tenantId, ContentListQuery.Scope scope, long score,
+                                  boolean collapsed, PublicId lastId) {
         Objects.requireNonNull(lastId, "lastId");
-        String payload = score + CURSOR_FIELD_SEPARATOR + lastId.value();
+        String payload = score + CURSOR_FIELD_SEPARATOR + (collapsed ? "1" : "0")
+                + CURSOR_FIELD_SEPARATOR + lastId.value();
         String encoded = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         return CURSOR_VERSION + CURSOR_FIELD_SEPARATOR
@@ -358,23 +365,28 @@ final class ContentValues {
             payload = new String(Base64.getUrlDecoder().decode(cursor.substring(last + 1)),
                     java.nio.charset.StandardCharsets.US_ASCII);
         } catch (IllegalArgumentException ex) {
-            throw ErrorCode.VALIDATION_FAILED.of("游标编码非法");
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
-        int sep = payload.indexOf(CURSOR_FIELD_SEPARATOR);
-        if (sep <= 0) {
+        int sep1 = payload.indexOf(CURSOR_FIELD_SEPARATOR);
+        int sep2 = payload.indexOf(CURSOR_FIELD_SEPARATOR, sep1 + 1);
+        if (sep1 <= 0 || sep2 <= sep1 + 1 || sep2 >= payload.length() - 1) {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
         long score;
         try {
-            score = Long.parseLong(payload.substring(0, sep));
+            score = Long.parseLong(payload.substring(0, sep1));
         } catch (NumberFormatException ex) {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
-        String uuid = payload.substring(sep + 1);
+        String collapsedFlag = payload.substring(sep1 + 1, sep2);
+        if (!"0".equals(collapsedFlag) && !"1".equals(collapsedFlag)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
+        }
+        String uuid = payload.substring(sep2 + 1);
         if (!PublicId.isValid(uuid)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标负载非法");
         }
-        return new HotCursor(score, PublicId.parse(uuid));
+        return new HotCursor(score, "1".equals(collapsedFlag), PublicId.parse(uuid));
     }
 
     /**

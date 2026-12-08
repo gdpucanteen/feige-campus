@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>订单 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 0 12px; }
+  .nav__t { font-size: var(--t-h2); font-weight: 800; flex: 1; }
+
+  .seg { display: flex; gap: 6px; margin-bottom: 12px; overflow: hidden; }
+  .seg div {
+    flex: 0 0 auto; height: 32px; padding: 0 12px; border-radius: var(--r-pill);
+    display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 600; color: #7a6a45; background: rgba(255,255,255,.55);
+  }
+  .seg div.on { background: var(--ink); color: var(--brand); font-weight: 800; box-shadow: 0 6px 14px rgba(26,26,26,.2); }
+
+  .order { padding: 12px 12px 11px; margin-bottom: 10px; }
+  .order__top { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .order__shop { font-size: 11.5px; font-weight: 700; }
+  .order__no { font-size: 9.5px; color: var(--ink-4); }
+  .order__st { margin-left: auto; font-size: 10.5px; font-weight: 800; }
+  .st--pay { color: var(--price); }
+  .st--ship { color: #a8541a; }
+  .st--done { color: var(--ink-3); }
+
+  .goods { display: flex; gap: 10px; }
+  .goods__ph { flex: 0 0 58px; height: 58px; border-radius: 14px; overflow: hidden; background: var(--brand-mist); }
+  .goods__ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .goods__t { font-size: 13px; font-weight: 700; letter-spacing: -.2px; line-height: 1.3; }
+  .goods__d { font-size: 10px; color: var(--ink-3); margin-top: 4px; }
+  .goods__p { font-size: 12px; color: var(--price); font-weight: 800; margin-top: 6px; }
+  .goods__b { flex: 1; }
+
+  .order__foot { display: flex; align-items: center; gap: 8px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+  .total { font-size: 10px; color: var(--ink-3); }
+  .total b { font-size: 15px; color: var(--ink); font-weight: 800; margin-left: 2px; }
+  .btn-s { height: 30px; padding: 0 12px; border-radius: var(--r-pill); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; }
+  .btn-s--ghost { background: #fff; border: 1px solid var(--line); color: var(--ink-2); }
+  .btn-s--main { background: var(--brand); color: var(--ink); box-shadow: 0 6px 14px rgba(255,180,0,.35); }
+  .btn-s--dark { background: var(--ink); color: var(--brand); }
+  .footnote { text-align: center; font-size: 10px; color: #a4935f; padding: 4px 0 12px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__t">我的订单</div>
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      </div>
+    </div>
+
+    <div class="seg">
+      <div class="on">全部</div>
+      <div>待付款 1</div>
+      <div>待发货</div>
+      <div>待收货 1</div>
+      <div>已完成</div>
+    </div>
+
+    <div class="card order">
+      <div class="order__top">
+        <svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;color:var(--ink-3)"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.6-4 4.6-6 8-6s6.4 2 8 6"/></svg>
+        <span class="order__shop">林一</span>
+        <span class="order__no">订单 20261201-8842</span>
+        <span class="order__st st--pay">待付款</span>
+      </div>
+      <div class="goods">
+        <div class="goods__ph"><img src="img/books.jpg" alt="" /></div>
+        <div class="goods__b">
+          <div class="goods__t">考研英语真题 + 笔记（2024 版）</div>
+          <div class="goods__d">9 成新 · 校区自提 · 今天 18:00 前付款</div>
+          <div class="goods__p">¥32 <span style="color:var(--ink-4);font-size:10px;font-weight:400">含 ¥0 运费</span></div>
+        </div>
+      </div>
+      <div class="order__foot">
+        <div class="total grow">共 1 件<b>¥32</b></div>
+        <span class="btn-s btn-s--ghost">取消订单</span>
+        <span class="btn-s btn-s--main">去支付</span>
+      </div>
+    </div>
+
+    <div class="card order">
+      <div class="order__top">
+        <svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;color:var(--ink-3)"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.6-4 4.6-6 8-6s6.4 2 8 6"/></svg>
+        <span class="order__shop">陈同学</span>
+        <span class="order__no">订单 20261130-6620</span>
+        <span class="order__st st--ship">待收货</span>
+      </div>
+      <div class="goods">
+        <div class="goods__ph"><img src="img/fridge.jpg" alt="" /></div>
+        <div class="goods__b">
+          <div class="goods__t">迷你冰箱 45L（宿舍可用）</div>
+          <div class="goods__d">3 号宿舍楼自提 · 取件码 6642</div>
+          <div class="goods__p">¥180 <span style="color:var(--ink-4);font-size:10px;font-weight:400">跑腿送上门</span></div>
+        </div>
+      </div>
+      <div class="order__foot">
+        <div class="total grow">共 1 件<b>¥180</b></div>
+        <span class="btn-s btn-s--ghost">联系卖家</span>
+        <span class="btn-s btn-s--main">确认收货</span>
+      </div>
+    </div>
+
+    <div class="card order">
+      <div class="order__top">
+        <svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;color:var(--ink-3)"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.6-4 4.6-6 8-6s6.4 2 8 6"/></svg>
+        <span class="order__shop">周舟</span>
+        <span class="order__no">订单 20261126-1174</span>
+        <span class="order__st st--done">已完成</span>
+      </div>
+      <div class="goods">
+        <div class="goods__ph"><img src="img/lamp.jpg" alt="" /></div>
+        <div class="goods__b">
+          <div class="goods__t">护眼台灯 白色 · 三档调光</div>
+          <div class="goods__d">已收货 · 11 月 26 日 20:10</div>
+          <div class="goods__p">¥45 <span style="color:var(--ink-4);font-size:10px;font-weight:400">已评价</span></div>
+        </div>
+      </div>
+      <div class="order__foot">
+        <div class="total grow">共 1 件<b>¥45</b></div>
+        <span class="btn-s btn-s--ghost">申请售后</span>
+        <span class="btn-s btn-s--dark">再来一单</span>
+      </div>
+    </div>
+
+    <div class="card order">
+      <div class="order__top">
+        <svg class="ic" viewBox="0 0 24 24" style="width:13px;height:13px;color:var(--ink-3)"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.6-4 4.6-6 8-6s6.4 2 8 6"/></svg>
+        <span class="order__shop">吴同学</span>
+        <span class="order__no">订单 20261201-9931</span>
+        <span class="order__st st--ship" style="color:#8a6400">待发货</span>
+      </div>
+      <div class="goods">
+        <div class="goods__ph"><img src="img/keyboard.jpg" alt="" /></div>
+        <div class="goods__b">
+          <div class="goods__t">机械键盘 87 键 · 奶油配色</div>
+          <div class="goods__d">已付款 · 卖家承诺 24 小时内发出</div>
+          <div class="goods__p">¥89 <span style="color:var(--ink-4);font-size:10px;font-weight:400">快递到付</span></div>
+        </div>
+      </div>
+      <div class="order__foot">
+        <div class="total grow">共 1 件<b>¥89</b></div>
+        <span class="btn-s btn-s--ghost">申请退款</span>
+        <span class="btn-s btn-s--ghost" style="color:#6b4b00;background:var(--brand-mist);border-color:#f0e2bb">提醒发货</span>
+      </div>
+    </div>
+
+    
+    </div>
+    <div class="footnote">订单保留 90 天 · 有问题点右上角联系客服</div>
+  </div>
+</div>
+</body>
+</html>

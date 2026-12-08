@@ -2,75 +2,48 @@
  * V2-only 应用配置。
  *
  * V1 页面（主包 pages 与各业务分包）及其后端已整体下线，本文件只注册
- * src/v2 平行实现的全部页面。v2/ 目录不再作为分包注册 —— 全部页面
- * 都在主包（路径前缀 v2/pages/**），因此 tabBar 三个入口
- * （feed 广场 / dm-list 消息 / profile 我的）均为主包页面，满足
- * 微信小程序 tabBar 页面必须位于主包的约束；页面内 `/v2/pages/...`
- * 的绝对路由不受影响。
+ * src/v2 平行实现的全部页面。
+ *
+ * 2026-12-01 主包瘦身（第二次）：`dist-weapp` 实测主包 2490KB，超微信 2048KB 单包上限，
+ * 上传会被拦。本次把"低频二级页"按**单页分包**（root = `v2/pages/<page>`，pages = `index`）
+ * 下沉，路由路径完全不变（仍是 `/v2/pages/<page>/index`），所以全仓跳转、H5 别名、
+ * 低代码 route-registry 都不用改；小程序按需下载，配合 preloadRule 预取主要落点。
+ *
+ * 主包只留：tab 三页（微信硬约束：tabBar 页必须在主包）、登录入口 auth、
+ * 低代码宿主 lowcode / editor-preview-v3（customRoutes 与 H5 画布耦合）、公开协议页 agreement。
+ * 注：`pages` 必须是**字面量数组**——构建门禁（`config-build-manifest.spec.ts`、
+ * `route-entry-matrix.spec.ts`）按静态文本解析注册表，抽成常量会让它们读不到。
  */
 export default defineAppConfig({
   pages: [
+    // tab 三页：微信要求 tabBar 页必须在主包
     'v2/pages/feed/index',
     'v2/pages/dm-list/index',
     'v2/pages/profile/index',
-    // → 认证与学校上下文 →
+    // 登录/认证入口：冷启动可能直接落这里，不能等分包下载
     'v2/pages/auth/index',
-    'v2/pages/school-switch/index',
-    // → 内容 →
-    'v2/pages/content-detail/index',
-    'v2/pages/publish/index',
-    // 2026-10-09 主包瘦身：search/dm-new 移入 pages-trade 分包
-    // 话题系统 v1（2026-10-06）：话题广场 + 话题内容流（GET /topics、GET /topics/{id}/contents）
-    'v2/pages/topics/index',
-    'v2/pages/topic-feed/index',
-    // → 私信 →
-    'v2/pages/chat/index',
-    // 2026-10-09 主包瘦身：dm-new 移入 pages-trade 分包
-    // → 校园与校园公告/活动、通知中心、收藏 →
-    // 2026-10-09 主包瘦身（实测主包 2177KB 超 2048 上限）：notifications/campus/favorites
-    // 三个非 tab 页移入 pages-trade 分包，跳转路径全仓同步（/v2/pages-trade/**）。
-    // lowcode/editor-preview-v3 因 customRoutes 与 H5 alias 耦合、auth 因登录入口，均留主包。
-    'v2/pages/user-profile/index',
-    // 关注/粉丝列表（Threads 式关系页，user-profile 的计数行进入）；2026-10-09 移入分包
-    // → 低代码运行时（阶段六）：?pageKey=home 等按 pageKey 渲染当前 PUBLISHED 版本 →
+    // 低代码运行时（阶段六）：?pageKey=home 等按 pageKey 渲染当前 PUBLISHED 版本
     'v2/pages/lowcode/index',
-    // → 低代码编辑器画布/预览宿主（V3）：admin 编辑器 iframe/弹窗按 customRoutes 的
-    //   /editor-preview-v3 别名进入；不注册进 pages 的话 Taro 匹配不到路由会回落首页，
-    //   画布就永远渲染不出草稿（只看到信息流）。
+    // 低代码编辑器画布/预览宿主（V3）：admin 编辑器 iframe/弹窗按 customRoutes 的
+    //   /editor-preview-v3 别名进入；不注册进 pages 的话 Taro 匹配不到路由会回落首页。
     'v2/pages/editor-preview-v3/index',
-    // → 账号 →
-    'v2/pages/settings/index',
-    // 作者中心：我的帖子/审核中/未通过/驳回原因/重新提交
-    'v2/pages/my-posts/index',
-    'v2/pages/notification-settings/index',
-    // 微信订阅消息管理（一次性授权重新触发入口）
-    'v2/pages/subscribe-manage/index',
     // V109 协议/政策文档展示页（公开读，免登录）：settings 法律卡片与骑手入驻共用
     'v2/pages/agreement/index',
-    // V112 用户成长体系：积分/等级/签到/信用分聚合页
-    'v2/pages/growth/index',
-    // 2026-10-31 每日任务（V134）：今日进度与领取
-    'v2/pages/tasks/index',
-    // 2026-11-01 积分兑换商城（V135）：目录兑换 + 到店核销凭证
-    'v2/pages/rewards/index',
-    // 2026-10-09 主包瘦身：security 移入 pages-trade 分包
-    'v2/pages/feedback/index',
-    // 2026-10-31 M2-3 帮助与客服：FAQ 检索 + 工单入口（个人中心常驻）
-    'v2/pages/help/index',
-    // 2026-10-31 举报结果页：本人举报的状态与裁决理由（GET /reports/mine）
-    'v2/pages/reports/index',
-    // 2026-10-31 账号封禁申诉（公开页：登录页 ACCOUNT_DISABLED 时跳入）
-    'v2/pages/appeal/index',
   ],
-  // T-D1 分包：交易四页（低频高价值路径）独立分包，主包留给高频 tab 与内容页。
-  // 路由前缀 /v2/pages-trade/**，跳转方已全部同步；tab 三页必须留在主包（微信约束）。
+  // T-D1 分包：交易四页（低频高价值路径）独立分包。
+  // 路由前缀 /v2/pages-trade/**，跳转方已全部同步。
   // 2026-09-30 二手闲置 V2 批次：+membership（会员购买与信用分展示）。
   // 2026-10-09 主包瘦身：+notifications/campus/favorites/address-book（主包 2177KB 超 2048 上限）。
+  // 2026-12-01 主包瘦身（第二次）：其余低频二级页各自单页分包，见下方 subPackages 末段。
+  // 单页分包逐条写开（不用 map 生成）——构建门禁按静态文本解析注册表，生成式写法会让它读不到。
   subPackages: [
     {
       root: 'v2/pages-trade',
       pages: [
         'secondhand-order/index',
+        'secondhand-campaign/index',
+        'legacy-comments/index',
+        'legacy-forum-comments/index',
         // 二手议价（V131）：我的还价 / 收到的还价
         'offers/index',
         // 邀请同学（V133）：我的邀请码 / 兑换码 / 邀请成绩
@@ -122,7 +95,34 @@ export default defineAppConfig({
         'admin-listings/index',
       ],
     },
+    // 单页分包（2026-12-01 主包瘦身第二次）：产物仍是 `<root>/index.*`，路由不变。
+    { root: 'v2/pages/content-detail', pages: ['index'] },
+    { root: 'v2/pages/publish', pages: ['index'] },
+    { root: 'v2/pages/chat', pages: ['index'] },
+    { root: 'v2/pages/user-profile', pages: ['index'] },
+    { root: 'v2/pages/settings', pages: ['index'] },
+    { root: 'v2/pages/my-posts', pages: ['index'] },
+    { root: 'v2/pages/topics', pages: ['index'] },
+    { root: 'v2/pages/topic-feed', pages: ['index'] },
+    { root: 'v2/pages/notification-settings', pages: ['index'] },
+    { root: 'v2/pages/feedback', pages: ['index'] },
+    { root: 'v2/pages/help', pages: ['index'] },
+    { root: 'v2/pages/reports', pages: ['index'] },
+    { root: 'v2/pages/rewards', pages: ['index'] },
+    { root: 'v2/pages/growth', pages: ['index'] },
+    { root: 'v2/pages/tasks', pages: ['index'] },
+    { root: 'v2/pages/school-switch', pages: ['index'] },
+    { root: 'v2/pages/sanctions', pages: ['index'] },
+    { root: 'v2/pages/appeal', pages: ['index'] },
+    { root: 'v2/pages/subscribe-manage', pages: ['index'] },
   ],
+  // 预取：进入落点页时后台把最可能去的分包拉下来，避免点进详情/设置时的白屏等待。
+  // 网络 all = Wi-Fi 与流量都预取；这些包都在百 KB 级，不影响启动首屏。
+  preloadRule: {
+    'v2/pages/feed/index': { network: 'all', packages: ['v2/pages/content-detail', 'v2/pages/publish'] },
+    'v2/pages/profile/index': { network: 'all', packages: ['v2/pages/settings', 'v2/pages/my-posts'] },
+    'v2/pages/dm-list/index': { network: 'all', packages: ['v2/pages/chat'] },
+  },
   // 原生 chrome（导航栏/窗口/tabBar）走 theme.json 变量：darkmode 开启后系统深色
   // 会自动切换到 dark 组。页面内容配色暂为浅色（见执行文档 T3.5 的拍板记录）。
   window: {

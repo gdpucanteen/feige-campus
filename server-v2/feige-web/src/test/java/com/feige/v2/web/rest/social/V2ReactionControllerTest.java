@@ -3,6 +3,7 @@ package com.feige.v2.web.rest.social;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -46,14 +47,18 @@ class V2ReactionControllerTest {
     private static final Instant CREATED_AT = V2SocialEndpointHarness.T0;
 
     private ReactionApplicationService reactions;
+    private com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService adjustments;
     private StudentVerificationApplicationService profiles;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         reactions = mock(ReactionApplicationService.class);
+        adjustments = mock(com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService.class);
+        when(adjustments.get(anyLong(), any(), any())).thenReturn(
+                new com.feige.v2.social.application.ReactionDisplayAdjustmentApplicationService.AdjustmentView(5L, 2L, 7L, 1L));
         profiles = V2SocialEndpointHarness.profiles();
-        mvc = V2SocialEndpointHarness.mvc(new V2ReactionController(reactions, profiles));
+        mvc = V2SocialEndpointHarness.mvc(new V2ReactionController(reactions, adjustments, profiles));
     }
 
     private static ReactionApplicationService.ReactionFactView fact(boolean created) {
@@ -83,6 +88,8 @@ class V2ReactionControllerTest {
                 .andExpect(jsonPath("$.kind").value("LIKE"))
                 .andExpect(jsonPath("$.totalCounter").value(7))
                 .andExpect(jsonPath("$.totalCounter").isNumber())
+                .andExpect(jsonPath("$.actualReactionCount").value(5))
+                .andExpect(jsonPath("$.reactionCount").value(7))
                 .andExpect(jsonPath("$.createdAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.created").doesNotExist());
 

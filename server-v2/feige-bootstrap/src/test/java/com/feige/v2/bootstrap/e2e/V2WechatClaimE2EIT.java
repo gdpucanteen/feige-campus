@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -46,7 +47,14 @@ import org.springframework.test.context.DynamicPropertySource;
  */
 @SpringBootTest(classes = {FeigeV2Application.class, V2E2EObjectStorageDouble.class,
         V2WechatClaimE2EIT.WechatGatewayDouble.class},
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"spring.rabbitmq.listener.simple.auto-startup=false",
+                "spring.rabbitmq.listener.direct.auto-startup=false"})
+// 重述 classes 会另起一份上下文，父类的 properties 不会继承下来；缺了上面这条，
+// 本类的上下文会真起 Rabbit 监听容器，容器随本类结束被停掉后监听器在缓存上下文里
+// 无限重连（Connection refused），把后续 testcontainers 类拖到超时（2026-11-28 实测）。
+// 上下文也因此必须在本类结束时主动关闭，避免残留 Hikari 连接与监听线程。
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @DisplayName("E2E 微信认领：真库 HMAC 索引命中既有账号 → wechat_binding 落行 → 第二个微信号被拒")
 class V2WechatClaimE2EIT extends V2EndToEndFixture {
 

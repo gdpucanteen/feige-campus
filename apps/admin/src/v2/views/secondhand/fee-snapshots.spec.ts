@@ -48,6 +48,10 @@ async function mountPage() {
       methods: { stubRow: () => stubRow },
       template: '<div class="el-table-column"><slot :row="stubRow()" :index="0" /></div>',
     },
+    ElDescriptionsItem: {
+      props: ['label'],
+      template: '<div><span>{{ label }}</span><span><slot /></span></div>',
+    },
   }
   return mount(mod, { global: config })
 }
@@ -70,6 +74,59 @@ describe('二手费用快照页（V2 PM 审查 C）', () => {
     expect(api.listSecondhandFeeSnapshots).toHaveBeenCalledWith({ limit: 50 })
     expect(wrapper.text()).toContain('¥5.00')
     expect(wrapper.text()).toContain('0198dddd')
+    expect(wrapper.text()).not.toContain('微信支付')
+    wrapper.unmount()
+  })
+
+  it('展示渠道估算费用与原买家实付，两个金额可独立核对', async () => {
+    stubRow = row({ channelFeeEstimate: {
+      channel: 'WECHAT', settingsVersion: 3, currency: 'CNY', costMinor: 60,
+      buyerShareMinor: 12, sellerShareMinor: 18, platformShareMinor: 30,
+      buyerChargeMinor: 10212, sellerReceivesMinor: 9682, platformMarginMinor: 470,
+    } })
+    api.listSecondhandFeeSnapshots.mockResolvedValue({
+      items: [stubRow], nextCursor: null, hasMore: false, platformRevenueTotalMinor: 500,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('微信支付')
+    expect(wrapper.text()).toContain('¥102.12')
+    expect(wrapper.text()).toContain('¥102.00')
+    expect(wrapper.text()).toContain('¥0.60')
+    expect(wrapper.text()).toContain('¥4.70')
+    wrapper.unmount()
+  })
+
+  it('仅有补贴快照时仍可核对冻结优惠、专题和策略修订', async () => {
+    const subsidy = { subsidyDiscountMinor: 350, subsidyCampaignKey: 'move-out', subsidySettingsRevision: 7 }
+    stubRow = row({ ...subsidy, buyerTotalMinor: 9850 })
+    api.listSecondhandFeeSnapshots.mockResolvedValue({ items: [stubRow], hasMore: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('下单时的专题补贴')
+    expect(wrapper.text()).toContain('¥3.50')
+    expect(wrapper.text()).toContain('move-out')
+    expect(wrapper.text()).toContain('策略修订7')
+    expect(wrapper.text()).toContain('¥98.50')
+    expect(wrapper.text()).not.toContain('下单时的渠道费估算')
+    wrapper.unmount()
+  })
+
+  it('非 CNY 快照按行内 currency 渲染前缀（不再硬编码 ¥）；合计取首行币种', async () => {
+    stubRow = row({ currency: 'USD' })
+    api.listSecondhandFeeSnapshots.mockResolvedValue({
+      items: [row({ currency: 'USD' })],
+      nextCursor: null,
+      hasMore: false,
+      platformRevenueTotalMinor: 500,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    // 行内六列与头部合计都消费 currency：USD 输出 "USD 5.00" 形态，不出现 ¥
+    expect(wrapper.text()).toContain('USD 100.00')
+    expect(wrapper.text()).toContain('USD 5.00')
+    expect(wrapper.text()).not.toContain('¥')
     wrapper.unmount()
   })
 

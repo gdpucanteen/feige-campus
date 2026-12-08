@@ -188,6 +188,24 @@ public class V2PlatformConfiguration {
         return new JooqPageTemplateRepository(dsl, cipher);
     }
 
+    /**
+     * 页面修订保留策略（P2-3）：最新 200 版 ∪ 180 天，跳过被 release 引用的版本。
+     * 默认开启；staging 需回退时置 {@code feige.v2.lowcode.revision-purge.enabled=false}。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.lowcode.revision-purge", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    com.feige.v2.bootstrap.event.PageRevisionPurgeWorker pageRevisionPurgeWorker(
+            PageTemplateRepository pageTemplateRepository,
+            @org.springframework.beans.factory.annotation.Value("${feige.v2.lowcode.revision-purge.keep-latest:200}")
+            int keepLatest,
+            @org.springframework.beans.factory.annotation.Value("${feige.v2.lowcode.revision-purge.keep-days:180}")
+            int keepDays) {
+        return new com.feige.v2.bootstrap.event.PageRevisionPurgeWorker(
+                pageTemplateRepository, keepLatest, java.time.Duration.ofDays(keepDays));
+    }
+
     @Bean
     StatsCounterGateway statsCounterGateway(DSLContext dsl, Clock clock) {
         return new JooqStatsCounterGateway(dsl, clock);
@@ -257,6 +275,19 @@ public class V2PlatformConfiguration {
     @Bean
     AdminReadGateway adminReadGateway(DSLContext dsl) {
         return new JooqAdminReadGateway(dsl);
+    }
+
+    @Bean
+    com.feige.v2.platform.port.SecondhandOrderReportingGateway secondhandOrderReportingGateway(DSLContext dsl,
+            com.feige.v2.commerce.port.IdempotentCommandRepository commands) {
+        return new com.feige.v2.infrastructure.db.platform.JooqSecondhandOrderReportingGateway(dsl, commands);
+    }
+
+    @Bean
+    com.feige.v2.platform.operation.SecondhandOrderReportingService secondhandOrderReportingService(
+            com.feige.v2.platform.port.SecondhandOrderReportingGateway reporting,
+            AdminAuditService audit, UnitOfWork transactions, TimeProvider time) {
+        return new com.feige.v2.platform.operation.SecondhandOrderReportingService(reporting, audit, transactions, time);
     }
 
     @Bean
@@ -355,8 +386,9 @@ public class V2PlatformConfiguration {
      * 与 C 端公开读的持久化半区。
      */
     @Bean
-    com.feige.v2.platform.operation.AgreementStore agreementStore(DSLContext dsl) {
-        return new com.feige.v2.infrastructure.db.platform.JooqAgreementDocumentRepository(dsl);
+    com.feige.v2.platform.operation.AgreementStore agreementStore(DSLContext dsl,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        return new com.feige.v2.infrastructure.db.platform.JooqAgreementDocumentRepository(dsl, unitOfWork);
     }
 
     /**
@@ -367,6 +399,39 @@ public class V2PlatformConfiguration {
     com.feige.v2.platform.operation.AgreementService agreementService(
             com.feige.v2.platform.operation.AgreementStore store, TimeProvider time) {
         return new com.feige.v2.platform.operation.AgreementService(store, time);
+    }
+
+    @Bean
+    com.feige.v2.platform.operation.AgreementActionPolicyStore agreementActionPolicyStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqAgreementActionPolicyRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.platform.operation.AgreementActionPolicyService agreementActionPolicyService(
+            com.feige.v2.platform.operation.AgreementActionPolicyStore store,
+            com.feige.v2.platform.operation.AgreementService agreements, TimeProvider time) {
+        return new com.feige.v2.platform.operation.AgreementActionPolicyService(store, agreements, time);
+    }
+
+    @Bean
+    com.feige.v2.platform.operation.AgreementPublicationScheduleStore agreementPublicationScheduleStore(
+            DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqAgreementPublicationScheduleRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.platform.operation.AgreementPublicationScheduleService agreementPublicationScheduleService(
+            com.feige.v2.platform.operation.AgreementService agreements,
+            com.feige.v2.platform.operation.AgreementPublicationScheduleStore schedules,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork, TimeProvider time) {
+        return new com.feige.v2.platform.operation.AgreementPublicationScheduleService(
+                agreements, schedules, unitOfWork, time);
+    }
+
+    @Bean
+    com.feige.v2.bootstrap.event.AgreementScheduledPublishWorker agreementScheduledPublishWorker(
+            com.feige.v2.platform.operation.AgreementPublicationScheduleService schedules, TimeProvider time) {
+        return new com.feige.v2.bootstrap.event.AgreementScheduledPublishWorker(schedules, time);
     }
 
     /** 结算端口桥接：platform 只声明"投递一笔结算命令"，资金事实在 money 上下文落账。 */
@@ -647,12 +712,26 @@ public class V2PlatformConfiguration {
                                                     ContentAccessGateway access,
                                                     TimeProvider time,
                                                     com.feige.v2.platform.port.MediaIdempotencyLog mediaIdempotency,
+                                                    com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
                                                     ObjectProvider<V2Metrics> metrics,
                                                     org.springframework.beans.factory.ObjectProvider<
                                                             com.feige.v2.platform.port.MediaMachineScanPort> machineScan,
-                                                    com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+                                                    com.feige.v2.platform.operation.ForumSettingsService forumSettings,
+                                                    ObjectProvider<com.feige.v2.social.application.CommentApplicationService> comments,
+                                                    ObjectProvider<com.feige.v2.social.port.ContentAccessQueryPort> posts,
+                                                    com.feige.v2.contracts.access.ActionDecisionPort actions) {
         MediaApplicationService service = new MediaApplicationService(media, storage, virusScanner, moderationQueue,
-                jobs, access, MediaPolicy.defaults(), time, mediaIdempotency);
+                jobs, access, MediaPolicy.defaults(), time, mediaIdempotency, unitOfWork);
+        service.setForumUploadAccess(actor -> actions.require(actor, null, null,
+                com.feige.v2.contracts.access.BusinessAction.FORUM_POST_ATTACHMENT));
+        service.setForumAccess((viewer, mediaId, targetId, comment) -> {
+            if (comment) {
+                var view = comments.getObject().single(viewer, targetId);
+                return !view.denied() && view.status().visibleToReaders() && view.mediaIds().contains(mediaId);
+            }
+            actions.require(viewer.actionActor(), targetId, null, com.feige.v2.contracts.access.BusinessAction.FORUM_DETAIL);
+            return posts.getObject().decideRead(viewer, targetId).allowed();
+        });
         service.setMetrics(metrics.getIfAvailable(V2Metrics::noop));
         // 图片机审端口缺席（切片装配/显式排除）= 未接入，按"未配置"降级，不阻断上下文启动。
         com.feige.v2.platform.port.MediaMachineScanPort scan = machineScan.getIfAvailable();
@@ -734,8 +813,9 @@ public class V2PlatformConfiguration {
     PagePublisher pagePublisher(PageTemplateRepository pages,
                                 com.feige.v2.platform.port.DomainEventPublisher events,
                                 TimeProvider time,
-                                UnitOfWork unitOfWork) {
-        return new PagePublisher(pages, events, time, unitOfWork);
+                                UnitOfWork unitOfWork, com.feige.v2.platform.operation.AgreementService agreements) {
+        return new PagePublisher(pages, events, time, unitOfWork,
+                key -> agreements.findPublishedSummary(key).isPresent());
     }
 
     @Bean
@@ -813,8 +893,11 @@ public class V2PlatformConfiguration {
     ActivityApplicationService activityApplicationService(com.feige.v2.platform.port.ActivityRepository activities,
                                                           OperationAuditGateway audit,
                                                           TimeProvider time,
-                                                          com.feige.v2.platform.media.MediaApplicationService media) {
-        return new ActivityApplicationService(activities, audit, time, media);
+                                                          com.feige.v2.platform.media.MediaApplicationService media,
+                                                          com.feige.v2.contracts.access.ActionDecisionPort actions) {
+        var service = new ActivityApplicationService(activities, audit, time, media);
+        service.setActionDecisions(actions);
+        return service;
     }
 
     /** 活动结算封账（V161）：状态 CAS + 报名计数快照 + 审计，由控制器放进同一事务。 */
@@ -848,9 +931,12 @@ public class V2PlatformConfiguration {
             com.feige.v2.platform.port.ActivitySignupRepository signups,
             OperationAuditGateway audit,
             com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
-            TimeProvider time) {
-        return new com.feige.v2.platform.operation.ActivitySignupApplicationService(activities, signups, audit,
+            TimeProvider time,
+            com.feige.v2.contracts.access.ActionDecisionPort actions) {
+        var service = new com.feige.v2.platform.operation.ActivitySignupApplicationService(activities, signups, audit,
                 unitOfWork, time);
+        service.setActionDecisions(actions);
+        return service;
     }
 
     /**
@@ -939,8 +1025,9 @@ public class V2PlatformConfiguration {
     @Bean
     ScheduleApplicationService scheduleApplicationService(ScheduleRepository schedule,
                                                           MediaApplicationService media,
-                                                          TimeProvider time) {
-        return new ScheduleApplicationService(schedule, media, time);
+                                                          TimeProvider time,
+                                                          UnitOfWork unitOfWork) {
+        return new ScheduleApplicationService(schedule, media, time, unitOfWork);
     }
 
     @Bean
@@ -949,8 +1036,28 @@ public class V2PlatformConfiguration {
                                                                           ContentAccessGateway access,
                                                                           DurableJobRepository jobs,
                                                                           TimeProvider time,
-                                                                          List<NotificationChannelGateway> channels) {
-        return new NotificationApplicationService(facts, preferences, access, jobs, time, channels);
+                                                                          List<NotificationChannelGateway> channels,
+                                                                          ObjectProvider<com.feige.v2.social.application.NotificationApplicationService> social,
+                                                                          ObjectProvider<com.feige.v2.identity.application.StudentVerificationApplicationService> identities) {
+        var service = new NotificationApplicationService(facts, preferences, access, jobs, time, channels);
+        service.setReferenceProjection(fact -> {
+            if (fact.kind() == null || !fact.kind().startsWith("SOCIAL")) return fact;
+            if (com.feige.v2.kernel.id.PublicId.isValid(fact.sourceEventId())) {
+                var identity = identities.getObject().snapshotFor(fact.recipientId(), fact.tenantId());
+                var viewer = new com.feige.v2.contracts.access.ViewerAccess(fact.recipientId(),
+                        com.feige.v2.contracts.tenant.ActorRole.STUDENT, fact.tenantId(), identity.status(),
+                        identity.verificationSchoolId(), identity.policyVersion());
+                try {
+                    var original = social.getObject().viewFor(viewer, com.feige.v2.kernel.id.PublicId.parse(fact.sourceEventId()));
+                    if (original.allowed()) return fact;
+                } catch (com.feige.v2.kernel.error.V2Exception ex) {
+                    if (ex.errorCode().httpStatus() != 404 && ex.errorCode().httpStatus() != 403) throw ex;
+                }
+            }
+            String placeholder = com.feige.v2.contracts.access.AccessDecision.MASKED_EXCERPT;
+            return fact.maskedAs(placeholder, placeholder);
+        });
+        return service;
     }
 
     @Bean

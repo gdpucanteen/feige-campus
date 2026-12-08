@@ -66,6 +66,11 @@ class AdminExportJobWorkerTest {
      */
     static final class PagingRead implements AdminReadGateway {
 
+        @Override
+        public OpsSnapshot opsSnapshot(TenantScoped scope, Instant dayStart) {
+            return new OpsSnapshot(0, null, 0, 0);
+        }
+
         final java.util.List<AdminRow> table = new java.util.ArrayList<>();
         /** 绕过租户过滤的注入行：只用来验证 worker 自己那道收窄集合防线。 */
         final java.util.List<AdminRow> leaks = new java.util.ArrayList<>();
@@ -95,13 +100,25 @@ class AdminExportJobWorkerTest {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, java.time.Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override
         public AdminReadGateway.FunnelStats funnel(TenantScoped scope, java.time.Instant from,
                                                    java.time.Instant to) {
             return new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public SecondhandEfficiency secondhandEfficiency(TenantScoped scope, Instant from, Instant asOf,
+                                                         SecondhandEfficiencyFilter filter) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope,
+                                                                                   Instant from, Instant asOf) {
+            throw new UnsupportedOperationException();
         }
 
         @Override
@@ -140,6 +157,11 @@ class AdminExportJobWorkerTest {
      */
     static final class CountingRead implements AdminReadGateway {
 
+        @Override
+        public OpsSnapshot opsSnapshot(TenantScoped scope, Instant dayStart) {
+            return new OpsSnapshot(0, null, 0, 0);
+        }
+
         private final java.util.List<AdminRow> rows = new java.util.ArrayList<>();
         private final java.util.Map<String, Integer> positions = new java.util.HashMap<>();
 
@@ -166,12 +188,24 @@ class AdminExportJobWorkerTest {
 
         @Override
         public AdminReadGateway.QueuesOverview queueOverview(TenantScoped scope, Instant now) {
-            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0);
+            return new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override
         public AdminReadGateway.FunnelStats funnel(TenantScoped scope, Instant from, Instant to) {
             return new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public SecondhandEfficiency secondhandEfficiency(TenantScoped scope, Instant from, Instant asOf,
+                                                         SecondhandEfficiencyFilter filter) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope,
+                                                                                   Instant from, Instant asOf) {
+            throw new UnsupportedOperationException();
         }
 
         @Override

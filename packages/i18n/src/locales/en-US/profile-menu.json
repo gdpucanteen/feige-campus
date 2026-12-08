@@ -1,0 +1,45 @@
+{
+  "admin": {
+    "v2": {
+      "common": {
+        "cancel": "Cancel"
+      },
+      "forumSettings": {
+        "reasonTooShort": "Change reason must be at least 2 characters",
+        "profileLayout": "Function entry layout",
+        "profileMenuDesignerConflict": "Settings were changed by another admin. Your edits are still here, but reload the latest configuration before saving again.",
+        "profileMenuDesignerConflictHint": "Your edits stay in this dialog; reloading replaces them with the latest server configuration.",
+        "profileMenuDesignerConflictReload": "Reload latest",
+        "profileMenuDesignerCount": "{n} entries",
+        "profileMenuDesignerDiscard": "Discard",
+        "profileMenuDesignerDiscardMessage": "Closing now discards the reordering, labels and target pages changed in this round.",
+        "profileMenuDesignerDiscardTitle": "Discard unsaved changes?",
+        "profileMenuDesignerDrag": "Drag to reorder",
+        "profileMenuDesignerEmpty": "Drag entries from another group here",
+        "profileMenuDesignerHint": "Drag cards to reorder or move between groups. Leave the name blank to use the built-in label; up to about 12 characters, shown on two lines (longer names are truncated). Changes apply the next time the mini program opens the page.",
+        "profileMenuDesignerMoveDown": "Move down",
+        "profileMenuDesignerMoveUp": "Move up",
+        "profileMenuDesignerNoChanges": "Entry order, labels, target pages, and layout are unchanged",
+        "profileMenuDesignerReason": "Reason (2-200 chars, stored in change log)",
+        "profileMenuDesignerReset": "Restore default menu",
+        "profileMenuDesignerSave": "Save menu layout",
+        "profileMenuDesignerSaveFailed": "Save failed: {text}",
+        "profileMenuDesignerSaved": "Menu layout saved; it applies the next time the mini program opens the page",
+        "profileMenuDesignerTarget": "Pick a target page or enter an in-app /v2/ path",
+        "profileMenuDesignerTitle": "Edit \"My\" page menu",
+        "profileMenuDesignerUnsavedBadge": "Unsaved changes",
+        "profileLayoutClassic": "Single-column list (legacy)",
+        "profileLayoutGrid": "Grouped 4-column icon grid (recommended)",
+        "profileLayoutBento": "Grouped 2-column horizontal cards",
+        "profileLayoutDock": "Grouped 5-column icon dock",
+        "profileLayoutTiles": "Grouped 3-column tinted tiles",
+        "profileLayoutMosaic": "Grouped 2-column mosaic bento",
+        "profileLayoutGlass": "Grouped glass panels",
+        "profileMenuGroupTrade": "Trade & saved",
+        "profileMenuGroupErrand": "Errands & riders",
+        "profileMenuGroupContent": "Content & notices",
+        "profileMenuGroupAccount": "Account & help"
+      }
+    }
+  }
+}

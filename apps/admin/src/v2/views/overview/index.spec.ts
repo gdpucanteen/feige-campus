@@ -18,12 +18,14 @@ type Schemas = components['schemas']
 
 const mockAdminApi = {
   statsOverview: vi.fn(),
+  adminSystemHealth: vi.fn(),
   listAdminContents: vi.fn(),
   listAdminReports: vi.fn(),
   listAdminVerifications: vi.fn(),
   listSecondhandReviewQueue: vi.fn(),
   listFeedback: vi.fn(),
   listErrandRescueQueue: vi.fn(),
+  listSecondhandDisputes: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -71,6 +73,8 @@ function statsBody(overrides: Partial<Schemas['AdminStatsOverview']> = {}): Sche
       pendingSecondhandReviewCount: 6,
       pendingApprovalCount: 8,
       openFeedbackCount: 7,
+      openRescueTaskCount: 2,
+      staleFeedbackCount: 2,
     },
     funnel: {
       listingCreatedCount: 100,
@@ -121,6 +125,28 @@ function page<T>(items: T[]): { items: T[]; nextCursor: null; hasMore: boolean }
   return { items, nextCursor: null, hasMore: false }
 }
 
+function disputeRow(overrides: Partial<Schemas['DisputeQueueRow']> = {}): Schemas['DisputeQueueRow'] {
+  return {
+    orderId: ID,
+    orderNo: 'SH20261008001',
+    listingId: ID,
+    buyerId: ID,
+    sellerId: ID,
+    caseId: ID,
+    claim: '货不对板',
+    applicantId: ID,
+    respondentId: ID,
+    state: 'FILED',
+    filedAt: '2026-10-07T04:00:00Z',
+    evidenceDeadline: '2026-10-09T04:00:00Z',
+    escrowReleased: false,
+    paidAmountMinor: 19900,
+    refundableCeilingMinor: 19900,
+    currency: 'CNY',
+    ...overrides,
+  }
+}
+
 async function mountPage() {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, createGlobalConfig())
@@ -141,6 +167,26 @@ beforeEach(() => {
   })
   mockAuthApi.me.mockResolvedValue({ nickname: '张运营' })
   mockAdminApi.statsOverview.mockResolvedValue(statsBody())
+  mockAdminApi.adminSystemHealth.mockResolvedValue({
+    generatedAt: '2026-10-08T03:00:00Z',
+    server: {
+      available: true, uptimeSeconds: 86_400, cpuCores: 4, loadAverage1m: 1.2,
+      processCpuPercent: 12.5, heapUsedBytes: 512 * 1024 * 1024,
+      heapMaxBytes: 1024 * 1024 * 1024, threadCount: 120,
+    },
+    database: {
+      available: true, activeConnections: 3, idleConnections: 5, totalConnections: 10,
+      pendingRequests: 0, sizeBytes: 8 * 1024 * 1024 * 1024,
+    },
+    storage: {
+      available: true, objectCount: 1200, imageCount: 1000, usedBytes: 40 * 1024 * 1024 * 1024,
+      capacityBytes: 100 * 1024 * 1024 * 1024, usedPercent: 40, avgDailyGrowthBytes: 1024 * 1024,
+      projectedDaysToFull: 60_000,
+    },
+    cluster: {
+      available: true, targetsUp: 11, targetsTotal: 12, cpuPercent: 34.5, memoryPercent: 61.2,
+    },
+  })
   mockAdminApi.listAdminContents.mockResolvedValue(page([contentRow()]))
   mockAdminApi.listAdminReports.mockResolvedValue(page([reportRow(), reportRow({ id: ID + '2', status: 'UPHELD' })]))
   mockAdminApi.listAdminVerifications.mockResolvedValue(page<Schemas['StudentVerification']>([
@@ -181,6 +227,11 @@ beforeEach(() => {
       version: 1,
     },
   ]))
+  mockAdminApi.listSecondhandDisputes.mockResolvedValue({
+    items: [disputeRow(), disputeRow({ orderId: ID + '2' })],
+    nextCursor: null,
+    hasMore: true,
+  })
 })
 
 describe('运营概况页（V2）', () => {
@@ -199,6 +250,7 @@ describe('运营概况页（V2）', () => {
     expect(mockAdminApi.listSecondhandReviewQueue).toHaveBeenCalledWith({ state: 'REVIEWING', limit: 5 })
     expect(mockAdminApi.listFeedback).toHaveBeenCalledWith({ state: 'OPEN', limit: 5 })
     expect(mockAdminApi.listErrandRescueQueue).toHaveBeenCalledWith({ limit: 5 })
+    expect(mockAdminApi.listSecondhandDisputes).toHaveBeenCalledWith({ state: 'FILED', limit: 50 })
     expect(wrapper.vm.queues.length).toBe(6)
     wrapper.unmount()
   })
@@ -209,6 +261,25 @@ describe('运营概况页（V2）', () => {
       .toEqual(['activeUsers', 'newContent', 'publishedContent', 'newVerifications', 'orders', 'gmv', 'refund'])
     expect(wrapper.vm.kpiCards[0].value).toBe('456')
     expect(wrapper.vm.kpiCards[6].value).toBe('未下发')
+    wrapper.unmount()
+  })
+
+  it('二手经营卡把普通付费成交、赠送订单和赠送完成量分别展示', async () => {
+    mockAdminApi.statsOverview.mockResolvedValue(statsBody({
+      series: [
+        {
+          date: '2026-10-07', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0,
+          newUserCount: 0, orderCount: 0, gmvAmountMinor: 0, currency: 'CNY',
+          secondhandOrderCount: 2, secondhandGmvAmountMinor: 3000,
+          secondhandGiftOrderCount: 3, secondhandGiftOrderCompletedCount: 1,
+        },
+      ],
+    }))
+
+    const wrapper = await mountPage()
+    expect(wrapper.vm.bizSecondhand.todayOrdersText).toBe('2')
+    expect(wrapper.vm.bizSecondhand.giftOrdersText).toBe('3')
+    expect(wrapper.vm.bizSecondhand.giftCompletedText).toBe('1')
     wrapper.unmount()
   })
 
@@ -322,6 +393,54 @@ describe('运营概况页（V2）', () => {
     expect(degraded.vm.seriesRows).toEqual([])
     expect(degraded.text()).toContain('服务端未下发队列存量计数（queues），上方计数显示为 —')
     degraded.unmount()
+  })
+
+  it('待办清零与窗口无事实：给一句确认与图表说明，而不是让人对着全 0 自己猜', async () => {
+    mockAdminApi.statsOverview.mockResolvedValue(statsBody({
+      queues: {
+        pendingContentCount: 0, overdueContentCount: 0, pendingReportCount: 0,
+        pendingVerificationCount: 0, pendingSecondhandReviewCount: 0, pendingApprovalCount: 0,
+        openFeedbackCount: 0, openRescueTaskCount: 0, staleFeedbackCount: 0,
+      },
+      series: [
+        {
+          date: '2026-10-07', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0,
+          newUserCount: 0, orderCount: 0, gmvAmountMinor: 0, currency: 'CNY',
+        },
+        {
+          date: '2026-10-08', newContentCount: 0, newVerificationCount: 0, newSessionCount: 0,
+          newUserCount: 0, orderCount: 0, gmvAmountMinor: 0, currency: 'CNY',
+        },
+      ],
+    }))
+    mockAdminApi.listSecondhandDisputes.mockResolvedValue(page([]))
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.vm.todoClear).toBe(true)
+    expect(wrapper.find('[data-test="queue-clear"]').text()).toContain('待办已清空')
+    expect(wrapper.vm.trendHasFacts).toBe(false)
+    expect(wrapper.find('[data-test="trend-empty"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('客诉预警与二手仲裁两格：预警取服务端真数，仲裁计数只报取样下界（N+）', async () => {
+    const wrapper = await mountPage()
+    const cards = wrapper.vm.riskCards
+    expect(cards.map((c: { key: string }) => c.key)).toEqual(['staleFeedback', 'pendingDispute'])
+    expect(cards[0].value).toBe('2')
+    expect(cards[0].danger).toBe(true)
+    // 取样 2 条但 hasMore=true ⇒ 必须显示"2+"，不能把下界冒充成精确总数
+    expect(cards[1].value).toBe('2+')
+
+    const riskTiles = wrapper.findAll('.risk-card')
+    expect(riskTiles.length).toBe(2)
+    await riskTiles[0].trigger('click')
+    expect(mockRouterPush).toHaveBeenCalledWith({ path: '/v2/feedback', query: { state: 'OPEN' } })
+    mockRouterPush.mockClear()
+    await riskTiles[1].trigger('click')
+    expect(mockRouterPush).toHaveBeenCalledWith('/v2/disputes')
+    wrapper.unmount()
   })
 
   it('按天明细：窗口内没发生事实的日期由前端补 0（契约约定）', async () => {
@@ -495,6 +614,76 @@ describe('运营概况页（V2）', () => {
     handlers.onStatusChange?.('auth-failed')
     await flushPromises()
     expect((wrapper.vm as unknown as { reviewPushStatus: string }).reviewPushStatus).toBe('auth-failed')
+    wrapper.unmount()
+  })
+
+  it('图片存储容量：MinIO 自动探测要标来源，写满按年显示（不出「10680 天」这种读不了的数）', async () => {
+    mockAdminApi.adminSystemHealth.mockResolvedValue({
+      generatedAt: '2026-10-08T03:00:00Z',
+      server: {
+        available: true, uptimeSeconds: 86_400, cpuCores: 4, loadAverage1m: 1.2,
+        processCpuPercent: 12.5, heapUsedBytes: 512 * 1024 * 1024,
+        heapMaxBytes: 1024 * 1024 * 1024, threadCount: 120,
+      },
+      database: {
+        available: true, activeConnections: 3, idleConnections: 5, totalConnections: 10,
+        pendingRequests: 0, sizeBytes: 8 * 1024 * 1024 * 1024,
+      },
+      storage: {
+        available: true, objectCount: 17, imageCount: 12, usedBytes: 1_912_902,
+        capacityBytes: 1_026_108_821_504, capacitySource: 'MINIO', freeBytes: 941_099_032_576,
+        usedPercent: 0, avgDailyGrowthBytes: 96 * 1024, projectedDaysToFull: 10_682,
+      },
+      cluster: { available: true, targetsUp: 11, targetsTotal: 12, cpuPercent: 34.5, memoryPercent: 61.2 },
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    const tiles = wrapper.vm.healthTiles as Array<{
+      key: string
+      rows: Array<{ label: string; value: string }>
+      footnote?: string
+    }>
+    const storage = tiles.find((tile) => tile.key === 'storage')!
+    expect(storage.rows.find((row) => row.label === '容量')?.value).toContain('自动探测')
+    expect(storage.rows.find((row) => row.label === '容量')?.value).toContain('TB')
+    expect(storage.footnote).toContain('年')
+    expect(storage.footnote).not.toContain('10682')
+    wrapper.unmount()
+  })
+
+  it('图片存储容量：配置与探测都没有时写「容量未接入」，不拿 0 算百分比', async () => {
+    mockAdminApi.adminSystemHealth.mockResolvedValue({
+      generatedAt: '2026-10-08T03:00:00Z',
+      server: {
+        available: true, uptimeSeconds: 86_400, cpuCores: 4, loadAverage1m: 1.2,
+        processCpuPercent: 12.5, heapUsedBytes: 512 * 1024 * 1024,
+        heapMaxBytes: 1024 * 1024 * 1024, threadCount: 120,
+      },
+      database: {
+        available: true, activeConnections: 3, idleConnections: 5, totalConnections: 10,
+        pendingRequests: 0, sizeBytes: 8 * 1024 * 1024 * 1024,
+      },
+      storage: {
+        available: true, objectCount: 17, imageCount: 12, usedBytes: 1_912_902,
+        capacityBytes: 0, capacitySource: null, freeBytes: null,
+        usedPercent: null, avgDailyGrowthBytes: 96 * 1024, projectedDaysToFull: null,
+      },
+      cluster: { available: true, targetsUp: 11, targetsTotal: 12, cpuPercent: 34.5, memoryPercent: 61.2 },
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    const tiles = wrapper.vm.healthTiles as Array<{
+      key: string
+      rows: Array<{ label: string; value: string }>
+      progress: number | null
+      footnote?: string
+    }>
+    const storage = tiles.find((tile) => tile.key === 'storage')!
+    expect(storage.rows.find((row) => row.label === '容量')?.value).toBe('容量未接入')
+    expect(storage.progress).toBeNull()
+    expect(storage.footnote).toBe('容量未接入')
     wrapper.unmount()
   })
 })

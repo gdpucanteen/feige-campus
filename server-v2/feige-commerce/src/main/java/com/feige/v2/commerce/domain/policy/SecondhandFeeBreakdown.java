@@ -13,7 +13,8 @@ public record SecondhandFeeBreakdown(
         Money buyerTotal,
         Money sellerNet,
         Money platformRevenue,
-        Money errandFee) {
+        Money errandFee,
+        Money subsidyDiscount) {
 
     /**
      * 不含跑腿费的旧口径（老调用点零改动）：errandFee = 0 时两者完全等价。
@@ -21,7 +22,13 @@ public record SecondhandFeeBreakdown(
     public SecondhandFeeBreakdown(Money itemAmount, Money buyerServiceFee, Money sellerCommission,
                                   Money buyerTotal, Money sellerNet, Money platformRevenue) {
         this(itemAmount, buyerServiceFee, sellerCommission, buyerTotal, sellerNet, platformRevenue,
-                Money.ZERO_CNY);
+                Money.ZERO_CNY, Money.ZERO_CNY);
+    }
+
+    public SecondhandFeeBreakdown(Money itemAmount, Money buyerServiceFee, Money sellerCommission,
+            Money buyerTotal, Money sellerNet, Money platformRevenue, Money errandFee) {
+        this(itemAmount, buyerServiceFee, sellerCommission, buyerTotal, sellerNet, platformRevenue,
+                errandFee, Money.ZERO_CNY);
     }
 
     /**
@@ -34,7 +41,19 @@ public record SecondhandFeeBreakdown(
         Objects.requireNonNull(fee, "errandFee");
         if (fee.isZero()) return this;
         return new SecondhandFeeBreakdown(itemAmount, buyerServiceFee, sellerCommission,
-                itemAmount.add(buyerServiceFee).add(fee), sellerNet, platformRevenue, fee);
+                buyerTotal.add(fee), sellerNet, platformRevenue, fee, subsidyDiscount);
+    }
+
+    /** Buyer-only campaign funding reduces the payable while preserving frozen seller and platform amounts. */
+    public SecondhandFeeBreakdown withSubsidyDiscount(Money discount) {
+        Objects.requireNonNull(discount, "subsidyDiscount");
+        if (!Money.CNY.equals(discount.currency()) || discount.isNegative()
+                || discount.isGreaterThan(itemAmount) || discount.isGreaterThan(sellerNet)) {
+            throw ErrorCode.VALIDATION_FAILED.of("专题补贴优惠须为不超过商品金额和卖家净额的非负 CNY 金额");
+        }
+        if (discount.isZero()) return this;
+        return new SecondhandFeeBreakdown(itemAmount, buyerServiceFee, sellerCommission,
+                buyerTotal.subtract(discount), sellerNet, platformRevenue, errandFee, discount);
     }
 
     public SecondhandFeeBreakdown {
@@ -45,7 +64,10 @@ public record SecondhandFeeBreakdown(
         sellerNet = requireCnyNonNegative(sellerNet, "卖家到账");
         platformRevenue = requireCnyNonNegative(platformRevenue, "平台收入");
         errandFee = requireCnyNonNegative(errandFee, "跑腿费");
-        if (buyerTotal.minor() != itemAmount.minor() + buyerServiceFee.minor() + errandFee.minor()) {
+        subsidyDiscount = requireCnyNonNegative(subsidyDiscount, "专题补贴优惠");
+        if (subsidyDiscount.isGreaterThan(itemAmount) || subsidyDiscount.isGreaterThan(sellerNet)
+                || buyerTotal.minor() != Math.addExact(itemAmount.minor(),
+                        Math.addExact(buyerServiceFee.minor(), errandFee.minor())) - subsidyDiscount.minor()) {
             throw ErrorCode.VALIDATION_FAILED.of("买家实付与商品金额/服务费/跑腿费不一致");
         }
         if (sellerNet.minor() + sellerCommission.minor() != itemAmount.minor()) {

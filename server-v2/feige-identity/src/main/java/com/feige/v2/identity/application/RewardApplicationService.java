@@ -1,5 +1,6 @@
 package com.feige.v2.identity.application;
 
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.List;
@@ -119,7 +120,10 @@ public class RewardApplicationService {
      * 超过每人限兑 409（QUOTA_EXCEEDED）；积分不足 409（QUOTA_EXCEEDED，消息里点名还差多少）。
      * 同一把幂等键重复提交返回首次那张凭证（{@code replayed=true}）。
      */
-    public RedeemResult redeem(long tenantId, PublicId accountId, String rawCode, String idemKey) {
+    public RedeemResult redeem(ActiveTenant actor, String rawCode, String idemKey) {
+        growth.requireIncentiveJoin(actor);
+        long tenantId = actor.tenantId();
+        PublicId accountId = actor.actorId();
         String code = normalizeCode(rawCode);
         requireIdemKey(idemKey);
         Instant now = time.now();

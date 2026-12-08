@@ -1,0 +1,2 @@
+DROP INDEX idx_secondhand_gift_deadline_scan ON secondhand_order;
+ALTER TABLE secondhand_order DROP COLUMN gift_claim_deadline_at;

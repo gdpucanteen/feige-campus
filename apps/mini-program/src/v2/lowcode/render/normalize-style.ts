@@ -27,12 +27,29 @@ export interface StyleNormalization {
 
 function lengthToCss(length: { value: number; unit: string }): string {
   if (length.unit === 'percent') return `${length.value}%`
+  if (length.unit === 'rpx') return rpxLength(length.value)
   return `${length.value}${length.unit}`
+}
+
+/**
+ * 动态内联样式不能用裸 rpx：WXSS 认 rpx，H5/WebView 的 style 属性不认。
+ * 统一折算成 1rpx = 100vw/750 的 CSS 变量，端上视觉不变，H5 预览才和真机同口径。
+ */
+export function rpxLength(value: number, followFontScale = false): string {
+  // weapp 的 style 认 rpx，保持原生写法；H5/预览才折算 CSS 变量，避免整条声明被判无效。
+  if (process.env.TARO_ENV === 'weapp') {
+    return followFontScale
+      ? `calc(${value}rpx * var(--feige-font-scale, 1))`
+      : `${value}rpx`
+  }
+  return followFontScale
+    ? `calc(${value} * var(--feige-rpx) * var(--feige-font-scale, 1))`
+    : `calc(${value} * var(--feige-rpx))`
 }
 
 function sizeToCss(value: number | string | undefined, theme: LowcodeThemeTokens | undefined, issues: string[], path: string): string | undefined {
   if (value === undefined) return undefined
-  if (typeof value === 'number') return `${value}rpx`
+  if (typeof value === 'number') return rpxLength(value)
   const resolved = resolveTokenValue(value, theme)
   if (resolved.issue !== undefined) {
     issues.push(`${path}: ${resolved.issue}`)
@@ -87,26 +104,26 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
   // 字号跟随全局字体缩放：组件内部字号均以 calc(Nrpx * var(--feige-font-scale, 1)) 消费，
   // 节点级 style.fontSize 此前输出裸 rpx——用户把全局字号调到 1.3 时，组件内文字同步放大、
   // 编辑器设的字号纹丝不动，端上出现两种字号混排。这里统一成同一算式，双通道同源。
-  if (style.fontSize !== undefined) result['font-size'] = `calc(${style.fontSize}rpx * var(--feige-font-scale, 1))`
+  if (style.fontSize !== undefined) result['font-size'] = rpxLength(style.fontSize, true)
   if (style.fontWeight !== undefined) result['font-weight'] = style.fontWeight
   if (style.textAlign !== undefined) result['text-align'] = style.textAlign
   // 行高是无单位倍数（非 rpx），与 rich-text/post-card 的 lineHeight prop 同口径；
   // 此前渲染端已读 style.lineHeight 但协议拒收——本轮转正后此处统一消费。
   if (style.lineHeight !== undefined) result['line-height'] = String(style.lineHeight)
-  if (style.letterSpacing !== undefined) result['letter-spacing'] = `${style.letterSpacing}rpx`
+  if (style.letterSpacing !== undefined) result['letter-spacing'] = rpxLength(style.letterSpacing)
   if (style.fontFamily !== undefined) result['font-family'] = String(style.fontFamily)
 
-  if (style.borderRadius !== undefined) result['border-radius'] = `${style.borderRadius}rpx`
+  if (style.borderRadius !== undefined) result['border-radius'] = rpxLength(style.borderRadius)
   // 四角独立圆角：在简写之后逐角写，逐角覆盖简写。
-  if (style.borderTopLeftRadius !== undefined) result['border-top-left-radius'] = `${style.borderTopLeftRadius}rpx`
-  if (style.borderTopRightRadius !== undefined) result['border-top-right-radius'] = `${style.borderTopRightRadius}rpx`
-  if (style.borderBottomLeftRadius !== undefined) result['border-bottom-left-radius'] = `${style.borderBottomLeftRadius}rpx`
-  if (style.borderBottomRightRadius !== undefined) result['border-bottom-right-radius'] = `${style.borderBottomRightRadius}rpx`
+  if (style.borderTopLeftRadius !== undefined) result['border-top-left-radius'] = rpxLength(style.borderTopLeftRadius)
+  if (style.borderTopRightRadius !== undefined) result['border-top-right-radius'] = rpxLength(style.borderTopRightRadius)
+  if (style.borderBottomLeftRadius !== undefined) result['border-bottom-left-radius'] = rpxLength(style.borderBottomLeftRadius)
+  if (style.borderBottomRightRadius !== undefined) result['border-bottom-right-radius'] = rpxLength(style.borderBottomRightRadius)
   const borderStyle = style.borderStyle ?? 'solid'
   if (style.borderWidth !== undefined && style.borderWidth > 0) {
     const borderColor = colorToCss(style.borderColor, theme, issues, 'style.borderColor')
     if (borderColor !== undefined) {
-      result.border = `${style.borderWidth}rpx ${borderStyle} ${borderColor}`
+      result.border = `${rpxLength(style.borderWidth)} ${borderStyle} ${borderColor}`
     } else {
       issues.push('style.borderColor: borderWidth 需要配套 borderColor')
     }
@@ -124,7 +141,7 @@ export function normalizeLowcodeStyle(style: LowcodeStyle | undefined, theme: Lo
         result[`border-${side.css}-style`] = 'none'
       } else {
         const sideColor = colorToCss(style[side.colorKey] ?? style.borderColor, theme, issues, `style.${side.colorKey}`)
-        if (sideColor !== undefined) result[`border-${side.css}`] = `${width}rpx ${borderStyle} ${sideColor}`
+        if (sideColor !== undefined) result[`border-${side.css}`] = `${rpxLength(width)} ${borderStyle} ${sideColor}`
         else issues.push(`style.${side.widthKey}: 需要配套 ${side.colorKey} 或 borderColor`)
       }
     } else if (style[side.colorKey] !== undefined) {

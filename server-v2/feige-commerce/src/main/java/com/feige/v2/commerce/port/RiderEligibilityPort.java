@@ -18,6 +18,11 @@ public interface RiderEligibilityPort {
 
     RiderEligibility evaluate(Request request);
 
+    /** 收益强操作必须使用同事务的当前持锁档案，不能以 RR 一致读视图替代。 */
+    default RiderEligibility evaluateForSettlement(Request request) {
+        throw new UnsupportedOperationException("Settlement eligibility requires current locking reads");
+    }
+
     /**
      * 接单前锁住该骑手的档案行（{@code SELECT ... FOR UPDATE}），把"读当日计数 → 判配额 →
      * 条件更新接单"这一串在并发下变成<b>按骑手串行</b>。必须在接单事务的<b>第一条语句</b>调用：
@@ -65,6 +70,13 @@ public interface RiderEligibilityPort {
      * @param serviceAt            实际服务发生时间，用于判定是否落在骑手可服务时段
      * @param acceptedCountToday   当日已接单量，用于配额判断
      */
+    interface Candidates {
+        java.util.List<Candidate> find(com.feige.v2.commerce.domain.errand.ErrandOrder order, Instant now,
+                                       String query, PublicId exact, PublicId after, int limit);
+    }
+
+    record Candidate(String riderId, String displayName, String qualification, boolean invitable, String reason) {}
+
     record Request(
             PublicId riderId,
             PublicId orderId,

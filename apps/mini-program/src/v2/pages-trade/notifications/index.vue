@@ -4,13 +4,16 @@
   <!-- ══════ 顶部壳 end ══════ -->
   <!-- 独立通知页：仅补底部安全区；列表 UI 全部来自共享 NotificationsPanel（与消息 tab 同构） -->
   <view class="v2-notify-page">
+    <!-- 顶部运营位槽 notifications-slot：未发布时为空，不改动原生标题栏/列表。 -->
+    <LowcodeShell page-key="notifications-slot" />
     <!-- 独立页需要自己的标题栏：此页在 H5 属底栏目的地（chromeless，全局栏退让），
          此前进入后既无标题也无返回，错误态下看不出自己在哪一页（390 实测 y=0 贴顶）。
          底栏是唯一出口，因此不出返回箭头，只补 46px 标题栏。 -->
     <FeigeTopbar v-if="!feigeWeappRuntime" :title="t('mini.common.notificationsCenter')" :show-back="false" inset />
     <!-- ══════ 业务芯（硬编码） start ══════ -->
-    <NotificationsPanel ref="panel" />
+    <NotificationsPanel ref="panel" :layout="previewLayout ?? undefined" />
     <!-- ══════ 业务芯 end ══════ -->
+    <LowcodeShell page-key="notifications-bottom-slot" />
   </view>
 </template>
 
@@ -28,11 +31,13 @@ import { ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
+import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import { usePageTitle } from '../../shared/use-page-title'
 import NotificationsPanel from '../../pages/shared/NotificationsPanel.vue'
 import FeigeTopbar from '../../pages/shared/FeigeTopbar.vue'
 import type { Notification } from '../../services/api/content'
 import type { PagePhase } from '../../pages/shared/page-utils'
+import { parseNotifyLayout } from '../../pages/shared/notify-layout'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
 const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
@@ -64,6 +69,8 @@ type PanelExposed = {
 }
 
 const panel = ref<PanelExposed | null>(null)
+/** 独立页调试/预览：?notifyLayout=chips|grid|bento|dock；无值则跟随后台设置。 */
+const previewLayout = parseNotifyLayout(Taro.getCurrentInstance?.()?.router?.params?.notifyLayout)
 
 useReachBottom(() => {
   void panel.value?.loadMore()
@@ -102,6 +109,7 @@ defineExpose({
 <style lang="scss">
 .v2-notify-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   box-sizing: border-box;
   padding-bottom: env(safe-area-inset-bottom);

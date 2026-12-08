@@ -6,25 +6,17 @@ import java.time.LocalDate;
 import java.util.List;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
-import com.feige.v2.commerce.application.ErrandApplicationService.ApproveRefund;
-import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
-import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
-import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
-import com.feige.v2.commerce.domain.support.ArbitrationCase;
-import com.feige.v2.commerce.domain.support.StateMove;
-import com.feige.v2.commerce.application.SettlementSubmission;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
-import com.feige.v2.commerce.port.SettlementCommandPort.Outcome;
 import com.feige.v2.contracts.tenant.ActiveTenant;
-import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.kernel.error.ErrorCode;
-import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
-import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.ApprovalApplicationService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService;
@@ -34,13 +26,10 @@ import com.feige.v2.platform.schedule.ScheduleApplicationService.TermImportComma
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.port.DirectMessageAdminReadPort;
 import com.feige.v2.web.error.TraceIdFilter;
-import com.feige.v2.web.security.V2Requests;
-import com.feige.v2.web.rest.V2Wire;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -79,20 +68,10 @@ public class V2AdminOrderController {
     private final DirectMessageAdminReadPort directMessageAdminRead;
     private final AdminAuditService adminAudit;
     /**
-     * 身份侧审计端口（P3-32）：只用于写"领域拒绝"那一行 {@code DENIED}，
-     * 与 {@link AdminPermissionInterceptor} 的权限拒绝同表同形（{@code operation_audit}）。
+     * 订单强操作的执行内核（闸门 + 分发 + 回执）：与仲裁工作台的裁决端点共用同一个类，
+     * 两个入口对"动不动钱、要不要审批单与二次因子"永远给同一个答案。
      */
-    private final AuditTrailPort auditTrail;
-    /**
-     * 审批中心（V129）：强操作的 {@code approvalId} 必须指向本租户内已通过复核、
-     * 且动作/目标/金额三格与本请求一致的有效审批单；执行成功后同一事务内把单据消费掉。
-     */
-    private final ApprovalApplicationService approvals;
-    /** P1-05：订单资金强操作必须过管理员二次因子（与提现放款同一把门禁）。 */
-    private final com.feige.v2.identity.application.AdminMfaService adminMfa;
-    private final TimeProvider time;
-
-    private static final String MFA_HEADER = "X-MFA-Code";
+    private final AdminOrderActions actions;
 
     public V2AdminOrderController(TradeApplicationService trades, ErrandApplicationService errands,
                                   ScheduleApplicationService schedule,
@@ -101,7 +80,7 @@ public class V2AdminOrderController {
                                   AdminAuditService adminAudit,
                                   AuditTrailPort auditTrail, ApprovalApplicationService approvals,
                                   com.feige.v2.identity.application.AdminMfaService adminMfa,
-                                  TimeProvider time) {
+                                  TimeProvider time, UnitOfWork unitOfWork, ErrandFundsGuard funds) {
         this.trades = trades;
         this.errands = errands;
         this.schedule = schedule;
@@ -109,10 +88,8 @@ public class V2AdminOrderController {
         this.directMessageAdminRead = java.util.Objects.requireNonNull(directMessageAdminRead,
                 "directMessageAdminRead");
         this.adminAudit = adminAudit;
-        this.auditTrail = java.util.Objects.requireNonNull(auditTrail, "auditTrail");
-        this.approvals = java.util.Objects.requireNonNull(approvals, "approvals");
-        this.adminMfa = java.util.Objects.requireNonNull(adminMfa, "adminMfa");
-        this.time = java.util.Objects.requireNonNull(time, "time");
+        this.actions = new AdminOrderActions(trades, errands, adminAudit, auditTrail, approvals, adminMfa, time,
+                unitOfWork, funds);
     }
 
     // ------------------------------------------------------------------ 订单强操作
@@ -128,165 +105,14 @@ public class V2AdminOrderController {
      * 调用方看到的行为完全一致。
      */
     @PostMapping("/orders")
-    public ActionReceipt actOnOrder(@RequestBody @Valid OrderActionRequest body,
-                                    HttpServletRequest request) {
-        ActiveTenant operator = V2AdminRequests.moneyOperator(request);
-        String traceId = TraceIdFilter.of(request);
-        String ip = V2AdminRequests.clientIp(request);
-        try {
-            if (body.action() == null) {
-                throw ErrorCode.VALIDATION_FAILED.of("action 不能为空");
-            }
-            // P1-05：订单资金强操作先过 MFA，再走审批单消费（审批 + 二次因子双闸，顺序固定）。
-            adminMfa.requireSecondFactor(operator, V2Requests.context(request),
-                    HighRiskAction.ORDER_FUNDS_ACTION, request.getHeader(MFA_HEADER));
-            // 审批单消费与业务动作同一工作单元：动作失败回滚时审批单不会被烧掉，
-            // 并发执行只有一笔 CAS 成功（另一笔连同领域写一起回滚）。
-            return approvals.execute(operator, requireApproval(body), requirementOf(body),
-                    () -> dispatch(body, operator, traceId, ip));
-        } catch (V2Exception rejected) {
-            // 审计自身不得掩盖原始拒绝：写失败时保留 rejected 作为主异常（suppressed 挂在它上面）。
-            try {
-                auditTrail.deny(operator, auditActionOf(body), targetTypeOf(body), body.orderId().value(),
-                        body.reason(), time.now(), traceId);
-            } catch (RuntimeException auditFailure) {
-                rejected.addSuppressed(auditFailure);
-            }
-            throw rejected;
-        }
-    }
-
-    private ActionReceipt dispatch(OrderActionRequest body, ActiveTenant operator, String traceId, String ip) {
-        return switch (body.bizType()) {
-            case SECONDHAND -> secondhand(body, operator, traceId, ip);
-            case ERRAND -> errand(body, operator, traceId, ip);
-        };
-    }
-
-    /**
-     * 本次强操作对审批单的三格要求：动作码（审计目录同源）、目标与真实金额。
-     * 非退款类裁决（继续履行/放款/驳回）不产生资金，审批单也不得带金额——否则一次裁决就会
-     * 顺带批出一笔合同里不存在的钱。
-     */
-    private static ApprovalApplicationService.ApprovalRequirement requirementOf(OrderActionRequest body) {
-        Long amountMinor = switch (body.action()) {
-            case FORCE_REFUND -> body.amountMinor();
-            case RULE_ARBITRATION -> body.ruling() != null && body.ruling().requiresRefund()
-                    ? body.amountMinor() : null;
-            default -> null;
-        };
-        String currency = amountMinor == null ? null
-                : (body.currency() == null || body.currency().isBlank() ? "CNY" : body.currency());
-        return new ApprovalApplicationService.ApprovalRequirement(auditActionOf(body), targetTypeOf(body),
-                body.orderId(), amountMinor, currency);
-    }
-
-    public record OrderActionRequest(@NotNull PublicId orderId, BizType bizType, OrderAction action,
-                                     @NotBlank @Size(min = 2, max = 500) String reason, PublicId approvalId,
-                                     Long amountMinor, String currency, PublicId caseId,
-                                     ArbitrationCase.Ruling ruling) {
-
-        public enum BizType {
-            SECONDHAND, ERRAND
-        }
-
-        public enum OrderAction {
-            FORCE_REFUND, FORCE_RELEASE_ESCROW, FORCE_COMPLETE, FORCE_CANCEL, CLOSE,
-            RULE_ARBITRATION, EXECUTE_ARBITRATION
-        }
-    }
-
-    private ActionReceipt secondhand(OrderActionRequest body, ActiveTenant operator, String traceId, String ip) {
-        long tenantId = operator.tenantId();
-        return switch (body.action()) {
-            case FORCE_REFUND -> settlementReceipt(body, operator, traceId, ip, "secondhand_order",
-                    trades.approveRefund(new TradeApplicationService.ApproveRefund(tenantId, body.orderId(),
-                            requireApproval(body), requireAmount(body), requireApprovalText(body), body.reason(),
-                            traceId), operator));
-            case FORCE_RELEASE_ESCROW -> settlementReceipt(body, operator, traceId, ip, "secondhand_order",
-                    trades.releaseEscrow(new TradeApplicationService.ReleaseEscrow(tenantId, body.orderId(),
-                            requireApprovalText(body), traceId), operator));
-            case FORCE_COMPLETE -> tradeReceipt(body, operator, traceId, ip,
-                    trades.confirmReceipt(new TradeApplicationService.ConfirmReceipt(tenantId, body.orderId(),
-                            requireApprovalText(body), body.reason(), traceId), operator));
-            case FORCE_CANCEL -> tradeReceipt(body, operator, traceId, ip,
-                    trades.cancel(new TradeApplicationService.CancelOrder(tenantId, body.orderId(),
-                            requireApprovalText(body), body.reason(), traceId), operator));
-            case CLOSE -> tradeReceipt(body, operator, traceId, ip,
-                    trades.close(new TradeApplicationService.CloseOrder(tenantId, body.orderId(),
-                            requireApprovalText(body), body.reason(), traceId), operator));
-            // 仲裁裁决：裁决金额由管理员独立给出（绝不由申请人诉求决定）；非退款类裁决
-            // （继续履行/放款/驳回）不得携带 amountMinor，带了就是"顺手多退一笔"。
-            case RULE_ARBITRATION -> tradeReceipt(body, operator, traceId, ip,
-                    trades.ruleArbitration(new TradeApplicationService.RuleArbitration(tenantId, body.orderId(),
-                            requireCaseId(body), requireRuling(body), requireRulingAmount(body),
-                            requireApprovalText(body), body.reason(), traceId), operator));
-            case EXECUTE_ARBITRATION -> arbitrationExecuteReceipt(body, operator, traceId, ip,
-                    trades.executeArbitration(new TradeApplicationService.ExecuteArbitration(tenantId, body.orderId(),
-                            requireCaseId(body), body.reason(), traceId), operator));
-        };
-    }
-
-    private ActionReceipt errand(OrderActionRequest body, ActiveTenant operator, String traceId, String ip) {
-        long tenantId = operator.tenantId();
-        return switch (body.action()) {
-            case FORCE_REFUND -> settlementReceipt(body, operator, traceId, ip, "errand_order",
-                    errands.approveRefund(new ApproveRefund(tenantId, body.orderId(), requireApproval(body),
-                            requireAmount(body), requireApprovalText(body), body.reason(), traceId), operator));
-            case FORCE_COMPLETE -> {
-                CompletionResult result = errands.adminComplete(new ErrandApplicationService.AdminComplete(
-                        tenantId, body.orderId(), true, requireApprovalText(body), requireApprovalText(body),
-                        traceId), operator);
-                yield settlementReceipt(body, operator, traceId, ip, "errand_order", result.submission());
-            }
-            case FORCE_CANCEL, CLOSE -> errandReceipt(body, operator, traceId, ip,
-                    errands.cancel(new CancelErrand(tenantId, body.orderId(), ErrandCloseKind.ADMIN_CANCEL,
-                            requireApprovalText(body), body.reason(), traceId), operator));
-            // 跑腿担保放款：对已完成订单按聚合固化的收益金额重投骑手收益结算命令（幂等键同完成链），
-            // 重复调用回 NO_OP；未完成订单服务层按状态迁移拒绝并点名 FORCE_COMPLETE。
-            case FORCE_RELEASE_ESCROW -> settlementReceipt(body, operator, traceId, ip, "errand_order",
-                    errands.releaseEarning(new ErrandApplicationService.ReleaseEarning(tenantId, body.orderId(),
-                            requireApprovalText(body), body.reason(), traceId), operator));
-            // 跑腿域没有仲裁用例（ErrandApplicationService 无任何 arbitration 方法）：明拒而不是静默走空。
-            case RULE_ARBITRATION, EXECUTE_ARBITRATION -> throw ErrorCode.VALIDATION_FAILED.of(
-                    "仲裁裁决/执行只适用于二手订单（bizType=SECONDHAND），跑腿域当前没有仲裁用例");
-        };
-    }
-
-    /** 强操作 → 审计动作目录；target_type 用真实表名，审计查询按它筛"二手还是跑腿"。 */
-    private static AdminAuditService.SensitiveAction auditAction(OrderActionRequest body) {
-        return switch (body.action()) {
-            case FORCE_REFUND -> AdminAuditService.SensitiveAction.FORCE_REFUND;
-            case FORCE_RELEASE_ESCROW -> AdminAuditService.SensitiveAction.ESCROW_RELEASE;
-            case FORCE_COMPLETE -> AdminAuditService.SensitiveAction.ORDER_FORCE_COMPLETE;
-            case FORCE_CANCEL -> AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL;
-            case CLOSE -> AdminAuditService.SensitiveAction.ORDER_CLOSE;
-            case RULE_ARBITRATION -> AdminAuditService.SensitiveAction.ARBITRATION_RULE;
-            case EXECUTE_ARBITRATION -> AdminAuditService.SensitiveAction.ARBITRATION_EXECUTE;
-        };
-    }
-
-    /**
-     * 拒绝留痕用的动作码（P3-32）：{@code action} 缺席时不得再抛一次异常——那会把原始拒绝盖掉。
-     * 退化成 {@code ORDER_ACTION_UNKNOWN} 而不是不留痕："动作码不准"与"完全没有这一行"相比，
-     * 后者在排查时是更坏的处境。
-     */
-    private static String auditActionOf(OrderActionRequest body) {
-        if (body == null || body.action() == null) {
-            return "ORDER_ACTION_UNKNOWN";
-        }
-        return auditAction(body).actionCode();
-    }
-
-    /** 拒绝留痕的 {@code target_type}：与成功路径同一口径（真实表名），按 {@code bizType} 分流。 */
-    private static String targetTypeOf(OrderActionRequest body) {
-        return body != null && body.bizType() == OrderActionRequest.BizType.ERRAND
-                ? "errand_order" : "secondhand_order";
+    public AdminOrderActions.ActionReceipt actOnOrder(@RequestBody @Valid AdminOrderActions.OrderActionRequest body,
+                                                       HttpServletRequest request) {
+        return actions.act(body, V2AdminRequests.moneyOperator(request), request);
     }
 
     // ------------------------------------------------------------------ 订单沟通记录
 
-    /** 与契约一致的会话读取上界：一页拿全，管理端处置单屏不做翻页。 */
+    /** 单次取证有界；更早消息通过游标续页读取。 */
     private static final int CONVERSATION_PAGE_LIMIT = 200;
 
     /**
@@ -295,7 +121,7 @@ public class V2AdminOrderController {
      *
      * <p>租户与双方身份一律不走请求输入：订单经 {@link TradeApplicationService#findForActor}
      * （管理角色过 administrative 闸 + 同校谓词，跨校单 404），买家/卖家取自订单聚合本身，会话按
-     * 这对参与者在服务端租户谓词内查询。双方从未开过会话不是错误——回 {@code messages} 空数组、
+     * 持久订单关联查询并复核商品及双方，再只读显式归属于本单的消息。双方从未开过会话不是错误——回 {@code messages} 空数组、
      * {@code conversationId} 缺席，页面据此呈现"无沟通记录"，而不是拿 404 冒充"聊过但看不到"。
      *
      * <p>查看即审计：理由必填（契约 2~512 字），一次查看落一行 {@code SECONDHAND_ORDER_CHAT_VIEW}，
@@ -304,34 +130,47 @@ public class V2AdminOrderController {
     @GetMapping("/orders/{id}/conversation")
     public AdminOrderConversationView orderConversation(@PathVariable String id,
                                                         @RequestParam(name = "reason") String reason,
+                                                        @RequestParam(name = "cursor", required = false) String cursor,
                                                         HttpServletRequest request) {
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
         String auditedReason = requireReason(reason);
         PublicId orderId = requireId(id);
+        PublicId before = cursor == null ? null : requireId(cursor);
         SecondhandOrder order = trades.findForActor(operator, orderId);
         long tenantId = operator.tenantId();
         PublicId conversationId = directMessages
-                .findBetweenForAdmin(tenantId, order.buyerId(), order.sellerId())
+                .findForOrderAdmin(tenantId, order.orderId())
                 .map(conversation -> conversation.id())
                 .orElse(null);
-        List<MessageView> messages = conversationId == null ? List.of()
-                : directMessageAdminRead.pageOf(tenantId, conversationId, CONVERSATION_PAGE_LIMIT).stream()
+        com.feige.v2.kernel.pagination.CursorPage<DirectMessageAdminReadPort.Message> page = conversationId == null
+                ? new com.feige.v2.kernel.pagination.CursorPage<>(List.of(), null, false)
+                : directMessageAdminRead.pageOfOrder(tenantId, orderId, conversationId, before,
+                        CONVERSATION_PAGE_LIMIT);
+        List<MessageView> messages = page.items().stream()
                         .map(message -> new MessageView(message.id(), message.senderId(),
                                 message.body(), message.sentAt(), message.readAt(), message.destroyedAt()))
                         .toList();
         adminAudit.record(operator, AdminAuditService.SensitiveAction.SECONDHAND_ORDER_CHAT_VIEW,
                 "secondhand_order", orderId, auditedReason, null, null,
-                "messages=" + messages.size(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminOrderConversationView(conversationId, order.buyerId(), order.sellerId(), messages);
+                "messages=" + messages.size() + ",cursor=" + (cursor == null ? "FIRST" : cursor),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new AdminOrderConversationView(conversationId, order.buyerId(), order.sellerId(), messages,
+                page.nextCursor(), page.hasMore());
     }
 
     /**
-     * 订单工作台详情（契约 {@code adminGetOrder}）：五轴状态 + 金额/费用快照 + 迁移时间线。
+     * 订单工作台详情（契约 {@code adminGetOrder}）：五轴状态 + 金额/费用快照 + 迁移时间线，
+     * 外加处置全貌（2026-11-27）——交付方式、仲裁案卷与举证、可退余额、到账期、关联跑腿单。
      *
      * <p>时间线直接来自 {@code trade_order_move}（append-only，与状态机 CAS 同事务写入），
      * 不再让运营从聊天记录或日志里反推"为什么退款/谁放的款"。租户与当事人读权限沿用
      * {@code findForActor}：校级管理员只能看本校订单，跨校 404。费用快照缺失的历史订单
      * 省略整格，不按当前费率补算。
+     *
+     * <p><b>为什么要补这几格</b>：此前管理端详情比买家自己看到的订单视图还少——没有交付方式
+     * （分不清面交还是叫了跑腿）、没有仲裁案卷（买家提交的举证材料运营完全读不到，只能对着
+     * 一句"主张"决定钱判给谁）、没有可退余额与到账期（判退款前不知道还能退多少、还能不能强制退）。
+     * 举证材料只下发媒体引用，图片本体仍走审核预览签发（每次签发单独落审计），这里不附带任何直链。
      */
     @GetMapping("/orders/{id}")
     public AdminOrderDetailView orderDetail(@PathVariable String id, HttpServletRequest request) {
@@ -347,13 +186,50 @@ public class V2AdminOrderController {
                         snapshot.buyerTotal().minor(), snapshot.sellerNet().minor(),
                         snapshot.platformRevenue().minor(), snapshot.itemAmount().currency()))
                 .orElse(null);
+        // 到账期截止：{@code null} = 没有到账期（未放款 / 已解冻 / 未启用），此时平台不再强制退款。
+        Instant payoutHoldUntil = trades.payoutHoldUntilOf(order.tenantId(), List.of(orderId)).get(orderId);
+        // 关联跑腿单：取消过的也是事实（"这笔交易叫过跑腿"），展示分组交给前端。
+        ErrandLinkView errand = errands
+                .sourceLink(order.tenantId(), ErrandOrder.ErrandSource.SECONDHAND_ORDER, orderId)
+                .map(link -> new ErrandLinkView(link.orderNo(), link.state(), link.createdAt(), link.paid()))
+                .orElse(null);
+        List<ArbitrationCaseView> arbitrations = order.arbitrations().stream()
+                .map(V2AdminOrderController::caseView)
+                .toList();
         return new AdminOrderDetailView(order.orderId(), order.orderNo(), order.itemTitle(),
                 order.buyerId(), order.sellerId(), order.orderState().name(), order.paymentState().name(),
                 order.shippingState().name(), order.escrowState().name(), order.settlementState().name(),
                 order.price().minor(), order.paidAmount().minor(), order.refundedAmount().minor(),
                 order.price().currency(), order.version(), order.createdAt(), order.paidAt(), order.shippedAt(),
                 order.receivedAt(), order.completedAt(), order.cancelledAt(), order.closedAt(), fee,
+                // 交付方式是可选格：未交付的订单没有这一事实，缺席而不是补一个默认值。
+                AdminStateVocabulary.emitOrOmit("AdminOrderDetail.deliveryMode", order.carrierCode()),
+                order.trackingNo(), order.shipNote(), order.pickupAddress(), order.remark(),
+                order.latestArbitrationCaseId(),
+                order.refundable().minor(),
+                order.pendingRefundAmount() == null ? null : order.pendingRefundAmount().minor(),
+                payoutHoldUntil, errand, List.copyOf(arbitrations),
                 List.copyOf(timeline));
+    }
+
+    private static ArbitrationCaseView caseView(ArbitrationCase arbitration) {
+        return new ArbitrationCaseView(arbitration.caseId(), arbitration.applicantId(),
+                arbitration.respondentId(), arbitration.claim(),
+                AdminStateVocabulary.requireEmitted("AdminArbitrationCase.state",
+                        arbitration.state().name(), arbitration.caseId()),
+                AdminStateVocabulary.emitOrOmit("AdminArbitrationCase.ruling",
+                        arbitration.ruling() == null ? null : arbitration.ruling().name()),
+                arbitration.refundAmount() == null ? null : arbitration.refundAmount().minor(),
+                // 币种与金额同进同出：契约里任何 *Minor 金额都要有同级 currency，
+                // 这一格不是常量补位——它是裁决金额这个 Money 值对象的另一半。
+                arbitration.refundAmount() == null ? null : arbitration.refundAmount().currency(),
+                arbitration.filedAt(), arbitration.evidenceDeadline(), arbitration.ruledAt(),
+                arbitration.arbitratorId(),
+                arbitration.evidences().stream()
+                        .map(evidence -> new ArbitrationEvidenceView(evidence.evidenceId(),
+                                evidence.submittedBy(), evidence.fileReference(), evidence.description(),
+                                evidence.at(), evidence.lateSubmission()))
+                        .toList());
     }
 
     private static StateMoveView moveView(StateMove move) {
@@ -371,7 +247,41 @@ public class V2AdminOrderController {
                                        long priceMinor, long paidMinor, long refundedMinor, String currency,
                                        long version, Instant createdAt, Instant paidAt, Instant shippedAt,
                                        Instant receivedAt, Instant completedAt, Instant cancelledAt,
-                                       Instant closedAt, FeeView fee, List<StateMoveView> timeline) {
+                                       Instant closedAt, FeeView fee,
+                                       String deliveryMode, String trackingNo, String shipNote,
+                                       String pickupAddress, String remark,
+                                       PublicId arbitrationCaseId, Long refundableMinor,
+                                       Long pendingRefundAmountMinor, Instant payoutHoldUntil,
+                                       ErrandLinkView errand, List<ArbitrationCaseView> arbitrations,
+                                       List<StateMoveView> timeline) {
+
+        public AdminOrderDetailView {
+            arbitrations = List.copyOf(arbitrations);
+        }
+    }
+
+    /** 契约 {@code AdminOrderErrandLink}：这笔二手交易"最新一张"跑腿单的只读投影；没叫过跑腿则缺席。 */
+    public record ErrandLinkView(String orderNo, String state, Instant createdAt, boolean paid) {
+    }
+
+    /** 契约 {@code AdminArbitrationCase}：一件仲裁案卷——主张、结论、裁决金额与全部举证。 */
+    public record ArbitrationCaseView(PublicId caseId, PublicId applicantId, PublicId respondentId,
+                                      String claim, String state, String ruling, Long refundAmountMinor,
+                                      String currency,
+                                      Instant filedAt, Instant evidenceDeadline, Instant ruledAt,
+                                      PublicId ruledBy, List<ArbitrationEvidenceView> evidences) {
+
+        public ArbitrationCaseView {
+            evidences = List.copyOf(evidences);
+        }
+    }
+
+    /**
+     * 契约 {@code AdminArbitrationEvidence}：一条举证。{@code fileReference} 是媒体 ID
+     * （小程序上传图片后提交的 {@code media.id}），图片本体另走审核预览签发，不在这里出直链。
+     */
+    public record ArbitrationEvidenceView(PublicId evidenceId, PublicId submittedBy, String fileReference,
+                                          String description, Instant submittedAt, boolean lateSubmission) {
     }
 
     /** 契约 {@code AdminOrderFee}：下单时冻结的费用快照；历史无快照缺席。 */
@@ -392,8 +302,11 @@ public class V2AdminOrderController {
     /**
      * 契约 {@code AdminOrderConversationView}：{@code conversationId} 缺席 = 双方从未开过会话。
      */
-    public record AdminOrderConversationView(PublicId conversationId, PublicId buyerUserId,
-                                             PublicId sellerUserId, List<MessageView> messages) {
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+    public record AdminOrderConversationView(
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS) PublicId conversationId,
+            PublicId buyerUserId, PublicId sellerUserId, List<MessageView> messages, String nextCursor,
+            boolean hasMore) {
 
         public AdminOrderConversationView {
             messages = List.copyOf(messages);
@@ -401,8 +314,10 @@ public class V2AdminOrderController {
     }
 
     /** 契约 {@code messages[]} 行：销毁的消息只剩元数据（body 为空，见 DirectMessageAdminReadPort）。 */
-    public record MessageView(PublicId id, PublicId senderId, String body, Instant sentAt,
-                              Instant readAt, Instant destroyedAt) {
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+    public record MessageView(PublicId id, PublicId senderId,
+                              @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS) String body,
+                              Instant sentAt, Instant readAt, Instant destroyedAt) {
     }
 
     /** 查看理由：契约 2~512 字，下限与 {@link AdminAuditService#REASON_MINIMUM} 同源。 */
@@ -488,115 +403,5 @@ public class V2AdminOrderController {
                 throw ErrorCode.VALIDATION_FAILED.of("weekParity 只支持 ALL/ODD/EVEN: " + raw, unknown);
             }
         }
-    }
-
-    // ------------------------------------------------------------------ 私有
-
-    public record ActionReceipt(String receiptId, String action, String state, String auditLogId, String tenantId,
-                                String message, java.time.Instant occurredAt) {
-    }
-
-    /**
-     * 结算命令回执：ACCEPTED=已投递、DUPLICATE=同键重放（NO_OP）、REJECTED=资金侧拒绝。
-     * 三种结局都要落审计——重放同样是管理员的一次真实操作，只是不产生第二份资金事实。
-     */
-    private ActionReceipt settlementReceipt(OrderActionRequest body, ActiveTenant operator, String traceId,
-                                            String ip, String targetType, SettlementSubmission submission) {
-        String state = switch (submission.outcome()) {
-            case ACCEPTED -> "APPLIED";
-            case DUPLICATE -> "NO_OP";
-            case REJECTED -> "REJECTED";
-        };
-        return receipt(body, operator, traceId, ip, targetType, state, "结算命令 " + submission.outcome(),
-                "settlement=" + submission.outcome());
-    }
-
-    /**
-     * 执行裁决的回执：退款类裁决会投递退款命令（走结算回执 ACCEPTED/DUPLICATE/REJECTED）；
-     * 继续履行/放款/驳回类不产生退款命令（{@code Optional.empty}），此时按"已执行、无退款"回执。
-     * 两种结局都落审计——"什么都没退"同样是管理员的一次真实处置。
-     */
-    private ActionReceipt arbitrationExecuteReceipt(OrderActionRequest body, ActiveTenant operator, String traceId,
-                                                    String ip, java.util.Optional<SettlementSubmission> submission) {
-        if (submission.isEmpty()) {
-            return receipt(body, operator, traceId, ip, "secondhand_order", "APPLIED",
-                    "裁决已执行（不产生退款命令）", "arbitration=executed-no-refund");
-        }
-        return settlementReceipt(body, operator, traceId, ip, "secondhand_order", submission.get());
-    }
-
-    private ActionReceipt tradeReceipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
-                                       SecondhandOrder order) {
-        return receipt(body, operator, traceId, ip, "secondhand_order", "APPLIED", order.orderState().name(),
-                "orderState=" + order.orderState().name());
-    }
-
-    private ActionReceipt errandReceipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
-                                        ErrandOrder order) {
-        return receipt(body, operator, traceId, ip, "errand_order", "APPLIED",
-                order.status().orderState().name(), "orderState=" + order.status().orderState().name());
-    }
-
-    /** 动作成功后写审计行，回执带它的 id 与时刻；审批引用已由 {@link #requireApproval} 强制存在。 */
-    private ActionReceipt receipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
-                                  String targetType, String state, String message, String outcomeSummary) {
-        var entry = adminAudit.record(operator, auditAction(body), targetType, body.orderId(), body.reason(),
-                requireApprovalText(body), null, outcomeSummary, ip, traceId);
-        return new ActionReceipt(body.orderId().value(), body.action().name(),
-                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", state, body.orderId()),
-                entry.id().value(),
-                V2Wire.tenant(operator.tenantId()), message, entry.occurredAt());
-    }
-
-    private static Money requireAmount(OrderActionRequest body) {
-        if (body.amountMinor() == null) {
-            throw ErrorCode.VALIDATION_FAILED.of("强制退款必须携带 amountMinor（不得超过订单可退余额）");
-        }
-        return Money.ofMinor(body.amountMinor(), body.currency() == null ? "CNY" : body.currency());
-    }
-
-    /** 仲裁相关动作必须点名案号：不点名就只能对"某一单"操作，而一单可能有多起争议。 */
-    private static PublicId requireCaseId(OrderActionRequest body) {
-        if (body.caseId() == null) {
-            throw ErrorCode.VALIDATION_FAILED.of("仲裁裁决/执行必须携带 caseId（取自订单视图 arbitrationCaseId）");
-        }
-        return body.caseId();
-    }
-
-    private static ArbitrationCase.Ruling requireRuling(OrderActionRequest body) {
-        if (body.ruling() == null) {
-            throw ErrorCode.VALIDATION_FAILED.of("RULE_ARBITRATION 必须携带 ruling（裁决结论）");
-        }
-        return body.ruling();
-    }
-
-    /**
-     * 裁决退款额：退款类裁决（REFUND_FULL/REFUND_PARTIAL）必须给金额；其余（继续履行/放款/驳回）
-     * 不得携带——否则一次裁决就会顺带退一笔合同里不存在的钱。
-     */
-    private static Money requireRulingAmount(OrderActionRequest body) {
-        if (body.ruling().requiresRefund()) {
-            return requireAmount(body);
-        }
-        if (body.amountMinor() != null) {
-            throw ErrorCode.VALIDATION_FAILED.of(body.ruling() + " 不产生退款，不得携带 amountMinor");
-        }
-        return Money.ZERO_CNY;
-    }
-
-    private static PublicId requireApproval(OrderActionRequest body) {
-        if (body.approvalId() == null) {
-            throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of(
-                    body.action() + " 必须携带审批单 approvalId，二次确认缺位不得执行");
-        }
-        return body.approvalId();
-    }
-
-    private static String requireApprovalText(OrderActionRequest body) {
-        if (body.approvalId() == null) {
-            throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of(
-                    body.action() + " 必须携带审批单 approvalId，二次确认缺位不得执行");
-        }
-        return body.approvalId().value();
     }
 }

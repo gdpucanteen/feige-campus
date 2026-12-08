@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Set;
 
 import com.feige.v2.kernel.id.PublicId;
@@ -14,6 +15,7 @@ import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.port.DurableJobPort;
+import com.feige.v2.money.port.ReconciliationPort.ChannelStatementLine;
 import com.feige.v2.money.support.MoneyWorld;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,27 @@ import org.junit.jupiter.api.Test;
 class StatementApplicationServiceTest {
 
     private static final PublicId BUYER = PublicId.random();
+
+    @Test
+    void otherStatementCannotConsumeTheReconcileJobForThisOrder() {
+        MoneyWorld world = new MoneyWorld();
+        LocalDate billingDay = LocalDate.of(2026, 10, 18);
+        world.time.set(Instant.parse("2026-10-18T03:00:00Z"));
+        PublicId wallet = world.userWallet(TENANT, BUYER).accountId();
+        PaymentOrder order = world.paidTopUp(BUYER, wallet, 700);
+
+        world.gateway.statementContains(List.of(new ChannelStatementLine(PaymentChannel.TIANQUE, "other-merchant",
+                billingDay, order.orderId(), "unmatched-line", order.amount(), true, world.time.now())));
+        assertThat(world.statements.importStatement(TENANT, PaymentChannel.TIANQUE, "other-merchant", billingDay,
+                "different-channel").reconcilesQueued()).isZero();
+
+        world.gateway.statementContains(List.of());
+        assertThat(world.statements.importStatement(TENANT, PaymentChannel.WECHAT, "old-merchant", billingDay,
+                "different-merchant").reconcilesQueued()).isZero();
+        assertThat(world.statements.importStatement(TENANT, PaymentChannel.WECHAT, MERCHANT, billingDay,
+                "matching-book").reconcilesQueued()).isEqualTo(1);
+        assertThat(world.jobs.countOf(DurableJobPort.Kind.RECONCILE_PAYMENT_ORDER)).isEqualTo(1);
+    }
 
     @Test
     @DisplayName("本地收款超过单页上限也全部排产对账（旧实现只排前 limit 条）")

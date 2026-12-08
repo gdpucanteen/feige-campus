@@ -37,6 +37,24 @@ class InMemoryRealtimeDeliveryTest {
     }
 
     @Test
+    void oneRejectedProjectionLeavesNextChatAndNotificationWritable() throws InterruptedException {
+        try (var delivery = new InMemoryRealtimeDelivery(self, time)) {
+            var written = new CopyOnWriteArrayList<String>();
+            delivery.onDelivered(receipt -> written.add(receipt.payloadText()));
+            delivery.registerSession(token(self, 1), payload -> {
+                if ("denied".equals(payload.payloadText())) throw new RealtimeDeliveryPort.ProjectionRejected();
+                return true;
+            });
+            delivery.deliver(receipt("denied"));
+            delivery.deliver(receipt("other permitted conversation"));
+            delivery.deliver(new RealtimeDeliveryPort.Receipt(recipient, null, PublicId.random(), "notification", "n1"));
+            assertThat(delivery.awaitDrained(recipient, 2000)).isTrue();
+            assertThat(written).containsExactly("other permitted conversation", "notification");
+            assertThat(delivery.routeOf(recipient)).isPresent();
+        }
+    }
+
+    @Test
     @DisplayName("本地会话投递：入队即 DELIVERED_LOCAL，消费线程把信封推给 sink")
     void localDeliveryReachesSink() throws InterruptedException {
         InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(self, time);
@@ -113,8 +131,8 @@ class InMemoryRealtimeDeliveryTest {
         assertThat(delivery.deliver(receipt("3")).outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
 
         RealtimeDeliveryPort.Result fourth = delivery.deliver(receipt("4"));
-        assertThat(fourth.outcome()).as("队列容量 2 已满，第 4 条必须回退")
-                .isEqualTo(RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
+        assertThat(fourth.outcome()).as("队列满时应延后同一游标重试").extracting(Enum::name)
+                .isEqualTo("BACKPRESSURE");
         assertThat(fourth.reason()).contains("队列已满");
 
         release.countDown();

@@ -1,5 +1,20 @@
 {
   "errand": {
+    "candidateReason": {
+      "ELIGIBLE": "招待可能",
+      "RIDER_INACTIVE": "資格未取得",
+      "RIDER_BANNED": "受注停止中",
+      "RIDER_DENIED": "審査不承認",
+      "RIDER_OFFLINE": "オフライン",
+      "TIER_TOO_LOW": "ランク不足",
+      "CAMPUS_MISMATCH": "所属校が違います",
+      "OUT_OF_SERVICE_WINDOW": "対応時間外",
+      "ZONE_NOT_ALLOWED": "対応地域外",
+      "DISTANCE_EXCEEDED": "距離上限超過",
+      "DAILY_QUOTA_EXCEEDED": "当日の上限に到達",
+      "ORDER_PARTICIPANT": "取引当事者は受注できません"
+    },
+    "@review": "needs-native-review",
     "create": "お使い依頼を投稿",
     "accept": "受注",
     "complete": "完了",

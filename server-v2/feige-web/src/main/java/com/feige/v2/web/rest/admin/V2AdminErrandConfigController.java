@@ -9,6 +9,7 @@ import com.feige.v2.commerce.domain.errand.ErrandOperationSettings;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
@@ -43,14 +44,16 @@ public class V2AdminErrandConfigController {
     private final com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs;
     private final com.feige.v2.commerce.application.SecondhandErrandPricingService secondhandPricing;
     private final AdminAuditService adminAudit;
+    private final UnitOfWork unitOfWork;
 
     public V2AdminErrandConfigController(
             com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs,
             com.feige.v2.commerce.application.SecondhandErrandPricingService secondhandPricing,
-            AdminAuditService adminAudit) {
+            AdminAuditService adminAudit, UnitOfWork unitOfWork) {
         this.configs = Objects.requireNonNull(configs, "configs");
         this.secondhandPricing = Objects.requireNonNull(secondhandPricing, "secondhandPricing");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     // ------------------------------------------------------------------ 配置中心（E08）
@@ -104,12 +107,18 @@ public class V2AdminErrandConfigController {
                                                     HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
-        // 币种闸（V98）：费用区间的币种标注恒 CNY（V2 跑腿费锁 CNY），契约 enum 之外的值 400。
-        Invariant.check("CNY".equals(body.currency()), ErrorCode.VALIDATION_FAILED,
-                "费用区间币种只支持 CNY: " + body.currency());
-        var view = configs.draft(admin.tenantId(), payloadOf(body), body.changeReason().trim(), admin.actorId(),
-                TraceIdFilter.of(request));
-        return configViewOf(view);
+        return unitOfWork.inTransaction(() -> {
+            // 币种闸（V98）：费用区间的币种标注恒 CNY（V2 跑腿费锁 CNY），契约 enum 之外的值 400。
+            Invariant.check("CNY".equals(body.currency()), ErrorCode.VALIDATION_FAILED,
+                    "费用区间币种只支持 CNY: " + body.currency());
+            var previous = configs.published(admin.tenantId()).orElse(null);
+            var view = configs.draft(admin.tenantId(), payloadOf(body), body.changeReason().trim(), admin.actorId(),
+                    TraceIdFilter.of(request));
+            adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_DRAFT_SAVE, "errand_fulfillment_config",
+                    view.id(), view.changeReason(), null, configSummary(previous), configSummary(view),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return configViewOf(view);
+        });
     }
 
     /** 发布草稿：立即生效或按 effectiveAt 定时生效（SCHEDULED，到点由调度 worker 切换）；CONFIG_PUBLISH 审计。 */
@@ -121,28 +130,39 @@ public class V2AdminErrandConfigController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId draftId = requireId(id);
-        var view = configs.publish(admin.tenantId(), draftId, admin.actorId(), body.effectiveAt(),
-                TraceIdFilter.of(request));
-        String action = body.effectiveAt() == null ? "发布履约配置 v" + view.version()
-                : "定时发布履约配置 v" + view.version() + "（" + body.effectiveAt() + " 生效）";
-        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH, "errand_fulfillment_config",
-                draftId, action, body.approvalId() == null ? null : body.approvalId().value(), null,
-                "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return configViewOf(view);
+        return unitOfWork.inTransaction(() -> {
+            var previous = configs.published(admin.tenantId()).orElse(null);
+            var view = configs.publish(admin.tenantId(), draftId, admin.actorId(), body.effectiveAt(),
+                    TraceIdFilter.of(request));
+            adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH, "errand_fulfillment_config",
+                    draftId, view.changeReason(), null,
+                    configSummary(previous), configSummary(view, view.status().name(),
+                            body.approvalId() == null ? null : body.approvalId().value()),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return configViewOf(view);
+        });
     }
 
     /** 撤销待生效行：SCHEDULED → SUPERSEDED，当前发布不受影响；CONFIG_SCHEDULE_CANCEL 审计。 */
     @PostMapping("/config/scheduled/{id}/cancel")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void cancelScheduledConfig(@PathVariable String id, HttpServletRequest request) {
+    public void cancelScheduledConfig(@PathVariable String id,
+                                      @RequestBody @Valid ErrandConfigScheduledCancelRequest body,
+                                      HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
         PublicId rowId = requireId(id);
-        boolean cancelled = configs.cancelScheduled(admin.tenantId(), rowId, admin.actorId());
-        Invariant.check(cancelled, ErrorCode.RESOURCE_NOT_FOUND, "待生效配置不存在或已不在待生效状态: " + rowId);
-        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_SCHEDULE_CANCEL,
-                "errand_fulfillment_config", rowId, "撤销定时生效配置", null, null, null,
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        unitOfWork.inTransaction(() -> {
+            var scheduled = configs.scheduled(admin.tenantId()).stream()
+                    .filter(row -> row.id().equals(rowId)).findFirst().orElse(null);
+            boolean cancelled = configs.cancelScheduled(admin.tenantId(), rowId, admin.actorId());
+            Invariant.check(cancelled, ErrorCode.RESOURCE_NOT_FOUND, "待生效配置不存在或已不在待生效状态: " + rowId);
+            adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_SCHEDULE_CANCEL,
+                    "errand_fulfillment_config", rowId, body.changeReason().trim(),
+                    null, configSummary(scheduled), configSummary(scheduled, "SUPERSEDED"),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return null;
+        });
     }
 
     /** 回滚 = 以历史 payload 发布新版本（不改写旧行）；CONFIG_ROLLBACK 审计。 */
@@ -152,14 +172,18 @@ public class V2AdminErrandConfigController {
                                                  HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
-        var view = configs.rollback(admin.tenantId(), body.toVersion(), body.changeReason().trim(),
-                admin.actorId(), TraceIdFilter.of(request));
-        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_ROLLBACK,
-                "errand_fulfillment_config", view.id(),
-                "回滚到 v" + body.toVersion() + "，发布为 v" + view.version(),
-                body.approvalId() == null ? null : body.approvalId().value(), null,
-                "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return configViewOf(view);
+        return unitOfWork.inTransaction(() -> {
+            var previous = configs.published(admin.tenantId()).orElse(null);
+            var view = configs.rollback(admin.tenantId(), body.toVersion(), body.changeReason().trim(),
+                    admin.actorId(), TraceIdFilter.of(request));
+            adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_ROLLBACK,
+                    "errand_fulfillment_config", view.id(),
+                    body.changeReason().trim(), null,
+                    configSummary(previous), configSummary(view, view.status().name(),
+                            body.approvalId() == null ? null : body.approvalId().value()),
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            return configViewOf(view);
+        });
     }
 
     /** 契约 {@code ErrandConfigDraftRequest}（payload + changeReason 同层；V98 加费用区间）。 */
@@ -209,6 +233,10 @@ public class V2AdminErrandConfigController {
     public record ErrandConfigRollbackRequest(@NotNull @Min(1) Integer toVersion,
                                               @NotBlank @Size(min = 2, max = 500) String changeReason,
                                               PublicId approvalId) {
+    }
+
+    /** 契约 {@code ErrandConfigScheduledCancelRequest}：取消同样留存操作者提供的理由。 */
+    public record ErrandConfigScheduledCancelRequest(@NotBlank @Size(min = 2, max = 500) String changeReason) {
     }
 
     private static com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigPayload payloadOf(
@@ -262,6 +290,28 @@ public class V2AdminErrandConfigController {
                 view.changeReason(), view.createdBy().uuid(),
                 view.approvedBy() == null ? null : view.approvedBy().uuid(), view.checksum(), view.createdAt(),
                 view.publishedAt(), view.effectiveAt());
+    }
+
+    /** 只记配置键值摘要，不携带用户个人信息；包含版本与状态以便对照生命周期前后事实。 */
+    private static String configSummary(
+            com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigView view) {
+        return configSummary(view, view == null ? null : view.status().name());
+    }
+
+    private static String configSummary(
+            com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigView view, String status) {
+        return configSummary(view, status, null);
+    }
+
+    private static String configSummary(
+            com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigView view,
+            String status, String approvalMemo) {
+        if (view == null) {
+            return null;
+        }
+        return "version=" + view.version() + ";status=" + status + ";id=" + view.id()
+                + ";reason=" + view.changeReason() + ";payload=" + view.payload()
+                + (approvalMemo == null ? "" : ";approvalMemo=" + approvalMemo);
     }
 
     private static void requireIdempotency(HttpServletRequest request) {
@@ -321,7 +371,7 @@ public class V2AdminErrandConfigController {
                 com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.parseOrThrow(
                         body.defaultFeeBearer(),
                         com.feige.v2.commerce.domain.errand.SecondhandErrandPricing.FeeBearer.SELLER));
-        var view = secondhandPricing.update(admin.tenantId(), next, admin.actorId());
+        var view = secondhandPricing.update(admin.tenantId(), next, admin.actorId(), body.expectedRevision());
         String action = "二手闲置跑腿计价：" + (next.enabled() ? "启用" : "停用")
                 + "，" + next.tiers().size() + " 档（最重 " + next.heaviestGrams() / 1000.0 + "kg、最贵 ¥"
                 + view.pricing().tiers().stream()
@@ -330,8 +380,8 @@ public class V2AdminErrandConfigController {
                 + "；超过最重档不给价（提示人工报价）";
         adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH,
                 "errand_secondhand_pricing_settings", null, action,
-                null, null, "revision=" + view.revision(), V2AdminRequests.clientIp(request),
-                TraceIdFilter.of(request));
+                null, null, "expectedRevision=" + body.expectedRevision() + " revision=" + view.revision(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return toView(view);
     }
 
@@ -350,6 +400,7 @@ public class V2AdminErrandConfigController {
     public record SecondhandErrandPricingRequest(
             @NotNull @Size(min = 1, max = 8) List<@Valid SecondhandPricingTierInput> tiers,
             @NotNull Boolean enabled,
+            @NotNull @Min(0) Long expectedRevision,
             @NotBlank @Size(max = 16) String defaultFeeBearer) {
     }
 

@@ -1,5 +1,6 @@
 {
     "payment": {
+        "@review": "needs-native-review",
         "pay": "支払い",
         "refund": "返金",
         "balance": "残高",

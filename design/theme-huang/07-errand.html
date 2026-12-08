@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>跑腿 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .topbar__title { font-size: var(--t-h2); font-weight: 800; flex: 1; }
+  .topbar__title span { font-size: 10px; font-weight: 600; color: var(--ink-2); margin-left: 6px; }
+
+  .services { display: flex; padding: 16px 6px 14px; margin-bottom: 12px; }
+  .svc { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; color: var(--ink); }
+  .svc i {
+    width: 46px; height: 46px; border-radius: 16px; display: grid; place-items: center;
+    background: var(--brand-mist); color: #6b4b00;
+  }
+  .svc .ic { width: 23px; height: 23px; }
+  .svc--hot i { background: var(--brand); color: var(--ink); box-shadow: 0 8px 18px rgba(255, 180, 0, .32); }
+
+  .sec { padding: 4px 0 10px; }
+  .sec h2 { display: flex; align-items: center; gap: 6px; }
+
+  .track { padding: 14px; }
+  .track__h { display: flex; align-items: center; gap: 8px; }
+  .state { font-size: 10px; font-weight: 800; color: var(--ink); background: var(--brand-soft); padding: 4px 9px; border-radius: var(--r-pill); }
+  .eta { font-size: 11px; color: var(--price); font-weight: 700; margin-left: auto; }
+  .track__title { margin-top: 10px; font-size: 15px; font-weight: 800; }
+  .track__sub { margin-top: 3px; font-size: 11.5px; color: var(--ink-3); }
+  .steps { display: flex; align-items: flex-start; margin-top: 14px; }
+  .step { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 10px; color: var(--ink-3); position: relative; }
+  .step b { width: 12px; height: 12px; border-radius: 50%; background: #f1e4c2; box-shadow: 0 0 0 3px #fff; z-index: 1; }
+  .step.done { color: var(--ink); font-weight: 700; }
+  .step.done b { background: var(--brand); }
+  .step.now b { background: var(--price); }
+  .step + .step::before {
+    content: ""; position: absolute; top: 5px; right: 50%; width: calc(100% - 12px); height: 2px; margin-right: 6px;
+    background: #ede0bd;
+  }
+  .step.done + .step.done::before { background: var(--brand); }
+  .step:first-child::before { display: none; }
+  .rider { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .rider__av { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-soft); color: #6b4b00; font-size: 12px; font-weight: 800; }
+  .rider__n { font-size: 12px; font-weight: 700; }
+  .rider__m { font-size: 10px; color: var(--ink-3); }
+  .rider__fee { margin-left: auto; font-size: 17px; font-weight: 800; }
+  .rider__btn { height: 30px; padding: 0 12px; border-radius: var(--r-pill); background: var(--ink); color: var(--brand); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; }
+
+  .order { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 10px; }
+  .order__ico { width: 40px; height: 40px; border-radius: 13px; background: var(--brand-mist); display: grid; place-items: center; color: #6b4b00; flex: 0 0 40px; }
+  .order__t { font-size: 13.5px; font-weight: 700; }
+  .order__s { font-size: 11px; color: var(--ink-3); margin-top: 3px; }
+  .order__fee { text-align: right; }
+  .order__fee b { display: block; font-size: 16px; font-weight: 800; color: var(--price); }
+  .order__fee span { font-size: 10px; color: var(--ink-3); }
+  .take { height: 30px; padding: 0 12px; border-radius: var(--r-pill); background: var(--brand); color: var(--ink); font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; }
+
+  .actionbar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 84px; padding: 12px 16px 22px;
+    display: flex; align-items: center; gap: 10px; background: #fff;
+    border-top: 1px solid var(--line-soft); box-shadow: 0 -6px 20px rgba(176, 128, 0, .08);
+  }
+  .actionbar .btn { height: 46px; }
+  .scroll { padding-bottom: 96px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page scroll">
+    <div class="topbar">
+      <div class="iconbtn" style="width:38px;height:38px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="topbar__title">跑腿<span>全校 12 位骑手在线</span></div>
+      <div class="iconbtn" style="width:38px;height:38px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      </div>
+    </div>
+
+    <div class="card services">
+      <div class="svc svc--hot">
+        <i><svg class="ic" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg></i>
+        帮取快递
+      </div>
+      <div class="svc">
+        <i><svg class="ic" viewBox="0 0 24 24"><path d="M4 12h16l-1.6 7.2a2 2 0 0 1-2 1.6H7.6a2 2 0 0 1-2-1.6z"/><path d="M7 12V7a5 5 0 0 1 10 0v5"/></svg></i>
+        帮买饭
+      </div>
+      <div class="svc">
+        <i><svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg></i>
+        帮送文件
+      </div>
+      <div class="svc">
+        <i><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></i>
+        代排队
+      </div>
+    </div>
+
+    <div class="sec"><h2>进行中</h2><a>全部订单 ›</a></div>
+    <div class="card track">
+      <div class="track__h">
+        <span class="state">骑手已接单</span>
+        <span class="eta">12:40 前送达</span>
+      </div>
+      <div class="track__title">帮取快递 · 菜鸟驿站 3 号柜</div>
+      <div class="track__sub">送到 3 号宿舍楼 402 · 取件码 8-2-4471</div>
+
+      <div class="steps">
+        <div class="step done"><b></b>已接单</div>
+        <div class="step done now"><b></b>取件中</div>
+        <div class="step"><b></b>配送中</div>
+        <div class="step"><b></b>已送达</div>
+      </div>
+
+      <div class="rider">
+        <div class="rider__av">王</div>
+        <div>
+          <div class="rider__n">王骑手 · 4.9 分</div>
+          <div class="rider__m">已送 128 单 · 回复很快</div>
+        </div>
+        <div class="rider__fee price"><span class="price__sym">¥</span>4.5</div>
+        <span class="rider__btn">看进度</span>
+      </div>
+    </div>
+
+    <div class="sec"><h2>附近的单</h2><a>切换校区 ›</a></div>
+
+    <div class="card order">
+      <div class="order__ico"><svg class="ic" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg></div>
+      <div class="grow">
+        <div class="order__t ellip">取快递 · 东门驿站</div>
+        <div class="order__s">送 5 号宿舍楼 · 0.8km</div>
+      </div>
+      <div class="order__fee">
+        <b>¥6</b>
+        <span>约 12 分钟</span>
+      </div>
+      <span class="take">接单</span>
+    </div>
+
+    <div class="card order">
+      <div class="order__ico"><svg class="ic" viewBox="0 0 24 24"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg></div>
+      <div class="grow">
+        <div class="order__t ellip">送文件 · 行政楼 302</div>
+        <div class="order__s">送 图书馆一楼 · 0.6km</div>
+      </div>
+      <div class="order__fee">
+        <b>¥5</b>
+        <span>约 10 分钟</span>
+      </div>
+      <span class="take">接单</span>
+    </div>
+
+    <div class="card order">
+      <div class="order__ico"><svg class="ic" viewBox="0 0 24 24"><path d="M4 12h16l-1.6 7.2a2 2 0 0 1-2 1.6H7.6a2 2 0 0 1-2-1.6z"/><path d="M7 12V7a5 5 0 0 1 10 0v5"/></svg></div>
+      <div class="grow">
+        <div class="order__t ellip">帮买饭 · 一食堂麻辣烫</div>
+        <div class="order__s">送 图书馆 3 楼 · 1.1km</div>
+      </div>
+      <div class="order__fee">
+        <b>¥4.5</b>
+        <span>约 15 分钟</span>
+      </div>
+      <span class="take">接单</span>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="btn btn--ghost grow">我的订单</div>
+    <div class="btn btn--primary grow">发布跑腿需求</div>
+  </div>
+</div>
+</body>
+</html>

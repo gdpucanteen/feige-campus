@@ -26,8 +26,11 @@ describe('LowcodePostCard', () => {
     expect(wrapper.find('.lowcode-post-card__time').text()).toBe('3 分钟前')
     expect(wrapper.find('.lowcode-post-card__content').text()).toBe('出二手教材')
     expect(wrapper.find('.lowcode-post-card__image').attributes('src')).toBe('https://img.example/book.png')
-    expect(wrapper.text()).toContain('♥ 12')
-    expect(wrapper.text()).toContain('💬 3')
+    const actions = wrapper.findAll('.lowcode-post-card__action')
+    expect(actions[0].find('.feige-i-heart-gray').exists()).toBe(true)
+    expect(actions[0].find('.lowcode-post-card__action-count').text()).toBe('12')
+    expect(actions[1].find('.feige-i-comment-gray').exists()).toBe(true)
+    expect(actions[1].find('.lowcode-post-card__action-count').text()).toBe('3')
   })
 
   it('无头像/无时间/无正文/无图片：占位与显隐口径', () => {
@@ -36,7 +39,8 @@ describe('LowcodePostCard', () => {
     expect(wrapper.find('.lowcode-post-card__time').exists()).toBe(false)
     expect(wrapper.find('.lowcode-post-card__content').exists()).toBe(false)
     expect(wrapper.find('.lowcode-post-card__image').exists()).toBe(false)
-    expect(wrapper.text()).toContain('♥ 0')
+    expect(wrapper.find('.feige-i-heart-gray').exists()).toBe(true)
+    expect(wrapper.find('.lowcode-post-card__action-count').text()).toBe('0')
 
     const emptyName = mount(LowcodePostCard, { props: { authorName: '' } })
     expect(emptyName.find('.lowcode-post-card__avatar-text').text()).toBe('?')
@@ -44,8 +48,9 @@ describe('LowcodePostCard', () => {
 
   it('点赞/评论计数缺省：直出空值，不伪造 0', () => {
     const wrapper = mount(LowcodePostCard, { props: { authorName: '楼主' } })
-    expect(wrapper.text()).toContain('♥')
-    expect(wrapper.find('.lowcode-post-card__action').text()).not.toContain('0')
+    expect(wrapper.find('.feige-i-heart-gray').exists()).toBe(true)
+    expect(wrapper.find('.feige-i-comment-gray').exists()).toBe(true)
+    expect(wrapper.findAll('.lowcode-post-card__action-count').every((c) => c.text() !== '0')).toBe(true)
   })
 
   it('卡片点击上抛 tap', () => {
@@ -58,7 +63,7 @@ describe('LowcodePostCard', () => {
     const defaults = mount(LowcodePostCard, { props: { authorName: '楼主', content: '正文' } })
     expect(defaults.attributes('style')).toContain('background-color: var(--feige-surface)')
     expect(defaults.find('.lowcode-post-card__avatar').attributes('style')).toContain('border-radius: 50%')
-    expect(defaults.find('.lowcode-post-card__name').attributes('style')).toContain('font-size: calc(28rpx * var(--feige-font-scale, 1))')
+    expect(defaults.find('.lowcode-post-card__name').attributes('style')).toContain('font-size: calc(calc(28 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(defaults.find('.lowcode-post-card__content').attributes('style')).toContain('line-height: 1.6')
 
     const custom = mount(LowcodePostCard, {
@@ -82,10 +87,10 @@ describe('LowcodePostCard', () => {
     expect(custom.find('.lowcode-post-card__avatar').attributes('style')).toContain('border-radius: 8%')
     expect(custom.find('.lowcode-post-card__name').attributes('style')).toContain('color: rgb(34, 34, 34)')
     const customContent = custom.find('.lowcode-post-card__content').attributes('style')
-    expect(customContent).toContain('font-size: calc(26rpx * var(--feige-font-scale, 1))')
+    expect(customContent).toContain('font-size: calc(calc(26 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(customContent).toContain('line-height: 1.8')
     expect(customContent).toContain('color: rgb(51, 51, 51)')
-    expect(custom.find('.lowcode-post-card__image').attributes('style')).toContain('border-radius: 20rpx')
+    expect(custom.find('.lowcode-post-card__image').attributes('style')).toContain('border-radius: calc(20 * var(--feige-rpx))')
     expect(custom.attributes('style')).toContain('background-color: rgb(250, 250, 250)')
   })
 })

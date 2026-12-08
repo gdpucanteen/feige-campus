@@ -21,6 +21,7 @@
 | dm-list | `/v2/pages/dm-list/index` | 双端 | 聊天会话列表（tabBar） | 否 | 入口引导卡、空态文案 | 会话列表、未读数、屏蔽 | `/api/v2/dm/sessions` | 待指派 | 未迁移（批次C，聊天域） |
 | profile | `/v2/pages/profile/index` | 双端 | 个人中心（tabBar） | 否 | 钱包卡/入口卡编排、主题、公告位 | 身份卡、认证状态、钱包余额 | `/api/v2/profile*`、`/api/v2/wallet` | 待指派 | 未迁移（批次B） |
 | auth | `/v2/pages/auth/index` | 双端 | 登录/认证 | 否 | 页面标题、协议文案、品牌区 | 登录表单、token、学生认证提交 | `/api/v2/auth/**` | 待指派 | 未迁移（批次C，身份核心） |
+| agreement | `/v2/pages/agreement/index` | 双端 | 公开协议与规则阅读 | 否 | 低代码仅配置导航入口，可在 PC 搜索已发布协议并选 `docKey` 直达正文 | 正文与目录由服务端已发布事实提供，不交给装修层改写 | `/api/v2/agreements`、`/api/v2/agreements/{docKey}` | 规则中心 | 原生页及选择器已接通；独立修订与发布验收仍待完成 |
 | school-switch | `/v2/pages/school-switch/index` | 双端 | 租户切换 | 否 | 说明文案、样式 | 学校列表、切校提交 | `/api/v2/auth/schools/switch` | 待指派 | 未迁移（批次C，身份核心） |
 | content-detail | `/v2/pages/content-detail/index` | 双端 | 内容详情 | 否（部分） | 正文排版、相关推荐区、主题 | 媒体渲染、评论、关注、私信入口 | `/api/v2/contents/*`、`/api/v2/comments` | 待指派 | 未迁移（批次B） |
 | publish | `/v2/pages/publish/index` | 双端 | 表单交互 | 否（部分） | 页头、发帖引导文案、话题推荐位 | 发布表单、媒体直传 | `/api/v2/contents`、`/api/v2/media` | 待指派 | 未迁移（批次B） |
@@ -35,6 +36,7 @@
 | feedback | `/v2/pages/feedback/index` | 双端 | 表单交互 | 否（部分） | 引导文案、分类说明卡 | 反馈提交、工单回执 | `/api/v2/feedback` | 待指派 | 未迁移（批次B） |
 | editor-preview | `/v2/pages/editor-preview/index` | 仅 H5 | 低代码预览 | 本身即低代码 | 全页（按 Schema 渲染） | 无（只渲染编辑器广播） | 无 REST（BroadcastChannel/postMessage） | 待指派 | 已存在（仅 H5 实时预览） |
 | secondhand-order | `/v2/pages-trade/secondhand-order/index` | 双端 | 交易核心（分包） | 否 | 商品详情展示区（图集/卖点/推荐） | 下单、支付、发货、退款、仲裁 | `/api/v2/secondhand/**`、`/api/v2/payments` | 待指派 | 未迁移（批次C，支付/订单核心） |
+| secondhand-campaign | `/v2/pages-trade/secondhand-campaign/index` | 双端 | 二手校园专题（分包） | 从低代码导航进入 | 运营可在导航动作中传 `campaignKey`，省略时打开当前专题目录 | 专题排期和商品可见性由服务端裁决 | `/api/v2/secondhand/campaigns` | 二手运营 | 已登记受控原生入口 |
 | errand-order | `/v2/pages-trade/errand-order/index` | 双端 | 交易核心（分包） | 否 | 任务展示区、说明卡 | 接单、履约、完结、仲裁 | `/api/v2/errand/**` | 待指派 | 未迁移（批次C，订单核心） |
 | listing-publish | `/v2/pages-trade/listing-publish/index` | 双端 | 表单交互（分包） | 否（部分） | 发布引导卡、成色说明 | 商品表单、图片直传、价格 | `/api/v2/secondhand/listings` | 待指派 | 未迁移（批次B） |
 | rider-onboarding | `/v2/pages-trade/rider-onboarding/index` | 双端 | 表单交互（分包） | 否（部分） | 权益说明卡、样式 | 资格评估、材料提交 | `/api/v2/errand/rider/**` | 待指派 | 未迁移（批次B） |
@@ -57,7 +59,7 @@
 
 | 资产 | 位置 | 状态 | 评估结论 |
 |---|---|---|---|
-| PageTemplate 三表管道 | `server-v2/feige-platform/.../operation/PageModel.java`、`PagePublisher.java`、`port/PageTemplateRepository.java`、`feige-infrastructure/.../JooqPageTemplateRepository.java`、迁移 `V7__community_operation_course_ai.sql` | 已投产（append-only revision、Outbox 异步发布、乐观锁、审计） | 可复用为 v3 发布底座的存储/发布层；schema 目前是 256KB JSON 字符串，需叠加 v3 结构化校验 |
+| PageTemplate 三表管道 | `server-v2/feige-platform/.../operation/PageModel.java`、`PagePublisher.java`、`port/PageTemplateRepository.java`、`feige-infrastructure/.../JooqPageTemplateRepository.java`、迁移 `V7__community_operation_course_ai.sql` | 已投产（append-only revision、Outbox 异步发布、乐观锁、审计） | 可复用为 v3 发布底座的存储/发布层；schema 目前是 512KB JSON 字符串，需叠加 v3 结构化校验 |
 | Admin 页面管理接口 | `openapi.yaml` `/api/v2/admin/pages**`（L3500-3621）；`V2AdminOperationController`、`V2AdminReadController` | 已投产（列表/建草稿/追加草稿/发布/回滚/下线） | 保留；v3 校验在服务端作为发布前校验环节接入 |
 | Admin 页面编辑器 | `apps/admin/src/v2/views/page-editor/`（index.vue、usePageEditor.ts、useEditorTheme.ts、preview-sync.ts） | 已有最小闭环（token+pages 文档模型、localStorage 快照、乐观锁保存） | 数据模型需升级为 v3（Regions/Actions/DataBindings） |
 | Admin 页面发布视图 | `apps/admin/src/v2/views/page-release/index.vue` | 已有（PUBLISH/ROLLBACK/OFFLINE） | 保留复用 |

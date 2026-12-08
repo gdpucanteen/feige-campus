@@ -57,20 +57,16 @@ public final class JooqSecondhandCatalogRepository implements SecondhandCatalogR
 
     @Override
     public List<CategoryRow> listCategories(boolean onlyEnabled) {
-        var query = dsl.select().from(CATEGORY_TABLE);
+        var query = dsl.select(CODE, NAME, SORT_ORDER, ENABLED, CREATED_AT, UPDATED_AT).from(CATEGORY_TABLE);
         return (onlyEnabled ? query.where(ENABLED.isTrue()) : query)
-                .orderBy(SORT_orderSafe(), CODE)
+                .orderBy(SORT_ORDER, CODE)
                 .fetch(this::mapCategory);
-    }
-
-    /** 排序字段在 jOOQ DSL 里引用同一常量即可；保留方法名以避免 lambda 歧义。 */
-    private static Field<Integer> SORT_orderSafe() {
-        return SORT_ORDER;
     }
 
     @Override
     public Optional<CategoryRow> findCategory(String code) {
-        return dsl.select().from(CATEGORY_TABLE).where(CODE.eq(code))
+        return dsl.select(CODE, NAME, SORT_ORDER, ENABLED, CREATED_AT, UPDATED_AT)
+                .from(CATEGORY_TABLE).where(CODE.eq(code))
                 .limit(1).fetchOptional().map(this::mapCategory);
     }
 
@@ -106,7 +102,8 @@ public final class JooqSecondhandCatalogRepository implements SecondhandCatalogR
 
     @Override
     public List<ConditionRow> listConditions(boolean onlyEnabled) {
-        var query = dsl.select().from(CONDITION_TABLE);
+        var query = dsl.select(COND_CODE, COND_NAME, COND_SORT, COND_ENABLED, COND_CREATED, COND_UPDATED)
+                .from(CONDITION_TABLE);
         return (onlyEnabled ? query.where(COND_ENABLED.isTrue()) : query)
                 .orderBy(COND_SORT, COND_CODE)
                 .fetch(this::mapCondition);
@@ -114,7 +111,8 @@ public final class JooqSecondhandCatalogRepository implements SecondhandCatalogR
 
     @Override
     public Optional<ConditionRow> findCondition(String code) {
-        return dsl.select().from(CONDITION_TABLE).where(COND_CODE.eq(code))
+        return dsl.select(COND_CODE, COND_NAME, COND_SORT, COND_ENABLED, COND_CREATED, COND_UPDATED)
+                .from(CONDITION_TABLE).where(COND_CODE.eq(code))
                 .limit(1).fetchOptional().map(this::mapCondition);
     }
 

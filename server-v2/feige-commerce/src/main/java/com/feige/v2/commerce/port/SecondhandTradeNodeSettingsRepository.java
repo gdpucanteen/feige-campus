@@ -15,5 +15,19 @@ public interface SecondhandTradeNodeSettingsRepository {
 
     Optional<SecondhandTradeNodeSettings> find(long tenantId);
 
+    default Optional<Snapshot> findVersioned(long tenantId) {
+        return find(tenantId).map(value -> new Snapshot(value, 0));
+    }
+
+    default boolean saveVersioned(long tenantId, SecondhandTradeNodeSettings settings, PublicId updatedBy,
+                                  Instant at, long expectedVersion) {
+        Optional<Snapshot> current = findVersioned(tenantId);
+        if ((current.map(Snapshot::revision).orElse(0L)) != expectedVersion) { return false; }
+        save(tenantId, settings, updatedBy, at);
+        return true;
+    }
+
+    record Snapshot(SecondhandTradeNodeSettings settings, long revision) { }
+
     void save(long tenantId, SecondhandTradeNodeSettings settings, PublicId updatedBy, Instant at);
 }

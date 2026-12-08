@@ -24,6 +24,9 @@ const { taro, campusApi } = vi.hoisted(() => ({
   campusApi: {
     submitFeedback: vi.fn(),
     listFeedback: vi.fn(),
+    submitSecondhandFeedback: vi.fn(),
+    getFeedbackFollowUp: vi.fn(),
+    supplementFeedback: vi.fn(),
   },
 }))
 
@@ -51,11 +54,127 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  taro.useRouter.mockReturnValue({ params: {} })
   taro.getStorageSync.mockReturnValue('')
   campusApi.listFeedback.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
 })
 
 describe('v2 意见反馈', () => {
+  it('提交结构化二手订单来源，并从我的工单向同一单追加文字', async () => {
+    const source = { type: 'SECONDHAND_ORDER', id: 'order-reference' }
+    taro.useRouter.mockReturnValue({ params: { sourceType: source.type, sourceId: source.id } })
+    campusApi.submitSecondhandFeedback.mockResolvedValue(feedbackReceipt())
+    campusApi.listFeedback.mockResolvedValue({ items: [feedbackReceipt()], hasMore: false })
+    campusApi.getFeedbackFollowUp.mockResolvedValueOnce({ source, supplements: [], canSupplement: true })
+    campusApi.getFeedbackFollowUp.mockResolvedValueOnce({ source, canSupplement: true, supplements: [
+      { id: 'supplement-1', body: '补充商品说明', createdAt: '2026-09-28T08:00:00Z' },
+    ] })
+    campusApi.supplementFeedback.mockResolvedValue({ id: 'supplement-1' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { body: string; submit: () => Promise<void> }
+    vm.body = '询问二手订单'
+    await vm.submit()
+    await flushPromises()
+    expect(campusApi.submitSecondhandFeedback).toHaveBeenCalledWith({ category: 'OTHER', body: '询问二手订单', source })
+    await wrapper.get('[data-test="feedback-follow-up"]').trigger('tap')
+    await flushPromises()
+    await wrapper.get('[data-test="feedback-supplement"]').setValue('补充商品说明')
+    await wrapper.get('[data-test="feedback-send-supplement"]').trigger('tap')
+    await flushPromises()
+    expect(campusApi.supplementFeedback).toHaveBeenCalledWith('fb-1', { body: '补充商品说明' },
+      { idempotencyKey: expect.any(String) })
+    expect(wrapper.text()).toContain('补充商品说明')
+    wrapper.unmount()
+  })
+  it('二手闲置来源深链：认可商品来源、裁剪长正文并保留明确分类', async () => {
+    const source = { type: 'SECONDHAND_LISTING', id: 'listing-context-7' }
+    taro.useRouter.mockReturnValue({ params: {
+      category: 'ABUSE', body: 'x'.repeat(4100), sourceType: source.type, sourceId: source.id,
+    } })
+    campusApi.submitSecondhandFeedback.mockResolvedValue(feedbackReceipt())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { BODY_MAX: number; category: string | null; body: string; submit: () => Promise<void> }
+    expect(vm.category).toBe('ABUSE')
+    expect(vm.body).toHaveLength(vm.BODY_MAX)
+    await vm.submit()
+    expect(campusApi.submitSecondhandFeedback).toHaveBeenCalledWith({
+      category: 'ABUSE', body: 'x'.repeat(vm.BODY_MAX), source,
+    })
+    wrapper.unmount()
+  })
+
+  it('非二手来源类型不能附加交易 source，原表单仍可正常提交', async () => {
+    taro.useRouter.mockReturnValue({ params: {
+      category: 'OTHER', body: '来自跑腿订单', sourceType: 'ERRAND_ORDER', sourceId: 'errand-1',
+    } })
+    campusApi.submitFeedback.mockResolvedValue(feedbackReceipt())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { submit: () => Promise<void> }
+    await vm.submit()
+    expect(campusApi.submitFeedback).toHaveBeenCalledWith({ category: 'OTHER', body: '来自跑腿订单' })
+    expect(campusApi.submitSecondhandFeedback).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('反馈历史加载失败可显示重试态，重试后恢复列表', async () => {
+    campusApi.listFeedback.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { historyState: string; historyError: string; loadHistory: () => Promise<void> }
+    expect(vm.historyState).toBe('error')
+    expect(vm.historyError).toBe('反馈记录加载失败')
+    campusApi.listFeedback.mockResolvedValueOnce({ items: [feedbackReceipt({ content: '重试恢复' })], hasMore: false })
+    await vm.loadHistory()
+    await flushPromises()
+    expect(vm.historyState).toBe('ready')
+    expect(wrapper.text()).toContain('重试恢复')
+    wrapper.unmount()
+  })
+
+  it('账号切换时清空旧反馈表单与历史，迟到列表结果不跨身份回填', async () => {
+    let resolveHistory: (value: unknown) => void = () => undefined
+    campusApi.listFeedback.mockImplementationOnce(() => new Promise((resolve) => { resolveHistory = resolve }))
+    taro.useRouter.mockReturnValue({ params: {
+      category: 'OTHER', body: '旧账号内容', sourceType: 'SECONDHAND_ORDER', sourceId: 'old-order',
+    } })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { category: string | null; body: string; history: unknown[] }
+    expect(vm.body).toBe('旧账号内容')
+    const { createTaroTokenStore } = await import('../../services/api/client')
+    createTaroTokenStore().clear()
+    await flushPromises()
+    resolveHistory({ items: [feedbackReceipt({ content: '旧账号工单' })], hasMore: false })
+    await flushPromises()
+    expect(vm.category).toBeNull()
+    expect(vm.body).toBe('')
+    expect(vm.history).toEqual([])
+    expect(wrapper.text()).not.toContain('旧账号工单')
+    wrapper.unmount()
+  })
+
+  it('工单详情请求乱序时只呈现当前选择的详情', async () => {
+    campusApi.listFeedback.mockResolvedValueOnce({ items: [
+      feedbackReceipt({ id: 'fb-old', content: '旧工单' }),
+      feedbackReceipt({ id: 'fb-current', content: '当前工单' }),
+    ], hasMore: false })
+    const pending = new Map<string, (value: unknown) => void>()
+    campusApi.getFeedbackFollowUp.mockImplementation((id: string) => new Promise((resolve) => pending.set(id, resolve)))
+    const wrapper = await mountPage()
+    const buttons = wrapper.findAll('[data-test="feedback-follow-up"]')
+    await buttons[0]!.trigger('tap')
+    await buttons[1]!.trigger('tap')
+    pending.get('fb-current')!({
+      canSupplement: false, source: null, supplements: [{ id: 'new-entry', body: '当前工单回复', createdAt: '2026-09-29T08:00:00Z' }],
+    })
+    await flushPromises()
+    pending.get('fb-old')!({
+      canSupplement: false, source: null, supplements: [{ id: 'old-entry', body: '旧工单迟到回复', createdAt: '2026-09-28T08:00:00Z' }],
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前工单回复')
+    expect(wrapper.text()).not.toContain('旧工单迟到回复')
+    wrapper.unmount()
+  })
+
   it('渲染五个分类选项（中文标签 + 枚举值）与字数计数', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { BODY_MAX: number; CATEGORY_OPTIONS: Array<{ value: string; label: string }>; canSubmit: boolean }
@@ -117,6 +236,7 @@ describe('v2 意见反馈', () => {
     expect(wrapper.text()).toContain('已受理')
     expect(wrapper.text()).toContain(formatDateTime('2026-09-28T08:00:00Z'))
     expect(wrapper.text()).toContain('可以在下方')
+    expect(vm.stateLabel('HANDLING')).toBe('处理中')
     expect(vm.stateLabel('CLOSED')).toBe('已结单')
     wrapper.unmount()
   })
@@ -134,6 +254,7 @@ describe('v2 意见反馈', () => {
     const wrapper = await mountPage()
     expect(campusApi.listFeedback).toHaveBeenCalledWith({ limit: 20 })
     expect(wrapper.text()).toContain('我的反馈')
+    expect(wrapper.text()).not.toContain('来源商品')
     expect(wrapper.text()).toContain('页面白屏')
     expect(wrapper.text()).toContain('已修复，请更新到最新版本')
     expect(wrapper.text()).toContain('客服回复')

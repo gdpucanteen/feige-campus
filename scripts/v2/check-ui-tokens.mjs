@@ -65,7 +65,194 @@ function selectorAt(lines, index) {
 
 /** 注释整段抹成空格（保留换行，行号不漂移）；注释里出现的色值不算违规。 */
 function stripCssComments(block) {
-  return block.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+  // SCSS 单行注释必须先清掉：`// ... {`、`// ... }` 会把花括号计数带偏，
+  // 解析出的选择器变成 `.v2-chat // 说明…text-align:center;` 这种垃圾串（2026-11-20 实测）。
+  return block
+    .replace(/^[ \t]*\/\/[^\n]*$/gm, (comment) => comment.replace(/[^\n]/g, ' '))
+    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+}
+
+/**
+ * 极简规则解析：把一段样式拆成 { selector, resolved, body }。
+ * - 嵌套块各自成一条规则（子块的选择器文字会从父块 body 里剪掉）；
+ * - resolved 是把 `&` 按父选择器展开后的完整选择器（逗号列表逐个展开），
+ *   否则 &__error-msg 这种写法根本认不出它属于哪个类。
+ */
+function parseRules(block) {
+  const rules = []
+  const stack = []
+  let buffer = ''
+  for (const ch of block) {
+    if (ch === '{') {
+      // SCSS 允许"先声明属性、再嵌套子块"：`&__x { color: red; text { … } }` 里的 buffer
+      // 会同时带着前面的声明，直接 trim 当选择器会把 `color: red; text` 拼成垃圾选择器。
+      // 选择器只取最后一个分号之后的那段（属性声明一律以 `;` 结尾）。
+      const raw = buffer.trim()
+      const tail = raw.lastIndexOf(';') >= 0 ? raw.slice(raw.lastIndexOf(';') + 1) : raw
+      const selector = tail.trim().split(/\r?\n/).map((s) => s.trim()).filter(Boolean).join(', ').replace(/,\s*,/g, ',')
+      const parentResolved = stack.length > 0 ? stack[stack.length - 1].resolved : ''
+      const resolved = resolveSelector(selector, parentResolved)
+      if (stack.length > 0) {
+        const parent = stack[stack.length - 1]
+        parent.body = parent.body.slice(0, parent.body.length - buffer.length)
+      }
+      stack.push({ selector, resolved, body: '' })
+      buffer = ''
+    } else if (ch === '}') {
+      const rule = stack.pop()
+      if (rule) rules.push(rule)
+      buffer = ''
+    } else {
+      buffer += ch
+      if (stack.length > 0) stack[stack.length - 1].body += ch
+    }
+  }
+  return rules
+}
+
+/** 按逗号展开 `&`：父级有几段选择器，子级就展开成几段。 */
+function resolveSelector(selector, parentResolved) {
+  if (!selector) return parentResolved
+  const parts = selector.split(',').map((s) => s.trim()).filter(Boolean)
+  const parents = parentResolved ? parentResolved.split(',').map((s) => s.trim()).filter(Boolean) : ['']
+  const out = []
+  for (const part of parts) {
+    if (part.includes('&')) out.push(...parents.map((p) => part.replace(/&/g, p).trim()))
+    else out.push(parents[0] ? `${parents[0]} ${part}`.trim() : part)
+  }
+  return out.join(', ')
+}
+
+/** 选择器里最后一个类名（BEM 里就是元素/修饰符本身）。 */
+function lastClassOf(selector) {
+  const classes = selector.match(/\.([A-Za-z_][\w-]*)/g) ?? []
+  return classes.length > 0 ? classes[classes.length - 1].slice(1) : ''
+}
+
+/**
+ * 从模板里建"元素 → 该元素自身及祖先的类名集合"。
+ * 红底规则与白字规则常常落在两条规则（父设底色、子设文字），只有把 DOM 包含关系还原出来
+ * 才判得出来。静态类名参与；运行时拼接的动态类名（:class）看不到，属已知盲区。
+ */
+function classChains(text) {
+  const end = text.indexOf('</template>')
+  const tpl = end > 0 ? text.slice(0, end) : ''
+  const chains = new Map()
+  const stack = []
+  const tagRe = /<\s*(\/?)\s*([A-Za-z][\w.-]*)([^>]*?)(\/?)>/g
+  let m
+  while ((m = tagRe.exec(tpl))) {
+    const [, closing, name, attrs, selfClose] = m
+    if (closing) {
+      stack.pop()
+      continue
+    }
+    const cls = (attrs.match(/(?:^|\s)(?::?class)\s*=\s*"([^"]*)"/) ?? [])[1] ?? ''
+    const tokens = cls.split(/\s+/).filter((t) => /^[A-Za-z_][\w-]*$/.test(t))
+    const inherited = new Set()
+    for (const level of stack) for (const t of level) inherited.add(t)
+    for (const t of tokens) {
+      const chain = chains.get(t) ?? new Set()
+      for (const a of inherited) chain.add(a)
+      for (const sibling of tokens) if (sibling !== t) chain.add(sibling) // 同元素上的 BEM 修饰符
+      chains.set(t, chain)
+    }
+    const voidTag = Boolean(selfClose) || /^(img|input|br|hr)$/.test(name)
+    if (!voidTag && !name.startsWith('template')) stack.push(tokens)
+  }
+  return chains
+}
+
+/**
+ * 红底白字墙（2026-11-20 第十轮实测）：--feige-danger (#ed4956) 压 --feige-on-cta 白字只有 3.69:1，
+ * tokens 注释自己写着它"只适合做非文字"；但错误条、危险主按钮、未读角标这类"整块红底 + 文字"
+ * 的场景一抄就抄成了它。两条判据：
+ *   a) 同一条规则里同时有 danger 底与 on-cta 文字；
+ *   b) 白字规则的元素在模板里位于某个 danger 底元素内部（含同元素上的 BEM 修饰符）。
+ * 要压字必须改用 --feige-danger-solid。
+ */
+const DANGER_SOLID_ALLOWLIST = new Set([])
+const DANGER_SOLID_BG = /\bbackground(?:-color)?\s*:\s*var\(--feige-danger\)\s*[;}]/
+const DANGER_ON_CTA_TEXT = /\bcolor\s*:\s*var\(--feige-on-cta\)/
+
+/** 返回该文件的红底白字违规（同一 style 块内做规则配对，跨块按文件累计）。 */
+function dangerTextViolations(rel, block, chains) {
+  const rules = parseRules(block)
+  const dangerClasses = new Set()
+  const dangerSelectors = new Set()
+  for (const rule of rules) {
+    if (!DANGER_SOLID_BG.test(rule.body)) continue
+    dangerSelectors.add(rule.resolved)
+    const cls = lastClassOf(rule.resolved)
+    if (cls) dangerClasses.add(cls)
+  }
+  const out = []
+  for (const rule of rules) {
+    if (!DANGER_ON_CTA_TEXT.test(rule.body)) continue
+    const cls = lastClassOf(rule.resolved)
+    const sameRule = DANGER_SOLID_BG.test(rule.body)
+    const inherited = cls ? [...(chains.get(cls) ?? [])].some((a) => dangerClasses.has(a)) : false
+    if (!sameRule && !inherited) continue
+    const key = `${rel}::${rule.resolved}`
+    if (DANGER_SOLID_ALLOWLIST.has(key)) continue
+    out.push(`${rel} 规则 [${rule.resolved.slice(0, 70)}] 白字压 var(--feige-danger) 底（#ed4956 上白字仅 3.69:1）；应改用 var(--feige-danger-solid)（浅 #c22f3c 5.58:1 / 深 #ff8a94 9.3:1）`)
+  }
+  return out
+}
+
+/**
+ * 父级 `text` 上色规则不得盖掉子级自带底色的文字（2026-11-20 第十一轮实测 2.33）。
+ *
+ * 为什么要有这条：SCSS 里写 `&__chip { text { color: var(--feige-text) } }` 会编译成
+ * `.v2-notify__chip taro-text-core`（0-1-1）。同文件里 `.v2-notify__chip-badge`（0-1-0）
+ * 虽然自己写了 `color: var(--feige-on-cta)`，**特异性更低**，直接被父级规则压掉——
+ * 实测浅色角标变成黑字压 #c22f3c（3.77:1）、深色白字压 #ff8a94（2.25:1），两档都读不清。
+ * 这类"子件自带底色却被父级文字色顶掉"的写法必须把选择器写成 `.父 .子`。
+ */
+const TEXT_OVERRIDE_ALLOWLIST = new Set([])
+
+/** 简易特异性计算 [class/attr/pseudo, 类型选择器]：只够判"父级 text vs 子级单类"这种对比。 */
+function specificityOf(selector) {
+  const part = selector.split(',')[0].trim()
+  const classes = (part.match(/\./g) ?? []).length
+  const attrs = (part.match(/\[/g) ?? []).length
+  const pseudos = (part.match(/:(?!:)/g) ?? []).length
+  const types = part.split(/\s+/).filter((tok) => /^[A-Za-z][\w-]*$/.test(tok)).length
+  return classes * 1000 + attrs * 1000 + pseudos * 1000 + types
+}
+
+/** 返回该文件中"子件文字色被父级 text 规则顶掉"的违规。 */
+function textChildOverrideViolations(rel, block, chains) {
+  const rules = parseRules(block)
+  const textColorParents = new Map()
+  for (const rule of rules) {
+    if (!/\bcolor\s*:/.test(rule.body)) continue
+    if (/\bbackground(?:-color)?\s*:/.test(rule.body)) continue
+    const sel = rule.resolved.trim()
+    const m = /^(.*?)\s+text$/.exec(sel)
+    if (!m) continue
+    const parent = lastClassOf(m[1])
+    if (parent) textColorParents.set(parent, specificityOf(sel))
+  }
+  if (textColorParents.size === 0) return []
+  const out = []
+  for (const rule of rules) {
+    if (!/\bcolor\s*:/.test(rule.body)) continue
+    if (!/\bbackground(?:-color)?\s*:\s*var\(--feige-/.test(rule.body)) continue // 只看自带令牌底色的实体件
+    const sel = rule.resolved.trim()
+    const cls = lastClassOf(sel)
+    if (!cls || textColorParents.has(cls)) continue
+    const ancestors = chains.get(cls) ?? new Set()
+    const parent = [...textColorParents.keys()].find((candidate) => ancestors.has(candidate))
+    if (!parent) continue
+    if (specificityOf(sel) > textColorParents.get(parent)) continue // 子级特异性更高就不受影响
+    const guarded = sel.split(',').some((part) => new RegExp(`\\.${parent}\\s+(\\.|>)`).test(part.trim()))
+    if (guarded) continue
+    const key = `${rel}::${sel}`
+    if (TEXT_OVERRIDE_ALLOWLIST.has(key)) continue
+    out.push(`${rel} 规则 [${sel.slice(0, 70)}] 的文字色会被父级 [.${parent} text] 规则盖掉（特异性 ${specificityOf(sel)} ≤ ${textColorParents.get(parent)}），自带底色的子件读不清；把选择器写成 .${parent} .${cls}`)
+  }
+  return out
 }
 
 /** 扫描一棵迷你程序源码树：返回违规清单与按文件裸 hex 计数（relRoot 决定键的相对前缀）。 */
@@ -76,6 +263,7 @@ function collect(root, relRoot = REPO) {
     const rel = relative(relRoot, file).replace(/\\/g, '/')
     if (rel.endsWith('shared/design-tokens.scss')) continue
     const text = readFileSync(file, 'utf8')
+    const chains = classChains(text)
     for (const raw of styleBlocks(text, file)) {
       const block = stripCssComments(raw)
       const lines = block.split(/\r?\n/)
@@ -104,6 +292,10 @@ function collect(root, relRoot = REPO) {
       if (rel.includes('pages/') || rel.includes('pages-trade/') || rel.includes('shared/') || rel.includes('lowcode/render/')) {
         literals.set(rel, (literals.get(rel) ?? 0) + count)
       }
+      // 规则级判据：红底白字（同规则 / 模板里父子包含）
+      violations.push(...dangerTextViolations(rel, block, chains))
+      // 规则级判据：父级 text 上色盖掉子件自带底色
+      violations.push(...textChildOverrideViolations(rel, block, chains))
     }
   }
   return { violations, literals }
@@ -119,11 +311,29 @@ function selftest() {
   }
   write('pages/bad/index.vue', '<template><view /></template>\n<style>\n.search-field { background: var(--feige-surface-muted); }\n</style>\n')
   write('lowcode/render/bad.vue', '<template><view /></template>\n<style>\n.card { background: #fff; }\n</style>\n')
-  write('pages/good/index.vue', '<template><view /></template>\n<style>\n.card { color: #333; background: var(--feige-field-bg); }\n</style>\n')
+  write('pages/good/index.vue', '<template><view /></template>\n<style>\n.card { color: #333; background: var(--feige-field-bg); }\n.danger-btn { background: var(--feige-danger-solid); color: var(--feige-on-cta); }\n</style>\n')
+  // 红底白字违规样本 a：同一规则里 --feige-danger 打底 + on-cta 文字
+  write('pages/bad-danger/index.vue', '<template><view class="error-bar" /></template>\n<style>\n.error-bar { background: var(--feige-danger); color: var(--feige-on-cta); }\n</style>\n')
+  // 红底白字违规样本 b：底色在父元素规则里、白字在子元素规则里（真实仓里的主流写法）
+  write(
+    'pages/bad-danger-nest/index.vue',
+    '<template><view class="wrap"><view class="wrap__bar"><text class="wrap__msg">x</text></view></view></template>\n<style>\n.wrap {\n  &__bar { background: var(--feige-danger); }\n  &__msg { color: var(--feige-on-cta); }\n}\n</style>\n',
+  )
+  // 子件文字色被父级 text 规则顶掉：违规样本（单类选择器）必须红，加了父前缀的干净样本必须不红
+  write(
+    'pages/bad-text-child/index.vue',
+    '<template><view class="chip"><text class="chip__badge">3</text></view></template>\n<style>\n.chip {\n  &__badge { color: var(--feige-on-cta); background: var(--feige-danger-solid); }\n  text { color: var(--feige-text); }\n}\n</style>\n',
+  )
+  write(
+    'pages/good-text-child/index.vue',
+    '<template><view class="chip"><text class="chip__badge">3</text></view></template>\n<style>\n.chip { text { color: var(--feige-text); } }\n.chip .chip__badge { color: var(--feige-on-cta); background: var(--feige-danger-solid); }\n</style>\n',
+  )
   const { violations, literals } = collect(tmp, tmp)
   const problems = []
   if (!violations.some((v) => v.includes('surface-muted'))) problems.push('输入底色违规样本未被抓出')
   if (!violations.some((v) => v.includes('#fff'))) problems.push('低代码硬编码色样本未被抓出')
+  if (!violations.some((v) => v.includes('danger-solid'))) problems.push('红底白字样本未被抓出')
+  if (!violations.some((v) => v.startsWith('pages/bad-danger-nest/') && v.includes('danger-solid'))) problems.push('父子两条规则的红底白字样本未被抓出')
   if (violations.some((v) => v.startsWith('pages/good/'))) problems.push('干净样本被误判')
   if ((literals.get('pages/good/index.vue') ?? 0) !== 1) problems.push('裸 hex 计数未按文件统计')
   const increased = [...literals].filter(([file, count]) => count > ({ 'pages/good/index.vue': 0 }[file] ?? 0))

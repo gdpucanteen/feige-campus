@@ -34,6 +34,22 @@ class AdminPermissionRegistryTest {
     }
 
     @Test
+    void errandFundsEntryRulesStayNarrow() {
+        String order = "/api/v2/admin/errand/orders/0197abc";
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", order + "/dispute/resolve"))
+                .isEqualTo("errand.funds.resolve-dispute");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", order + "/post-completion-dispute/resolve"))
+                .isEqualTo("errand.funds.resolve-dispute");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", order + "/rider-default"))
+                .isEqualTo("errand.funds.rider-default");
+        assertThat(AdminPermissionInterceptor.registeredRules()).contains(
+                "POST /api/v2/admin/orders -> trade.orders | errand.orders | errand.funds.refund | "
+                        + "errand.funds.cancel | errand.funds.complete | errand.funds.retry-earnings | "
+                        + "errand.funds.resolve-dispute | errand.funds.rider-default");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", order + "/contact")).isEqualTo("errand.orders");
+    }
+
+    @Test
     @DisplayName("Ant 风格匹配：** 跨段、* 单段、结尾 ** 吞后续全部")
     void pathMatchingShapes() {
         assertThat(AdminPermissionInterceptor.pathMatches("/api/v2/admin/users/*/role",
@@ -48,6 +64,9 @@ class AdminPermissionRegistryTest {
                 "/api/v2/admin/secondhand/settings")).isTrue();
         assertThat(AdminPermissionInterceptor.pathMatches("/api/v2/admin/secondhand/settings",
                 "/api/v2/admin/secondhand/settingsX")).isFalse();
+        assertThat(AdminPermissionInterceptor.requiredKey("GET",
+                "/api/v2/admin/secondhand/legacy-republish-consents"))
+                .isEqualTo("secondhand.review");
     }
 
     @Test
@@ -90,6 +109,43 @@ class AdminPermissionRegistryTest {
                 .isEqualTo("users.read");
         assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/users/0197abc/ban"))
                 .isEqualTo("users.act");
+    }
+
+    @Test
+    @DisplayName("二手闲置跑腿价目表归 secondhand.settings，读写均不落 errand.orders 粗闸")
+    void secondhandPricingUsesProductSettingsPermission() {
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/errand/secondhand-pricing"))
+                .isEqualTo("secondhand.settings");
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/errand/secondhand-pricing"))
+                .isEqualTo("secondhand.settings");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", "/api/v2/admin/errand/orders"))
+                .isEqualTo("errand.orders");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET",
+                "/api/v2/admin/secondhand/legacy-anonymous-notice-policy"))
+                .isEqualTo("secondhand.settings");
+        assertThat(AdminPermissionInterceptor.requiredKey("PUT",
+                "/api/v2/admin/secondhand/legacy-anonymous-notice-policy"))
+                .isEqualTo("secondhand.settings");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET",
+                "/api/v2/admin/errand/orders/0197abc/handoff/history"))
+                .isEqualTo("errand.orders");
+        assertThat(AdminPermissionInterceptor.requiredKey("GET",
+                "/api/v2/admin/errand/riders/0197abc/finance")).isEqualTo("trade.orders");
+    }
+
+    @Test
+    void channelFeePreviewRequiresSecondhandSettingsPermission() {
+        assertThat(AdminPermissionInterceptor.requiredKey("POST", "/api/v2/admin/secondhand/settings/channel-fee-preview"))
+                .isEqualTo("secondhand.settings");
+    }
+
+    @Test
+    void supportDmEvidenceRequiresBothTicketAndSensitiveMessagePermissions() {
+        String path = "/api/v2/admin/feedback/0197abc/dm-evidence";
+        assertThat(AdminPermissionInterceptor.requiredKey("GET", path)).isEqualTo("feedback.manage");
+        assertThat(AdminPermissionInterceptor.registeredRules()).contains(
+                "GET /api/v2/admin/feedback/*/dm-evidence -> feedback.manage | users.dm-view",
+                "POST /api/v2/admin/feedback/*/dm-evidence -> feedback.manage | users.dm-view");
     }
 
     @Test

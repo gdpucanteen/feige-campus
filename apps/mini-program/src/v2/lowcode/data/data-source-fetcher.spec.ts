@@ -146,6 +146,61 @@ describe('createDataSourceFetcher', () => {
     expect(transport.get).toHaveBeenCalledTimes(2)
   })
 
+  it('钱包 404 是“未建档的空账户”，按空页返回且不进入失败态', async () => {
+    const transport: DataSourceTransport = {
+      get: vi.fn(async () => {
+        throw Object.assign(new Error('wallet account not opened'), { httpStatus: 404 })
+      }),
+    }
+    const fetcher = createDataSourceFetcher(transport)
+    await expect(fetcher.fetch('ds-wallet')).resolves.toEqual({ items: [], nextCursor: null, hasMore: false })
+  })
+
+  it('骑手档案 404（尚无档案行）与钱包同口径，按空页返回', async () => {
+    const transport: DataSourceTransport = {
+      get: vi.fn(async () => {
+        throw Object.assign(new Error('rider profile not found'), { httpStatus: 404 })
+      }),
+    }
+    const fetcher = createDataSourceFetcher(transport)
+    await expect(fetcher.fetch('ds-rider-profile')).resolves.toEqual({ items: [], nextCursor: null, hasMore: false })
+  })
+
+  it('钱包 500 不被空态吞掉，仍抛错交给页面降级', async () => {
+    const transport: DataSourceTransport = {
+      get: vi.fn(async () => {
+        throw Object.assign(new Error('wallet unavailable'), { httpStatus: 500 })
+      }),
+    }
+    const fetcher = createDataSourceFetcher(transport)
+    await expect(fetcher.fetch('ds-wallet')).rejects.toThrow('wallet unavailable')
+  })
+
+  it('点号字段还原成嵌套结构：rider.handle 落到 item.rider.handle，未登记的同层字段仍被剥离', async () => {
+    const transport = fakeTransport({
+      items: [{
+        id: 'e1',
+        state: 'ACCEPTED',
+        publisher: { handle: '发布者', phone: '13800000000' },
+        rider: { handle: '骑手', userId: 'u-rider' },
+        source: { kind: 'ACTIVITY', sourceOrderId: 'o-1', channel: 'secret' },
+        tenantId: 'tenant-a',
+      }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const fetcher = createDataSourceFetcher(transport)
+    const page = await fetcher.fetch('ds-errand-orders', { context: { role: 'PUBLISHER' }, limit: 10 })
+    const item = page.items[0] as Record<string, Record<string, unknown>>
+    expect(item.publisher).toEqual({ handle: '发布者' })
+    expect(item.rider).toEqual({ handle: '骑手' })
+    expect(item.source).toEqual({ kind: 'ACTIVITY', sourceOrderId: 'o-1' })
+    expect(item.publisher?.phone).toBeUndefined()
+    expect(item.rider?.userId).toBeUndefined()
+    expect(item.source?.channel).toBeUndefined()
+    expect(item.tenantId).toBeUndefined()
+  })
+
   it('错误类型可辨识', () => {
     const error = new LowcodeDataSourceError('DATA_SOURCE_NOT_REGISTERED', 'x')
     expect(error.name).toBe('LowcodeDataSourceError')

@@ -44,6 +44,12 @@ public interface ContentAccessQueryPort {
      */
     Optional<PublicId> ownerForNotification(PublicId contentId);
 
+    /** 只供授权比较；租户来自可信上下文，不得把结果作为公开视图字段。 */
+    default Optional<PublicId> authorOf(long tenantId, PublicId contentId) {
+        if (tenantOf(contentId).filter(id -> id == tenantId).isEmpty()) return Optional.empty();
+        return ownerForNotification(contentId);
+    }
+
     /**
      * 评论 persona 解析用的内容行事实（V138，执行文档 §4.3）：匿名评论写路径按它判定
      * "楼主评论自己的匿名帖 → 复用帖主 persona"并把帖主 alias 并入占用冲突集。
@@ -63,6 +69,26 @@ public interface ContentAccessQueryPort {
         public ContentPersonaFact {
             Objects.requireNonNull(authorId, "authorId");
             contentPersona = contentPersona == null ? Optional.empty() : contentPersona;
+        }
+    }
+
+    /**
+     * 内容行的治理事实（W2-I-P1-002 申诉受理用）：作者判定（仅本人可申诉）与
+     * 可申诉状态判定（hidden = state 是 HIDDEN；collapsed = V12 折叠列）。
+     * DELETED 是终态（状态机无出边，作者重发即可），不进申诉域——如实 absent 由调用方转 400。
+     *
+     * <p>仅在申诉提交路径调用；行不存在时 absent（调用方转 404，不给存在性预言机）。
+     * default absent = 未实现该能力的替身（既有测试切片）按"目标不存在"收口，申诉在受理前即拒。
+     */
+    default Optional<ContentGovernanceFact> governanceFactOf(PublicId contentId) {
+        return Optional.empty();
+    }
+
+    /** 内容行的治理事实快照（{@link #governanceFactOf} 的返回形状）。 */
+    record ContentGovernanceFact(PublicId authorId, boolean hidden, boolean collapsed) {
+
+        public ContentGovernanceFact {
+            Objects.requireNonNull(authorId, "authorId");
         }
     }
 

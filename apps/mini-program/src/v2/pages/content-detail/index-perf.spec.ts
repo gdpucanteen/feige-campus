@@ -18,7 +18,8 @@ describe('内容详情页 · 评论区分批渲染护栏', () => {
     expect(templateSection).not.toMatch(/v-for="comment in comments"/)
     expect(source).toContain('const COMMENT_CHUNK = 30')
     expect(source).toContain('const commentRenderLimit = ref(COMMENT_CHUNK)')
-    expect(source).toMatch(/const renderedComments = computed\(\(\) => comments\.value\.slice\(0, commentRenderLimit\.value\)\)/)
+    // 允许楼层锚定时只渲染锚点根评论（anchorContext），但默认路径必须仍是 comments 的窗口切片。
+    expect(source).toMatch(/const renderedComments = computed\(\(\) =>[\s\S]{0,160}comments\.value\.slice\(0, commentRenderLimit\.value\)\)/)
   })
 
   it('楼层锚点跳转前必须先把渲染窗口放到目标楼层（否则 #c-<id> 找不到节点，定位静默失效）', () => {
@@ -32,7 +33,7 @@ describe('内容详情页 · 评论区分批渲染护栏', () => {
 
   it('首屏加载重置窗口、翻页后把新页放行（点了"加载更多"必须真的看得见）', () => {
     // 注意源文件是 CRLF，正则里必须容忍 \r
-    expect(source).toMatch(/comments\.value = page\.items\r?\n\s*commentRenderLimit\.value = COMMENT_CHUNK/)
+    expect(source).toMatch(/comments\.value = page\.items\r?\n\s*pinnedComment\.value = page\.pinnedComment \?\? null\r?\n\s*pinSource\.value = page\.pinSource \?\? null\r?\n\s*commentRenderLimit\.value = COMMENT_CHUNK/)
     expect(source).toMatch(/commentRenderLimit\.value = Math\.max\(commentRenderLimit\.value, comments\.value\.length\)/)
   })
 

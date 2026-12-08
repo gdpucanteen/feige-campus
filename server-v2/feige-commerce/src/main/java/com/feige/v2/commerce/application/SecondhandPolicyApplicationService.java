@@ -49,6 +49,53 @@ public class SecondhandPolicyApplicationService {
         this.time = Objects.requireNonNull(time, "time");
     }
 
+    /**
+     * 校园二手总开关热读桥（2026-11-15 外显缺口补齐）：装配层把
+     * {@code commerce.secondhandPublishEnabled}（ForumSettingRegistry）桥进来；
+     * 未装配（单测直构）恒 true——与"未配置即默认开放"的服务端口径一致。
+     */
+    private volatile java.util.function.BooleanSupplier publishEnabledSupplier = () -> true;
+
+    public void setPublishEnabledSupplier(java.util.function.BooleanSupplier supplier) {
+        this.publishEnabledSupplier = supplier == null ? () -> true : supplier;
+    }
+
+    /** 契约 {@code SecondhandPublishPolicy} 新外显的开关事实。 */
+    public record PublishSwitches(boolean publishEnabled, boolean reviewRequired) {
+    }
+
+    /**
+     * 发布页两枚开关（2026-11-15 外显缺口补齐）：
+     * <ul>
+     *   <li>{@code publishEnabled}——校园总开关，false = 发布统一拒绝，前端前置禁用表单；</li>
+     *   <li>{@code reviewRequired}——审核开关，true = 发布进 REVIEWING，前端预提示。</li>
+     * </ul>
+     * 总开关读失败按关闭处理（fail-closed，与发布命令闸同一口径）；审核开关随全局设置读取。
+     */
+    public PublishSwitches publishSwitches(long tenantId) {
+        boolean publishEnabled;
+        try {
+            publishEnabled = publishEnabledSupplier.getAsBoolean();
+        } catch (RuntimeException failure) {
+            publishEnabled = false;
+        }
+        // reviewRequired 是预提示（advisory）：设置读失败不拖垮整个 policy 端点，
+        // 降级为"不提示"——发布命令闸仍会在服务端按 REVIEWING 语义强制走审核，不会漏放。
+        boolean reviewRequired;
+        try {
+            reviewRequired = resolve(tenantId).settings().moderation().reviewEnabled();
+        } catch (RuntimeException failure) {
+            reviewRequired = false;
+        }
+        return new PublishSwitches(publishEnabled, reviewRequired);
+    }
+
+    private com.feige.v2.contracts.access.ActionDecisionPort actions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actions) {
+        this.actions = Objects.requireNonNull(actions);
+    }
+
     // ------------------------------------------------------------------ 查询
 
     /** 发布资格决策（契约 {@code GET /api/v2/secondhand/publish-policy}）。 */
@@ -56,10 +103,22 @@ public class SecondhandPolicyApplicationService {
         Objects.requireNonNull(actor, "actor");
         StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(),
                 actor.tenantId());
-        // 准入门槛结论与展示事实分离：OFF 模式学校不把 UNVERIFIED 当作发布阻断
-        boolean certified = snapshot.certifiedAt(actor.tenantId());
-        return PublishDecision.evaluate(snapshot.status(), certified, onlineCount(actor),
+        boolean admitted;
+        if (actions == null) {
+            admitted = snapshot.certifiedAt(actor.tenantId());
+        } else {
+            actions.require(actor, null, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_PUBLISH);
+            admitted = true;
+        }
+        return PublishDecision.evaluate(snapshot.status(), admitted, onlineCount(actor),
                 settings(actor.tenantId()), activeEntitlement(actor), time.now());
+    }
+
+    /** 上架后只复核在线配额，重上架有独立学校动作。 */
+    boolean exceedsOnlineQuota(ActiveTenant actor) {
+        var quota = settings(actor.tenantId()).effectiveQuotaAt(time.now());
+        var member = activeEntitlement(actor);
+        return !quota.unlimited() && onlineCount(actor) > quota.freeQuota() + (member == null ? 0 : member.bonusQuota());
     }
 
     /** 当前生效配置（读不到行 = 未配置，返回文档默认口径）。 */
@@ -86,7 +145,7 @@ public class SecondhandPolicyApplicationService {
 
     /** 发布准入：认证 + 额度。额度超限按配置决定是"引导买会员"还是直接拒绝。 */
     public PublishDecision.Result assertCanPublish(ActiveTenant actor) {
-        requireCertified(actor, "发布二手商品");
+        if (actions == null) requireCertified(actor, "发布二手商品");
         PublishDecision.Result decision = publishPolicy(actor);
         if (!decision.canPublish()) {
             if ("MEMBERSHIP_REQUIRED".equals(decision.reasonCode())) {

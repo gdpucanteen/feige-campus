@@ -81,7 +81,7 @@ public class V2VerificationController {
                 receipt.reviewDeadlineAt() == null ? null : receipt.reviewDeadlineAt().toString(),
                 null, null, null, null, null, receipt.uploadUrl(),
                 receipt.uploadExpiresAt() == null ? null : receipt.uploadExpiresAt().toString(),
-                receipt.replayed());
+                receipt.replayed(), receipt.version(), receipt.evidenceProgress().name(), receipt.evidenceVersion(), null, null, null);
     }
 
     @GetMapping
@@ -92,7 +92,7 @@ public class V2VerificationController {
         ActiveTenant actor = V2Requests.tenant(request);
         CursorPage<com.feige.v2.identity.domain.StudentVerification> page = verifications.historyFor(actor,
                 V2Requests.context(request), status, cursor, Math.min(Math.max(limit, 1), MAX_PAGE));
-        return new VerificationListView(page.items().stream().map(V2VerificationController::toView).toList(),
+        return new VerificationListView(page.items().stream().map(this::toView).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -100,11 +100,11 @@ public class V2VerificationController {
     public VerificationView mine(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         return verifications.latestFor(actor)
-                .map(V2VerificationController::toView)
+                .map(this::toView)
                 // 从未提交过：回 UNVERIFIED 占位而不是 404，认证页据此决定"去提交"还是"看进度"。
                 .orElseGet(() -> new VerificationView(null, VerificationStatus.UNVERIFIED.name(), null, null,
                         V2Wire.tenant(actor.tenantId()), null, null, null, null, null, null, null, null, null,
-                        null));
+                        null, 0L, "MISSING", 0L, null, null, null));
     }
 
     /**
@@ -116,16 +116,18 @@ public class V2VerificationController {
      * {@code CAPABILITY_NOT_CONFIGURED}——绝不用一个假装成功的空 URL 顶替。
      */
     @PostMapping("/{id}/evidence-upload-url")
-    public VerificationUploadUrlView reissueEvidenceUploadUrl(@PathVariable String id, HttpServletRequest request) {
+    public VerificationUploadUrlView reissueEvidenceUploadUrl(@PathVariable String id, @RequestBody @Valid UploadIntent body, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         ApplicationReceipt receipt = verifications.reissueEvidenceUpload(actor, V2Requests.context(request),
-                requireId(id));
+                requireId(id), body.expectedVersion(), body.evidenceVersion());
         return new VerificationUploadUrlView(receipt.uploadUrl(),
-                receipt.uploadExpiresAt() == null ? null : receipt.uploadExpiresAt().toString());
+                receipt.uploadExpiresAt() == null ? null : receipt.uploadExpiresAt().toString(), receipt.version(), receipt.evidenceVersion(), receipt.evidenceProgress().name());
     }
 
     /** 契约 {@code VerificationEvidenceUploadUrl}：重签后的上传位。 */
-    public record VerificationUploadUrlView(String uploadUrl, String uploadExpiresAt) {
+    public record UploadIntent(@NotNull Long expectedVersion, Long evidenceVersion) { }
+
+    public record VerificationUploadUrlView(String uploadUrl, String uploadExpiresAt, long version, long evidenceVersion, String evidenceProgress) {
     }
 
     /**
@@ -141,15 +143,24 @@ public class V2VerificationController {
      */
     @PostMapping(value = "/{id}/evidence-bytes", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void storeEvidenceBytes(@PathVariable String id, @RequestBody Resource payload,
+    public void storeEvidenceBytes(@PathVariable String id, @RequestParam long evidenceVersion, @RequestBody Resource payload,
                                    HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         try (InputStream body = payload.getInputStream()) {
-            verifications.storeProxiedEvidence(actor, V2Requests.context(request), requireId(id), body);
+            verifications.storeProxiedEvidence(actor, V2Requests.context(request), requireId(id), evidenceVersion, body);
         } catch (IOException ex) {
             throw ErrorCode.VALIDATION_FAILED.of("读取上传内容失败: " + ex.getMessage());
         }
     }
+
+    @PostMapping("/{id}/evidence/{evidenceVersion}/confirm")
+    public VerificationView confirm(@PathVariable String id, @PathVariable long evidenceVersion,
+                                    @RequestBody @Valid ConfirmRequest body, HttpServletRequest request) {
+        return toView(verifications.confirmEvidence(V2Requests.tenant(request), V2Requests.context(request),
+                requireId(id), evidenceVersion, body.expectedVersion()));
+    }
+
+    public record ConfirmRequest(@NotNull Long expectedVersion) { }
 
     private static PublicId requireId(String raw) {
         if (!com.feige.v2.kernel.id.PublicId.isValid(raw)) {
@@ -172,17 +183,19 @@ public class V2VerificationController {
     public record VerificationView(String id, String status, String studentNumberMasked, String verificationType,
                                    String tenantId, String submittedAt, String reviewDeadlineAt, String reviewedAt,
                                    String reviewerId, String reviewNote, String rejectReason, String expiresAt,
-                                   String uploadUrl, String uploadExpiresAt, Boolean replayed) {
+                                   String uploadUrl, String uploadExpiresAt, Boolean replayed, long version, String evidenceProgress,
+                                   long evidenceVersion, Long currentEvidenceVersion, Long reviewedEvidenceVersion, String revokeReason) {
     }
 
-    private static VerificationView toView(com.feige.v2.identity.domain.StudentVerification v) {
+    private VerificationView toView(com.feige.v2.identity.domain.StudentVerification v) {
         boolean rejected = v.status() == VerificationStatus.REJECTED;
-        return new VerificationView(v.verificationId().value(), v.status().name(), v.maskedStudentNumber(),
+        return new VerificationView(v.verificationId().value(), v.effectiveStatus(verifications.now()).name(), v.maskedStudentNumber(),
                 v.verificationType().name(), V2Wire.tenant(v.schoolId()), text(v.submittedAt()),
                 text(v.reviewDeadlineAt()), text(v.reviewedAt()),
                 v.reviewerId() == null ? null : v.reviewerId().value(),
                 rejected ? null : v.reviewReason(), rejected ? v.reviewReason() : null, text(v.expiresAt()),
-                null, null, null);
+                null, null, null, v.version(), v.material().progress().name(), v.material().latestVersion(),
+                v.material().currentVersion(), v.material().reviewedVersion(), v.revokeReason());
     }
 
     private static String text(java.time.Instant value) {

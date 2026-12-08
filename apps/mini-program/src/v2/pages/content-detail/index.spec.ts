@@ -15,6 +15,7 @@ import FeigeActionSheet from '../shared/FeigeActionSheet.vue'
 
 const { taro, identity, contentApi } = vi.hoisted(() => ({
   taro: {
+    request: vi.fn(),
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
@@ -23,6 +24,9 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     showModal: vi.fn(),
     showActionSheet: vi.fn(),
     pageScrollTo: vi.fn(),
+    useDidHide: vi.fn<(cb: () => void) => void>(),
+    useDidShow: vi.fn<(cb: () => void) => void>(),
+    useReachBottom: vi.fn<(cb: () => void) => void>(),
     navigateTo: vi.fn(),
     navigateBack: vi.fn(),
     redirectTo: vi.fn(),
@@ -39,10 +43,15 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     getContent: vi.fn(),
     contentThreadPager: vi.fn(),
     votePoll: vi.fn(),
+    createMedia: vi.fn(), completeMediaUpload: vi.fn(), uploadMediaBytes: vi.fn(),
+    getMyMediaStatus: vi.fn(),
     getMediaDownloadUrl: vi.fn(),
     getMediaDownloadUrls: vi.fn(),
     listComments: vi.fn(),
+    pinCommentByAuthor: vi.fn(),
+    unpinCommentByAuthor: vi.fn(),
     listCommentReplies: vi.fn(),
+    getCommentContext: vi.fn(),
     listFollows: vi.fn(),
     deleteComment: vi.fn(),
     removeReaction: vi.fn(),
@@ -76,7 +85,9 @@ const share = vi.hoisted(() => ({
 const shareCallback = vi.hoisted(() => ({ current: null as null | (() => unknown) }))
 
 const adminApi = vi.hoisted(() => ({
-  MUTE_DURATION_LABELS: { '1H': '1小时', '24H': '24小时', '7D': '7天', '30D': '30天', PERMANENT: '永久' } as Record<string, string>,
+  MUTE_DURATION_LABEL_KEYS: { '1H': 'mini.enums.muteDuration.hour1', '24H': 'mini.enums.muteDuration.hour24', '7D': 'mini.enums.muteDuration.day7', '30D': 'mini.enums.muteDuration.day30', PERMANENT: 'mini.enums.muteDuration.permanent' } as Record<string, string>,
+  muteDurationLabel: (_t: unknown, duration: string) =>
+    ({ '1H': '1小时', '24H': '24小时', '7D': '7天', '30D': '30天', PERMANENT: '永久' } as Record<string, string>)[duration] ?? '',
   adminHideContent: vi.fn(),
   adminUnfoldContent: vi.fn(),
   adminRestoreContent: vi.fn(),
@@ -98,14 +109,23 @@ const restriction = vi.hoisted(() => ({
 }))
 
 vi.mock('../../shared/PrivacyAuthorizationSheet.vue', () => ({ default: { name: 'PrivacyAuthorizationSheetStub', render: () => null } }))
+const sessionClaims = vi.hoisted(() => ({ sub: 'user-a', tnl: 'school-a', sid: 'session-a' }))
+vi.mock('../../services/api/client', async (load) => ({
+  ...await load<typeof import('../../services/api/client')>(),
+  currentAccessToken: () => taro.getStorageSync('v2_access_token') || `test.${btoa(JSON.stringify(sessionClaims))}.test`,
+}))
 vi.mock('@tarojs/taro', () => ({
   default: taro,
+  useDidShow: taro.useDidShow, useDidHide: taro.useDidHide,
   useShareAppMessage: vi.fn((callback: () => unknown) => { shareCallback.current = callback }),
 }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/admin', () => adminApi)
-vi.mock('../../shared/account-restriction', () => restriction)
+vi.mock('../shared/account-restriction', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../shared/account-restriction')>(),
+  ...restriction,
+}))
 vi.mock('../../shared/share-link', () => ({ buildShareLink: share.buildShareLink }))
 vi.mock('../../shared/clipboard', () => ({ copyText: share.copyText, copyFailureHint: share.copyFailureHint }))
 
@@ -171,6 +191,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  contentApi.getCommentContext.mockReset()
   // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
   resetToastDedupeForTest()
   taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1' } } })
@@ -344,7 +365,7 @@ describe('v2 内容详情页', () => {
     expect(remedy.exists()).toBe(true)
     expect(remedy.text()).toBe('去完成学生认证')
     await remedy.trigger('tap')
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/verification/index' })
     wrapper.unmount()
   })
 
@@ -492,6 +513,20 @@ describe('v2 内容详情页', () => {
     expect(keyOf(3)).not.toBe(keyOf(2))
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-2', 'cm-1'])
     expectNoDuplicate()
+    wrapper.unmount()
+  })
+
+  it('评论翻页收到本校关闭评论读取后，移除已显示的评论并保留原帖', async () => {
+    contentApi.getContent.mockResolvedValue(content({ body: '仍可读的原帖' }))
+    const denial = apiError('SCHOOL_ACTION_DENIED', '本校已暂停查看评论')
+    denial.details.action = 'forum.comments.read'
+    contentApi.listComments.mockResolvedValueOnce({ items: [comment('cm-1', '旧评论正文')], nextCursor: 'c2', hasMore: true })
+      .mockRejectedValueOnce(denial)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { comments: unknown[]; loadMoreComments(): Promise<void> }
+    await vm.loadMoreComments()
+    expect(vm.comments).toEqual([])
+    expect(wrapper.text()).toContain('仍可读的原帖')
     wrapper.unmount()
   })
 
@@ -683,14 +718,87 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('点赞：react 收到 CONTENT/LIKE，计数以服务端 totalCounter 为准', async () => {
+  it('评论列表保留置顶摘要，置顶卡片可定位到原评论楼层', async () => {
+    const pinned = { ...comment('cm-pin', '管理员置顶答疑'), state: 'PUBLISHED' }
     contentApi.getContent.mockResolvedValue(content())
-    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.listComments.mockResolvedValue({
+      items: [pinned], nextCursor: null, hasMore: false, pinnedComment: pinned, pinSource: 'ADMIN',
+    })
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
+    const vm = wrapper.vm as unknown as {
+      pinnedComment: { id: string; body: string } | null
+      pinSource: string | null
+      jumpToPinnedComment: () => void
+      anchorFocusedDomId: string
+    }
+    expect(vm.pinnedComment?.id).toBe('cm-pin')
+    expect(vm.pinSource).toBe('ADMIN')
+    expect(wrapper.find('.v2-detail__pinned-comment').exists()).toBe(true)
+    expect(wrapper.text()).toContain('管理员置顶答疑')
+    vm.jumpToPinnedComment()
+    expect(vm.anchorFocusedDomId).toBe('c-cm-pin')
+    wrapper.unmount()
+  })
+
+  it('帖子作者可置顶本人可见评论，回执更新置顶卡并可取消', async () => {
+    const ownComment = { ...comment('cm-own', '我的补充答疑'), state: 'PUBLISHED', ownedByViewer: true }
+    contentApi.getContent.mockResolvedValue(content({ ownedByViewer: true }))
+    contentApi.listComments.mockResolvedValue({ items: [ownComment], nextCursor: null, hasMore: false })
+    contentApi.pinCommentByAuthor.mockResolvedValue({ contentId: 'ct-1', commentId: 'cm-own', source: 'AUTHOR', revision: 1 })
+    contentApi.unpinCommentByAuthor.mockResolvedValue({ contentId: 'ct-1', commentId: 'cm-own', source: 'NONE', revision: 2 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<Record<string, unknown>>
+      commentMenuActions: Array<{ key: string }>
+      openCommentMenu: (target: Record<string, unknown>) => void
+      onCommentMenuPick: (key: string) => void
+      pinnedComment: { id: string } | null
+    }
+    vm.openCommentMenu(vm.comments[0])
+    expect(vm.commentMenuActions.some(action => action.key === 'author-pin')).toBe(true)
+    vm.onCommentMenuPick('author-pin')
+    await flushPromises()
+    expect(contentApi.pinCommentByAuthor).toHaveBeenCalledWith('ct-1', 'cm-own')
+    expect(vm.pinnedComment?.id).toBe('cm-own')
+
+    vm.openCommentMenu(vm.comments[0])
+    expect(vm.commentMenuActions.some(action => action.key === 'author-unpin')).toBe(true)
+    vm.onCommentMenuPick('author-unpin')
+    await flushPromises()
+    expect(contentApi.unpinCommentByAuthor).toHaveBeenCalledWith('ct-1', 'cm-own')
+    expect(vm.pinnedComment).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('管理员置顶时作者菜单不提供覆盖置顶操作', async () => {
+    const ownComment = { ...comment('cm-own', '自己的评论'), state: 'PUBLISHED', ownedByViewer: true }
+    contentApi.getContent.mockResolvedValue(content({ ownedByViewer: true }))
+    contentApi.listComments.mockResolvedValue({
+      items: [ownComment], nextCursor: null, hasMore: false,
+      pinnedComment: comment('cm-admin', '管理员选择的评论'), pinSource: 'ADMIN',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<Record<string, unknown>>
+      commentMenuActions: Array<{ key: string }>
+      openCommentMenu: (target: Record<string, unknown>) => void
+    }
+    vm.openCommentMenu(vm.comments[0])
+    expect(vm.commentMenuActions.some(action => action.key.startsWith('author-'))).toBe(false)
+    expect(contentApi.pinCommentByAuthor).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('点赞：聚合实际数和展示数以服务端回执为准，不把单档 totalCounter 当总数', async () => {
+    contentApi.getContent.mockResolvedValue(content({ stats: { reactionCount: 14, actualReactionCount: 5, commentCount: 1 } }))
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE',
+      totalCounter: 2, actualReactionCount: 7, reactionCount: 16, createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number; actualReactionCount?: number } } | null }
     await vm.likeContent()
     expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE' })
-    expect(vm.content?.stats?.reactionCount).toBe(9)
+    expect(vm.content?.stats?.reactionCount).toBe(16)
+    expect(vm.content?.stats?.actualReactionCount).toBe(7)
     wrapper.unmount()
   })
 
@@ -730,7 +838,7 @@ describe('v2 内容详情页', () => {
     }
     vm.commentDraft = '  新评论  '
     await vm.submitComment()
-    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', { body: '新评论', anonymous: false },
+    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', { body: '新评论' },
       expect.objectContaining({ idempotencyKey: expect.any(String) }))
     expect(vm.commentDraft).toBe('')
     expect(vm.commentError).toBe('')
@@ -756,7 +864,7 @@ describe('v2 内容详情页', () => {
     vm.replyDraft = '回复内容'
     await vm.submitReply()
     expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-1', {
-      body: '回复内容', anonymous: false, replyToCommentId: 'cm-1',
+      body: '回复内容', replyToCommentId: 'cm-1',
     }, expect.objectContaining({ idempotencyKey: expect.any(String) }))
     expect(vm.replyTarget).toBeNull()
     expect(vm.replyError).toBe('')
@@ -876,17 +984,21 @@ describe('v2 内容详情页', () => {
       items: [{
         ...comment('cm-r1', '这是回复'),
         parentId: 'cm-1',
-        replyToAuthor: { authorId: 'a-9', handle: '被回复人' },
+        author: { authorId: 'pseudo', masked: true, anonymous: true, anonymousName: '秋天的木', anonymousAvatar: 'leaf' },
+        replyToCommentId: 'cm-r0',
+        replyTarget: { commentId: 'cm-r0', state: 'PUBLISHED', author: { handle: '被回复人' } },
+        actualReactionCount: 3,
         reactionCount: 3,
       }],
       nextCursor: null,
       hasMore: false,
     })
-    contentApi.react.mockResolvedValue({ id: 'rx-r1', targetType: 'COMMENT', targetId: 'cm-r1', kind: 'LIKE', totalCounter: 4, createdAt: '2026-09-19T08:00:00Z' })
+    contentApi.react.mockResolvedValue({ id: 'rx-r1', targetType: 'COMMENT', targetId: 'cm-r1', kind: 'LIKE',
+      totalCounter: 4, actualReactionCount: 4, reactionCount: 8, createdAt: '2026-09-19T08:00:00Z' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       comments: Array<{ id: string }>
-      repliesByComment: Record<string, Array<{ id: string; parentId?: string; reactionCount?: number }>>
+      repliesByComment: Record<string, Array<{ id: string; parentId?: string; actualReactionCount?: number; reactionCount?: number }>>
       toggleReplies: (comment: { id: string }) => Promise<void>
       toggleCommentLike: (comment: { id: string; reactionCount?: number }) => Promise<void>
       commentLikedReactions: Record<string, string>
@@ -901,15 +1013,14 @@ describe('v2 内容详情页', () => {
     await vm.toggleCommentLike(reply)
     expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'COMMENT', targetId: 'cm-r1', kind: 'LIKE' })
     expect(vm.commentLikedReactions['cm-r1']).toBe('rx-r1')
-    expect(vm.repliesByComment['cm-1'][0].reactionCount).toBe(4)
+    expect(vm.repliesByComment['cm-1'][0].reactionCount).toBe(8)
+    expect(vm.repliesByComment['cm-1'][0].actualReactionCount).toBe(4)
     // 回复键：契约评论树两层，提交目标仍是父楼层 cm-1；@ 展示口径取被回复人快照
     vm.openReplyToReply(vm.comments[0], reply)
     expect(vm.replyTarget?.commentId).toBe('cm-1')
-    // 契约 replyToAuthor 撤销后（服务端不下发被回复人快照）：@ 前缀回退楼层默认占位，
-    // P1-9 口径绝不拿回复者本人冒充被回复人；「回复谁」由提交载荷 replyToCommentId 承担。
-    // mock 里楼层 cm-1 作者恰好与回复者同名（都叫同学B），此处断言的是楼层作者占位。
-    expect(vm.replyTarget?.handle).toBe('同学B')
-    expect(vm.replyTarget?.placeholder).not.toContain('@被回复人')
+    expect(vm.replyTarget?.handle).toBe('秋天的木')
+    expect(vm.replyTarget?.placeholder).toContain('秋天的木')
+    expect(wrapper.find('.v2-detail__reply-mention').text()).toContain('被回复人')
     expect(vm.replySheetVisible).toBe(true)
     wrapper.unmount()
   })
@@ -994,7 +1105,7 @@ describe('v2 内容详情页', () => {
     await vm.submitComposer()
     await flushPromises()
     expect(contentApi.createComment).toHaveBeenCalledWith(
-      'ct-1', { body: '看图', anonymous: false, mediaIds: ['md-9', 'md-8'] }, expect.anything())
+      'ct-1', { body: '看图', mediaIds: ['md-9', 'md-8'] }, expect.anything())
     expect(vm.composerMedia).toEqual([])
     wrapper.unmount()
   })
@@ -1024,14 +1135,15 @@ describe('v2 内容详情页', () => {
     expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('md-2')
 
     // 选图 → 三步直传成功：done 态 + 载荷按顺序产出
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
     mediaApi.uploadMediaFile.mockReset()
-    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'md-new' })
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'md-new', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     taro.chooseMedia.mockImplementation((options: { success: (result: object) => void }) => {
       options.success({ tempFiles: [{ tempFilePath: 'tmp://x.png' }] })
     })
     vm.chooseComposerMedia()
     await flushPromises()
-    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://x.png', purpose: 'CONTENT_IMAGE' })
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://x.png', purpose: 'FORUM_IMAGE' }, expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(vm.composerMedia[0]).toMatchObject({ status: 'done', mediaId: 'md-new' })
     expect(vm.composerMediaIds).toEqual(['md-new'])
 
@@ -1045,7 +1157,7 @@ describe('v2 内容详情页', () => {
     const failed = vm.composerMedia.find((item) => item.status === 'failed')
     expect(failed?.errorText).toContain('上传失败')
     // 重试 = 移除失败位并换新队列位重走直传：mock 要在触发前排队
-    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'md-retry' })
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'md-retry', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     vm.retryComposerMedia(failed!.key)
     await flushPromises()
     expect(vm.composerMedia.some((item) => item.status === 'failed')).toBe(false)
@@ -1216,7 +1328,8 @@ describe('v2 内容详情页', () => {
   it('表态面板（B7）：长按开面板，选档按 kind 独立成事实，换档并存，再点取消', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.react.mockImplementation((body: { kind: string }) =>
-      Promise.resolve({ id: `rx-${body.kind}`, targetType: 'CONTENT', targetId: 'ct-1', kind: body.kind, totalCounter: 4, createdAt: '2026-09-19T08:00:00Z' }))
+      Promise.resolve({ id: `rx-${body.kind}`, targetType: 'CONTENT', targetId: 'ct-1', kind: body.kind,
+        totalCounter: 1, actualReactionCount: 3, reactionCount: 4, createdAt: '2026-09-19T08:00:00Z' }))
     contentApi.removeReaction.mockResolvedValue(undefined)
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
@@ -1268,24 +1381,25 @@ describe('v2 内容详情页', () => {
   it('评论表态：COMMENT 目标 react 取服务端 totalCounter，再点取消回落（论坛审查 Phase 2）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({
-      items: [{ ...comment('cm-1', '第一条'), reactionCount: 2 }],
+      items: [{ ...comment('cm-1', '第一条'), actualReactionCount: 2, reactionCount: 2 }],
       nextCursor: null,
       hasMore: false,
     })
-    contentApi.react.mockResolvedValue({ id: 'rx-2', targetType: 'COMMENT', targetId: 'cm-1', kind: 'LIKE', totalCounter: 5, createdAt: '2026-09-19T08:00:00Z' })
+    contentApi.react.mockResolvedValue({ id: 'rx-2', targetType: 'COMMENT', targetId: 'cm-1', kind: 'LIKE',
+      totalCounter: 1, actualReactionCount: 3, reactionCount: 6, createdAt: '2026-09-19T08:00:00Z' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
-      comments: Array<{ id: string; reactionCount?: number }>
-      toggleCommentLike: (comment: { id: string; reactionCount?: number }) => Promise<void>
+      comments: Array<{ id: string; actualReactionCount?: number; reactionCount?: number }>
+      toggleCommentLike: (comment: { id: string; actualReactionCount?: number; reactionCount?: number }) => Promise<void>
       commentLikedReactions: Record<string, string>
     }
     await vm.toggleCommentLike(vm.comments[0])
     expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'COMMENT', targetId: 'cm-1', kind: 'LIKE' })
     expect(vm.commentLikedReactions['cm-1']).toBe('rx-2')
-    expect((vm.comments[0] as unknown as { reactionCount?: number }).reactionCount).toBe(5)
+    expect((vm.comments[0] as unknown as { reactionCount?: number }).reactionCount).toBe(6)
     await vm.toggleCommentLike(vm.comments[0])
     expect(contentApi.removeReaction).toHaveBeenCalledWith('rx-2')
-    expect((vm.comments[0] as unknown as { reactionCount?: number }).reactionCount).toBe(4)
+    expect((vm.comments[0] as unknown as { reactionCount?: number }).reactionCount).toBe(5)
     wrapper.unmount()
   })
 
@@ -1625,6 +1739,34 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('冲突态关闭编辑器要二次确认：取消保留草稿，确认才丢弃（AZ-10）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openEditor: () => void
+      editBody: string
+      editConflict: boolean
+      editorVisible: boolean
+      saveEdit: () => Promise<void>
+      closeEditor: () => Promise<void>
+    }
+    vm.openEditor()
+    vm.editBody = '冲突后不能悄悄丢掉的正文'
+    contentApi.updateContent.mockRejectedValue(apiError('OPTIMISTIC_LOCK_CONFLICT', 'conflict', 409))
+    await vm.saveEdit()
+    expect(vm.editConflict).toBe(true)
+
+    taro.showModal.mockResolvedValueOnce({ confirm: false })
+    await vm.closeEditor()
+    expect(vm.editorVisible).toBe(true)
+    expect(vm.editBody).toBe('冲突后不能悄悄丢掉的正文')
+
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    await vm.closeEditor()
+    expect(vm.editorVisible).toBe(false)
+    wrapper.unmount()
+  })
+
   it('删除：二次确认后 deleteContent 并返回上一页', async () => {
     contentApi.getContent.mockResolvedValue(content())
     taro.showModal.mockResolvedValue({ confirm: true })
@@ -1710,6 +1852,17 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('互动明细：通知带 focus=actors 进页后自动拉取并打开面板', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', focus: 'actors' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listReactionActors.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { actorsSheet: { visible: boolean } }
+    expect(contentApi.listReactionActors).toHaveBeenCalledWith('CONTENT', 'ct-1', { cursor: undefined, limit: 20 })
+    expect(vm.actorsSheet.visible).toBe(true)
+    wrapper.unmount()
+  })
+
   it('互动明细 403（非作者）：内联错误可重试，不整页打断', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listReactionActors.mockRejectedValueOnce(apiError('ACCESS_DENIED', '只有作者可以查看互动明细'))
@@ -1724,6 +1877,22 @@ describe('v2 内容详情页', () => {
     expect(vm.actorsSheet.error).toBe('只有作者可以查看互动明细')
     expect(vm.actorsSheet.loading).toBe(false)
     expect(wrapper.text()).toContain('只有作者可以查看互动明细 · 点击重试')
+    wrapper.unmount()
+  })
+
+  it('学校暂停投票时仍能看原投票，并可从投票卡去学校帮助', async () => {
+    contentApi.getContent.mockResolvedValue(content({ kind: 'POLL',
+      poll: { options: [{ id: 'opt-1', label: '今天', voteCount: 3 }], totalVoters: 3 } }))
+    const denied = apiError('SCHOOL_ACTION_DENIED', '本校已暂停参与投票')
+    denied.details.recovery = 'SCHOOL_HELP'
+    contentApi.votePoll.mockRejectedValue(denied)
+    const wrapper = await mountPage()
+    await wrapper.get('.v2-detail__poll-option').trigger('tap')
+    await flushPromises()
+    expect(wrapper.text()).toContain('本校已暂停参与投票')
+    expect(wrapper.text()).toContain('3 人投票')
+    await wrapper.get('.v2-detail__action-remedy').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/help/index' })
     wrapper.unmount()
   })
 
@@ -1853,9 +2022,10 @@ describe('v2 内容详情页', () => {
 
   // ---------- 媒体双击点赞（F3 §5.1 第 7 条：双击 / 长按 / 普通点击互不误触） ----------
 
-  it('双击媒体 → 主档点赞一次，计数以服务端 totalCounter 为准', async () => {
+  it('双击媒体 → 主档点赞一次，计数以服务端聚合展示数为准', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE',
+      totalCounter: 1, actualReactionCount: 6, reactionCount: 9, createdAt: '2026-09-20T08:00:00Z' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { onMediaTap: () => void; content: { stats?: { reactionCount?: number } } | null }
 
@@ -1943,7 +2113,8 @@ describe('v2 内容详情页', () => {
 
   it('已点亮后双击媒体不取消（双击语义是"赞"，不是"切换"）', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE',
+      totalCounter: 1, actualReactionCount: 6, reactionCount: 9, createdAt: '2026-09-20T08:00:00Z' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { onMediaTap: () => void; likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
 
@@ -2041,7 +2212,7 @@ describe('v2 内容详情页 · 入口 / 媒体 / 回复抽屉 / 评论交互', 
     const wrapper = await mountPage()
     await flushPromises()
     // 批量命中：不再逐条扇出
-    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1', 'm-2'])
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1', 'm-2'], expect.objectContaining({ onImage: expect.any(Function) }))
     expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
 
     const images = wrapper.findAll('.v2-detail__media-image')
@@ -2094,13 +2265,14 @@ describe('v2 内容详情页 · 入口 / 媒体 / 回复抽屉 / 评论交互', 
       editError: string
       editConflict: boolean
       openEditor: () => void
-      closeEditor: () => void
+      closeEditor: () => Promise<void>
     }
     vm.openEditor()
     expect(vm.editorVisible).toBe(true)
     vm.editError = '版本冲突'
     vm.editConflict = true
-    vm.closeEditor()
+    taro.showModal.mockResolvedValueOnce({ confirm: true })
+    await vm.closeEditor()
     expect(vm.editorVisible).toBe(false)
     expect(vm.editError).toBe('')
     expect(vm.editConflict).toBe(false)
@@ -2759,6 +2931,7 @@ describe('v2 内容详情页 · 管理能力（长按菜单 / 处置理由 / 反
     const goVerify = wrapper.find('.v2-detail__retry')
     expect(goVerify.exists()).toBe(true)
     await goVerify.trigger('tap')
+    // 受限视图的引导仍走旧认证入口（composer 错误条才走 verification 页）。
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
     wrapper.unmount()
   })
@@ -3064,8 +3237,439 @@ describe('v2 内容详情页 · 评论/楼中楼 DOM 交互与折叠', () => {
   })
 })
 
+describe('v2 内容详情页 · 回复编辑器会话隔离', () => {
+  beforeEach(() => {
+    restriction.assertWriteAllowed.mockReset().mockResolvedValue(true)
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [
+        { ...comment('cm-a', '甲的楼层'), author: { authorId: 'author-a', handle: '甲' } },
+        { ...comment('cm-b', '乙的楼层'), author: { authorId: 'author-b', handle: '乙' } },
+      ], nextCursor: null, hasMore: false,
+    })
+    contentApi.listFollows.mockResolvedValue(emptyComments())
+    contentApi.createComment.mockReset().mockResolvedValue(comment('cm-new', '独立评论'))
+    contentApi.replyToComment.mockReset().mockResolvedValue({ ...comment('rp-new', '纯文字'), parentId: 'cm-b' })
+    taro.chooseMedia.mockImplementation(() => undefined)
+    mediaApi.uploadMediaFile.mockReset().mockResolvedValue({ id: 'md-a', state: 'AVAILABLE', mimeType: 'image/jpeg' })
+  })
+
+  it.each(['主评论', '楼层回复'])('%s附件受限后保留正文、帮助可达，手动重试才再发', async kind => {
+    const denied = new V2ApiError({ code: 'SCHOOL_ACTION_DENIED', number: 30007, httpStatus: 403,
+      message: '本校暂停论坛附件', traceId: 'upload-test', retryable: false,
+      details: { recovery: 'SCHOOL_HELP' }, envelope: true })
+    mediaApi.uploadMediaFile.mockRejectedValueOnce(denied).mockResolvedValueOnce({ id: 'retry-ok', state: 'AVAILABLE', mimeType: 'image/png' })
+    const wrapper = await mountPage()
+    try {
+      if (kind === '主评论') await wrapper.find('.v2-detail__replybar').trigger('tap')
+      else await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+      await wrapper.find('.v2-detail__sheet-input').setValue('附件测试草稿')
+      await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+      taro.chooseMedia.mock.calls.at(-1)![0].success({ tempFiles: [{ tempFilePath: 'tmp://kept.png' }] })
+      await flushPromises()
+      expect(wrapper.find('.v2-detail__composer-errorbar').text()).toContain('本校暂停论坛附件')
+      await wrapper.find('.v2-detail__composer-remedy').trigger('tap')
+      expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/help/index' })
+      taro.useDidHide.mock.calls.at(-1)![0]()
+      taro.useDidShow.mock.calls.at(-1)![0]()
+      await flushPromises()
+      expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(1)
+      expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('附件测试草稿')
+      await wrapper.find('.v2-detail__sheet-media-mask').trigger('tap')
+      await flushPromises()
+      expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('.v2-detail__composer-remedy').exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
+
+  it('旧 H5 无 :has 时回复栏显隐随当前页生命周期恢复', async () => {
+    vi.stubEnv('TARO_ENV', 'h5')
+    const wrapper = await mountPage()
+    try {
+      await wrapper.find('.v2-detail__replybar').trigger('tap')
+      expect(document.body.hasAttribute('data-forum-composer')).toBe(true)
+      taro.useDidHide.mock.calls.at(-1)![0]()
+      expect(document.body.hasAttribute('data-forum-composer')).toBe(false)
+      taro.useDidShow.mock.calls.at(-1)![0]()
+      expect(document.body.hasAttribute('data-forum-composer')).toBe(true)
+      await wrapper.find('.v2-detail__sheet-cancel').trigger('tap')
+      expect(document.body.hasAttribute('data-forum-composer')).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each(['主评论', '楼层回复', '上传图片'])('同一会话在真实 client 处理%s时续期，保留编辑会话与回执', async kind => {
+    const makeToken = (nonce: number) => `fixture.${btoa(JSON.stringify({ ...sessionClaims, jti: nonce }))}.fixture`
+    const before = makeToken(1)
+    const after = makeToken(2)
+    const storage = new Map<string, unknown>([['v2_access_token', before], ['v2_refresh_token', 'refresh-fixture'],
+      ['v2_token_expires_at', Date.now() + 1000]])
+    taro.getStorageSync.mockImplementation(key => storage.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => storage.set(key, value))
+    taro.removeStorageSync.mockImplementation(key => storage.delete(key))
+    const { onTokensLifecycle } = await import('../../services/api/client')
+    const { useSessionStore, syncSessionWithTokensEvent } = await import('../../stores/session')
+    useSessionStore().syncFromStorage()
+    const stop = onTokensLifecycle(syncSessionWithTokensEvent)
+    const real = await vi.importActual<typeof import('../../services/api/content')>('../../services/api/content')
+    contentApi.createComment.mockImplementationOnce(real.createComment)
+    contentApi.replyToComment.mockImplementationOnce(real.replyToComment)
+    if (kind === '上传图片') {
+      const media = await vi.importActual<typeof import('../../services/api/media')>('../../services/api/media')
+      contentApi.createMedia.mockImplementationOnce(real.createMedia)
+      contentApi.completeMediaUpload.mockImplementationOnce(real.completeMediaUpload)
+      contentApi.uploadMediaBytes.mockImplementationOnce(real.uploadMediaBytes)
+      mediaApi.uploadMediaFile.mockImplementationOnce((input, options) => media.uploadMediaFile({
+        ...input, file: { arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer } as Blob,
+      }, options))
+    }
+    const writes: string[] = []
+    taro.request.mockImplementation(async req => {
+      if (req.url.endsWith('/refresh')) return { statusCode: 200, data: {
+        accessToken: after, refreshToken: 'rotated-fixture', tokenType: 'Bearer', expiresInSeconds: 7200 } }
+      if (req.url.endsWith('/media') || req.url.endsWith('/complete')) return { statusCode: 200, data: {
+        id: 'renewed-media', state: req.url.endsWith('/complete') ? 'AVAILABLE' : 'PENDING_UPLOAD',
+        mimeType: 'image/png', uploadUrl: 'https://storage.example.test/signed' } }
+      if (req.method === 'POST' && /\/(comments|replies)$/.test(req.url)) writes.push(req.header.Authorization)
+      return { statusCode: 200, data: comment('new', '续期中的输入') }
+    })
+    const wrapper = await mountPage()
+    try {
+      if (kind === '楼层回复') await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+      else await wrapper.find('.v2-detail__replybar').trigger('tap')
+      if (kind === '上传图片') {
+        await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+        taro.chooseMedia.mock.calls[0]![0].success({ tempFiles: [{ tempFilePath: 'tmp://renewed.png' }] })
+        await flushPromises()
+        expect((wrapper.vm as unknown as { composerMediaIds: string[] }).composerMediaIds).toEqual(['renewed-media'])
+      }
+      await wrapper.find('.v2-detail__sheet-input').setValue('续期中的输入')
+      await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+      await flushPromises()
+      expect(writes).toEqual([`Bearer ${after}`])
+      expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(false)
+      expect([...storage.keys()].filter(k => k.startsWith('v2_forum_reply:'))).toEqual([])
+    } finally { stop(); wrapper.unmount(); useSessionStore().reset() }
+  })
+
+  it('抽屉取消回复目标后，新主评论正文和待审附件在冷启动时回到主评论', async () => {
+    const memory = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => memory.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => memory.set(key, value))
+    taro.removeStorageSync.mockImplementation(key => memory.delete(key))
+    const first = await mountPage()
+    await first.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await first.find('.v2-detail__sheet-input').setValue('将放弃的楼层回复')
+    taro.useDidHide.mock.calls.at(-1)![0]()
+    taro.useDidShow.mock.calls.at(-1)![0]()
+    await first.find('.v2-detail__sheet .v2-detail__replytarget-cancel').trigger('tap')
+    await first.find('.v2-detail__sheet-input').setValue('保留在主评论的正文')
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'held-primary', state: 'SCANNING', mimeType: 'image/png' })
+    await first.find('.v2-detail__sheet-media-add').trigger('tap')
+    taro.chooseMedia.mock.calls[0]![0].success({ tempFiles: [{ tempFilePath: 'tmp://held' }] })
+    await flushPromises()
+    taro.useDidHide.mock.calls.at(-1)![0]()
+    first.unmount()
+    const second = await mountPage()
+    contentApi.getMyMediaStatus.mockResolvedValueOnce({ id: 'held-primary', state: 'SCANNING', attachable: false })
+    await second.find('.v2-detail__replybar').trigger('tap')
+    await flushPromises()
+    expect((second.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('保留在主评论的正文')
+    expect(second.find('.v2-detail__sheet-media-status').text()).toContain('待审核')
+    expect(contentApi.getMyMediaStatus).toHaveBeenCalledWith('held-primary')
+    await second.find('.v2-detail__sheet-cancel').trigger('tap')
+    await second.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    expect((second.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('')
+    second.unmount()
+  })
+
+  it('楼中楼待审附件随原目标恢复，移除图片和取消草稿均隔离慢响应', async () => {
+    const memory = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => memory.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => memory.set(key, value))
+    taro.removeStorageSync.mockImplementation(key => memory.delete(key))
+    const first = await mountPage()
+    await first.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await first.find('.v2-detail__sheet-input').setValue('楼层甲的待审草稿')
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'held-floor', state: 'SCANNING', mimeType: 'image/png' })
+    await first.find('.v2-detail__sheet-media-add').trigger('tap')
+    taro.chooseMedia.mock.calls[0]![0].success({ tempFiles: [{ tempFilePath: 'tmp://must-not-persist' }] })
+    await flushPromises()
+    first.unmount()
+    expect([...memory.values()].join('')).not.toContain('tmp://')
+    const second = await mountPage()
+    await second.find('.v2-detail__replybar').trigger('tap')
+    expect((second.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('')
+    await second.find('.v2-detail__sheet-cancel').trigger('tap')
+    let finish!: (status: object) => void
+    contentApi.getMyMediaStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await second.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    expect((second.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('楼层甲的待审草稿')
+    await second.find('.v2-detail__sheet-media-remove').trigger('tap')
+    await second.find('.v2-detail__sheet-cancel').trigger('tap')
+    await second.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    finish({ id: 'held-floor', state: 'AVAILABLE', attachable: true })
+    await flushPromises()
+    expect(second.findAll('.v2-detail__sheet-media-item')).toHaveLength(0)
+    expect((second.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('')
+    second.unmount()
+  })
+
+  it('回复上传待审时阻止发送，批准后刷新并复用原引用', async () => {
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('带图回复')
+    mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'm-review', state: 'SCANNING', mimeType: 'image/jpeg' })
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    taro.chooseMedia.mock.calls[0]![0].success({ tempFiles: [{ tempFilePath: 'tmp://review.png' }] })
+    await flushPromises()
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    expect(contentApi.createComment).not.toHaveBeenCalled()
+    contentApi.getMyMediaStatus.mockResolvedValue({ id: 'm-review', state: 'AVAILABLE', attachable: true })
+    await wrapper.find('.v2-detail__sheet-media-mask').trigger('tap')
+    await flushPromises()
+    expect((wrapper.vm as unknown as { commentError: string }).commentError).toBe('')
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await flushPromises()
+    expect(contentApi.createComment.mock.calls[0][1]).toMatchObject({ mediaIds: ['m-review'] })
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it.each(['回复乙', '独立评论'])('主动取消甲后%s：清空正文、已上传附件与旧目标，纯文字准确发送', async (next) => {
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('只给甲的草稿')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const choice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    choice.success({ tempFiles: [{ tempFilePath: 'tmp://a.png' }] })
+    await flushPromises()
+    expect(wrapper.findAll('.v2-detail__sheet-media-item')).toHaveLength(1)
+
+    await wrapper.find('.v2-detail__sheet-cancel').trigger('tap')
+    if (next === '回复乙') {
+      await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+    } else {
+      await wrapper.find('.v2-detail__replybar').trigger('tap')
+    }
+    expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('')
+    expect(wrapper.findAll('.v2-detail__sheet-media-item')).toHaveLength(0)
+    expect(wrapper.find('.v2-detail__anon-row').exists()).toBe(false)
+    const vm = wrapper.vm as unknown as { replyTarget: { commentId: string } | null }
+    expect(vm.replyTarget?.commentId ?? null).toBe(next === '回复乙' ? 'cm-b' : null)
+
+    await wrapper.find('.v2-detail__sheet-input').setValue('纯文字')
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await flushPromises()
+    if (next === '回复乙') {
+      expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-b', {
+        body: '纯文字', replyToCommentId: 'cm-b',
+      }, expect.objectContaining({ idempotencyKey: expect.any(String) }))
+      expect(contentApi.createComment).not.toHaveBeenCalled()
+    } else {
+      expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', {
+        body: '纯文字',
+      }, expect.objectContaining({ idempotencyKey: expect.any(String) }))
+      expect(contentApi.replyToComment).not.toHaveBeenCalled()
+    }
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each(['取消目标', '直接换楼'])('%s也隔离甲的草稿和附件', async (action) => {
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('甲的草稿')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const choice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    choice.success({ tempFiles: [{ tempFilePath: 'tmp://a.png' }] })
+    await flushPromises()
+    if (action === '取消目标') {
+      await wrapper.find('.v2-detail__sheet .v2-detail__replytarget-cancel').trigger('tap')
+    } else {
+      await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+    }
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+    expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('')
+    expect(wrapper.findAll('.v2-detail__sheet-media-item')).toHaveLength(0)
+    expect(wrapper.find('.v2-detail__anon-row').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each(['保持关闭', '关闭重开', '直接换楼'])('延迟选图返回时%s：不启动旧会话上传', async (action) => {
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const choice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    if (action !== '直接换楼') await wrapper.find('.v2-detail__sheet-cancel').trigger('tap')
+    if (action !== '保持关闭') {
+      await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+    }
+    choice.success({ tempFiles: [{ tempFilePath: 'tmp://late-a.png' }] })
+    await flushPromises()
+    expect(mediaApi.uploadMediaFile).not.toHaveBeenCalled()
+    expect((wrapper.vm as unknown as { composerMedia: unknown[] }).composerMedia).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('取消甲的在途多图上传后，旧结果不能追加后续图片或覆盖乙的附件', async () => {
+    let finishOld!: (media: { id: string }) => void
+    mediaApi.uploadMediaFile.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve }))
+      .mockResolvedValue({ id: 'md-b', state: 'AVAILABLE', mimeType: 'image/jpeg' })
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const oldChoice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    oldChoice.success({ tempFiles: [{ tempFilePath: 'tmp://a1.png' }, { tempFilePath: 'tmp://a2.png' }] })
+    await flushPromises()
+    await wrapper.find('.v2-detail__sheet-cancel').trigger('tap')
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    expect(taro.chooseMedia).toHaveBeenCalledTimes(2)
+    const newChoice = taro.chooseMedia.mock.calls[1]![0] as { success: (value: object) => void }
+    newChoice.success({ tempFiles: [{ tempFilePath: 'tmp://b.png' }] })
+    await flushPromises()
+    finishOld({ id: 'md-old-a' })
+    await flushPromises()
+    expect(mediaApi.uploadMediaFile.mock.calls.map(([input]) => input.filePath)).toEqual(['tmp://a1.png', 'tmp://b.png'])
+    expect((wrapper.vm as unknown as { composerMediaIds: string[] }).composerMediaIds).toEqual(['md-b'])
+    wrapper.unmount()
+  })
+
+  it.each(['楼层回复', '独立评论'])('%s发送超时保留完整草稿，原样重试复用同一幂等键', async (kind) => {
+    const api = kind === '楼层回复' ? contentApi.replyToComment : contentApi.createComment
+    api.mockRejectedValueOnce(new NetworkError('request:fail timeout'))
+    const wrapper = await mountPage()
+    if (kind === '楼层回复') {
+      await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    } else {
+      await wrapper.find('.v2-detail__replybar').trigger('tap')
+    }
+    await wrapper.find('.v2-detail__sheet-input').setValue('保留给甲的内容')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const choice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    choice.success({ tempFiles: [{ tempFilePath: 'tmp://a.png' }] })
+    await flushPromises()
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+    expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('保留给甲的内容')
+    expect(wrapper.find('.v2-detail__anon-row').exists()).toBe(false)
+    expect(wrapper.findAll('.v2-detail__sheet-media-item')).toHaveLength(1)
+    expect(wrapper.text()).toContain('网络不稳定，请检查网络后重试')
+    expect((wrapper.vm as unknown as { replyTarget: { commentId: string } | null }).replyTarget?.commentId ?? null)
+      .toBe(kind === '楼层回复' ? 'cm-a' : null)
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await flushPromises()
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(api.mock.calls[1].slice(0, 2)).toEqual(api.mock.calls[0].slice(0, 2))
+    expect(api.mock.calls[1][2].idempotencyKey).toBe(api.mock.calls[0][2].idempotencyKey)
+    expect(api.mock.calls[0]![1]).toMatchObject({ body: '保留给甲的内容', mediaIds: ['md-a'] })
+    expect(api.mock.calls[0]![1]).not.toHaveProperty('anonymous')
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['楼层回复', '成功'], ['楼层回复', '失败'], ['独立评论', '成功'], ['独立评论', '失败'],
+  ])('旧%s请求%s晚到时，乙的新编辑器不被关闭、清空或注入错误', async (kind, outcome) => {
+    let finishOld!: (value: unknown) => void
+    const api = kind === '楼层回复' ? contentApi.replyToComment : contentApi.createComment
+    api.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finishOld = outcome === '成功' ? resolve : reject
+    }))
+    const wrapper = await mountPage()
+    if (kind === '楼层回复') {
+      await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    } else {
+      await wrapper.find('.v2-detail__replybar').trigger('tap')
+    }
+    await wrapper.find('.v2-detail__sheet-input').setValue('旧请求')
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await flushPromises()
+    await wrapper.find('.v2-detail__sheet-cancel').trigger('tap')
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('乙的新草稿')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const choice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    choice.success({ tempFiles: [{ tempFilePath: 'tmp://b.png' }] })
+    await flushPromises()
+    finishOld(outcome === '成功' ? comment('old-result', '旧请求') : new NetworkError('request:fail timeout'))
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+    expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('乙的新草稿')
+    expect((wrapper.vm as unknown as { replyTarget: { commentId: string } | null }).replyTarget?.commentId).toBe('cm-b')
+    expect(wrapper.find('.v2-detail__anon-row').exists()).toBe(false)
+    expect(wrapper.findAll('.v2-detail__sheet-media-item')).toHaveLength(1)
+    expect(wrapper.find('.v2-detail__composer-error').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('写入守卫异步返回前改换目标，旧发送不发请求也不收起新草稿', async () => {
+    let allowOld!: (allowed: boolean) => void
+    restriction.assertWriteAllowed.mockImplementationOnce(() => new Promise((resolve) => { allowOld = resolve }))
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('甲的内容')
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('乙的新草稿')
+    allowOld(true)
+    await flushPromises()
+    expect(contentApi.replyToComment).not.toHaveBeenCalled()
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+    expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value).toBe('乙的新草稿')
+    wrapper.unmount()
+  })
+
+  it.each(['保持关闭', '回复乙', '独立评论', '页面卸载'])('正常回复成功关闭后的异步楼层定位：%s', async (next) => {
+    const callbacks: Array<() => void> = []
+    taro.nextTick.mockImplementationOnce((callback: () => void) => { callbacks.push(callback) })
+    const wrapper = await mountPage()
+    await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[1]!.trigger('tap')
+    await wrapper.find('.v2-detail__sheet-input').setValue('正常回复甲')
+    await wrapper.find('.v2-detail__sheet-media-add').trigger('tap')
+    const choice = taro.chooseMedia.mock.calls[0]![0] as { success: (value: object) => void }
+    await wrapper.find('.v2-detail__sheet-post').trigger('tap')
+    await flushPromises()
+    expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(false)
+    expect(callbacks).toHaveLength(1)
+    expect(taro.pageScrollTo).not.toHaveBeenCalled()
+
+    // 成功关闭仍使该会话的延迟选图失效，允许定位不应重新允许旧附件。
+    choice.success({ tempFiles: [{ tempFilePath: 'tmp://late-after-success.png' }] })
+    await flushPromises()
+    expect(mediaApi.uploadMediaFile).not.toHaveBeenCalled()
+
+    if (next === '回复乙') {
+      await wrapper.findAll('.v2-detail__comment-foot .v2-detail__comment-act')[3]!.trigger('tap')
+      await wrapper.find('.v2-detail__sheet-input').setValue('乙的新草稿')
+    } else if (next === '独立评论') {
+      await wrapper.find('.v2-detail__replybar').trigger('tap')
+      await wrapper.find('.v2-detail__sheet-input').setValue('新的独立评论')
+    } else if (next === '页面卸载') {
+      wrapper.unmount()
+    }
+
+    callbacks[0]!()
+    if (next === '保持关闭') {
+      expect(taro.pageScrollTo).toHaveBeenCalledExactlyOnceWith({ selector: '#c-cm-a', duration: 300 })
+    } else {
+      expect(taro.pageScrollTo).not.toHaveBeenCalled()
+      if (next !== '页面卸载') {
+        expect(wrapper.find('.v2-detail__sheet-mask').exists()).toBe(true)
+        expect((wrapper.find('.v2-detail__sheet-input').element as HTMLTextAreaElement).value)
+          .toBe(next === '回复乙' ? '乙的新草稿' : '新的独立评论')
+      }
+    }
+    if (next !== '页面卸载') wrapper.unmount()
+  })
+})
+
 describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举报 交互', () => {
-  it('回复抽屉：匿名开关切换、字数计数、emoji 退格、@ 联想空格与超长/含空格不联想', async () => {
+  it('回复抽屉：只支持实名评论、字数计数、emoji 退格、@ 联想空格与超长/含空格不联想', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listFollows.mockResolvedValue({ items: [{ userId: 'u-2', handle: 'alice' }], nextCursor: null, hasMore: false })
     const wrapper = await mountPage()
@@ -3074,16 +3678,8 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
     // 打开抽屉（底部胶囊）
     await wrapper.find('.v2-detail__replybar').trigger('tap')
     await flushPromises()
-    const vm = wrapper.vm as unknown as { composerDraft: string; composerAnonymous: boolean }
-
-    // 匿名开关：点一下开、再点关
-    await wrapper.find('.v2-detail__anon-row').trigger('tap')
-    await flushPromises()
-    expect(vm.composerAnonymous).toBe(true)
-    expect(wrapper.find('.v2-detail__checkbox--on').exists()).toBe(true)
-    await wrapper.find('.v2-detail__anon-row').trigger('tap')
-    await flushPromises()
-    expect(vm.composerAnonymous).toBe(false)
+    const vm = wrapper.vm as unknown as { composerDraft: string }
+    expect(wrapper.find('.v2-detail__anon-row').exists()).toBe(false)
 
     // 字数计数：输入后实时显示 码点/1000
     vm.composerDraft = 'hi👍'
@@ -3114,6 +3710,24 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
     wrapper.unmount()
   })
 
+  it('明确选中的账号随提交上行，手打文本不产生提及', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFollows.mockResolvedValue({ items: [{ userId: 'u-2', handle: 'alice' }], hasMore: false })
+    contentApi.createComment.mockResolvedValue(comment('created', 'hello'))
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-detail__replybar').trigger('tap')
+    const vm = wrapper.vm as unknown as { composerDraft: string; submitComposer: () => Promise<void> }
+    vm.composerDraft = '@al'
+    await flushPromises()
+    await wrapper.find('.v2-detail__mention-suggest-row').trigger('tap')
+    vm.composerDraft += 'hello @alice'
+    await vm.submitComposer()
+    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', expect.objectContaining({
+      mentions: [{ userId: 'u-2', start: 0, end: 6 }],
+    }), expect.anything())
+    wrapper.unmount()
+  })
+
   it('回复抽屉：@ 选中补全前若草稿不含 @ 直接原样返回', async () => {
     contentApi.getContent.mockResolvedValue(content())
     const wrapper = await mountPage()
@@ -3130,7 +3744,7 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
 
   it('评论配图选择：上传中/失败遮罩、失败点重试、移除；9 张上限与上传中不再弹选图', async () => {
     contentApi.getContent.mockResolvedValue(content())
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-done' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-done', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     const wrapper = await mountPage()
     await flushPromises()
     const vm = wrapper.vm as unknown as {
@@ -3190,7 +3804,7 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
     expect(failed?.errorText).toContain('上传失败')
 
     // 失败格点重试 → 重新直传成功
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-retry' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-retry', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     vm.retryComposerMedia(failed!.key)
     await flushPromises()
     expect(vm.composerMedia.some((item) => item.mediaId === 'md-retry')).toBe(true)
@@ -3313,7 +3927,7 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
     // 批量解析成功
     contentApi.getMediaDownloadUrls.mockResolvedValueOnce({ urls: { 'md-1': { url: 'u1' } }, rejected: [] })
     await vm.resolveCommentMedia([{ id: 'c', mediaIds: ['md-1', 'md-2', 'md-3'] }])
-    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['md-1', 'md-2', 'md-3'])
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['md-1', 'md-2', 'md-3'], expect.objectContaining({ onImage: expect.any(Function) }))
     expect(vm.commentMediaUrls['md-1']).toBe('u1')
 
     // 批量端点不可用 → 逐条退化：md-1 已有链接跳过；md-2 失败置占位
@@ -3328,6 +3942,7 @@ describe('v2 内容详情页 · 回复抽屉 / 编辑器 / 媒体 / 分享 / 举
     let releaseA: (value: unknown) => void = () => undefined
     contentApi.getMediaDownloadUrl.mockImplementationOnce(() => new Promise((resolve) => { releaseA = resolve }))
     const slow = vm.resolveCommentMedia([{ id: 'c1', mediaIds: ['md-7'] }])
+    await flushPromises()
     contentApi.getMediaDownloadUrl.mockRejectedValueOnce(new Error('x'))
     await vm.resolveCommentMedia([{ id: 'c2', mediaIds: ['md-6'] }])
     releaseA({ url: 'u7' })
@@ -3606,6 +4221,370 @@ describe('v2 内容详情页 · 账号档案（用户处置卡）', () => {
     await flushPromises()
     expect(vm.userCardActions).toEqual([])
     expect(adminApi.adminBanUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 第十六轮（2026-11-22 实测）：通知"陈嘉树 评论了你的帖子"点进去必须定位到那一楼。
+ * 旧实现只按 contentId 进详情，评论在哪一行全靠用户自己找；找不到时也没有任何交代。
+ */
+describe('通知评论落点（第十六轮）', () => {
+  const reply = (id: string, parentId: string): Record<string, unknown> => ({
+    ...comment(id, '这是我那条回复'),
+    parentId,
+    rootId: parentId,
+    state: 'VISIBLE',
+    replyCount: 0,
+  })
+
+  it('命中顶层楼层：滚到 #c-<id> 并挂上高亮态', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'cm-9' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-1', '第一楼'), comment('cm-9', '陈嘉树这一楼')],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { anchorFocusedDomId: string; anchorMissing: boolean; anchorDeleted: boolean }
+
+    expect(taro.pageScrollTo).toHaveBeenCalledWith({ selector: '#c-cm-9', duration: 320 })
+    expect(vm.anchorFocusedDomId).toBe('c-cm-9')
+    expect(vm.anchorMissing).toBe(false)
+    expect(wrapper.find('.v2-detail__comment--anchored').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('滚动动画逐帧定时器：命中滚动容器时走手写缓动，卸载立即清掉 interval 不再改 scrollTop（I-8）', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'cm-9' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [comment('cm-9', '陈嘉树这一楼')],
+      nextCursor: null,
+      hasMore: false,
+    })
+
+    // 造一个可滚动的真实容器 + 目标节点：scrollToSelector 只在找到滚动祖先时走 animateScrollTop
+    const scroller = document.createElement('div')
+    scroller.style.overflowY = 'auto'
+    Object.defineProperty(scroller, 'clientHeight', { value: 300, configurable: true })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true })
+    let scrollTop = 0
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = value },
+      configurable: true,
+    })
+    const rectOf = (top: number, height: number): DOMRect => ({
+      top, height, bottom: top + height, left: 0, right: 0, width: 0, x: 0, y: top,
+      toJSON: () => ({}),
+    }) as DOMRect
+    scroller.getBoundingClientRect = () => rectOf(0, 300)
+    const target = document.createElement('div')
+    target.id = 'c-cm-9'
+    target.getBoundingClientRect = () => rectOf(500, 50)
+    scroller.appendChild(target)
+    document.body.appendChild(scroller)
+
+    const setSpy = vi.spyOn(window, 'setInterval')
+    const clearSpy = vi.spyOn(window, 'clearInterval')
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    const frameCall = setSpy.mock.calls.findIndex((call) => call[1] === 16)
+    expect(frameCall).toBeGreaterThanOrEqual(0)
+    const frameTimer = (setSpy.mock.results[frameCall]!.value as ReturnType<typeof setInterval>)
+    // 动画已开始写 scrollTop
+    expect(clearSpy).not.toHaveBeenCalledWith(frameTimer)
+
+    wrapper.unmount()
+    expect(clearSpy).toHaveBeenCalledWith(frameTimer)
+    const frozen = scrollTop
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    // 卸载后不再逐帧改写已失效页面的滚动位置
+    expect(scrollTop).toBe(frozen)
+    expect(taro.pageScrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ selector: '#c-cm-9' }))
+
+    setSpy.mockRestore()
+    clearSpy.mockRestore()
+    scroller.remove()
+  })
+
+  it('目标在第 2 页评论（首屏没有）：先静默补翻再定位，不误报已删除', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'cm-9' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments
+      .mockResolvedValueOnce({ items: [comment('cm-1', '第一楼')], nextCursor: 'cc-2', hasMore: true })
+      .mockResolvedValueOnce({ items: [comment('cm-9', '陈嘉树这一楼')], nextCursor: null, hasMore: false })
+    contentApi.getCommentContext.mockResolvedValue({ contentId: 'ct-1', rootCommentId: 'cm-9', targetCommentId: 'cm-9',
+      targetState: 'PUBLISHED', root: comment('cm-9', '陈嘉树这一楼'), items: [], hasOlder: false, hasNewer: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { anchorFocusedDomId: string; anchorMissing: boolean; comments: Array<{ id: string }> }
+
+    expect(contentApi.getCommentContext).toHaveBeenCalledWith('cm-9', {})
+    expect(vm.comments.map((item) => item.id)).not.toContain('cm-9')
+    expect(vm.anchorFocusedDomId).toBe('c-cm-9')
+    expect(vm.anchorMissing).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('目标不在首屏也不在楼中楼：明确提示已删除/不可见，不滚动也不静默', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'cm-404' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一楼')], nextCursor: null, hasMore: false })
+    contentApi.getCommentContext.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', 'gone', 404))
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { anchorMissing: boolean; anchorFocusedDomId: string }
+
+    expect(vm.anchorMissing).toBe(true)
+    expect(vm.anchorFocusedDomId).toBe('')
+    expect(taro.pageScrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ selector: '#c-cm-404' }))
+    expect(wrapper.find('.v2-detail__anchor-notice').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('深链回复及触底保留普通列表第一页和继续游标', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'target' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    const root = { ...comment('root', 'root'), replyCount: 30 }
+    const target = reply('target', 'root')
+    contentApi.listComments.mockResolvedValue({ items: [root], nextCursor: 'ordinary', hasMore: true })
+    contentApi.getCommentContext.mockResolvedValue({ contentId: 'ct-1', rootCommentId: 'root', targetCommentId: 'target',
+      targetState: 'PUBLISHED', root, items: [target], hasOlder: false, hasNewer: false })
+    contentApi.replyToComment.mockResolvedValue({ ...reply('posted', 'root'), body: '已发送' })
+    contentApi.listCommentReplies.mockResolvedValueOnce({ items: [reply('first', 'root')], nextCursor: 'normal-next', hasMore: true })
+      .mockResolvedValueOnce({ items: [reply('second', 'root')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openReplyToReply: (root: unknown, target: unknown) => void; composerDraft: string;
+      submitComposer: () => Promise<void>; toggleReplies: (r: unknown) => Promise<void>; loadMoreReplies: (r: unknown) => Promise<void> }
+    taro.useReachBottom.mock.lastCall?.[0]()
+    expect(contentApi.listComments).toHaveBeenCalledTimes(1)
+    vm.openReplyToReply(root, target)
+    vm.composerDraft = '已发送'
+    await vm.submitComposer()
+    await flushPromises()
+    expect(wrapper.text()).toContain('已发送')
+    await wrapper.findAll('.v2-detail__replies-toggle').find(el => el.text().includes('返回'))!.trigger('tap')
+    await vm.toggleReplies(root)
+    await vm.loadMoreReplies(root)
+    expect(contentApi.listCommentReplies.mock.calls).toEqual([['root', { limit: 20 }], ['root', { limit: 20, cursor: 'normal-next' }]])
+    wrapper.unmount()
+  })
+
+  it.each(['DELETED', 'FOLDED', '403', '404', 'NETWORK'])('续页得到 %s 后遵从当前可见性', async mode => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'target' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    const root = comment('root', '根楼旧正文')
+    contentApi.listComments.mockResolvedValue({ items: [root], nextCursor: 'ordinary', hasMore: true })
+    const first = { contentId: 'ct-1', rootCommentId: 'root', targetCommentId: 'target', targetState: 'PUBLISHED',
+      root, items: [{ ...reply('target', 'root'), body: '目标旧正文' }],
+      hasOlder: true, olderCursor: 'older', hasNewer: false }
+    contentApi.getCommentContext.mockResolvedValueOnce(first)
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain('目标旧正文')
+    if (mode === 'NETWORK') contentApi.getCommentContext.mockRejectedValueOnce(new Error('offline'))
+    else if (mode === '403' || mode === '404') {
+      contentApi.getCommentContext.mockRejectedValueOnce(apiError(mode === '403' ? 'ACCESS_DENIED' : 'RESOURCE_NOT_FOUND', '当前状态已变更', Number(mode)))
+    } else {
+      contentApi.getCommentContext.mockResolvedValueOnce({ ...first, root: { ...root, body: '根楼新正文' },
+        items: [], targetState: mode, hasOlder: false })
+        .mockResolvedValueOnce({ ...first, root: { ...root, body: '根楼新正文' }, targetState: mode,
+          items: [{ ...reply('target', 'root'), state: mode, body: '', author: undefined }] })
+    }
+    await wrapper.findAll('.v2-detail__replies-toggle').find(el => el.text().includes('较早'))!.trigger('tap')
+    await flushPromises()
+    if (mode === 'NETWORK') {
+      expect(wrapper.text()).toContain('目标旧正文')
+      contentApi.getCommentContext.mockResolvedValueOnce({ ...first, items: [], hasOlder: false })
+      await wrapper.find('.v2-detail__comments-error').trigger('tap')
+      await flushPromises()
+      expect(contentApi.getCommentContext).toHaveBeenLastCalledWith('target', { cursor: 'older' })
+      expect(wrapper.find('.v2-detail__comments-error').exists()).toBe(false)
+    } else {
+      if (mode === '403') expect(wrapper.text()).not.toContain('正文内容')
+      if (mode === 'DELETED' || mode === 'FOLDED') {
+        await wrapper.findAll('.v2-detail__replies-toggle').find(el => el.text().includes('返回'))!.trigger('tap')
+        expect(wrapper.text()).toContain('根楼新正文')
+      }
+      expect(wrapper.text()).not.toContain('目标旧正文')
+      expect(wrapper.text()).not.toContain('根楼旧正文')
+    }
+    wrapper.unmount()
+  })
+
+  it('续页 CONTENT_DELETED 410 撤下整帖、全部楼层及其图片链接', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'target' } } })
+    contentApi.getContent.mockResolvedValue(content({ body: '已展示原帖', mediaIds: ['main-photo'] }))
+    const root = comment('root', '已展示根楼')
+    const other = { ...comment('other', '另一楼'), mediaIds: ['other-photo'] }
+    contentApi.listComments.mockResolvedValue({ items: [root, other], nextCursor: null, hasMore: false })
+    contentApi.getMediaDownloadUrls.mockImplementation(async (ids: string[]) => ({
+      urls: Object.fromEntries(ids.map(id => [id, { url: 'https://school.invalid/' + id }])), rejected: [],
+    }))
+    contentApi.getCommentContext.mockResolvedValueOnce({ contentId: 'ct-1', rootCommentId: 'root', targetCommentId: 'target',
+      targetState: 'PUBLISHED', root, items: [reply('target', 'root')], hasOlder: true, olderCursor: 'older', hasNewer: false })
+      .mockRejectedValueOnce(apiError('CONTENT_DELETED', '原帖已删除', 410))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; comments: unknown[]; mediaViews: unknown[]; commentMediaUrls: Record<string,string> }
+    expect(wrapper.text()).toContain('已展示原帖')
+    expect(vm.mediaViews).toHaveLength(1)
+    expect(vm.comments).toHaveLength(2)
+    expect(vm.commentMediaUrls['other-photo']).toBeTruthy()
+    await wrapper.findAll('.v2-detail__replies-toggle').find(el => el.text().includes('较早'))!.trigger('tap')
+    await flushPromises()
+    expect(vm.state).toBe('empty')
+    expect(vm.comments).toEqual([])
+    expect(vm.mediaViews).toEqual([])
+    expect(vm.commentMediaUrls).toEqual({})
+    expect(wrapper.text()).not.toContain('已展示原帖')
+    wrapper.unmount()
+  })
+
+  it.each(['FOLDED', 'DELETED', 'PUBLISHED→FOLDED', 'PUBLISHED→FOLDED newer'])('目标为 %s 时保留安全占位和双向分页', async mode => {
+    const changed = mode.startsWith('PUBLISHED→FOLDED')
+    const changeOnNewer = mode.endsWith('newer')
+    const targetState = changed ? 'FOLDED' : mode
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'target' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    const root = comment('root', '当前根楼')
+    const target = { ...reply('target', 'root'), state: targetState, body: '', author: undefined }
+    const safe = { contentId: 'ct-1', rootCommentId: 'root', targetCommentId: 'target', targetState,
+      root, items: [target, { ...reply('near', 'root'), body: '安全邻居' }], newerCursor: 'newer', hasNewer: true, olderCursor: 'older', hasOlder: true }
+    const singleSide = { ...safe, items: [], hasOlder: false, hasNewer: false, newerCursor: null, olderCursor: null }
+    if (changed) {
+      contentApi.getCommentContext.mockResolvedValueOnce({ ...safe, targetState: 'PUBLISHED', items: [{ ...target, state: 'PUBLISHED', body: '过期的目标正文' }] })
+        .mockResolvedValueOnce(changeOnNewer ? { ...singleSide, hasNewer: true, newerCursor: 'further-newer' } : singleSide)
+    }
+    contentApi.getCommentContext.mockResolvedValueOnce(safe)
+      .mockResolvedValueOnce({ ...singleSide, items: [{ ...reply('older', 'root'), body: '早侧邻居' }] })
+      .mockResolvedValueOnce({ ...singleSide, items: [{ ...reply('newer', 'root'), body: '晚侧邻居' }] })
+    const wrapper = await mountPage()
+    const page = async (text: string) => {
+      const button = wrapper.findAll('.v2-detail__replies-toggle').find(el => el.text().includes(text))
+      expect(button).toBeDefined()
+      await button!.trigger('tap')
+      await flushPromises()
+    }
+    if (changed) {
+      expect(wrapper.text()).toContain('过期的目标正文')
+      await page(changeOnNewer ? '较新' : '较早')
+      expect(contentApi.getCommentContext).toHaveBeenLastCalledWith('target', {})
+      expect(wrapper.text()).not.toContain('过期的目标正文')
+    }
+    await page('较早')
+    expect(wrapper.find('#r-target').exists()).toBe(true)
+    expect(wrapper.text()).toContain('安全邻居')
+    await page('较新')
+    expect(wrapper.find('#r-target').exists()).toBe(true)
+    expect(wrapper.text()).toContain('早侧邻居')
+    expect(wrapper.text()).toContain('晚侧邻居')
+    wrapper.unmount()
+  })
+
+  it('切校同步清除已展示的帖子、楼层、草稿和图片链接，并按新学校重读', async () => {
+    contentApi.getContent.mockResolvedValueOnce(content({ body: '旧学校正文', mediaIds: ['post-photo'] }))
+    const oldRoot = { ...comment('root', '旧校楼层'), mediaIds: ['floor-photo'] }
+    contentApi.listComments.mockResolvedValueOnce({ items: [oldRoot], nextCursor: 'ordinary', hasMore: true })
+    contentApi.getMediaDownloadUrls.mockImplementation(async (ids: string[]) => ({
+      urls: Object.fromEntries(ids.map(id => [id, { url: 'https://school.invalid/' + id }])), rejected: [],
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { commentMediaUrls: Record<string,string>; mediaViews: {url:string}[];
+      comments: unknown[]; hasMoreComments: boolean; composerDraft: string }
+    expect(wrapper.text()).toContain('旧学校正文')
+    expect(vm.commentMediaUrls['floor-photo']).toContain('/floor-photo')
+    expect(vm.mediaViews[0].url).toContain('/post-photo')
+    vm.composerDraft = '旧校草稿'
+    const store = (await import('../../stores/session')).useSessionStore()
+    contentApi.getContent.mockResolvedValue(content({ body: '新校可读' }))
+    contentApi.listComments.mockResolvedValue(emptyComments())
+    store.markViewer({ id: 'new-viewer', tenantId: 'new-school' })
+    expect(vm.mediaViews).toEqual([])
+    expect(vm.commentMediaUrls).toEqual({})
+    expect(vm.comments).toEqual([])
+    expect(vm.hasMoreComments).toBe(false)
+    expect(vm.composerDraft).toBe('')
+    await flushPromises()
+    expect(wrapper.text()).toContain('新校可读')
+    expect(wrapper.text()).not.toContain('旧校楼层')
+    wrapper.unmount()
+    store.reset()
+  })
+
+  it.each([
+    ['getContent', '切校'], ['listComments', '切校'],
+    ['getContent', '卸载'], ['listComments', '卸载'],
+  ])('%s 首屏在 %s 后返回时不得回填或滚动', async (phase, action) => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'old-root' } } })
+    const oldContent = content({ body: '旧学校帖子' })
+    const oldComments = { items: [comment('old-root', '旧学校楼层')], nextCursor: null, hasMore: false }
+    let finish!: (value: unknown) => void
+    const pending = new Promise(resolve => { finish = resolve })
+    if (phase === 'getContent') contentApi.getContent.mockResolvedValueOnce(pending)
+    else contentApi.getContent.mockResolvedValueOnce(oldContent)
+    contentApi.getContent.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '新学校不可见', 404))
+    if (phase === 'listComments') contentApi.listComments.mockResolvedValueOnce(pending)
+    else contentApi.listComments.mockResolvedValue(oldComments)
+    const wrapper = await mountPage()
+    const store = (await import('../../stores/session')).useSessionStore()
+    if (action === '卸载') wrapper.unmount()
+    else store.markViewer({ id: 'new-viewer', tenantId: 'another-school' })
+    finish(phase === 'getContent' ? oldContent : oldComments)
+    await flushPromises()
+    expect(taro.pageScrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ selector: '#c-old-root' }))
+    if (action === '切校') {
+      expect(wrapper.text()).not.toContain('旧学校')
+      wrapper.unmount()
+      store.reset()
+    }
+  })
+
+  it.each(['切校', '卸载'])('%s期间返回的旧上下文不会滚动或显示旧楼层', async mode => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'late' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    let resolve!: (value: unknown) => void
+    contentApi.getCommentContext.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const wrapper = await mountPage()
+    const store = (await import('../../stores/session')).useSessionStore()
+    if (mode === '卸载') wrapper.unmount()
+    else store.markViewer({ id: 'other', tenantId: 'other-school' })
+    resolve({ contentId: 'ct-1', rootCommentId: 'root', targetCommentId: 'late', root: comment('root', '旧学校'),
+      items: [reply('late', 'root')], targetState: 'PUBLISHED', hasOlder: false, hasNewer: false })
+    await flushPromises()
+    expect(taro.pageScrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ selector: '#r-late' }))
+    if (mode === '切校') {
+      expect(wrapper.text()).not.toContain('旧学校')
+      wrapper.unmount()
+      store.reset()
+    }
+  })
+
+  it('目标是一条楼中楼回复：拉回该楼回复、展开并滚到 #r-<id>', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1', commentId: 'cm-10' } } })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '第一楼'), replyCount: 1 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({ items: [reply('cm-10', 'cm-1')], nextCursor: null, hasMore: false })
+    contentApi.getCommentContext.mockResolvedValue({ contentId: 'ct-1', rootCommentId: 'cm-7', targetCommentId: 'cm-10',
+      targetState: 'PUBLISHED', root: comment('cm-7', '第七楼'), items: [reply('cm-10', 'cm-7')], hasOlder: true,
+      olderCursor: 'older-21', hasNewer: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { anchorFocusedDomId: string; expandedReplies: Record<string, boolean>; anchorMissing: boolean }
+
+    expect(contentApi.getCommentContext).toHaveBeenCalledWith('cm-10', {})
+    expect(contentApi.listCommentReplies).not.toHaveBeenCalled()
+    expect(taro.pageScrollTo).toHaveBeenCalledWith({ selector: '#r-cm-10', duration: 320 })
+    expect(vm.anchorFocusedDomId).toBe('r-cm-10')
+    expect(vm.anchorMissing).toBe(false)
     wrapper.unmount()
   })
 })

@@ -11,6 +11,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -29,7 +30,7 @@ import org.jooq.Table;
 /**
  * {@code seller_follow}（V117）的 jOOQ 仓储。
  *
- * <p>uk_seller_follow_pair (follower_id, seller_id) 兜底幂等：重复关注 INSERT 撞唯一键，
+ * <p>uk_seller_follow_tenant_pair (tenant_id, follower_id, seller_id) 兜底幂等：重复关注 INSERT 撞唯一键，
  * 应用层按"返回已关注"收口。取关硬删行。
  */
 public final class JooqSellerFollowRepository implements SellerFollowRepository {
@@ -65,23 +66,25 @@ public final class JooqSellerFollowRepository implements SellerFollowRepository 
                 throw ex;
             }
             // 并发重复关注：取回已存在行
-            return find(followerId, sellerId)
+            return find(tenantId, followerId, sellerId)
                     .orElseThrow(() -> ex);
         }
     }
 
     @Override
-    public boolean remove(PublicId followerId, PublicId sellerId) {
+    public boolean remove(long tenantId, PublicId followerId, PublicId sellerId) {
         return dsl.deleteFrom(TABLE)
-                .where(FOLLOWER_ID.eq(bytes(followerId)))
+                .where(TENANT_ID.eq(tenantId))
+                .and(FOLLOWER_ID.eq(bytes(followerId)))
                 .and(SELLER_ID.eq(bytes(sellerId)))
                 .execute() > 0;
     }
 
     @Override
-    public Optional<Record> find(PublicId followerId, PublicId sellerId) {
+    public Optional<Record> find(long tenantId, PublicId followerId, PublicId sellerId) {
         return dsl.select().from(TABLE)
-                .where(FOLLOWER_ID.eq(bytes(followerId)))
+                .where(TENANT_ID.eq(tenantId))
+                .and(FOLLOWER_ID.eq(bytes(followerId)))
                 .and(SELLER_ID.eq(bytes(sellerId)))
                 .limit(1)
                 .fetchOptional()
@@ -128,6 +131,17 @@ public final class JooqSellerFollowRepository implements SellerFollowRepository 
                 row.get(TENANT_ID),
                 id(row.get(FOLLOWER_ID)),
                 id(row.get(SELLER_ID)),
-                instant(row.get(CREATED_AT)));
+                instant(row.get(CREATED_AT, Object.class)));
+    }
+
+    private static Instant instant(Object value) {
+        if (value instanceof LocalDateTime localDateTime) {
+            return CommerceValues.instant(localDateTime);
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            return CommerceValues.instant(timestamp.toLocalDateTime());
+        }
+        throw new IllegalStateException("seller_follow.created_at returned unsupported JDBC type: "
+                + (value == null ? "null" : value.getClass().getName()));
     }
 }

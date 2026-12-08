@@ -21,7 +21,6 @@ import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
 import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandCreditRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandMembershipEntitlementRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
@@ -73,17 +72,18 @@ final class V4CommercePortBundles {
                 new JooqStateMoveAudit(dsl),
                 new JooqOrderNumberAllocator(dsl, time),
                 time,
-                // V41 二手闲置批次端口：设置/权益/信用分用真库适配器；认证快照给"任意租户已认证"的
+                // 二手闲置端口：设置/权益用真库适配器；认证快照给"任意租户已认证"的
                 // IT 存根——交易链 IT 的发布用例本来就在认证放开的前提下构造。
                 new JooqSecondhandGlobalSettingRepository(dsl),
                 new JooqSecondhandMembershipEntitlementRepository(dsl),
                 (accountId, tenantId) -> new com.feige.v2.commerce.port.StudentVerificationSnapshotPort.Snapshot(
                         com.feige.v2.contracts.access.VerificationStatus.VERIFIED, tenantId, true),
-                 new JooqSecondhandCreditRepository(dsl),
                  new com.feige.v2.infrastructure.db.commerce.JooqSecondhandFeeSnapshotRepository(dsl),
                  new com.feige.v2.infrastructure.db.commerce.JooqSecondhandPayoutHoldSettingsRepository(dsl),
                  new com.feige.v2.infrastructure.db.commerce.JooqSecondhandPayoutHoldRepository(dsl),
                  // V177 卖家欠款台账（V179 起不再产生新行；风险准备金已于 V181 拆除）
-                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerDebtRepository(dsl));
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandSellerDebtRepository(dsl),
+                 new com.feige.v2.infrastructure.db.social.JooqConversationListingLinkPort(dsl),
+                 new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl)::requireAttachableImages);
     }
 }

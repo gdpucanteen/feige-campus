@@ -142,6 +142,28 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 .and(filteredBy(filter)), limit);
     }
 
+    @Override
+    public CursorPage<OperationAuditEntry> listByTarget(long tenantId, String targetType, PublicId targetId,
+                                                        PublicId cursor, int limit, AuditFilter filter) {
+        return page(keyset(cursor)
+                .and(TENANT_ID.eq(tenantId))
+                .and(TARGET_TYPE.eq(targetType))
+                .and(TARGET_ID.eq(targetId.value()))
+                .and(filteredBy(filter)), limit);
+    }
+
+    @Override
+    public CursorPage<OperationAuditEntry> listByTargetVisibleToPlatformAdmin(long actorTenantId, String targetType,
+                                                                              PublicId targetId, PublicId cursor,
+                                                                              int limit, AuditFilter filter) {
+        // 与按操作者查同一可见性：本人租户行 ∪ 平台级行（tenant_id IS NULL）。
+        return page(keyset(cursor)
+                .and(TENANT_ID.eq(actorTenantId).or(TENANT_ID.isNull()))
+                .and(TARGET_TYPE.eq(targetType))
+                .and(TARGET_ID.eq(targetId.value()))
+                .and(filteredBy(filter)), limit);
+    }
+
     /**
      * 全局单行配置历史：按动作码取行，不按租户/操作者收窄（可见性由调用层权限键负责，见端口 javadoc）。
      *

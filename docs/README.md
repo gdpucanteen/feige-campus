@@ -8,10 +8,15 @@
 
 | 文档 | 内容 | 维护约定 |
 |---|---|---|
+| [用户使用手册.md](./用户使用手册.md) | **C 端用户使用手册**：小程序/H5 全功能操作说明（账号/社区/发布/消息/二手/跑腿/钱包/成长权益/收藏举报/帮助 FAQ/状态与规则速查附录），界面用词与 app 内一致；含底栏、发布、订单等 mermaid 流程图 | 界面文案或功能调整时同步更新；变更记入文末变更记录 |
+| [管理员使用手册.md](./管理员使用手册.md) | **管理后台使用手册**：菜单树与权限、内容/用户/交易/运营/系统各视图的操作说明、「改了哪里、C 端哪里生效」、fail-closed 行为 | 管理台视图或配置语义变化时同步更新 |
 | [operations/V2-RELEASE-CHECKLIST.md](./operations/V2-RELEASE-CHECKLIST.md) | **V2 当前上线检查清单**：代码/契约/迁移门禁、能力开关、拓扑与凭据、停写观察窗口、恢复与告警证据；SKIP 不算 PASS | 每次切换前执行并归档命令、输出和时间戳 |
 | [operations/V2-OPERATIONS.md](./operations/V2-OPERATIONS.md) | **V2 专用**运维手册（按症状查）：426/401 混淆、拒绝式缓存、`CAPABILITY_NOT_CONFIGURED`、事件 `memory` 缺省、孤儿 durable_job、共用 `~/.m2`、CRLF 脚本、限流按调用方归集、交付面已知缺口登记表 | 每轮踩到新坑就加一条"症状 → 一步确认"，不写"重启试试" |
 | [operations/V2-RECOVERY-DRILL.md](./operations/V2-RECOVERY-DRILL.md) | **V2 专用**恢复演练：`node scripts/v2/recovery-drill.mjs` 的 MySQL 全量+PITR、Redis AOF、RabbitMQ 拓扑重建三段真演练，含变异检验与本轮实测输出 | 每次演练后把脚本输出归档到 `audit-evidence/w8/`；判据变化必须同时改脚本 |
-| [跑腿工程执行文档-2026-10-13.md](./跑腿工程执行文档-2026-10-13.md) | **跑腿专项执行文档 + §22 全模块审查/修复整合台账**：跑腿分阶段计划、状态机/责任矩阵，以及当前整改轮次的 P0/P1 看板与分模块验证读数 | 每完成一项 P0/P1 回填 §22.3 状态并附证据路径；读数须带命令与时点，非 staging 证据须注明 |
+| [校园跑腿优化计划与工程执行手册（2026-11-29）](./superpowers/plans/2026-11-29-campus-errand-optimization.md) | 本轮跑腿专项入口。产品规则、二手联动、PC 调度与配置、低代码装修、S0–S23 执行工序和放行验收在同一份文档内 | 按切片记录实际执行与证据，发布另依 V2 发布清单 |
+| [校园跑腿交接通知设计（2026-12-01）](./superpowers/specs/2026-12-01-campus-errand-handoff-notifications-design.md) | S20 交接要约/确认/撤回通知、交接级去重、现有骑手待办入口与验收边界设计 | 实现前由用户审阅确认；外部推送/staging/生产送达另验 |
+| [校园跑腿交接通知实施计划（2026-12-01）](./superpowers/plans/2026-12-01-campus-errand-handoff-notifications.md) | 交接通知与去重补片的 TDD 实施步骤、定向验证命令和证据要求 | 按任务记录实际 RED/GREEN 与隔离验证；不得把本地测试描述为外部推送送达 |
+| [跑腿工程执行文档-2026-10-13.md](./跑腿工程执行文档-2026-10-13.md) | 前一轮跑腿责任矩阵与 §22 全模块审查台账。供追溯既有实现和历史用例 | 本轮跑腿工作按 11 月 29 日手册执行。原 §22 跨模块台账保留其自身用途 |
 | [全模块PM深度审查与行业对标执行总册-2026-10-14.md](./全模块PM深度审查与行业对标执行总册-2026-10-14.md) | **全模块 PM 审查 · 行业对标 · 执行总册**：各板块成熟度、全局 P0/P1/P2 汇总、本轮已执行修复与验证记录 | 完成修复后回填第 10 章状态列并附 E3/E4 证据路径；未实测项保留在发布阻断清单 |
 | [architecture-v2/LOWCODE-EDITOR.md](./architecture-v2/LOWCODE-EDITOR.md) | **低代码页面编辑器（V3）**：能力总览、协议件与同步测试、画布/预览通道开发调试、已知边界与缺口台账（素材库列表/修订历史等需后端立项项） | 编辑器能力或协议消费方式变化时同步更新；缺口关闭后移出台账 |
 | [architecture-v2/REALTIME.md](./architecture-v2/REALTIME.md) | **V2 实时通道（WS）**：端点与子协议鉴权、帧协议与去重口径、客户端兜底策略、部署侧升级位配置；发送仍走 REST 幂等链路 | 帧协议/鉴权/部署路径变化时同步更新；staging 实测后回填验证记录 |
@@ -23,12 +28,15 @@
 | [operations/V2-LOWCODE-PUBLISH-SYNC.md](./operations/V2-LOWCODE-PUBLISH-SYNC.md) | **低代码装修发布 → 运行时同步验收**：schema 直查库无缓存 vs 页面皮肤/导航 10s TTL 的两条生效语义、runtime 前后对照、端上 `didShow` 判据与失败分诊 | 每次改低代码发布链路或缓存 TTL 时同步；真机/H5 视觉验收另行归档 |
 | [论坛工程执行文档-2026-10-13.md](./论坛工程执行文档-2026-10-13.md) | **论坛专项执行文档**：论坛分阶段计划与整改台账（与跑腿工程执行文档同系列） | 每完成一项整改回填状态并附证据路径 |
 | [匿名功能PM审查与工程执行文档-2026-11-01.md](./匿名功能PM审查与工程执行文档-2026-11-01.md) | **匿名发帖/评论专项**：现状盘点（匿名骨架已落地）、PM 审查决策（D1–D15）、QQ 式随机昵称+预设头像 persona 方案、治理联动（揭示→禁言/拉黑真实账号）与 P0–P5 分阶段执行计划 | 每完成一阶段回填 §7 状态并附证据路径；词池/头像 key 变更须同步 §3.2/§3.3 与契约枚举 |
+| [校园论坛产品与PC运营优化计划-2026-11-29.md](./校园论坛产品与PC运营优化计划-2026-11-29.md) | **校园论坛产品与 PC 运营优化计划**（2026-11-29 产品评审稿），涵盖普通浏览与发帖、回复和通知、作者自助、校园身份与申诉、单行热帖的采纳排期及学校运营 | 产品规划与源码走查，附学生端简约度、双校隔离与分阶段验收标准 |
+| [校园论坛V2工程执行手册-2026-11-29.md](./校园论坛V2工程执行手册-2026-11-29.md) | **校园论坛 V2 工程执行手册**：按批次安排投稿与回复、校园热帖、板块与通知、认证治理、零钱调账及校级运营交付 | 依章节分配工程工单，并逐批登记跨端验收和证据 |
+| [superpowers/plans/2026-12-02-task11-total-acceptance.md](./superpowers/plans/2026-12-02-task11-total-acceptance.md) | **Task 11 总验收执行清单**：学校动作准入、个人处分、论坛/交易在途状态、缓存与异步闭环的本地总验收 | 2026-12-03 本地可执行范围已签收；真实 provider、目标环境和恢复证据仍按发布清单补齐 |
 | [operations/V2-EXTERNAL-BLOCKERS.md](./operations/V2-EXTERNAL-BLOCKERS.md) | **V2 外部阻断项人工执行手册**（R-01/R-02/R-03/R-04/R-05/R-09/R-13）：需真实外部凭据或人工介入才能关闭的阻断项与处置步骤 | 每关闭一项回填状态与证据路径；新增外部依赖阻断时登记 |
 | [operations/ERRAND-V4-RELEASE-BASELINE.md](./operations/ERRAND-V4-RELEASE-BASELINE.md) | **跑腿履约 V4 发布基线**（Task 0.2，2026-09-29 冻结）：默认值与依赖约束、角色权限矩阵、手机号/定位/证据生命周期、验收用例与阻断清单 | 签字未完成前只能标"开发完成"，不得宣布生产就绪；配置或权限矩阵变化须回填并重新冻结 |
 | [operations/ERRAND-V4-RESCUE-RUNBOOK.md](./operations/ERRAND-V4-RESCUE-RUNBOOK.md) | **跑腿 V4 救援 Runbook**：后台人工处置手册（入口：管理后台「跑腿工作台」`/v2/errand`） | 处置入口或状态机变化时同步 |
 | [operations/ERRAND-V4-TRACEABILITY.md](./operations/ERRAND-V4-TRACEABILITY.md) | **跑腿 V4 需求覆盖矩阵**（E01–E12）：需求 → 实现/测试/证据映射 | 每关闭一条需求回填证据路径 |
 | [operations/ERRAND-V4-CODEBASE-INVENTORY.md](./operations/ERRAND-V4-CODEBASE-INVENTORY.md) | **跑腿 V4 代码盘点与变更地图**（Task 0.1）：端点/存储/契约/前端消费点位盘点 + R1–R10 风险登记 | 冻结时点快照；大重构后复核点位漂移 |
-| [operations/ERRAND-V4-FEE-SHARING-DESIGN.md](./operations/ERRAND-V4-FEE-SHARING-DESIGN.md) | **跑腿费用共担 · 资金模型设计**（草案 v1，2026-11-09）：三种出资模式、分摊算法、逐笔退款、后台 12 个旋钮的默认/范围/生效点/填错后果、V159 数据模型与 P0–P3 工期 | 待评审；评审通过后本文即 P0 实施依据，落地后回填"已生效"列 |
+| [operations/ERRAND-V4-FEE-SHARING-DESIGN.md](./operations/ERRAND-V4-FEE-SHARING-DESIGN.md) | 跑腿费收取规则。商品选择承担方、买家合票、卖家包邮首趟垫付、取货分界与终止补偿 | 按正文标记的已定规则及最后生效修订核对，尤其是 §4、§10–11、§12.25–12.27。运行状态需当轮验证 |
 | [FEIGE-CAMPUS-V2-MASTER-EXECUTION-PLAN.md](./FEIGE-CAMPUS-V2-MASTER-EXECUTION-PLAN.md) | **V2 全量重写主执行文档**（V2-MASTER-2026-09-18）：自述"唯一有效的工程执行基线"，收编架构评审/全量整改/P0 安全/页面构建器/发布门禁计划 | 2026-09-18 整理时点文档；分域现状以对应 V2 手册与执行文档为准，冲突时分域现行文档与代码优先 |
 | [operations/RELEASE-AND-ROLLBACK.md](./operations/RELEASE-AND-ROLLBACK.md) | **历史归档：旧应用发布手册**，不适用于 V2 | 不再维护；V2 只看上面三份 V2 手册 |
 | [operations/DATABASE-MIGRATIONS.md](./operations/DATABASE-MIGRATIONS.md) | **历史归档：旧应用迁移手册**，不适用于 V2 | V2 迁移以 `server-v2/feige-bootstrap/src/main/resources/db/migration/` 和 `check-v2-migrations.mjs` 为准 |
@@ -179,15 +187,21 @@
 
 `plans/`（实施计划草稿，完成状态以对应执行文档与代码为准）：
 
+- [2026-11-30-forum-reaction-adjustment-comment-pinning.md](./superpowers/plans/2026-11-30-forum-reaction-adjustment-comment-pinning.md)
 - [2026-09-24-v2-completion-plan.md](./superpowers/plans/2026-09-24-v2-completion-plan.md)
 - [2026-09-26-v2-production-closure.md](./superpowers/plans/2026-09-26-v2-production-closure.md)
 - [2026-09-27-v2-pm-closure.md](./superpowers/plans/2026-09-27-v2-pm-closure.md)
 - [2026-09-29-errand-fulfillment-v4-implementation.md](./superpowers/plans/2026-09-29-errand-fulfillment-v4-implementation.md)
 - [2026-10-01-campus-secondhand-v2-completion.md](./superpowers/plans/2026-10-01-campus-secondhand-v2-completion.md)
+- [2026-11-29-campus-secondhand-go-live.md](./superpowers/plans/2026-11-29-campus-secondhand-go-live.md)
+- [校园二手交易 V2 工程执行与验收手册](./superpowers/plans/2026-11-30-campus-secondhand-engineering-runbook.md)
+- [校园二手交易 V2 执行状态](./superpowers/plans/2026-11-30-campus-secondhand-execution-status.md)
 - [2026-10-01-lowcode-acceptance-remediation.md](./superpowers/plans/2026-10-01-lowcode-acceptance-remediation.md)
 
 `specs/`（设计规格草稿）：
 
+- [2026-11-30-forum-reaction-adjustment-comment-pinning-design.md](./superpowers/specs/2026-11-30-forum-reaction-adjustment-comment-pinning-design.md)
+- [校园二手 V2 需求追踪与缺口登记](./superpowers/specs/2026-11-30-campus-secondhand-traceability.md)
 - [2026-09-03-production-readiness-design.md](./superpowers/specs/2026-09-03-production-readiness-design.md)
 - [2026-09-24-v2-completion-design.md](./superpowers/specs/2026-09-24-v2-completion-design.md)
 - [2026-09-29-errand-blueprint-v4-design.md](./superpowers/specs/2026-09-29-errand-blueprint-v4-design.md)
@@ -213,3 +227,9 @@
 | 2026-10-24 | **索引收编**：92 份未登记文档全部入索引（§1 补跑腿 V4 四件套/论坛执行文档/外部阻断手册/主执行文档，新增 §1.1 架构治理 16 份，§2 补证据政策，§3 补 26 条历史快照与证据档案行，新增 §3.1 低代码平台系列 17 份，§6 列明 superpowers 与 research 明细）；新增 `scripts/v2/check-docs-index.mjs` 门禁（docs/ 下每份 `.md` 必须被本索引登记，防索引漂移）；`server-v2/AUDIT-REVIEW-2026-10-15.md` 按 2026-10-20 惯例迁入 `audit-findings/` 并加首行标注 |
 | 2026-11-01 | 新增《匿名功能PM审查与工程执行文档-2026-11-01.md》登记入 §1：匿名 persona（随机昵称+预设卡通头像）方案、跨帖防关联、治理联动与分阶段执行计划 |
 | 2026-11-01 | **匿名功能 V138/V139 落地**：kernel persona 三件套（随机昵称+16 头像）、`pseudonymForScope` 防跨帖关联、契约新增 anonymousName/anonymousAvatar/ownedByViewer、评论/通知/读侧全链 persona、admin 揭示面板一键禁言/拉黑、租户开关 `content.anonymousPostingEnabled`、指标 anonymous 标签；全量证据见该执行文档 §7 |
+| 2026-11-27 | 新增《用户使用手册.md》《管理员使用手册.md》登记入 §1：C 端全功能图文手册与管端手册（框架/内容治理/用户/跑腿/二手/交易资金/积分/支付配置已成文，运营装修与补漏视图两路梳理到位后补全） |
+| 2026-11-29 | 新增《校园跑腿优化计划与工程执行手册》登记入 §1：统一跑腿产品规则、二手联动、后台运营、低代码接入、S0–S23 切片和执行验收 |
+| 2026-11-29 | 新增《校园二手交易 V2 深度优化与上线实施计划》登记入 §6：架构适配评审、功能与安全差距、跨端实施任务、容量验证、外部阻断和上线评分判据 |
+| 2026-11-30 | 新增论坛展示表态数修正与评论置顶设计稿；帖子置顶复用现有能力，评论置顶按管理员优先且保留作者置顶回退 |
+| 2026-12-01 | 跑腿 S19 追加订单页隐藏期间定位心跳生命周期竞态补片及本地回归证据；真机后台定位仍标未验证 |
+| 2026-12-03 | Task 11 总验收本地闭环签收：仓库级 Integration Test 141 suites / 688 tests 全通过，V2 门禁与前端构建通过；更新证据归档和 SHA256 manifest，外部环境缺口继续单列 |

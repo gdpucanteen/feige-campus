@@ -46,15 +46,30 @@ public class V2AdminNavConfigController {
     public AdminNavConfigView update(@RequestBody @Valid AdminNavConfigUpdateRequest body,
                                      HttpServletRequest request) {
         var admin = V2AdminRequests.administrator(request);
+        // 旧管理端（尚未带 skinPolicy 的构建）保存底栏时不得把皮肤策略重置成默认：
+        // 缺省即沿用当前值，只有显式提交才改写。
+        var skinPolicy = body.skinPolicy() != null
+                ? body.skinPolicy()
+                : navConfig.current().config().skinPolicy();
         NavConfigService.NavConfig config = new NavConfigService.NavConfig(
                 body.items().stream()
                         .map(item -> new NavConfigService.NavItem(
                                 item.key(), item.label(), item.icon(), item.selectedIcon(),
                                 item.iconSize(), item.color(), item.selectedColor(),
-                                item.path(), Boolean.TRUE.equals(item.raised()), item.badge()))
+                                item.path(), Boolean.TRUE.equals(item.raised()), item.badge(),
+                                item.labelVisible(), item.labelFontSize(), item.slotWidth(),
+                                item.activeStyle(), item.activeBgColor(),
+                                item.activeBgOpacity(), item.activeBorderOpacity(), item.underlineWidth(),
+                                item.glowOpacity(), item.glowRadius(),
+                                item.idleOpacity(), item.idleStyle(), item.idleBgOpacity(),
+                                item.selectedIconSize(), item.idleBgColor(),
+                                item.badgeColor(), item.badgeSize(),
+                                item.activeBorderColor(), item.activeBorderWidth(),
+                                item.idleBorderColor(), item.idleBorderWidth(), item.idleBorderOpacity()))
                         .toList(),
                 body.backgroundColor(), body.color(), body.selectedColor(), body.height(),
-                body.borderStyle(), body.borderWidth(), body.borderColor(), body.borderLineStyle());
+                body.borderStyle(), body.borderWidth(), body.borderColor(), body.borderLineStyle(),
+                body.glass(), skinPolicy);
         // 更新返回的新版本号已含在 current() 的响应里，这里不需要单独持有。
         navConfig.update(config, body.expectedVersion(), body.reason(),
                 admin.actorId().value());
@@ -67,6 +82,8 @@ public class V2AdminNavConfigController {
                                      String color, String selectedColor, int height,
                                      String borderStyle, int borderWidth, String borderColor,
                                      String borderLineStyle,
+                                     NavConfigService.NavGlassStyle glass,
+                                     NavConfigService.NavSkinPolicy skinPolicy,
                                      long version, String reason, String updatedBy, Instant updatedAt) {
 
         static AdminNavConfigView from(NavConfigService.Resolved resolved, String reason, String updatedBy) {
@@ -80,6 +97,8 @@ public class V2AdminNavConfigController {
                     resolved.config().borderWidth(),
                     resolved.config().borderColor(),
                     resolved.config().borderLineStyle(),
+                    resolved.config().glass(),
+                    resolved.config().skinPolicy(),
                     resolved.version(),
                     reason,
                     updatedBy,
@@ -90,30 +109,58 @@ public class V2AdminNavConfigController {
     /** 契约 {@code NavItemConfig}。 */
     public record NavItemView(String key, String label, String icon, String selectedIcon,
                               Integer iconSize, String color, String selectedColor,
-                              String path, boolean raised, String badge) {
+                              String path, boolean raised, String badge,
+                              Boolean labelVisible, Integer labelFontSize, Integer slotWidth,
+                              String activeStyle, String activeBgColor,
+                              Integer activeBgOpacity, Integer activeBorderOpacity, Integer underlineWidth,
+                              Integer glowOpacity, Integer glowRadius,
+                              Integer idleOpacity, String idleStyle, Integer idleBgOpacity,
+                           Integer selectedIconSize, String idleBgColor,
+                String badgeColor, Integer badgeSize,
+                String activeBorderColor, Integer activeBorderWidth,
+                String idleBorderColor, Integer idleBorderWidth, Integer idleBorderOpacity) {
 
         static NavItemView from(NavConfigService.NavItem item) {
             return new NavItemView(item.key(), item.label(), item.icon(), item.selectedIcon(),
                     item.iconSize(), item.color(), item.selectedColor(),
                     item.path(), item.raised(),
-                    AdminStateVocabulary.emitOrOmit("NavItemConfig.badge", item.badge()));
+                    AdminStateVocabulary.emitOrOmit("NavItemConfig.badge", item.badge()),
+                    item.labelVisible(), item.labelFontSize(), item.slotWidth(),
+                    AdminStateVocabulary.emitOrOmit("NavItemConfig.activeStyle", item.activeStyle()),
+                    item.activeBgColor(), item.activeBgOpacity(), item.activeBorderOpacity(),
+                    item.underlineWidth(), item.glowOpacity(), item.glowRadius(), item.idleOpacity(),
+                    AdminStateVocabulary.emitOrOmit("NavItemConfig.idleStyle", item.idleStyle()), item.idleBgOpacity(),
+                    item.selectedIconSize(), item.idleBgColor(),
+                    item.badgeColor(), item.badgeSize(), item.activeBorderColor(), item.activeBorderWidth(),
+                    item.idleBorderColor(), item.idleBorderWidth(), item.idleBorderOpacity());
         }
     }
 
-    /** 契约 {@code AdminNavConfigUpdateRequest}（全量替换 + 乐观锁 + 理由；五个全局样式字段契约必填）。 */
+    /** 契约 {@code AdminNavConfigUpdateRequest}（全量替换 + 乐观锁 + 理由；全局样式字段契约必填）。 */
     public record AdminNavConfigUpdateRequest(
             @NotNull Long expectedVersion,
             @NotBlank @Size(min = 2, max = 200) String reason,
             @NotNull @Size(min = 1, max = NavConfigService.MAX_ITEMS) List<ItemUpdate> items,
             @NotNull String backgroundColor, @NotNull String color, @NotNull String selectedColor,
             @NotNull Integer height, @NotNull String borderStyle,
-            Integer borderWidth, String borderColor, String borderLineStyle) {
+            Integer borderWidth, String borderColor, String borderLineStyle,
+            NavConfigService.NavGlassStyle glass,
+            NavConfigService.NavSkinPolicy skinPolicy) {
 
         /** 契约 {@code NavItemConfig} 的写入形态。 */
         public record ItemUpdate(@NotNull String key, String label, @NotNull String icon,
                                  String selectedIcon, Integer iconSize, String color,
                                  String selectedColor, @NotNull String path,
-                                 Boolean raised, String badge) {
+                                 Boolean raised, String badge,
+                                 Boolean labelVisible, Integer labelFontSize, Integer slotWidth,
+                                 String activeStyle, String activeBgColor,
+                                 Integer activeBgOpacity, Integer activeBorderOpacity, Integer underlineWidth,
+                                 Integer glowOpacity, Integer glowRadius,
+                                 Integer idleOpacity, String idleStyle, Integer idleBgOpacity,
+                           Integer selectedIconSize, String idleBgColor,
+                String badgeColor, Integer badgeSize,
+                String activeBorderColor, Integer activeBorderWidth,
+                String idleBorderColor, Integer idleBorderWidth, Integer idleBorderOpacity) {
         }
     }
 }

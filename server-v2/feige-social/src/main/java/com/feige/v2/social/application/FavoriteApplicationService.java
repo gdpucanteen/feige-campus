@@ -214,6 +214,7 @@ public final class FavoriteApplicationService {
         CursorPage<Reaction> page = reactions.pageOfFolder(folderId, folder.ownerId(), cursor,
                 settings.get().clamp(limit, 100));
         List<FavoriteItemView> items = new ArrayList<>();
+        var reader = reactionService.readerFor(viewer);
         for (Reaction reaction : page.items()) {
             // 可见性闸门按目标类型分流（V65 批次扩到 LISTING）：评论条目 = 评论本体可见
             // （删除/举报折叠在仓储层已过滤，这里兜底）且其承载内容对夹主可读；内容条目 = 内容直读；
@@ -227,14 +228,24 @@ public final class FavoriteApplicationService {
                 continue;
             }
             PublicId contentGateId = reaction.targetId();
+            Comment comment = null;
             if (reaction.targetType() == ReactionTargetType.COMMENT) {
-                Comment comment = comments.findById(reaction.targetId())
-                        .filter(candidate -> candidate.status() == CommentStatus.VISIBLE)
+                comment = comments.findById(reaction.targetId())
+                        .filter(candidate -> candidate.status() == CommentStatus.VISIBLE && !candidate.anonymous())
                         .orElse(null);
                 if (comment == null) {
                     continue;
                 }
+                if (comment.parentId() != null && comments.findById(comment.rootId())
+                        .filter(root -> root.status() != CommentStatus.DELETED && !root.anonymous()).isEmpty()) continue;
                 contentGateId = comment.contentId();
+            }
+            try {
+                ReactionApplicationService.requireReadTarget(reader, contentGateId, comment);
+            } catch (com.feige.v2.contracts.access.SchoolActionDenied denied) {
+                items.add(new FavoriteItemView(reaction.reactionId(), folderId, reaction.targetType(),
+                        null, reaction.createdAt(), true));
+                continue;
             }
             if (!folderOwnerCanRead(viewer, contentGateId)) {
                 continue;

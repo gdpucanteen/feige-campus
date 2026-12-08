@@ -14,7 +14,9 @@ import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.notification.NotificationFact;
+import com.feige.v2.platform.notification.PlatformNotificationInboxService;
 import org.jooq.Field;
 import org.jooq.SQLDialect;
 import org.junit.jupiter.api.BeforeEach;
@@ -179,5 +181,30 @@ class JooqNotificationFactGatewayTest {
         assertThat(db.wherePart()).contains("`recipient_id` = ?").contains("`dedupe_key` = ?");
         assertThat(loaded.title()).isEqualTo("有人赞了你的内容");
         assertThat(loaded.masked()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Commerce 跑腿交接事实可从平台通知收件箱 TRADE 分类读取")
+    void handoffFactIsVisibleInTradeInboxCategory() {
+        NotificationFact handoff = new NotificationFact(notificationId, 7L, recipientId,
+                "handoff:" + notificationId.value(), "errand.handoff.offered", "骑手交接邀请",
+                "订单 ER-1 有新的交接邀请", null, false, "ERRAND_ORDER", targetId,
+                "evt-handoff", null, T0);
+        db.enqueueRows(ROW, row(handoff));
+        var inbox = new PlatformNotificationInboxService(gateway, TimeProvider.mutable(T0));
+
+        var page = inbox.page(recipientId, 7L, PlatformNotificationInboxService.CATEGORY_TRADE,
+                false, null, 20);
+
+        assertThat(db.wherePart()).contains("not like");
+        assertThat(page.items()).singleElement().satisfies(item -> {
+            assertThat(item.kind()).isEqualTo("errand.handoff.offered");
+            assertThat(item.targetType()).isEqualTo("ERRAND_ORDER");
+            assertThat(item.targetId()).isEqualTo(targetId);
+        });
+
+        inbox.markAllRead(recipientId, 7L, PlatformNotificationInboxService.CATEGORY_TRADE);
+        assertThat(db.last().normalised()).contains("like");
+        assertThat(List.of(db.lastBindings())).contains("errand.");
     }
 }

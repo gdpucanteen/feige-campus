@@ -16,7 +16,7 @@ describe('LowcodeFormButton', () => {
     expect(style).toContain('background: var(--feige-cta)')
     expect(style).toContain('color: var(--feige-on-cta)')
     expect(style).toContain('border-radius: var(--feige-radius-full)')
-    expect(style).toContain('font-size: calc(30rpx * var(--feige-font-scale, 1))')
+    expect(style).toContain('font-size: calc(calc(30 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     // 未指定 height/fontWeight 时不写入对应内联样式
     expect(style).not.toContain('height:')
     expect(style).not.toContain('font-weight:')
@@ -35,10 +35,19 @@ describe('LowcodeFormButton', () => {
     const style = wrapper.attributes('style')
     expect(style).toContain('background: rgb(0, 85, 255)')
     expect(style).toContain('color: rgb(0, 0, 0)')
-    expect(style).toContain('border-radius: 8rpx')
-    expect(style).toContain('font-size: calc(32rpx * var(--feige-font-scale, 1))')
+    expect(style).toContain('border-radius: calc(8 * var(--feige-rpx))')
+    expect(style).toContain('font-size: calc(calc(32 * var(--feige-rpx)) * var(--feige-font-scale, 1))')
     expect(style).toContain('font-weight: 700')
     expect(wrapper.text()).toBe('立即报名')
+  })
+
+  it('loading：aria-busy/aria-disabled 真值，文案保留且出现 spinner', () => {
+    const wrapper = mount(LowcodeFormButton, { props: { label: '保存隐私设置', loading: true } })
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.text()).toContain('保存隐私设置')
+    expect(wrapper.text()).toContain('◌')
+    expect(wrapper.classes()).toContain('lowcode-form-button--loading')
   })
 
   it('描边按钮：borderWidth>0 才写入边框；未指定不写内联边框', () => {

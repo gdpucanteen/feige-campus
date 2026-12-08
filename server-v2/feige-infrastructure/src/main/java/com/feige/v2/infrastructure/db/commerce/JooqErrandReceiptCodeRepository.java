@@ -111,6 +111,13 @@ public final class JooqErrandReceiptCodeRepository implements ErrandReceiptCodeR
     }
 
     @Override
+    public Optional<Status> status(long tenantId, PublicId orderId) {
+        return dsl.select(ATTEMPTS, MAX_ATTEMPTS, LOCKED_UNTIL, RESET_COUNT).from(CODE)
+                .where(TENANT_ID.eq(tenantId).and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid()))))
+                .fetchOptional(row -> new Status(row.value1(), row.value2(), instant(row.value3()), row.value4()));
+    }
+
+    @Override
     public boolean exists(long tenantId, PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
         Integer counted = dsl.selectCount()
@@ -166,11 +173,12 @@ public final class JooqErrandReceiptCodeRepository implements ErrandReceiptCodeR
 
     /** 重置：新哈希 + 计数清零 + 解锁 + reset_count 递增；旧哈希被覆盖（旧码即废）。 */
     @Override
-    public boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion, int maxAttempts,
+    public boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion, byte[] displayCiphertext, int maxAttempts,
                          Instant at, long expectVersion) {
         Objects.requireNonNull(orderId, "orderId");
         int affected = dsl.update(CODE)
                 .set(CODE_HASH, nextHash)
+                .set(CODE_CIPHERTEXT, displayCiphertext)
                 .set(CODE_SALT, saltVersion)
                 .set(MAX_ATTEMPTS, maxAttempts)
                 .set(ATTEMPTS, 0)

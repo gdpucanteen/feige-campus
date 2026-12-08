@@ -49,7 +49,7 @@ public class V2InviteController {
     @PostMapping("/me/code")
     public InviteCodeView ensureCode(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        return InviteCodeView.of(invites.ensureCode(actor.tenantId(), actor.actorId()));
+        return InviteCodeView.of(invites.ensureCode(actor));
     }
 
     /** 契约 {@code POST /api/v2/invites/redeem}：兑换同校邀请码；同码重复提交幂等返回首次结果。 */
@@ -57,7 +57,7 @@ public class V2InviteController {
     public RedeemResultView redeem(@RequestBody @Valid RedeemRequest body, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         InviteApplicationService.RedeemResult result =
-                invites.redeem(actor.tenantId(), actor.actorId(), body.code());
+                invites.redeem(actor, body.code());
         return new RedeemResultView(result.code(), result.inviterRewardPoints(), result.inviteeRewardPoints(),
                 result.alreadyRedeemed(), result.redeemedAt(), result.tierBonusPoints(), result.tiersAchieved());
     }

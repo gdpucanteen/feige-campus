@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>活动 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 8px; padding: 6px 0 12px; }
+  .nav__t { font-size: var(--t-h1); font-weight: 800; flex: 1; letter-spacing: -.5px; }
+
+  .days { display: flex; gap: 7px; margin-bottom: 12px; }
+  .day {
+    flex: 1; border-radius: 14px; background: #fff; padding: 7px 0 6px; text-align: center;
+    box-shadow: var(--sh-1); color: var(--ink-2); font-size: 10px;
+  }
+  .day b { display: block; font-size: 15px; font-weight: 800; color: var(--ink); margin-bottom: 1px; }
+  .day.on { background: var(--ink); color: #f4e3b0; box-shadow: 0 10px 20px rgba(26,26,26,.22); }
+  .day.on b { color: var(--brand); }
+
+  .feat {
+    position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--ink); color: #fff;
+    padding: 16px 16px 15px; margin-bottom: 14px; box-shadow: 0 14px 26px rgba(26,26,26,.22);
+  }
+  .feat__ring { position: absolute; right: -46px; top: -46px; width: 148px; height: 148px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #FFE07A, #F0B400); opacity: .9; }
+  .feat__ring2 { position: absolute; right: 26px; top: 44px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,212,59,.55); }
+  .feat__k { position: relative; font-size: 10px; font-weight: 800; color: var(--brand); letter-spacing: 1.4px; }
+  .feat__t { position: relative; font-size: 22px; font-weight: 800; letter-spacing: -.6px; margin: 5px 0 6px; }
+  .feat__m { position: relative; font-size: 11.5px; color: rgba(255,255,255,.62); }
+  .feat__row { position: relative; display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .feat__go { height: 34px; padding: 0 16px; border-radius: var(--r-pill); background: var(--brand); color: var(--ink); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; }
+  .feat__n { font-size: 10.5px; color: rgba(255,255,255,.55); }
+
+  .h { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 9px; }
+  .h__t { font-size: var(--t-h3); font-weight: 800; }
+  .h__m { font-size: 11px; color: #7a6a45; }
+
+  .act { display: flex; gap: 11px; padding: 11px; margin-bottom: 8px; align-items: flex-start; }
+  .date {
+    flex: 0 0 50px; border-radius: var(--r-md); background: var(--brand-mist); border: 1px solid #f0e2bb;
+    text-align: center; padding: 6px 0 7px;
+  }
+  .date b { display: block; font-size: 19px; font-weight: 800; color: #6b4b00; line-height: 1.05; }
+  .date span { font-size: 9.5px; color: #9a7a2e; }
+  .act__b { flex: 1; }
+  .act__t { font-size: 14px; font-weight: 700; letter-spacing: -.2px; }
+  .act__m { font-size: 10.5px; color: var(--ink-3); margin-top: 3px; }
+  .act__tags { display: flex; gap: 5px; margin-top: 7px; }
+  .tg { font-size: 9.5px; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+  .tg--on { background: #e8f7ee; color: #0f7a45; font-weight: 700; }
+  .tg--soon { background: #fff1de; color: #a8541a; font-weight: 700; }
+  .tg--free { background: var(--brand-soft); color: #6b4b00; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="nav">
+      <div class="nav__t">活动</div>
+      <div class="iconbtn"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></div>
+      <div class="iconbtn"><svg class="ic" viewBox="0 0 24 24" style="width:19px;height:19px"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg></div>
+    </div>
+
+    <div class="searchpill" style="margin-bottom:12px">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+      <span>搜活动、社团、讲座</span>
+    </div>
+
+    <div class="days">
+      <div class="day on"><b>01</b>今天</div>
+      <div class="day"><b>02</b>周三</div>
+      <div class="day"><b>03</b>周四</div>
+      <div class="day"><b>04</b>周五</div>
+      <div class="day"><b>05</b>周六</div>
+      <div class="day"><b>06</b>周日</div>
+    </div>
+
+    <div class="feat">
+      <div class="feat__ring"></div>
+      <div class="feat__ring2"></div>
+      <div class="feat__k">本周焦点</div>
+      <div class="feat__t">冬日校园市集</div>
+      <div class="feat__m">12.05 周六 14:00 · 中心广场 · 32 个摊位</div>
+      <div class="feat__row">
+        <span class="feat__go">我要报名</span>
+        <span class="feat__n">已报名 214 人</span>
+      </div>
+    </div>
+
+    <div class="h"><div class="h__t">最近的活动</div><div class="h__m">全部 12 ›</div></div>
+
+    <div class="card act">
+      <div class="date"><b>01</b><span>今天 19:00</span></div>
+      <div class="act__b">
+        <div class="act__t">期末复习经验分享会</div>
+        <div class="act__m">图书馆 3 楼报告厅 · 学生会学习部</div>
+        <div class="act__tags"><span class="tg tg--on">报名中</span><span class="tg tg--free">免费</span></div>
+      </div>
+    </div>
+
+    <div class="card act">
+      <div class="date"><b>02</b><span>周三 12:20</span></div>
+      <div class="act__b">
+        <div class="act__t">午间吉他角 · 第 6 期</div>
+        <div class="act__m">南门草坪 · 吉他社 · 可自带乐器</div>
+        <div class="act__tags"><span class="tg tg--on">报名中</span><span class="tg">限 30 人</span></div>
+      </div>
+    </div>
+
+    <div class="card act">
+      <div class="date"><b>04</b><span>周五 18:30</span></div>
+      <div class="act__b">
+        <div class="act__t">篮球友谊赛 · 计算机 vs 外语</div>
+        <div class="act__m">东区篮球场 · 体育部</div>
+        <div class="act__tags"><span class="tg tg--soon">即将开始</span><span class="tg tg--free">免费</span></div>
+      </div>
+    </div>
+
+    <div class="card act">
+      <div class="date"><b>08</b><span>周二 15:00</span></div>
+      <div class="act__b">
+        <div class="act__t">简历门诊：一对一修改</div>
+        <div class="act__m">就业中心 201 · 需提前预约时段</div>
+        <div class="act__tags"><span class="tg tg--on">报名中</span><span class="tg">限 12 人</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+      <i class="tab__badge">3</i>
+    </div>
+    <div class="tab tab--create">
+      <div class="create"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.6-4 4.6-6 8-6s6.4 2 8 6"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

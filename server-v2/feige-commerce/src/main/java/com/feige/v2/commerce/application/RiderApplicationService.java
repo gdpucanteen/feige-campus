@@ -3,6 +3,8 @@ package com.feige.v2.commerce.application;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -62,6 +64,12 @@ import com.feige.v2.kernel.time.TimeProvider;
  */
 public class RiderApplicationService {
 
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
+
     /**
      * 平台当前骑手条款版本。来源：部署配置 {@code feige.v2.errand.rider-terms-version}（bootstrap 装配，
      * 缺省 {@link CommerceConfiguration#DEFAULT_RIDER_TERMS_VERSION}）。
@@ -82,6 +90,13 @@ public class RiderApplicationService {
     private final DomainEventPublisher events;
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
+    private volatile com.feige.v2.kernel.tx.UnitOfWork unitOfWork =
+            com.feige.v2.kernel.tx.UnitOfWork.passthrough();
+
+    /** 材料审核事实与媒体行锁必须共享一个事务。 */
+    public void setUnitOfWork(com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+    }
 
     public RiderApplicationService(RiderProfileRepository profiles, RiderDocumentRepository documents,
                                    RiderEligibilityPort eligibility, ErrandOrderRepository orders,
@@ -186,9 +201,9 @@ public class RiderApplicationService {
     }
 
     /**
-     * 骑手收益看板（P1）：今日 / 近 7 天 / 近 30 天 / 累计（lifetime）四档的完结单量与收入合计。
+     * 骑手收益看板（P1）：今日 / 近 7 天 / 近 30 天 / 累计（lifetime）四档的完成单量与结算收入合计。
      * 口径 = 完结订单的 rider_income_minor 合计（结算事实）；未结算单计 0，不虚计未到账收益。
-     * 本人视角（actor 即骑手），无档案行也回零值桶——新骑手首屏不报错。
+     * 今日桶按本校配置时区的本地日界；本人视角（actor 即骑手），无档案行也回零值桶——新骑手首屏不报错。
      */
     public record EarningsView(EarningsBucketView today, EarningsBucketView week, EarningsBucketView month,
                                 EarningsBucketView lifetime) {
@@ -197,7 +212,10 @@ public class RiderApplicationService {
     public EarningsView myEarnings(ActiveTenant actor) {
         Objects.requireNonNull(actor, "actor");
         Instant now = time.now();
-        Instant todayStart = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+        ErrandCampusZoneService zones = campusZones;
+        ZoneId schoolZone = zones == null ? ZoneOffset.UTC
+                : ZoneId.of(zones.schoolPolicy(actor.tenantId()).timeZoneId());
+        Instant todayStart = now.atZone(schoolZone).toLocalDate().atStartOfDay(schoolZone).toInstant();
         return new EarningsView(
                 bucketOf(actor, todayStart),
                 bucketOf(actor, now.minus(Duration.ofDays(7))),
@@ -248,35 +266,43 @@ public class RiderApplicationService {
 
     // ------------------------------------------------------------------ 写
 
-    /**
-     * 提交骑手规则培训考试成绩（V91）：score &gt;= 80 才落 {@code training_passed_at}。
-     *
-     * <p>这是 {@link #submitDocuments} 的后端前置事实：未通过者连材料都递不进来。
-     * 已通过的档案再考一次是幂等空操作（仓储谓词 {@code training_passed_at IS NULL}），
-     * 返回既有通过时刻，不抛乐观锁冲突。
-     *
-     * @param score 考试成绩（0~100）
-     */
-    public TrainingExamResult submitTrainingExam(ActiveTenant actor, int score) {
+    /** 返回本版本题目 ID 与及格线。正确答案只存在于服务端策略中。 */
+    public TrainingExamCatalog trainingExamCatalog(ActiveTenant actor) {
         Objects.requireNonNull(actor, "actor");
-        Invariant.check(score >= 0 && score <= 100, ErrorCode.VALIDATION_FAILED,
-                "培训考试成绩必须在 0~100 之间，收到 " + score);
-        // 没有档案行先要求骑手自助建档（与 myProfile 同一 404 口径），不在这里顺手建。
-        requireProfile(actor, time.now());
-        if (score < 80) {
-            throw ErrorCode.VALIDATION_FAILED.of(
-                    "培训考试未通过（需 80 分及以上），当前 " + score + " 分，请重新学习后再考");
-        }
-        Instant now = time.now();
-        boolean firstPass = profiles.markTrainingPassed(actor.tenantId(), actor.actorId(), now);
-        Instant passedAt = firstPass ? now
-                : profiles.findTrainingPassedAt(actor.tenantId(), actor.actorId())
-                        .orElse(now);
-        return new TrainingExamResult(true, passedAt);
+        requireAction(actor, com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_TRAINING_READ);
+        return new TrainingExamCatalog(RiderTrainingExamPolicy.CURRENT_VERSION, RiderTrainingExamPolicy.PASS_SCORE,
+                profiles.findTrainingPassedAt(actor.tenantId(), actor.actorId()).isPresent(),
+                RiderTrainingExamPolicy.questionIds());
     }
 
-    /** 培训考试提交结果：passed 恒为 true（未达线直接抛业务异常），passedAt 为通过时刻。 */
-    public record TrainingExamResult(boolean passed, Instant passedAt) {
+    /** 服务端按版本化题库核分；请求体没有客户端成绩字段。 */
+    public TrainingExamResult submitTrainingExam(ActiveTenant actor, String examVersion,
+                                                List<TrainingExamAnswer> answers) {
+        Objects.requireNonNull(actor, "actor");
+        requireAction(actor, com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_TRAINING_SUBMIT);
+        RiderTrainingExamPolicy.Grade grade = RiderTrainingExamPolicy.grade(examVersion, answers);
+        Instant now = time.now();
+        // 首次考试发生在提交材料之前。有效作答可建立最小待审档案承载服务端判分事实；
+        // 不设置服务区域、上线状态或已接受条款，后续仍由本人提交材料并明确同意条款。
+        ensureProfileForTrainingAttempt(actor, now);
+        boolean passed = grade.score() >= RiderTrainingExamPolicy.PASS_SCORE;
+        Instant passedAt = profiles.recordTrainingAttempt(actor.tenantId(), actor.actorId(), examVersion,
+                        grade.score(), grade.answerFactsJson(), now, passed)
+                .orElse(null);
+        return new TrainingExamResult(passed, grade.score(), grade.correctCount(), examVersion, passedAt);
+    }
+
+    public record TrainingExamAnswer(String questionId, int selectedOption) {
+    }
+
+    public record TrainingExamCatalog(String examVersion, int passScore, boolean passed, List<String> questionIds) {
+        public TrainingExamCatalog {
+            questionIds = List.copyOf(questionIds);
+        }
+    }
+
+    public record TrainingExamResult(boolean passed, int score, int correctCount, String examVersion,
+                                     Instant passedAt) {
     }
 
     /**
@@ -290,6 +316,7 @@ public class RiderApplicationService {
     public RiderProfileView updateMyProfile(ActiveTenant actor, UpdateRiderProfile command) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        requireAction(actor, com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_APPLY);
         Instant now = time.now();
         boolean online = command.online() != null && command.online();
         Optional<RiderProfile> current = profiles.findByRider(actor.tenantId(), actor.actorId());
@@ -330,6 +357,11 @@ public class RiderApplicationService {
     public EligibilityView submitDocuments(ActiveTenant actor, SubmitDocuments command) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> submitDocumentsInTransaction(actor, command));
+    }
+
+    private EligibilityView submitDocumentsInTransaction(ActiveTenant actor, SubmitDocuments command) {
+        requireAction(actor, com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_APPLY);
         // V91 后端硬闸：未通过骑手规则培训考试（training_passed_at IS NULL）直接拒绝——
         // 前端 storage 只是体验优化，这一列才是最终闸。先于条款版本/材料写入判定。
         if (profiles.findTrainingPassedAt(actor.tenantId(), actor.actorId()).isEmpty()) {
@@ -358,6 +390,10 @@ public class RiderApplicationService {
             }
         });
         return myEligibility(actor);
+    }
+
+    private void requireAction(ActiveTenant actor, com.feige.v2.contracts.access.BusinessAction action) {
+        if (actionDecisions != null) actionDecisions.require(actor, null, null, action);
     }
 
     /**
@@ -404,6 +440,8 @@ public class RiderApplicationService {
         RiderProfile profile = requireRiderProfile(admin.tenantId(), riderId);
         Invariant.check(!profile.qualification().approved(), ErrorCode.CONFLICT,
                 "骑手已审批，不可重复审批: " + riderId);
+        requireAction(ActiveTenant.of(profile.tenantId(), profile.riderId()),
+                com.feige.v2.contracts.access.BusinessAction.ERRAND_RIDER_APPLY);
         if (!profiles.setApproval(admin.tenantId(), riderId, admin.actorId(), now, profile.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("骑手档案已被并发修改（或刚被审批），请重读后重试: "
                     + riderId);
@@ -702,6 +740,16 @@ public class RiderApplicationService {
     private RiderProfile requireProfile(ActiveTenant actor, Instant now) {
         return profiles.findByRider(actor.tenantId(), actor.actorId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("尚未创建骑手档案: " + actor.actorId()));
+    }
+
+    private void ensureProfileForTrainingAttempt(ActiveTenant actor, Instant now) {
+        if (profiles.findByRider(actor.tenantId(), actor.actorId()).isPresent()) return;
+        RiderSelfService draft = RiderSelfService.enroll(actor.actorId(), actor.tenantId(), List.of(), null,
+                false, null, now);
+        if (!profiles.insert(draft)) {
+            // 首次考试与同账号另一条建档请求并发时，只有一个 INSERT 获胜；不能以空档案或跨校行继续。
+            requireProfile(actor, now);
+        }
     }
 
     private void casOrConflict(RiderProfile profile, RiderSelfService next, Instant now,

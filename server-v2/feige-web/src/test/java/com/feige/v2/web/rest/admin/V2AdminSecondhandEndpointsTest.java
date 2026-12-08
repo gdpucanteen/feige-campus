@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,11 +29,19 @@ import org.mockito.Mockito;
 import com.feige.v2.commerce.application.SecondhandListingReviewApplicationService;
 import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.application.SecondhandSettingsApplicationService;
+import com.feige.v2.commerce.application.SecondhandSellerCountPreviewService;
+import com.feige.v2.commerce.application.SecondhandLegacyNoticePolicyService;
 import com.feige.v2.commerce.application.SecondhandUserProfileApplicationService;
+import com.feige.v2.commerce.domain.policy.SecondhandSearchAliases;
+import com.feige.v2.commerce.domain.policy.SecondhandHomeDisplay;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.SecondhandAdminProfileReadPort;
-import com.feige.v2.commerce.port.SecondhandCreditRepository;
+
+// 2026-11-27 staging 冒烟回归锁：standalone MockMvc 不挂 validator，@Valid 从不执行——
+// 排序请求体把 @NotBlank 标在 List<String> 上（HV000030 恒 500）的缺陷，27 个 HTTP 用例全绿。
+// 回归锁直接对准请求体注解，让"注解用错类型"在单测层就爆炸。
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
@@ -41,6 +51,7 @@ import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository;
 import com.feige.v2.commerce.port.SecondhandUserDirectoryPort;
 import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.TenantApplicationService;
@@ -51,6 +62,7 @@ import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.platform.operation.AdminAuditService;
 
 /**
@@ -75,26 +87,181 @@ class V2AdminSecondhandEndpointsTest {
             mock(SecondhandPolicyApplicationService.class);
     private final SecondhandSettingsApplicationService settingsService =
             mock(SecondhandSettingsApplicationService.class);
+    private final SecondhandSellerCountPreviewService sellerCountPreview =
+            mock(SecondhandSellerCountPreviewService.class);
+    private final SecondhandLegacyNoticePolicyService legacyNoticePolicies =
+            mock(SecondhandLegacyNoticePolicyService.class);
     private final TimeProvider time = TimeProvider.fixed(T0);
+    private final RecordingUnitOfWork unitOfWork = new RecordingUnitOfWork();
 
     private org.springframework.test.web.servlet.MockMvc reviewMvc;
     private org.springframework.test.web.servlet.MockMvc settingsMvc;
 
     @BeforeEach
     void setUp() {
-        Mockito.reset(listings, reviewService, commentService, authors, adminAudit, policy, settingsService);
+        Mockito.reset(listings, reviewService, commentService, authors, adminAudit, policy, settingsService,
+                sellerCountPreview,
+                legacyNoticePolicies);
         // 作者快照桩:审核回执要过 AuthorSnapshotPublic.verification 出参闸。
         // 该格自 2026-10-12 起是**可选格**(契约 required 只剩 authorId),读不到时就整键缺席——
         // 不再像从前那样 fail-closed 成 500。这里始终桩一份 VERIFIED 快照,是为了固定住"有值"那半边。
         when(authors.findAuthor(any())).thenReturn(java.util.Optional.of(new AuthorSnapshot(
                 PublicId.random(), "卖家甲", TENANT,
                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false)));
+        when(reviewService.lowPriceReview(any(), any())).thenReturn(java.util.Optional.empty());
         TenantApplicationService tenants = V2AdminEndpointHarness.tenants();
         reviewMvc = V2AdminEndpointHarness.mvc(
-                new V2AdminSecondhandReviewController(reviewService, commentService, authors, adminAudit), tenants);
+                new V2AdminSecondhandReviewController(reviewService, commentService, authors, adminAudit, unitOfWork), tenants);
         settingsMvc = V2AdminEndpointHarness.mvc(
-                new V2AdminSecondhandSettingsController(policy, settingsService, payoutHolds(),
-                        tradeTimings(), tradeNodes(), adminAudit, time), tenants);
+                new V2AdminSecondhandSettingsController(policy, settingsService, sellerCountPreview, payoutHolds(),
+                        tradeTimings(), tradeNodes(), legacyNoticePolicies, adminAudit, time, unitOfWork), tenants);
+    }
+
+    @Test
+    void feeSnapshotsExposeFrozenCampaignDiscountAndKeepLegacyRowsCompatible() throws Exception {
+        var discounted = new SecondhandFeeSnapshot(TENANT, PublicId.random(), Money.ofCnyMinor(1000),
+                Money.ofCnyMinor(200), Money.ofCnyMinor(100), Money.ofCnyMinor(700), Money.ofCnyMinor(900),
+                Money.ofCnyMinor(300), Money.ZERO_CNY, T0, null, null, null, Money.ofCnyMinor(500), "move-out", 7);
+        var legacy = new SecondhandFeeSnapshot(TENANT, PublicId.random(), Money.ofCnyMinor(1000),
+                Money.ofCnyMinor(200), Money.ofCnyMinor(100), Money.ofCnyMinor(1200), Money.ofCnyMinor(900),
+                Money.ofCnyMinor(300), T0);
+        when(reviewService.feeSnapshotPage(eq(TENANT), isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(discounted, legacy), null, false));
+        when(reviewService.feeSnapshotPlatformRevenueTotal(TENANT)).thenReturn(600L);
+
+        reviewMvc.perform(get("/api/v2/admin/secondhand/fee-snapshots")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].buyerTotalMinor").value(700))
+                .andExpect(jsonPath("$.items[0].subsidyDiscountMinor").value(500))
+                .andExpect(jsonPath("$.items[0].subsidyCampaignKey").value("move-out"))
+                .andExpect(jsonPath("$.items[0].subsidySettingsRevision").value(7))
+                .andExpect(jsonPath("$.items[0].channelFeeEstimate").doesNotExist())
+                .andExpect(jsonPath("$.items[1].subsidyDiscountMinor").value(0))
+                .andExpect(jsonPath("$.items[1].subsidyCampaignKey").doesNotExist())
+                .andExpect(jsonPath("$.items[1].subsidySettingsRevision").value(0))
+                .andExpect(jsonPath("$.platformRevenueTotalMinor").value(600));
+    }
+
+    @Test
+    void channelFeePreviewCalculatesUnsavedRuleWithoutWrites() throws Exception {
+        settingsMvc.perform(post("/api/v2/admin/secondhand/settings/channel-fee-preview")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(channelFeePreviewBody(50, 10)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currency").value("CNY"))
+                .andExpect(jsonPath("$.buyerServiceFeeMinor").value(0))
+                .andExpect(jsonPath("$.sellerCommissionMinor").value(50))
+                .andExpect(jsonPath("$.channelCostMinor").value(60))
+                .andExpect(jsonPath("$.buyerShareMinor").value(12))
+                .andExpect(jsonPath("$.sellerShareMinor").value(18))
+                .andExpect(jsonPath("$.platformShareMinor").value(30))
+                .andExpect(jsonPath("$.buyerChargeMinor").value(10_512))
+                .andExpect(jsonPath("$.sellerReceivesMinor").value(9_932))
+                .andExpect(jsonPath("$.platformMarginMinor").value(20));
+        verifyNoInteractions(settingsService, adminAudit);
+        org.junit.jupiter.api.Assertions.assertEquals(0, unitOfWork.calls);
+    }
+
+    @Test
+    void channelFeePreviewRejectsBelowMarginAndInvalidShares() throws Exception {
+        String path = "/api/v2/admin/secondhand/settings/channel-fee-preview";
+        settingsMvc.perform(post(path).header("Authorization", "Bearer admin-token")
+                        .contentType("application/json").content(channelFeePreviewBody(50, 21)))
+                .andExpect(status().isConflict());
+        settingsMvc.perform(post(path).header("Authorization", "Bearer admin-token")
+                        .contentType("application/json").content(channelFeePreviewBody(49, 10)))
+                .andExpect(status().isBadRequest());
+        settingsMvc.perform(post(path).header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(channelFeePreviewBody(50, 10).replace("\"CNY\"", "\"USD\"")))
+                .andExpect(status().isBadRequest());
+        settingsMvc.perform(post(path).header("Authorization", "Bearer student-token")
+                        .contentType("application/json").content(channelFeePreviewBody(50, 10)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(settingsService, adminAudit);
+    }
+
+    private static String channelFeePreviewBody(int platformPercent, int minimumMargin) {
+        return """
+                {"itemAmountMinor":10000,"errandFeeMinor":500,"currency":"CNY","member":true,"channel":"WECHAT",
+                 "feePolicy":{"buyerServiceFeeBps":200,"sellerCommissionBps":100,
+                   "memberServiceFeeDiscountBps":10000,"memberCommissionDiscountBps":5000,
+                   "channelFeeRules":[{"channel":"WECHAT","enabled":false,"rateBps":0,
+                     "feeBasis":"FINAL_BUYER_CHARGE","fixedCostMinor":60,"buyerShareBps":2000,
+                     "sellerShareBps":3000,"platformShareBps":%d,"minimumPlatformMarginMinor":%d}]}}
+                """.formatted(platformPercent * 100, minimumMargin);
+    }
+
+    @Test
+    void settingsAuditRunsInsideSameTransactionAsWrite() throws Exception {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            org.junit.jupiter.api.Assertions.assertTrue(unitOfWork.active,
+                    "审计必须与配置保存共享事务边界");
+            return null;
+        }).when(adminAudit).record(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/payout-hold")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-payout-hold-atomicity")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"holdDays\":3,\"expectedVersion\":0,\"reason\":\"配置与审计同时提交\"}"))
+                .andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(1, unitOfWork.calls);
+    }
+
+    @Test
+    void otherSettingsWritesShareTransactionWithAudit() throws Exception {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            org.junit.jupiter.api.Assertions.assertTrue(unitOfWork.active,
+                    "每种设置写入的审计都必须共享事务边界");
+            return null;
+        }).when(adminAudit).record(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        var defaults = SecondhandGlobalSettings.defaults();
+        when(settingsService.save(eq(TENANT), any(), any(), eq(0), any()))
+                .thenReturn(Optional.of(new SecondhandSettingsApplicationService.Saved(
+                        1, defaults, PublicId.random(), T0)));
+        when(settingsService.find(TENANT)).thenReturn(Optional.of(
+                new SecondhandSettingsApplicationService.Saved(1, defaults, PublicId.random(), T0)));
+        when(legacyNoticePolicies.versioned(TENANT)).thenReturn(
+                new SecondhandLegacyNoticePolicyService.Versioned(
+                        com.feige.v2.commerce.domain.policy.SecondhandLegacyNoticePolicy.DEFAULTS, 0, false));
+        when(legacyNoticePolicies.save(eq(TENANT), any(), any(), any(), eq(0L))).thenReturn(
+                new SecondhandLegacyNoticePolicyService.Versioned(
+                        com.feige.v2.commerce.domain.policy.SecondhandLegacyNoticePolicy.DEFAULTS, 1, true));
+
+        String[][] writes = {
+                {"settings", settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")},
+                {"trade-timing", "{\"offerTtlHours\":12,\"acceptedTtlHours\":2,\"expectedVersion\":0,\"reason\":\"调整议价时限\"}"},
+                {"trade-nodes", "{\"autoReleaseGraceDays\":2,\"evidenceHours\":24,\"giftClaimHours\":24,\"expectedVersion\":0,\"reason\":\"调整交易时限\"}"},
+                {"legacy-anonymous-notice-policy", "{\"enabled\":true,\"reminderIntervalHours\":168,\"maxReminderCount\":3,\"responseWindowDays\":30,\"overdueAction\":\"KEEP_PRIVATE\",\"expectedVersion\":0,\"reason\":\"调整提醒策略\"}"}
+        };
+        for (String[] write : writes) {
+            settingsMvc.perform(put("/api/v2/admin/secondhand/" + write[0])
+                            .header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", "sh-atomicity-" + write[0])
+                            .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                            .content(write[1]))
+                    .andExpect(status().isOk());
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(writes.length, unitOfWork.calls);
+    }
+
+    private static final class RecordingUnitOfWork implements UnitOfWork {
+        private boolean active;
+        private int calls;
+
+        @Override
+        public <T> T inTransaction(java.util.function.Supplier<T> action) {
+            calls++;
+            active = true;
+            try {
+                return action.get();
+            } finally {
+                active = false;
+            }
+        }
     }
 
     private SecondhandListing listing(SecondhandListing.State state) {
@@ -117,6 +284,49 @@ class V2AdminSecondhandEndpointsTest {
     }
 
     // ------------------------------------------------------------------ 审核队列
+
+    @Test
+    void takedownPassesListingVersionAndAuditsReplayInsideTheTransaction() throws Exception {
+        SecondhandListing before = listing(SecondhandListing.State.ON_SALE);
+        SecondhandListing after = before.takeDown(T0);
+        String reason = "核实为平台禁售物品";
+        var command = new SecondhandListingReviewApplicationService.AdminDelistCommand(
+                TENANT, before.listingId(), reason, before.version());
+        var key = IdempotencyKey.of("sh-takedown-http");
+        when(reviewService.adminDelist(any(), eq(command), eq(key))).thenAnswer(invocation -> {
+            org.junit.jupiter.api.Assertions.assertTrue(unitOfWork.active);
+            return new SecondhandListingReviewApplicationService.TakedownResult(
+                    after, unitOfWork.calls == 1 ? before.state() : null);
+        });
+        Mockito.doAnswer(invocation -> {
+            org.junit.jupiter.api.Assertions.assertTrue(unitOfWork.active);
+            return null;
+        }).when(adminAudit).record(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+
+        String path = "/api/v2/admin/secondhand/listings/" + before.listingId().value() + "/takedown";
+        String body = """
+                {"reason":"  %s  ","expectedVersion":%d}
+                """.formatted(reason, before.version());
+        reviewMvc.perform(post(path).header("Authorization", "Bearer admin-token")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isBadRequest());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            reviewMvc.perform(post(path).header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", key.value())
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.state").value("REMOVED"))
+                    .andExpect(jsonPath("$.version").value(after.version()))
+                    .andExpect(jsonPath("$.takedownAt").value(T0.toString()));
+        }
+        verify(reviewService, Mockito.times(2)).adminDelist(any(), eq(command), eq(key));
+        verify(adminAudit).record(any(), eq(AdminAuditService.SensitiveAction.SECONDHAND_LISTING_REVIEW),
+                eq("secondhand_listing"), eq(before.listingId()), eq(reason), eq(before.listingId().value()),
+                eq("state=ON_SALE"), eq("state=REMOVED,takedownAt=" + T0), any(), any());
+        verify(adminAudit).record(any(), eq(AdminAuditService.SensitiveAction.SECONDHAND_LISTING_REVIEW),
+                eq("secondhand_listing"), eq(before.listingId()), eq(reason), eq(before.listingId().value()),
+                eq("state=REMOVED"), eq("state=REMOVED,takedownAt=" + T0 + ",outcome=REPLAYED"), any(), any());
+    }
 
     @Test
     @DisplayName("GET 队列默认 REVIEWING:行形状含匿名标记与状态")
@@ -182,7 +392,12 @@ class V2AdminSecondhandEndpointsTest {
     @DisplayName("GET 商品详情:全字段 + 留言首屏（留言只回 PUBLISHED，匿名不掩码）")
     void listingDetailReturnsFieldsAndComments() throws Exception {
         PublicId listingId = PublicId.random();
-        SecondhandListing target = listing(SecondhandListing.State.REMOVED);
+        var disclosure = new SecondhandListing.CategoryDisclosure("BOOKS", 2, List.of(
+                new SecondhandListing.DisclosureAnswer("PAGES", "缺第 31 页", List.of(0), "页码完整度", "缺第 31 页")));
+        var target = new SecondhandListing(listingId, TENANT, PublicId.random(), "审核队列商品", "描述",
+                SecondhandListing.ConditionLevel.GOOD, Money.ofCnyMinor(2_500L), "教材", List.of(PublicId.random()),
+                SecondhandListing.ContactPolicy.DM_ONLY, false, SecondhandListing.State.REMOVED, 0, T0, T0, 1,
+                null, null, SecondhandListing.TradeMode.F2F, 0, null, null, null, null, disclosure);
         when(reviewService.detail(any(), eq(listingId))).thenReturn(target);
         com.feige.v2.commerce.domain.trade.SecondhandListingComment comment =
                 new com.feige.v2.commerce.domain.trade.SecondhandListingComment(PublicId.random(), TENANT, listingId,
@@ -201,6 +416,9 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(jsonPath("$.listing.title").value("审核队列商品"))
                 .andExpect(jsonPath("$.listing.seller.authorId").value(target.sellerId().value()))
                 .andExpect(jsonPath("$.listing.seller.verification").value("VERIFIED"))
+                .andExpect(jsonPath("$.disclosure.fields[0].label").value("页码完整度"))
+                .andExpect(jsonPath("$.disclosure.fields[0].displayValue").value("缺第 31 页"))
+                .andExpect(jsonPath("$.disclosure.fields[0].photoPositions[0]").value(0))
                 .andExpect(jsonPath("$.comments[0].id").value(comment.id().value()))
                 .andExpect(jsonPath("$.comments[0].body").value("还在吗？"))
                 .andExpect(jsonPath("$.comments[0].anonymous").value(true))
@@ -246,8 +464,241 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(jsonPath("$.quota.freeListingQuota").value(4))
                 .andExpect(jsonPath("$.expiryHandling.overQuotaStrategy").value("KEEP_ALL"))
                 .andExpect(jsonPath("$.moderation.reviewEnabled").value(false))
+                .andExpect(jsonPath("$.moderation.photoReview.defaults.enabled").value(true))
+                .andExpect(jsonPath("$.moderation.photoReview.defaults.windowHours").value(24))
+                .andExpect(jsonPath("$.moderation.photoReview.defaults.sampleLimit").value(100))
+                .andExpect(jsonPath("$.moderation.photoReview.categoryOverrides").isEmpty())
+                .andExpect(jsonPath("$.moderation.lowPriceReview.defaults.lowPriceEnabled").value(false))
+                .andExpect(jsonPath("$.moderation.lowPriceReview.defaults.thresholdMinor").value(1000))
+                .andExpect(jsonPath("$.moderation.lowPriceReview.defaults.fullSetPhrases").isEmpty())
+                .andExpect(jsonPath("$.moderation.lowPriceReview.categoryOverrides").isEmpty())
                 .andExpect(jsonPath("$.notificationTemplates").isEmpty())
-                .andExpect(jsonPath("$.feePolicy.buyerServiceFeeBps").value(0));
+                .andExpect(jsonPath("$.feePolicy.buyerServiceFeeBps").value(0))
+                .andExpect(jsonPath("$.operational.sellerCountPolicy.includeFullyRefunded").value(false))
+                .andExpect(jsonPath("$.operational.sellerCountPolicy.includeFreeGifts").value(true));
+    }
+
+    @Test
+    void duplicatePhotoReviewRejectsInvalidWindowSampleAndRepeatedCategories() throws Exception {
+        String validRule = "{\"enabled\":true,\"windowHours\":24,\"sampleLimit\":30}";
+        String category = "{\"categoryCode\":\"BOOKS\",\"rule\":" + validRule + "}";
+        List<String> invalidPolicies = List.of(
+                "{\"defaults\":" + validRule.replace("\"windowHours\":24", "\"windowHours\":169")
+                        + ",\"categoryOverrides\":[]}",
+                "{\"defaults\":" + validRule.replace("\"sampleLimit\":30", "\"sampleLimit\":101")
+                        + ",\"categoryOverrides\":[]}",
+                "{\"defaults\":" + validRule + ",\"categoryOverrides\":[" + category + "," + category + "]}"
+        );
+        for (int index = 0; index < invalidPolicies.size(); index++) {
+            String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                    .replace("\"moderation\":{\"reviewEnabled\":false}",
+                            "\"moderation\":{\"reviewEnabled\":false,\"photoReview\":" + invalidPolicies.get(index) + "}");
+            settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                            .header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", "invalid-photo-review-" + index)
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        Mockito.verify(settingsService, Mockito.never()).save(anyLong(), any(), any(), Mockito.anyInt(), any());
+    }
+
+    @Test
+    void sellerCountPreviewUsesAuthenticatedSchoolAndDoesNotSave() throws Exception {
+        var proposed = new SecondhandGlobalSettings.SellerCountPolicy(true, false, false);
+        when(sellerCountPreview.preview(TENANT, 2, proposed)).thenReturn(
+                new SecondhandSellerCountPreviewService.Preview(2,
+                        new com.feige.v2.commerce.port.SecondhandSellerSummaryRepository.SoldCountPreview(3, 2, 3)));
+
+        settingsMvc.perform(get("/api/v2/admin/secondhand/settings/seller-count-preview")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("expectedVersion", "2")
+                        .param("includeFullyRefunded", "true")
+                        .param("includePartiallyRefunded", "false")
+                        .param("includeFreeGifts", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.currentCount").value(3))
+                .andExpect(jsonPath("$.proposedCount").value(2))
+                .andExpect(jsonPath("$.affectedOrders").value(3));
+        verifyNoInteractions(settingsService);
+    }
+
+    @Test
+    void sellerCountPolicyIsSavedAndReturned() throws Exception {
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"operational\":{", "\"operational\":{\"sellerCountPolicy\":{"
+                        + "\"includeFullyRefunded\":true,\"includePartiallyRefunded\":false,"
+                        + "\"includeFreeGifts\":false},");
+        var expected = new SecondhandGlobalSettings.SellerCountPolicy(true, false, false);
+        when(settingsService.save(eq(TENANT), any(), any(), eq(0), any())).thenAnswer(invocation -> {
+            SecondhandGlobalSettings saved = invocation.getArgument(1);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().sellerCountPolicy()).isEqualTo(expected);
+            return Optional.of(new SecondhandSettingsApplicationService.Saved(1, saved, PublicId.random(), T0));
+        });
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-count-policy-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operational.sellerCountPolicy.includeFullyRefunded").value(true))
+                .andExpect(jsonPath("$.operational.sellerCountPolicy.includePartiallyRefunded").value(false))
+                .andExpect(jsonPath("$.operational.sellerCountPolicy.includeFreeGifts").value(false));
+    }
+
+    @Test
+    void saleReminderPolicyIsSavedAndReturned() throws Exception {
+        var expected = new SecondhandGlobalSettings.SaleReminder(true, 14, 4, 2);
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"operational\":{", "\"operational\":{\"saleReminder\":{"
+                        + "\"enabled\":true,\"firstAfterDays\":14,\"repeatEveryDays\":4,\"maxReminders\":2},");
+        when(settingsService.save(eq(TENANT), any(), any(), eq(0), any())).thenAnswer(invocation -> {
+            SecondhandGlobalSettings saved = invocation.getArgument(1);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().saleReminder()).isEqualTo(expected);
+            return Optional.of(new SecondhandSettingsApplicationService.Saved(1, saved, PublicId.random(), T0));
+        });
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-sale-reminder-policy-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operational.saleReminder.enabled").value(true))
+                .andExpect(jsonPath("$.operational.saleReminder.firstAfterDays").value(14))
+                .andExpect(jsonPath("$.operational.saleReminder.repeatEveryDays").value(4))
+                .andExpect(jsonPath("$.operational.saleReminder.maxReminders").value(2));
+    }
+
+    @Test
+    void oldSettingsRequestPreservesExistingOperationalPolicies() throws Exception {
+        var defaults = SecondhandGlobalSettings.defaults();
+        var ops = defaults.operational();
+        var expected = new SecondhandGlobalSettings.SellerCountPolicy(true, false, false);
+        var hide = SecondhandGlobalSettings.SaleExpiryAction.HIDE;
+        var books = new SecondhandGlobalSettings.CategorySaleReminder("BOOKS",
+                new SecondhandGlobalSettings.SaleReminderRule(true, 7, 3, 2, 4, hide));
+        var reminder = new SecondhandGlobalSettings.SaleReminder(true, 14, 4, 2, 5, hide, List.of(books));
+        var giftPolicy = new SecondhandGlobalSettings.FreeGiftPolicy(false, List.of("BOOKS"));
+        var aliases = new SecondhandSearchAliases(true, List.of(
+                new SecondhandSearchAliases.Rule("线代", SecondhandSearchAliases.Kind.TITLE, "线性代数", null)));
+        var home = new SecondhandHomeDisplay(4, 12, 2, true);
+        var existing = new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
+                defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(),
+                defaults.expiryHandling(), defaults.notificationTemplates(), defaults.feePolicy(),
+                new SecondhandGlobalSettings.OperationalSettings(ops.creditRewards(), ops.wantControls(),
+                        ops.reviewSla(), ops.publishBounds(), expected, reminder, giftPolicy, 3, 15, true, true, aliases, home));
+        when(settingsService.find(TENANT)).thenReturn(Optional.of(
+                new SecondhandSettingsApplicationService.Saved(1, existing, PublicId.random(), T0)));
+        when(settingsService.save(eq(TENANT), any(), any(), eq(1), any())).thenAnswer(invocation -> {
+            SecondhandGlobalSettings saved = invocation.getArgument(1);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().sellerCountPolicy()).isEqualTo(expected);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().saleReminder()).isEqualTo(reminder);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().freeGiftPolicy()).isEqualTo(giftPolicy);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().buyerReservationLimit()).isEqualTo(3);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().buyerCancellationCooldownMinutes()).isEqualTo(15);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().exclusiveOffersEnabled()).isTrue();
+            org.assertj.core.api.Assertions.assertThat(saved.operational().searchAliases()).isEqualTo(aliases);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().homeDisplay()).isEqualTo(home);
+            return Optional.of(new SecondhandSettingsApplicationService.Saved(2, saved, PublicId.random(), T0));
+        });
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"expectedVersion\":0", "\"expectedVersion\":1");
+        String oldReminderBody = body.replace("\"operational\":{", "\"operational\":{\"saleReminder\":{"
+                + "\"enabled\":true,\"firstAfterDays\":14,\"repeatEveryDays\":4,\"maxReminders\":2},");
+        for (String request : List.of(body, oldReminderBody)) {
+            settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                            .header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", request.equals(body) ? "sh-count-policy-legacy-0001"
+                                    : "sh-sale-reminder-legacy-0001")
+                            .contentType("application/json").content(request))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.operational.sellerCountPolicy.includeFullyRefunded").value(true))
+                    .andExpect(jsonPath("$.operational.saleReminder.expiryAction").value("HIDE"))
+                    .andExpect(jsonPath("$.operational.saleReminder.graceDays").value(5))
+                    .andExpect(jsonPath("$.operational.saleReminder.categories[0].category").value("BOOKS"))
+                    .andExpect(jsonPath("$.operational.freeGiftPolicy.enabled").value(false))
+                    .andExpect(jsonPath("$.operational.freeGiftPolicy.disabledCategories[0]").value("BOOKS"))
+                    .andExpect(jsonPath("$.operational.buyerReservationLimit").value(3))
+                    .andExpect(jsonPath("$.operational.buyerCancellationCooldownMinutes").value(15))
+                    .andExpect(jsonPath("$.operational.exclusiveOffersEnabled").value(true))
+                    .andExpect(jsonPath("$.operational.searchAliases.rules[0].alias").value("线代"))
+                    .andExpect(jsonPath("$.operational.homeDisplay.sellerCap").value(2));
+        }
+    }
+
+    @Test
+    void rejectsHomeSellerCapAboveItsWindowBeforeSettingsAccess() throws Exception {
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"operational\":{", """
+                        "operational":{"homeDisplay":{"featuredCount":4,"sellerWindow":2,"sellerCap":3,"fillFeatured":true},
+                        """);
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-home-display-invalid-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(settingsService);
+    }
+
+    @Test
+    void savesNormalizedSearchAliasAndReturnsTheConfiguredDeadline() throws Exception {
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"operational\":{", """
+                        "operational":{"searchAliases":{"enabled":true,"rules":[
+                          {"alias":" ＡＢ ","kind":"TITLE","value":"教材","expiresAt":"2099-01-01T00:00:00Z"}
+                        ]},
+                        """);
+        when(settingsService.save(eq(TENANT), any(), any(), eq(0), any())).thenAnswer(invocation -> {
+            SecondhandGlobalSettings saved = invocation.getArgument(1);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().searchAliases().rules())
+                    .containsExactly(new SecondhandSearchAliases.Rule("ab", SecondhandSearchAliases.Kind.TITLE,
+                            "教材", Instant.parse("2099-01-01T00:00:00Z")));
+            return Optional.of(new SecondhandSettingsApplicationService.Saved(1, saved, PublicId.random(), T0));
+        });
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-search-alias-save-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operational.searchAliases.enabled").value(true))
+                .andExpect(jsonPath("$.operational.searchAliases.rules[0].alias").value("ab"))
+                .andExpect(jsonPath("$.operational.searchAliases.rules[0].expiresAt").value("2099-01-01T00:00:00Z"));
+    }
+
+    @Test
+    void rejectsDuplicateSearchAliasAfterNormalizationBeforeStorage() throws Exception {
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"operational\":{", """
+                        "operational":{"searchAliases":{"enabled":true,"rules":[
+                          {"alias":" ＡＢ ","kind":"TITLE","value":"教材"},
+                          {"alias":"ab","kind":"CATEGORY","value":"BOOKS"}
+                        ]},
+                        """);
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-search-alias-invalid-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(settingsService);
+    }
+
+    @Test
+    void sellerCountPolicyRejectsNullOptionBeforeSettingsAccess() throws Exception {
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"operational\":{", "\"operational\":{\"sellerCountPolicy\":{"
+                        + "\"includeFullyRefunded\":true,\"includePartiallyRefunded\":false,"
+                        + "\"includeFreeGifts\":null},");
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-count-policy-invalid-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(settingsService);
     }
 
     @Test
@@ -261,7 +712,12 @@ class V2AdminSecondhandEndpointsTest {
                 + "\"imRetention\":{\"retentionDays\":90,\"destroyEnabled\":true},"
                 + "\"moderation\":{\"reviewEnabled\":false},"
                 + "\"expiryHandling\":{\"overQuotaStrategy\":\"KEEP_ALL\",\"keepRecentN\":0},"
-                + "\"feePolicy\":{\"buyerServiceFeeBps\":500,\"sellerCommissionBps\":300,\"memberServiceFeeDiscountBps\":2000,\"memberCommissionDiscountBps\":1500},"
+                + "\"feePolicy\":{\"buyerServiceFeeBps\":500,\"sellerCommissionBps\":300,\"memberServiceFeeDiscountBps\":2000,\"memberCommissionDiscountBps\":1500,\"channelFeeRules\":[]},"
+                + "\"operational\":{\"creditRewards\":{\"completedDelta\":2,\"arbitrationLossDelta\":-10,\"ruleVersion\":1},"
+                + "\"wantControls\":{\"enabled\":true,\"unlimited\":true,\"dailyLimit\":null,\"cooldownSeconds\":0},"
+                + "\"reviewSla\":{\"reviewSlaHours\":null},\"publishBounds\":{\"priceMinAmountMinor\":0,"
+                + "\"priceMaxAmountMinor\":null,\"maxMedia\":9,\"maxWeightGrams\":1000000,"
+                + "\"maxCommentCodePoints\":500,\"maxRatingChars\":500,\"maxOfferMessageChars\":200}},"
                 + "\"notificationTemplates\":[]}";
 
         when(settingsService.save(eq(TENANT), any(), any(), eq(1), any())).thenReturn(java.util.Optional.empty());
@@ -291,6 +747,131 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(jsonPath("$.version").value(2));
     }
 
+    @Test
+    @DisplayName("PUT settings:渠道合同费率规则校验后按租户设置保存并回显")
+    void channelFeeRulesArePersistedAndReturned() throws Exception {
+        String rules = "[ {\"channel\":\"WECHAT\",\"enabled\":false,\"rateBps\":60,"
+                + "\"fixedCostMinor\":3,\"feeBasis\":\"FINAL_BUYER_CHARGE\","
+                + "\"buyerShareBps\":5000,\"sellerShareBps\":3000,\"platformShareBps\":2000,"
+                + "\"minimumPlatformMarginMinor\":100} ]";
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"channelFeeRules\":[]}", "\"channelFeeRules\":" + rules + "}")
+                .replace("\"expectedVersion\":0", "\"expectedVersion\":1");
+        when(settingsService.save(eq(TENANT), any(), any(), eq(1), any())).thenAnswer(invocation -> {
+            SecondhandGlobalSettings saved = invocation.getArgument(1);
+            org.assertj.core.api.Assertions.assertThat(saved.feePolicy().channelFeeRules()).hasSize(1);
+            org.assertj.core.api.Assertions.assertThat(
+                    saved.feePolicy().channelFeeRules().getFirst().contract().rateBps()).isEqualTo(60);
+            org.assertj.core.api.Assertions.assertThat(
+                    saved.feePolicy().channelFeeRules().getFirst().buyerShareBps()).isEqualTo(5000);
+            return Optional.of(new SecondhandSettingsApplicationService.Saved(2, saved, PublicId.random(), T0));
+        });
+        when(settingsService.find(TENANT)).thenAnswer(invocation -> Optional.of(
+                new SecondhandSettingsApplicationService.Saved(2,
+                        SecondhandGlobalSettings.defaults(), PublicId.random(), T0)));
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-settings-channel-fee-0001")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.feePolicy.channelFeeRules[0].channel").value("WECHAT"))
+                .andExpect(jsonPath("$.feePolicy.channelFeeRules[0].rateBps").value(60))
+                .andExpect(jsonPath("$.feePolicy.channelFeeRules[0].buyerShareBps").value(5000));
+    }
+
+    @Test
+    @DisplayName("PUT settings：忽略旧客户端传入的信用奖励规则并固定为停用默认值")
+    void legacyCreditRewardValuesAreIgnoredAndNotReturned() throws Exception {
+        String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                .replace("\"expectedVersion\":0", "\"expectedVersion\":1")
+                .replace("\"creditRewards\":{\"completedDelta\":2,\"arbitrationLossDelta\":-10,"
+                                + "\"ruleVersion\":1}",
+                        "\"creditRewards\":{\"completedDelta\":999,\"arbitrationLossDelta\":-999,"
+                                + "\"ruleVersion\":88}");
+        when(settingsService.save(eq(TENANT), any(), any(), eq(1), any())).thenAnswer(invocation -> {
+            SecondhandGlobalSettings saved = invocation.getArgument(1);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().creditRewards())
+                    .isEqualTo(SecondhandGlobalSettings.CreditRewards.defaults());
+            return Optional.of(new SecondhandSettingsApplicationService.Saved(2, saved, PublicId.random(), T0));
+        });
+        when(settingsService.find(TENANT)).thenAnswer(invocation -> Optional.of(
+                new SecondhandSettingsApplicationService.Saved(2,
+                        SecondhandGlobalSettings.defaults(), PublicId.random(), T0)));
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-settings-credit-compat-0001")
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operational.creditRewards.completedDelta").value(2))
+                .andExpect(jsonPath("$.operational.creditRewards.arbitrationLossDelta").value(-10))
+                .andExpect(jsonPath("$.operational.creditRewards.ruleVersion").value(1));
+    }
+
+    @Test
+    @DisplayName("PUT settings：所有数值/布尔键缺失或 null ⇒ 400，不得解释成 0/无限额度")
+    void missingOrNullPrimitiveSettingsAreRejected() throws Exception {
+        for (String literal : List.of(
+                "\"freeListingQuota\":4", "\"freeUnlimited\":false", "\"membershipTriggerEnabled\":true",
+                "\"quota\":20", "\"retentionDays\":90", "\"destroyEnabled\":true", "\"reviewEnabled\":false",
+                "\"keepRecentN\":0", "\"overQuotaStrategy\":\"KEEP_ALL\"")) {
+            String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")
+                    .replace(literal, literal.substring(0, literal.indexOf(':') + 1) + "null");
+            settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                            .header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", "sh-settings-null-0001")
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String field : List.of("freeListingQuota", "freeUnlimited", "membershipTriggerEnabled")) {
+            String body = settingsBody("{}").replace("\"" + field + "\":" + switch (field) {
+                case "freeListingQuota" -> "4";
+                case "freeUnlimited" -> "false";
+                default -> "true";
+            }, "");
+            settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                            .header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", "sh-settings-missing-0001")
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-settings-wrong-type-0001")
+                        .contentType("application/json")
+                        .content(settingsBody("{}").replace("\"freeListingQuota\":4", "\"freeListingQuota\":\"4\"")))
+                .andExpect(status().isBadRequest());
+        Mockito.verifyNoInteractions(settingsService);
+    }
+
+    @Test
+    @DisplayName("GET settings：已保存时只读一次仓储快照，版本和 policy.settings 不双读")
+    void settingsViewUsesSingleSavedSnapshot() throws Exception {
+        SecondhandGlobalSettings savedSettings = SecondhandGlobalSettings.defaults();
+        when(settingsService.find(TENANT)).thenReturn(Optional.of(
+                new SecondhandSettingsApplicationService.Saved(7, savedSettings, PublicId.random(), T0)));
+        settingsMvc.perform(get("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(7));
+        Mockito.verify(settingsService).find(TENANT);
+        Mockito.verifyNoInteractions(policy);
+    }
+
+    @Test
+    @DisplayName("毕业季额度超过 999：400 且写之前拒绝")
+    void graduationQuotaAboveContractMaximumIsRejected() throws Exception {
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-settings-quota-1000")
+                        .contentType("application/json")
+                        .content(settingsBody("{}").replace("\"quota\":20", "\"quota\":1000")))
+                .andExpect(status().isBadRequest());
+        Mockito.verifyNoInteractions(settingsService);
+    }
+
     // ------------------------------------------------------- 售后冻结天数（V173）
 
     @Test
@@ -310,7 +891,7 @@ class V2AdminSecondhandEndpointsTest {
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-payout-hold-0001")
                         .contentType("application/json")
-                        .content("{\"holdDays\":3,\"reason\":\"售后争议按下单后三天结案\"}"))
+                        .content("{\"holdDays\":3,\"expectedVersion\":0,\"reason\":\"售后争议按下单后三天结案\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.holdDays").value(3))
                 .andExpect(jsonPath("$.configured").value(true));
@@ -325,22 +906,39 @@ class V2AdminSecondhandEndpointsTest {
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-payout-hold-0002")
                         .contentType("application/json")
-                        .content("{\"holdDays\":31,\"reason\":\"想冻结一个月\"}"))
+                        .content("{\"holdDays\":31,\"expectedVersion\":1,\"reason\":\"想冻结一个月\"}"))
                 .andExpect(status().isBadRequest());
 
         settingsMvc.perform(put("/api/v2/admin/secondhand/payout-hold")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-payout-hold-0003")
                         .contentType("application/json")
-                        .content("{\"holdDays\":2,\"reason\":\"改\"}"))
+                        .content("{\"holdDays\":2,\"expectedVersion\":1,\"reason\":\"改\"}"))
                 .andExpect(status().isBadRequest());
 
         // 缺 Idempotency-Key：写操作在参数校验前就被拦（契约 3），不是静默接受
         settingsMvc.perform(put("/api/v2/admin/secondhand/payout-hold")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"holdDays\":2,\"reason\":\"没带幂等键\"}"))
+                        .content("{\"holdDays\":2,\"expectedVersion\":1,\"reason\":\"没带幂等键\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("独立二手设置：过期 expectedVersion 一律 409，不覆盖当前配置")
+    void independentSettingsRejectStaleVersions() throws Exception {
+        for (String path : List.of("payout-hold", "trade-timing", "trade-nodes")) {
+            String body = switch (path) {
+                case "payout-hold" -> "{\"holdDays\":2,\"expectedVersion\":99,\"reason\":\"过期版本不得覆盖\"}";
+                case "trade-timing" -> "{\"offerTtlHours\":12,\"acceptedTtlHours\":2,\"expectedVersion\":99,\"reason\":\"过期版本不得覆盖\"}";
+                default -> "{\"autoReleaseGraceDays\":2,\"evidenceHours\":24,\"giftClaimHours\":24,\"expectedVersion\":99,\"reason\":\"过期版本不得覆盖\"}";
+            };
+            settingsMvc.perform(put("/api/v2/admin/secondhand/" + path)
+                            .header("Authorization", "Bearer admin-token")
+                            .header("Idempotency-Key", "sh-stale-" + path)
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isConflict());
+        }
     }
 
     // ------------------------------------------------------------------ 360° 档案
@@ -483,7 +1081,12 @@ class V2AdminSecondhandEndpointsTest {
                 + "\"moderation\":{\"reviewEnabled\":false},"
                 + "\"expiryHandling\":{\"overQuotaStrategy\":\"KEEP_ALL\",\"keepRecentN\":0},"
                 + "\"feePolicy\":{\"buyerServiceFeeBps\":0,\"sellerCommissionBps\":0,"
-                + "\"memberServiceFeeDiscountBps\":0,\"memberCommissionDiscountBps\":0},"
+                + "\"memberServiceFeeDiscountBps\":0,\"memberCommissionDiscountBps\":0,\"channelFeeRules\":[]},"
+                + "\"operational\":{\"creditRewards\":{\"completedDelta\":2,\"arbitrationLossDelta\":-10,\"ruleVersion\":1},"
+                + "\"wantControls\":{\"enabled\":true,\"unlimited\":true,\"dailyLimit\":null,\"cooldownSeconds\":0},"
+                + "\"reviewSla\":{\"reviewSlaHours\":null},"
+                + "\"publishBounds\":{\"priceMinAmountMinor\":0,\"priceMaxAmountMinor\":null,\"maxMedia\":9,"
+                + "\"maxWeightGrams\":1000000,\"maxCommentCodePoints\":500,\"maxRatingChars\":500,\"maxOfferMessageChars\":200}},"
                 + "\"notificationTemplates\":" + templatesJson + "}";
     }
     @Test
@@ -503,9 +1106,6 @@ class V2AdminSecondhandEndpointsTest {
         SecondhandOrderRepository orders = mock(SecondhandOrderRepository.class);
         when(orders.orderStatsFor(eq(TENANT), any())).thenReturn(
                 new SecondhandOrderRepository.OrderStats(1, 0, 2, 1));
-        SecondhandCreditRepository credits = mock(SecondhandCreditRepository.class);
-        when(credits.find(eq(TENANT), any())).thenReturn(java.util.Optional.empty());
-        when(credits.countEvents(eq(TENANT), any())).thenReturn(2L);
         when(listings.listingStatsFor(eq(TENANT), any())).thenReturn(
                 new SecondhandListingRepository.ListingStats(1, 1, 0, 0, 0));
         // 档案列表:第一页含 1 条在售
@@ -516,7 +1116,7 @@ class V2AdminSecondhandEndpointsTest {
         when(directory.findByUserId(eq(TENANT), eq(subject))).thenReturn(Optional.of(
                 new SecondhandUserDirectoryPort.Identity(subject, "student", "13800138000")));
         SecondhandUserProfileApplicationService realProfiles =
-                new SecondhandUserProfileApplicationService(listings, orders, credits, audit, verifications,
+                new SecondhandUserProfileApplicationService(listings, orders, audit, verifications,
                         time, V2Metrics.noop(), directory);
 
         TenantApplicationService tenants = V2AdminEndpointHarness.tenants();
@@ -536,7 +1136,7 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(jsonPath("$.userId").value(subject.value()))
                 .andExpect(jsonPath("$.listingStats.total").value(1))
                 .andExpect(jsonPath("$.orderStats.sellerTotal").value(2))
-                .andExpect(jsonPath("$.credit.sufficientData").value(true))
+                .andExpect(jsonPath("$.credit").doesNotExist())
                 .andExpect(jsonPath("$.recentListings").isNotEmpty());
 
         org.assertj.core.api.Assertions.assertThat(captured[0]).isNotNull();
@@ -557,9 +1157,6 @@ class V2AdminSecondhandEndpointsTest {
         SecondhandOrderRepository orders = mock(SecondhandOrderRepository.class);
         when(orders.orderStatsFor(eq(TENANT), any())).thenReturn(
                 new SecondhandOrderRepository.OrderStats(2, 0, 0, 0));
-        SecondhandCreditRepository credits = mock(SecondhandCreditRepository.class);
-        when(credits.find(eq(TENANT), any())).thenReturn(Optional.empty());
-        when(credits.countEvents(eq(TENANT), any())).thenReturn(0L);
         when(listings.listingStatsFor(eq(TENANT), any())).thenReturn(
                 new SecondhandListingRepository.ListingStats(0, 0, 0, 0, 0));
         when(listings.findPageBySeller(eq(TENANT), any(), any(), eq(5))).thenReturn(CursorPage.empty());
@@ -581,7 +1178,7 @@ class V2AdminSecondhandEndpointsTest {
         when(directory.findByUserId(eq(TENANT), eq(subject))).thenReturn(Optional.of(
                 new SecondhandUserDirectoryPort.Identity(subject, "student", "13800138000")));
         SecondhandUserProfileApplicationService realProfiles =
-                new SecondhandUserProfileApplicationService(listings, orders, credits, audit, verifications,
+                new SecondhandUserProfileApplicationService(listings, orders, audit, verifications,
                         time, V2Metrics.noop(), directory, profileRead);
 
         org.springframework.test.web.servlet.MockMvc profileMvc = V2AdminEndpointHarness.mvc(
@@ -631,7 +1228,7 @@ class V2AdminSecondhandEndpointsTest {
 
         SecondhandUserProfileApplicationService realProfiles =
                 new SecondhandUserProfileApplicationService(listings, mock(SecondhandOrderRepository.class),
-                        mock(SecondhandCreditRepository.class), accessAudit,
+                        accessAudit,
                         (accountId, schoolId) -> new StudentVerificationSnapshotPort.Snapshot(
                                 com.feige.v2.contracts.access.VerificationStatus.VERIFIED, schoolId, true),
                         time, V2Metrics.noop(), directory);
@@ -680,7 +1277,7 @@ class V2AdminSecondhandEndpointsTest {
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-trade-timing-0001")
                         .contentType("application/json")
-                        .content("{\"offerTtlHours\":48,\"acceptedTtlHours\":6,\"reason\":\"毕业季议价节奏放慢\"}"))
+                        .content("{\"offerTtlHours\":48,\"acceptedTtlHours\":6,\"expectedVersion\":0,\"reason\":\"毕业季议价节奏放慢\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.offerTtlHours").value(48))
                 .andExpect(jsonPath("$.acceptedTtlHours").value(6))
@@ -699,13 +1296,13 @@ class V2AdminSecondhandEndpointsTest {
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-trade-timing-0002")
                         .contentType("application/json")
-                        .content("{\"offerTtlHours\":73,\"acceptedTtlHours\":2,\"reason\":\"越界校验\"}"))
+                        .content("{\"offerTtlHours\":73,\"acceptedTtlHours\":2,\"expectedVersion\":1,\"reason\":\"越界校验\"}"))
                 .andExpect(status().isBadRequest());
         settingsMvc.perform(put("/api/v2/admin/secondhand/trade-timing")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-trade-timing-0003")
                         .contentType("application/json")
-                        .content("{\"offerTtlHours\":24,\"acceptedTtlHours\":25,\"reason\":\"越界校验\"}"))
+                        .content("{\"offerTtlHours\":24,\"acceptedTtlHours\":25,\"expectedVersion\":1,\"reason\":\"越界校验\"}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -717,6 +1314,8 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.autoReleaseGraceDays").value(7))
                 .andExpect(jsonPath("$.evidenceHours").value(48))
+                .andExpect(jsonPath("$.giftClaimHours").value(48))
+                .andExpect(jsonPath("$.checkoutQuoteMinutes").value(10))
                 .andExpect(jsonPath("$.configured").value(false));
     }
 
@@ -727,37 +1326,108 @@ class V2AdminSecondhandEndpointsTest {
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-trade-nodes-0001")
                         .contentType("application/json")
-                        .content("{\"autoReleaseGraceDays\":15,\"evidenceHours\":72,\"reason\":\"结算故障兜底期延长\"}"))
+                        .content("{\"autoReleaseGraceDays\":15,\"evidenceHours\":72,\"giftClaimHours\":36,\"checkoutQuoteMinutes\":25,\"expectedVersion\":0,\"reason\":\"结算故障兜底期延长\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.autoReleaseGraceDays").value(15))
                 .andExpect(jsonPath("$.evidenceHours").value(72))
+                .andExpect(jsonPath("$.giftClaimHours").value(36))
+                .andExpect(jsonPath("$.checkoutQuoteMinutes").value(25))
                 .andExpect(jsonPath("$.configured").value(true));
 
         settingsMvc.perform(get("/api/v2/admin/secondhand/trade-nodes")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.autoReleaseGraceDays").value(15))
-                .andExpect(jsonPath("$.evidenceHours").value(72));
+                .andExpect(jsonPath("$.evidenceHours").value(72))
+                .andExpect(jsonPath("$.giftClaimHours").value(36))
+                .andExpect(jsonPath("$.checkoutQuoteMinutes").value(25));
 
         // 越界：兜底 31 天、举证 169 小时都必须是 400，不能静默截断
         settingsMvc.perform(put("/api/v2/admin/secondhand/trade-nodes")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-trade-nodes-0002")
                         .contentType("application/json")
-                        .content("{\"autoReleaseGraceDays\":31,\"evidenceHours\":48,\"reason\":\"越界校验\"}"))
+                        .content("{\"autoReleaseGraceDays\":31,\"evidenceHours\":48,\"giftClaimHours\":48,\"expectedVersion\":1,\"reason\":\"越界校验\"}"))
                 .andExpect(status().isBadRequest());
         settingsMvc.perform(put("/api/v2/admin/secondhand/trade-nodes")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "sh-trade-nodes-0003")
                         .contentType("application/json")
-                        .content("{\"autoReleaseGraceDays\":7,\"evidenceHours\":169,\"reason\":\"越界校验\"}"))
+                        .content("{\"autoReleaseGraceDays\":7,\"evidenceHours\":169,\"giftClaimHours\":48,\"expectedVersion\":1,\"reason\":\"越界校验\"}"))
                 .andExpect(status().isBadRequest());
+        settingsMvc.perform(put("/api/v2/admin/secondhand/trade-nodes")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-trade-nodes-0004")
+                        .contentType("application/json")
+                        .content("{\"autoReleaseGraceDays\":7,\"evidenceHours\":48,\"giftClaimHours\":169,\"expectedVersion\":1,\"reason\":\"越界校验\"}"))
+                .andExpect(status().isBadRequest());
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/trade-nodes")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-trade-nodes-invalid-quote")
+                        .contentType("application/json")
+                        .content("""
+                                {"autoReleaseGraceDays":7,"evidenceHours":48,"giftClaimHours":48,
+                                 "checkoutQuoteMinutes":61,"expectedVersion":1,"reason":"越界校验"}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/trade-nodes")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-trade-nodes-legacy-client")
+                        .contentType("application/json")
+                        .content("""
+                                {"autoReleaseGraceDays":8,"evidenceHours":72,"giftClaimHours":36,
+                                 "expectedVersion":1,"reason":"旧客户端更新"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.autoReleaseGraceDays").value(8))
+                .andExpect(jsonPath("$.checkoutQuoteMinutes").value(25))
+                .andExpect(jsonPath("$.revision").value(2));
 
         // 写操作必须带 Idempotency-Key（契约 3）
         settingsMvc.perform(put("/api/v2/admin/secondhand/trade-nodes")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"autoReleaseGraceDays\":7,\"evidenceHours\":48,\"reason\":\"无幂等键\"}"))
+                        .content("{\"autoReleaseGraceDays\":7,\"evidenceHours\":48,\"giftClaimHours\":48,\"expectedVersion\":1,\"reason\":\"无幂等键\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("历史匿名内容提醒策略可按学校读取及保存，要求理由、幂等键并使用乐观锁版本")
+    void legacyAnonymousNoticePolicyIsTenantScopedAndVersioned() throws Exception {
+        var defaults = com.feige.v2.commerce.domain.policy.SecondhandLegacyNoticePolicy.DEFAULTS;
+        when(legacyNoticePolicies.versioned(TENANT)).thenReturn(
+                new SecondhandLegacyNoticePolicyService.Versioned(defaults, 0, false));
+        when(legacyNoticePolicies.save(eq(TENANT), any(), any(), any(), eq(0L))).thenReturn(
+                new SecondhandLegacyNoticePolicyService.Versioned(defaults, 1, true));
+
+        settingsMvc.perform(get("/api/v2/admin/secondhand/legacy-anonymous-notice-policy")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reminderIntervalHours").value(168))
+                .andExpect(jsonPath("$.maxReminderCount").value(3))
+                .andExpect(jsonPath("$.configured").value(false))
+                .andExpect(jsonPath("$.revision").value(0));
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/legacy-anonymous-notice-policy")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-legacy-notice-0001")
+                        .contentType("application/json")
+                        .content("{\"enabled\":true,\"reminderIntervalHours\":72,\"maxReminderCount\":5,"
+                                + "\"responseWindowDays\":45,\"overdueAction\":\"KEEP_PRIVATE\","
+                                + "\"expectedVersion\":0,\"reason\":\"調整歷史匿名提醒週期\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(true))
+                .andExpect(jsonPath("$.revision").value(1));
+        Mockito.verify(legacyNoticePolicies).save(eq(TENANT), any(), any(), eq(T0), eq(0L));
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/legacy-anonymous-notice-policy")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"enabled\":true,\"reminderIntervalHours\":72,\"maxReminderCount\":5,"
+                                + "\"responseWindowDays\":45,\"overdueAction\":\"KEEP_PRIVATE\","
+                                + "\"expectedVersion\":0,\"reason\":\"調整歷史匿名提醒週期\"}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -765,12 +1435,29 @@ class V2AdminSecondhandEndpointsTest {
     private static com.feige.v2.commerce.application.SecondhandTradeNodeSettingsService tradeNodes() {
         java.util.Map<Long, com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings> rows =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Map<Long, Long> versions = new java.util.concurrent.ConcurrentHashMap<>();
         com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository settingsRepo =
                 new com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository() {
                     @Override
                     public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings> find(
                             long tenantId) {
                         return java.util.Optional.ofNullable(rows.get(tenantId));
+                    }
+
+                    @Override
+                    public java.util.Optional<com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository.Snapshot>
+                            findVersioned(long tenantId) {
+                        return rows.containsKey(tenantId) ? java.util.Optional.of(
+                                new com.feige.v2.commerce.port.SecondhandTradeNodeSettingsRepository.Snapshot(
+                                        rows.get(tenantId), versions.get(tenantId))) : java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public boolean saveVersioned(long tenantId,
+                                     com.feige.v2.commerce.domain.policy.SecondhandTradeNodeSettings settings,
+                                     PublicId updatedBy, java.time.Instant at, long expectedVersion) {
+                        if (versions.getOrDefault(tenantId, 0L) != expectedVersion) { return false; }
+                        rows.put(tenantId, settings); versions.put(tenantId, expectedVersion + 1); return true;
                     }
 
                     @Override
@@ -787,12 +1474,29 @@ class V2AdminSecondhandEndpointsTest {
     private static com.feige.v2.commerce.application.SecondhandTradeTimingService tradeTimings() {
         java.util.Map<Long, com.feige.v2.commerce.domain.policy.SecondhandTradeTiming> rows =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Map<Long, Long> versions = new java.util.concurrent.ConcurrentHashMap<>();
         com.feige.v2.commerce.port.SecondhandTradeTimingRepository settingsRepo =
                 new com.feige.v2.commerce.port.SecondhandTradeTimingRepository() {
                     @Override
                     public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandTradeTiming> find(
                             long tenantId) {
                         return java.util.Optional.ofNullable(rows.get(tenantId));
+                    }
+
+                    @Override
+                    public java.util.Optional<com.feige.v2.commerce.port.SecondhandTradeTimingRepository.Snapshot>
+                            findVersioned(long tenantId) {
+                        return rows.containsKey(tenantId) ? java.util.Optional.of(
+                                new com.feige.v2.commerce.port.SecondhandTradeTimingRepository.Snapshot(
+                                        rows.get(tenantId), versions.get(tenantId))) : java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public boolean saveVersioned(long tenantId,
+                                     com.feige.v2.commerce.domain.policy.SecondhandTradeTiming timing,
+                                     PublicId updatedBy, java.time.Instant at, long expectedVersion) {
+                        if (versions.getOrDefault(tenantId, 0L) != expectedVersion) { return false; }
+                        rows.put(tenantId, timing); versions.put(tenantId, expectedVersion + 1); return true;
                     }
 
                     @Override
@@ -808,12 +1512,29 @@ class V2AdminSecondhandEndpointsTest {
     private static com.feige.v2.commerce.application.SecondhandPayoutHoldService payoutHolds() {
         java.util.Map<Long, com.feige.v2.commerce.domain.policy.SecondhandPayoutHoldSettings> rows =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Map<Long, Long> versions = new java.util.concurrent.ConcurrentHashMap<>();
         com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository settingsRepo =
                 new com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository() {
                     @Override
                     public java.util.Optional<com.feige.v2.commerce.domain.policy.SecondhandPayoutHoldSettings> find(
                             long tenantId) {
                         return java.util.Optional.ofNullable(rows.get(tenantId));
+                    }
+
+                    @Override
+                    public java.util.Optional<com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository.Snapshot>
+                            findVersioned(long tenantId) {
+                        return rows.containsKey(tenantId) ? java.util.Optional.of(
+                                new com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository.Snapshot(
+                                        rows.get(tenantId), versions.get(tenantId))) : java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public boolean saveVersioned(long tenantId,
+                                     com.feige.v2.commerce.domain.policy.SecondhandPayoutHoldSettings settings,
+                                     PublicId updatedBy, java.time.Instant at, long expectedVersion) {
+                        if (versions.getOrDefault(tenantId, 0L) != expectedVersion) { return false; }
+                        rows.put(tenantId, settings); versions.put(tenantId, expectedVersion + 1); return true;
                     }
 
                     @Override
@@ -859,6 +1580,24 @@ class V2AdminSecondhandEndpointsTest {
                 };
         return new com.feige.v2.commerce.application.SecondhandPayoutHoldService(settingsRepo, holds,
                 (tenantId, orderId) -> false);
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("排序请求体注解回归锁：@NotBlank 标在 List 上会 HV000030 恒 500（2026-11-27 staging 冒烟抓到的真实缺陷）")
+    void listingOrderRequestAnnotationsAreValidatorCompatible() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var request = new com.feige.v2.web.rest.admin.V2AdminSecondhandReviewController.ListingOrderRequest(
+                    java.util.List.of("01a108fc-b171-778c-9fef-0501af3c0081"), "理由充分，冒烟回归");
+            // 旧写法（@NotBlank + List<String>）在这一行直接抛 UnexpectedTypeException(HV000030)；
+            // 修复后（@NotEmpty）合法请求必须 0 违规、非法请求（空清单）必须恰好命中 NotEmpty。
+            org.assertj.core.api.Assertions.assertThat(validator.validate(request)).isEmpty();
+
+            var empty = new com.feige.v2.web.rest.admin.V2AdminSecondhandReviewController.ListingOrderRequest(
+                    java.util.List.of(), "理由充分，冒烟回归");
+            // 空清单触发 @NotEmpty + @Size(min=1) 两条违规——校验器正常工作即可，条数不钉死
+            org.assertj.core.api.Assertions.assertThat(validator.validate(empty)).isNotEmpty();
+        }
     }
 
 }

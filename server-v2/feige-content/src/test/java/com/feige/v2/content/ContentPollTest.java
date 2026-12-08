@@ -29,6 +29,17 @@ import com.feige.v2.kernel.id.PublicId;
  */
 @DisplayName("投票帖：选项固化与一人一票")
 class ContentPollTest {
+    @Test
+    void schoolCanPauseVotingOnAnExistingPoll() {
+        var world = new ContentFixtures.World();
+        var poll = publishPoll(world, List.of("甲", "乙"));
+        var ctx = new ContentFixtures.CommandFixture(READER, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "school-vote").context();
+        world.service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().verified, 4));
+        assertThatThrownBy(() -> world.service.votePoll(ctx, poll.contentId(), poll.optionIds().getFirst()))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+    }
 
     private static final PublicId AUTHOR = PublicId.parse("01991306-7c39-7000-8000-0000000000a1");
     private static final PublicId READER = PublicId.parse("01991306-7c39-7000-8000-0000000000c3");

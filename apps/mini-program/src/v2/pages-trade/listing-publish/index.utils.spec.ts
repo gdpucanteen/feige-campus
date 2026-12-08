@@ -6,6 +6,8 @@ const draft: ListingPublishDraft = {
   description: '九成新',
   conditionLevel: 'LIKE_NEW',
   priceYuan: '120',
+  freeGiftMode: false,
+  stockQuantity: 3,
   originalPriceYuan: '180',
   category: '数码',
   contactPolicy: 'DM_ONLY',
@@ -21,15 +23,17 @@ describe('二手发布页专属 helper', () => {
     expect(readListingPublishDraft(JSON.stringify(draft))).toEqual(draft)
   })
 
-  it('旧草稿没有交易地点键：读回为空串而不是丢掉整份草稿', () => {
+  it('旧草稿没有新字段：交易地点为空串且库存默认单件', () => {
     const legacy = JSON.parse(JSON.stringify(draft)) as Record<string, unknown>
     delete legacy.tradeLocation
-    expect(readListingPublishDraft(JSON.stringify(legacy)))?.toEqual({ ...draft, tradeLocation: '' })
+    delete legacy.stockQuantity
+    expect(readListingPublishDraft(JSON.stringify(legacy)))?.toEqual({ ...draft, tradeLocation: '', stockQuantity: 1 })
   })
 
   it('忽略损坏或字段不完整的草稿，不把不可信对象恢复进表单', () => {
     expect(readListingPublishDraft('{broken')).toBeNull()
     expect(readListingPublishDraft(JSON.stringify({ ...draft, imagePaths: 'not-an-array' }))).toBeNull()
+    expect(readListingPublishDraft(JSON.stringify({ ...draft, stockQuantity: 1001 }))).toBeNull()
     expect(readListingPublishDraft(null)).toBeNull()
   })
 

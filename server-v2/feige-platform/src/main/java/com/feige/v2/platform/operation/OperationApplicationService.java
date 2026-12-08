@@ -92,10 +92,14 @@ public final class OperationApplicationService {
             throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("公告状态 " + current.state() + " 不可再次发布");
         }
         long policyVersion = access.currentPolicyVersion(tenant.tenantId());
-        if (expireAt != null && publishAt != null && !expireAt.isAfter(publishAt)) {
+        // 发布态未来校验：publishAt 缺位时按"现在"发布，expireAt 必须晚于生效发布时刻——
+        // 此前只在 publishAt 显式在场时比对，走"立即发布"链路时一个过去的 expireAt
+        // 会发布出一篇"生而已过期"的公告（C 端永远看不到）。
+        Instant effectivePublishAt = publishAt == null ? time.now() : publishAt;
+        if (expireAt != null && !expireAt.isAfter(effectivePublishAt)) {
             throw ErrorCode.VALIDATION_FAILED.of("过期时间必须晚于发布时间");
         }
-        Announcement published = current.published(publishAt == null ? time.now() : publishAt, expireAt,
+        Announcement published = current.published(effectivePublishAt, expireAt,
                 policyVersion);
         if (!announcements.update(published, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("公告并发变更，请重读");
@@ -297,19 +301,14 @@ public final class OperationApplicationService {
     }
 
     /**
-     * 结单反馈（HANDLING → CLOSED；OPEN 也可直接结单，应用层先补一次受理），可选补充回复文本与结单结论。
+     * 开放或已受理反馈可结单，可选补充回复文本与结单结论。
      * 空白回复保留受理阶段已写下的答复；结单结论（RESOLVED/REJECTED）写入
      * {@code feedback_ticket.outcome}，并原样进操作审计的 reason，用户侧读得回。
      */
     public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply, String outcome) {
         requireAdmin(tenant, "结单反馈");
         FeedbackTicket current = loadFeedback(tenant, id);
-        // 页面允许对 OPEN 工单直接结单/驳回：领域状态机仍要求 HANDLING → CLOSED，
-        // 因此这里先在应用层补一次受理，同一个事务内再落结论；终态一次写回，审计 before 记 OPEN。
-        FeedbackTicket working = FeedbackTicket.OPEN.equals(current.state())
-                ? current.startHandling(tenant.actorId(), time.now())
-                : current;
-        FeedbackTicket closed = working.close(tenant.actorId(), time.now(), reply, outcome);
+        FeedbackTicket closed = current.close(tenant.actorId(), time.now(), reply, outcome);
         if (!feedback.update(closed, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
         }
@@ -328,6 +327,18 @@ public final class OperationApplicationService {
 
     public Optional<FeedbackTicket> feedbackOf(ActiveTenant tenant, PublicId id) {
         FeedbackTicket ticket = feedback.findById(id).orElse(null);
+        if (ticket == null) {
+            return Optional.empty();
+        }
+        tenant.requireSameTenant(ticket.tenantId());
+        return Optional.of(ticket.redacted());
+    }
+
+    /**
+     * 关联私信证据前锁定工单行，必须在调用方事务内使用；结案 CAS 更新竞争同一行锁。
+     */
+    public Optional<FeedbackTicket> lockFeedbackForEvidenceLink(ActiveTenant tenant, PublicId id) {
+        FeedbackTicket ticket = feedback.findByIdForUpdate(tenant.tenantId(), id).orElse(null);
         if (ticket == null) {
             return Optional.empty();
         }

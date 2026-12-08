@@ -62,6 +62,8 @@ describe('数据源注册表', () => {
       'accountId', 'currency', 'availableAmountMinor', 'frozenAmountMinor', 'updatedAt',
     ])
     expect(wallet.desensitization).toBe('masked')
+    // 首笔资金事实前钱包无账户，服务端 GET 返回 404；该状态在注册表登记为合法空态。
+    expect(wallet.emptyOnHttpStatus).toEqual([404])
 
     const ledger = findDataSource('ds-wallet-ledger')!
     expect(ledger.provider.path).toBe('/api/v2/wallet/ledger')
@@ -86,6 +88,11 @@ describe('数据源注册表', () => {
       expect(source.contextParams ?? []).toEqual([])
       expect(source.scope).toBe('tenant')
     }
+
+    // 骑手没有档案行时 GET /riders/me 返回 404；该状态是合法空态，不能弹失败横幅。
+    const riderProfile = findDataSource('ds-rider-profile')!
+    expect(riderProfile.emptyOnHttpStatus).toEqual([404])
+    expect(riderProfile.failureState).toBe('empty')
   })
 
   it('搜索数据源的 q 来自表单、走 query、可空（空关键词不发请求）', () => {

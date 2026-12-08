@@ -85,7 +85,9 @@ class JooqSecondhandOrderRepositoryTest {
             field(name("tracking_no"), String.class),
             field(name("ship_note"), String.class),
             field(name("refund_rejected_at"), LocalDateTime.class),
-            field(name("refund_reject_reason"), String.class)};
+            field(name("refund_reject_reason"), String.class),
+            field(name("free_gift"), Boolean.class),
+            field(name("gift_claim_deadline_at"), LocalDateTime.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -99,7 +101,7 @@ class JooqSecondhandOrderRepositoryTest {
     private final JooqSecondhandOrderRepository repository = new JooqSecondhandOrderRepository(db.dsl(), cipher);
 
     @Test
-    @DisplayName("insert 绑定全部聚合事实：36 个绑定值含五轴状态、在途退款工单、待审批退款额、交接留言与 version=1")
+    @DisplayName("insert 绑定全部聚合事实：38 个绑定值含赠送标记、冻结领取期限、五轴状态及退款事实")
     void insertBindsEveryAggregateFact() {
         PublicId orderId = PublicId.random();
         SecondhandOrder order = newOrder(orderId);
@@ -110,9 +112,10 @@ class JooqSecondhandOrderRepositoryTest {
         assertThat(sql).startsWith("insert into `secondhand_order`");
         assertThat(sql).contains("`order_no`").contains("`item_title`").contains("`paid_minor`")
                 .contains("`escrow_state`").contains("`settlement_state`").contains("`remark`").contains("`ship_note`")
-                .contains("`pending_refund_amount_minor`").contains("`refund_reject_reason`");
+                .contains("`pending_refund_amount_minor`").contains("`refund_reject_reason`")
+                .contains("`free_gift`").contains("`gift_claim_deadline_at`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(36);
+        assertThat(bindings).hasSize(38);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(orderId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("SH-1001-20260919-00000001");
@@ -137,8 +140,22 @@ class JooqSecondhandOrderRepositoryTest {
         // V127 退款否决留痕：新开单从未发生否决，两列均为 NULL。
         assertThat(bindings[31]).isNull();
         assertThat(bindings[32]).isNull();
+        assertThat(bindings[37]).as("付费订单不应保存赠送领取截止时刻").isNull();
         assertThat(bindings[33]).isEqualTo(UTC_T0);
         assertThat(bindings[35]).isEqualTo(1L);
+        assertThat(bindings[36]).as("付费商品不得被记成免费赠送").isEqualTo(false);
+    }
+
+    @Test
+    @DisplayName("insert 把零元赠送单显式记录为 free_gift")
+    void insertPersistsFreeGiftMarker() {
+        SecondhandOrder gift = newOrder(PublicId.random(), Money.ZERO_CNY);
+
+        assertThat(repository.insert(gift)).isTrue();
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("`free_gift`");
+        assertThat(db.lastBindings()[36]).isEqualTo(true);
     }
 
     @Test
@@ -328,7 +345,8 @@ class JooqSecondhandOrderRepositoryTest {
 
         CursorPage<SecondhandOrder> page = repository.findAwaitingPaymentBefore(T0, null, limit);
 
-        assertThat(db.wherePart()).contains("`order_state` in").contains("`created_at` <= ?");
+        assertThat(db.wherePart()).contains("`order_state` in").contains("`free_gift` = false")
+                .contains("`created_at` <= ?");
         assertThat(db.lastSql()).doesNotContainIgnoringCase("offset");
         assertThat(page.items()).hasSize(limit);
         assertThat(page.hasMore()).isTrue();
@@ -339,6 +357,20 @@ class JooqSecondhandOrderRepositoryTest {
         assertThat(Arrays.asList(db.lastBindings())).contains(UuidBytes.toBytes(second.uuid()));
         assertThat(last.hasMore()).isFalse();
         assertThat(last.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("赠送领取超时扫描按租户配置截止时间在 SQL 端筛选")
+    void freeGiftClaimScanUsesSeparatePredicates() {
+        db.enqueueEmptySelect();
+
+        repository.findDueFreeGiftClaims(T0, null, 20);
+
+        assertThat(db.wherePart()).contains("`order_state` in").contains("`free_gift` = true")
+                .contains("`gift_claim_deadline_at` is not null").contains("`gift_claim_deadline_at` <= ?");
+        assertThat(db.lastSql()).doesNotContainIgnoringCase("timestampadd(hour")
+                .doesNotContainIgnoringCase("gift_claim_hours");
+        assertThat(db.lastSql()).doesNotContainIgnoringCase("offset");
     }
 
     @Test
@@ -375,9 +407,13 @@ class JooqSecondhandOrderRepositoryTest {
     // ------------------------------------------------------------------ 造数
 
     private static SecondhandOrder newOrder(PublicId orderId) {
+        return newOrder(orderId, Money.ofCnyMinor(5000));
+    }
+
+    private static SecondhandOrder newOrder(PublicId orderId, Money price) {
         return SecondhandOrder.open(new SecondhandOrder.NewOrder(orderId, 1001L, "SH-1001-20260919-00000001",
                 PublicId.random(), PublicId.random(), PublicId.random(), "九成新机械键盘",
-                Money.ofCnyMinor(5000), T0, "宿舍区 5 栋快递驿站", "周日下午在图书馆门口交易"));
+                price, T0, "宿舍区 5 栋快递驿站", "周日下午在图书馆门口交易"));
     }
 
     private static SecondhandOrder confirmPaid(SecondhandOrder created) {
@@ -399,7 +435,7 @@ class JooqSecondhandOrderRepositoryTest {
                 LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
                 null, null, null, null, null, null, null,
                 UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC), 3L, null,
-                null, null, null, null, null, null, null};
+                null, null, null, null, null, null, null, false, null};
     }
 
     private static Object[] awaitingPaymentRow(PublicId orderId) {
@@ -408,24 +444,34 @@ class JooqSecondhandOrderRepositoryTest {
                 UuidBytes.toBytes(PublicId.random().uuid()), "九成新机械键盘", 5000L, "CNY", 0L, 0L,
                 null, null, "RESERVED", "UNPAID", "NOT_SHIPPED", "NONE", "NOT_SETTLED",
                 null, null, null, null, null, null, null, null,
-                UTC_T0, UTC_T0, 1L, null, null, null, null, null, null, null, null};
+                UTC_T0, UTC_T0, 1L, null, null, null, null, null, null, null, null, false, null};
     }    @Test
-    @DisplayName("findByIdInTenant：跨校只读 tenant_id 一列就收口，取行（含仲裁密文解密）那条语句根本不发出")
+    @DisplayName("findByIdInTenant：id/tenant 在同一条 SQL，跨校与不存在统一空，不读取或解密他校仲裁密文")
     void tenantScopedReadDoesNotDecryptForeignRow() {
         final long own = 7101L;
         PublicId orderId = PublicId.random();
         int before = db.statementCount();
 
-        db.enqueueRows(new Field<?>[]{field(name("tenant_id"), Long.class)}, new Object[]{7999L});
-        assertRejected(ErrorCode.TENANT_MISMATCH, "不属于租户", () -> repository.findByIdInTenant(orderId, own));
-        assertThat(db.statementCount() - before).as("只该发出那一条预读").isEqualTo(1);
-        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).as("预读不得把密文列投影出来")
-                .doesNotContain("ciphertext").contains("`tenant_id`");
+        db.enqueueEmptySelect();
+        assertThat(repository.findByIdInTenant(orderId, own)).isEmpty();
+        assertThat(db.statementCount() - before).as("不得先查 tenant 再查整行").isEqualTo(1);
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("`id` = ?").contains("`tenant_id` = ?");
+        assertThat(db.lastBindings()).containsExactly(UuidBytes.toBytes(orderId.uuid()), own, 1L);
+    }
 
-        db.enqueueRows(new Field<?>[]{field(name("tenant_id"), Long.class)}, new Object[]{own});
-        assertThat(repository.findByIdInTenant(orderId, own)).as("同租户继续按主键取行（本台架未预置行 → 空）")
-                .isEmpty();
-        assertThat(db.statementCount() - before).as("预读之后必须真的取行，否则同租户也读不到")
-                .isGreaterThan(1);
+    @Test
+    @DisplayName("来源工作流锁定读取：订单 ID、租户和 FOR UPDATE 在同一条查询中")
+    void tenantScopedLockingReadUsesOneForUpdateQuery() {
+        long tenant = 7101L;
+        PublicId orderId = PublicId.random();
+        int before = db.statementCount();
+
+        db.enqueueEmptySelect();
+        assertThat(repository.findByIdInTenantForUpdate(orderId, tenant)).isEmpty();
+        assertThat(db.statementCount() - before).isEqualTo(1);
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("`id` = ?").contains("`tenant_id` = ?").contains("for update");
+        assertThat(db.lastBindings()).containsExactly(UuidBytes.toBytes(orderId.uuid()), tenant, 1L);
     }
 }

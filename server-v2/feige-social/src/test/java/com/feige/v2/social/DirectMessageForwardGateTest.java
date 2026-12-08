@@ -40,6 +40,19 @@ class DirectMessageForwardGateTest {
     }
 
     @Test
+    void replayForwardAtRequestLimitUsesOriginalMessage() {
+        SendPair pair = sourceAndTarget("fwd-third");
+        world.messageService.sendIn(world.receiver("fwd-second-send"), pair.conversationId(), "second", null);
+        var ctx = world.receiver("fwd-third-send");
+        var original = world.messageService.forward(ctx, pair.messageId(), List.of(pair.conversationId()));
+        int count = world.events.published.size();
+        assertThat(world.messageService.forward(ctx, pair.messageId(), List.of(pair.conversationId())))
+                .extracting(DirectMessageApplicationService.MessageView::messageId)
+                .containsExactly(original.getFirst().messageId());
+        assertThat(world.events.published).hasSize(count);
+    }
+
+    @Test
     @DisplayName("转发尊重收件人准入策略：NONE 时拒绝（与 open/send 同口径）")
     void forwardHonorsRecipientPolicy() {
         SendPair pair = sourceAndTarget("fwd-policy");

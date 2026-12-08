@@ -1,5 +1,6 @@
 package com.feige.v2.identity.application;
 
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -71,7 +72,9 @@ public class GrowthTaskApplicationService {
     /**
      * 领取任务奖励：未完成 409；已领取幂等返回首次奖励值；未知任务码 404。
      */
-    public ClaimResultView claim(PublicId accountId, String rawCode) {
+    public ClaimResultView claim(ActiveTenant actor, String rawCode) {
+        growth.requireIncentiveJoin(actor);
+        PublicId accountId = actor.actorId();
         Objects.requireNonNull(accountId, "accountId");
         GrowthTask task = GrowthTask.parse(rawCode)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("任务不存在: " + rawCode));

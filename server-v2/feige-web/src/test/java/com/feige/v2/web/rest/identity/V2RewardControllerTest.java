@@ -144,7 +144,7 @@ class V2RewardControllerTest {
     @Test
     @DisplayName("POST /rewards/{code}/redeem：幂等键进用例，回执带核销码与兑换后余额")
     void redeemCarriesIdempotencyKey() throws Exception {
-        when(rewards.redeem(TENANT, ACCOUNT, "MUG", "reward-key-0001"))
+        when(rewards.redeem(any(), eq("MUG"), eq("reward-key-0001")))
                 .thenReturn(new RewardApplicationService.RedeemResult(redemptionView(), 200L, false));
 
         mvc.perform(post("/api/v2/rewards/MUG/redeem").header("Authorization", "Bearer student-token")
@@ -154,13 +154,13 @@ class V2RewardControllerTest {
                 .andExpect(jsonPath("$.remainingPoints").value(200))
                 .andExpect(jsonPath("$.replayed").value(false));
 
-        verify(rewards).redeem(TENANT, ACCOUNT, "MUG", "reward-key-0001");
+        verify(rewards).redeem(eq(STUDENT), eq("MUG"), eq("reward-key-0001"));
     }
 
     @Test
     @DisplayName("重放如实回告：同一把幂等键第二次不会伪装成新兑换")
     void replayIsReportedHonestly() throws Exception {
-        when(rewards.redeem(TENANT, ACCOUNT, "MUG", "reward-key-0001"))
+        when(rewards.redeem(any(), eq("MUG"), eq("reward-key-0001")))
                 .thenReturn(new RewardApplicationService.RedeemResult(redemptionView(), 200L, true));
 
         mvc.perform(post("/api/v2/rewards/MUG/redeem").header("Authorization", "Bearer student-token")
@@ -189,7 +189,7 @@ class V2RewardControllerTest {
     @Test
     @DisplayName("积分不足按契约落 409 并点名错误码（页面据此显示「还差多少分」）")
     void insufficientPointsMapsToConflict() throws Exception {
-        when(rewards.redeem(anyLong(), any(), eq("BICYCLE"), eq("reward-key-0001")))
+        when(rewards.redeem(any(), eq("BICYCLE"), eq("reward-key-0001")))
                 .thenThrow(ErrorCode.QUOTA_EXCEEDED.of("积分不足：需要 5000 分，当前 1200 分，还差 3800 分"));
 
         mvc.perform(post("/api/v2/rewards/BICYCLE/redeem").header("Authorization", "Bearer student-token")
@@ -201,7 +201,7 @@ class V2RewardControllerTest {
     @Test
     @DisplayName("不存在的奖励 404：别校有这一行也说「不存在」")
     void unknownRewardIsNotFound() throws Exception {
-        when(rewards.redeem(anyLong(), any(), eq("GHOST"), any()))
+        when(rewards.redeem(any(), eq("GHOST"), any()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("奖励不存在"));
 
         mvc.perform(post("/api/v2/rewards/GHOST/redeem").header("Authorization", "Bearer student-token")

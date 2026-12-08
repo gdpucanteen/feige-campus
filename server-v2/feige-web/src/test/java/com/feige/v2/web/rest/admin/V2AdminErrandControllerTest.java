@@ -64,11 +64,25 @@ import org.springframework.test.web.servlet.MvcResult;
 @DisplayName("后台跑腿工作台：列表 / 救援队列 / 详情 / 敏感查看 / 收货码重置")
 class V2AdminErrandControllerTest {
 
+    private final com.feige.v2.commerce.port.ErrandRiskSignalRepository risks = mock(com.feige.v2.commerce.port.ErrandRiskSignalRepository.class);
+
     private static final PublicId ORDER_ID = PublicId.random();
     private static final PublicId RIDER_ID = PublicId.random();
     private static final PublicId PUBLISHER_ID = PublicId.random();
+    private static final PublicId CAMPUS_ID = PublicId.random();
     private static final PublicId USER_ID = PublicId.random();
     private static final PublicId APPROVAL_ID = PublicId.random();
+
+    private static final class TaskCommands implements com.feige.v2.commerce.port.IdempotentCommandRepository {
+        private final java.util.Map<String, Claim> claims = new java.util.HashMap<>();
+        public java.util.Optional<Claim> lookup(String key) { return java.util.Optional.ofNullable(claims.get(key)); }
+        public boolean tryClaim(Claim claim) { return claims.putIfAbsent(claim.scopedKey(), claim) == null; }
+        public void complete(String key, PublicId id, java.time.Instant at) {
+            var c = claims.get(key);
+            claims.put(key, new Claim(key, c.actorId(), c.tenantId(), c.action(), id, c.claimedAt(), at, c.requestFingerprint()));
+        }
+        public void abandon(String key) { claims.remove(key); }
+    }
 
     private ErrandApplicationService errands;
     private com.feige.v2.commerce.application.RiderApplicationService riders;
@@ -101,10 +115,16 @@ class V2AdminErrandControllerTest {
         appealStore = new InMemoryErrandAppealStore();
         slaTasks = new com.feige.v2.commerce.application.ErrandSlaTaskService(slaStore, appealStore,
                 TimeProvider.fixed(V2AdminEndpointHarness.T0), com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+        var taskCommands = new TaskCommands();
+        when(errands.openSlaTaskFromAdmin(anyLong(), any(), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(call -> slaTasks.openFromAdmin(call.getArgument(0), call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5),
+                        call.getArgument(6), call.getArgument(7), taskCommands));
+        com.feige.v2.kernel.tx.UnitOfWork configUnitOfWork = com.feige.v2.kernel.tx.UnitOfWork.passthrough();
         com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs =
                 new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(
                         configStore, TimeProvider.fixed(V2AdminEndpointHarness.T0),
-                        com.feige.v2.kernel.tx.UnitOfWork.passthrough());
+                        configUnitOfWork);
         wallets = org.mockito.Mockito.mock(com.feige.v2.money.application.WalletApplicationService.class);
         pricingStore = new InMemorySecondhandErrandPricingRepository();
         com.feige.v2.commerce.application.SecondhandErrandPricingService pricing =
@@ -122,17 +142,32 @@ class V2AdminErrandControllerTest {
         com.feige.v2.platform.operation.ApprovalApplicationService approvals =
                 mock(com.feige.v2.platform.operation.ApprovalApplicationService.class);
         org.mockito.Mockito.doAnswer(invocation ->
-                ((java.util.function.Supplier<?>) invocation.getArgument(3)).get())
-                .when(approvals).execute(org.mockito.ArgumentMatchers.any(),
+                ((java.util.function.Supplier<?>) invocation.getArgument(5)).get())
+                .when(approvals).executeBound(org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any());
-        mvc = V2AdminEndpointHarness.mvcAll(V2AdminEndpointHarness.tenants(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        var roleService = mock(com.feige.v2.identity.application.AdminPermissionService.class);
+        when(roleService.effectivePermissions(any())).thenAnswer(call -> {
+            com.feige.v2.contracts.tenant.ActiveTenant actor = call.getArgument(0);
+            return com.feige.v2.identity.application.AdminPermissionService.EffectivePermissions.builtIn(
+                    com.feige.v2.identity.application.AdminPermissionCatalog.builtInKeys(actor.role()));
+        });
+        when(receiptCodes.resetAndAudit(any(), any(), any(), any(), any(), any())).thenAnswer(call ->
+                call.<java.util.function.Supplier<PublicId>>getArgument(5).get());
+        mvc = V2AdminEndpointHarness.mvcWithPermissions(V2AdminEndpointHarness.tenants(),
+                new com.feige.v2.web.security.AdminPermissionInterceptor(roleService,
+                    new V2AdminEndpointHarness.RecordingDenials(), fixedTime),
                 new V2AdminErrandOrderController(errands, evidence, locations, contacts, receiptCodes,
-                        adminAudit, fixedTime, mediaLibrary),
+                        adminAudit, fixedTime, mediaLibrary, slaTasks,
+                        new com.feige.v2.commerce.application.ErrandAdminRiskRead(risks)),
                 new V2AdminErrandRiderController(errands, adminAudit, fixedTime, wallets, authors, riders,
                         mediaLibrary),
-                new V2AdminErrandConfigController(configs, pricing, adminAudit),
-                new V2AdminErrandRiskController(errands, slaTasks, adminAudit, approvals));
+                new V2AdminErrandConfigController(configs, pricing, adminAudit, configUnitOfWork),
+                new V2AdminErrandRiskController(errands, slaTasks, adminAudit,
+                        V2AdminEndpointHarness.funds(approvals, mock(com.feige.v2.identity.application.AdminMfaService.class),
+                                new V2AdminEndpointHarness.RecordingDenials()),
+                        mock(com.feige.v2.identity.application.AdminPermissionService.class), configUnitOfWork));
     }
 
     // ------------------------------------------------------------------ 骑手列表的 state 筛选
@@ -213,14 +248,20 @@ class V2AdminErrandControllerTest {
     @Test
     @DisplayName("GET /orders：租户谓词取自令牌（平台管理员也不跨校），pendingConfirmation/词表筛选原样透传")
     void listUsesTokenTenantAndPassesFilters() throws Exception {
-        when(errands.adminPage(anyLong(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
-                List.of(rowOrder()), "cursor-2", true));
+        when(errands.adminSummaryPage(anyLong(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
+                List.of(summary(ErrandAutoCompletionBlockReason.NONE)), "cursor-2", true));
 
         mvc.perform(get("/api/v2/admin/errand/orders")
                         .header("Authorization", "Bearer admin-token")
                         .param("state", "DELIVERED_AWAITING_CONFIRMATION")
                         .param("pendingConfirmation", "true")
                         .param("disputeOpen", "true")
+                        .param("orderNo", "ER-42")
+                        .param("sourceOrderNo", "SH-42")
+                        .param("riderId", RIDER_ID.value())
+                        .param("campusId", CAMPUS_ID.value())
+                        .param("createdFrom", "2026-09-18T00:00:00Z")
+                        .param("createdTo", "2026-09-19T00:00:00Z")
                         // schoolId 不是本控制器的参数：出现在查询串里也不改变租户谓词
                         .param("schoolId", String.valueOf(V2AdminEndpointHarness.TENANT_B))
                         .param("limit", "50"))
@@ -234,24 +275,31 @@ class V2AdminErrandControllerTest {
                 .andExpect(jsonPath("$.items[0].currency").value("CNY"))
                 .andExpect(jsonPath("$.items[0].version").value(7))
                 .andExpect(jsonPath("$.nextCursor").value("cursor-2"))
-                .andExpect(jsonPath("$.hasMore").value(true));
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andExpect(jsonPath("$.serverNow").value(V2AdminEndpointHarness.T0.toString()));
 
         ArgumentCaptor<Long> tenant = ArgumentCaptor.forClass(Long.class);
         ArgumentCaptor<AdminListFilter> filter = ArgumentCaptor.forClass(AdminListFilter.class);
-        verify(errands).adminPage(tenant.capture(), filter.capture(), isNull(), eq(50));
+        verify(errands).adminSummaryPage(tenant.capture(), filter.capture(), isNull(), eq(50));
         assertThat(tenant.getValue()).as("租户谓词一律 actor.tenantId()").isEqualTo(
                 V2AdminEndpointHarness.TENANT_A);
         assertThat(filter.getValue().state()).isEqualTo("DELIVERED_AWAITING_CONFIRMATION");
         assertThat(filter.getValue().pendingConfirmation()).isTrue();
         assertThat(filter.getValue().disputeOpen()).isTrue();
         assertThat(filter.getValue().now()).isEqualTo(V2AdminEndpointHarness.T0);
+        assertThat(filter.getValue().orderNo()).isEqualTo("ER-42");
+        assertThat(filter.getValue().sourceOrderNo()).isEqualTo("SH-42");
+        assertThat(filter.getValue().riderId()).isEqualTo(RIDER_ID);
+        assertThat(filter.getValue().campusId()).isEqualTo(CAMPUS_ID);
+        assertThat(filter.getValue().createdFrom()).isEqualTo(Instant.parse("2026-09-18T00:00:00Z"));
+        assertThat(filter.getValue().createdTo()).isEqualTo(Instant.parse("2026-09-19T00:00:00Z"));
     }
 
     @Test
     @DisplayName("GET /orders：closeKind 进筛选谓词；域外关单方式当场 400，不进应用服务")
     void listPassesCloseKindFilterAndRejectsUnknown() throws Exception {
-        when(errands.adminPage(anyLong(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
-                List.of(rowOrder()), null, false));
+        when(errands.adminSummaryPage(anyLong(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
+                List.of(summary(ErrandAutoCompletionBlockReason.NONE)), null, false));
 
         mvc.perform(get("/api/v2/admin/errand/orders")
                         .header("Authorization", "Bearer admin-token")
@@ -260,7 +308,7 @@ class V2AdminErrandControllerTest {
                 .andExpect(status().isOk());
 
         ArgumentCaptor<AdminListFilter> filter = ArgumentCaptor.forClass(AdminListFilter.class);
-        verify(errands).adminPage(anyLong(), filter.capture(), isNull(), eq(20));
+        verify(errands).adminSummaryPage(anyLong(), filter.capture(), isNull(), eq(20));
         assertThat(filter.getValue().closeKind())
                 .as("关单方式必须原样进谓词：客服按 SOURCE_INVALIDATED 核自动退款，靠的就是这一格")
                 .isEqualTo("SOURCE_INVALIDATED");
@@ -285,20 +333,43 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
+    @DisplayName("GET /orders：日期区间必须递增，非法区间不进入读模型")
+    void listRejectsInvalidDateRange() throws Exception {
+        mvc.perform(get("/api/v2/admin/errand/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("createdFrom", "2026-09-20T00:00:00Z")
+                        .param("createdTo", "2026-09-19T00:00:00Z"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(errands);
+    }
+
+    @Test
     @DisplayName("GET /rescue-queue：reason 与租户进读用例谓词，行形状与列表一致")
     void rescueQueuePassesTenantAndReason() throws Exception {
-        when(errands.rescueQueue(anyLong(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
-                List.of(rowOrder()), null, false));
+        when(errands.rescueSummaryPage(anyLong(), any(), any(), anyInt(), any())).thenReturn(new CursorPage<>(
+                List.of(summary(ErrandAutoCompletionBlockReason.EVIDENCE_INCOMPLETE)), null, false));
+
+        var candidate = new com.feige.v2.commerce.port.ErrandRiskSignalRepository.Candidate(V2AdminEndpointHarness.TENANT_A, ORDER_ID);
+        var type = com.feige.v2.commerce.port.ErrandRiskSignalRepository.RiskType.REFUND_UNCONFIRMED;
+        var signal = new com.feige.v2.commerce.port.ErrandRiskSignalRepository.Signal(type, null,
+                com.feige.v2.commerce.domain.errand.ErrandSlaLayer.WARN, "PRIVATE_INTERNAL_STATE", V2AdminEndpointHarness.T0);
+        when(risks.signalsFor(List.of(candidate), V2AdminEndpointHarness.T0))
+                .thenReturn(java.util.Map.of(candidate, List.of(signal)));
 
         mvc.perform(get("/api/v2/admin/errand/rescue-queue")
                         .header("Authorization", "Bearer admin-token")
                         .param("blockReason", "USER_DISPUTE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(ORDER_ID.value()))
+                .andExpect(jsonPath("$.items[0].riskSignals[0].kind").value("REFUND_UNCONFIRMED"))
+                .andExpect(jsonPath("$.items[0].riskSignals[0].factState").value("UNCONFIRMED"))
+                .andExpect(jsonPath("$.items[0].riskSignals[0].factUpdatedAt").exists())
+                .andExpect(jsonPath("$.items[0].nextStepReason").value("REVIEW_EVIDENCE"))
                 .andExpect(jsonPath("$.hasMore").value(false));
 
-        verify(errands).rescueQueue(eq(V2AdminEndpointHarness.TENANT_A), eq("USER_DISPUTE"), isNull(),
-                eq(20));
+        verify(errands).rescueSummaryPage(eq(V2AdminEndpointHarness.TENANT_A), eq("USER_DISPUTE"), isNull(),
+                eq(20), eq(V2AdminEndpointHarness.T0));
     }
 
     // ------------------------------------------------------------------ 单单详情
@@ -306,7 +377,7 @@ class V2AdminErrandControllerTest {
     @Test
     @DisplayName("GET /orders/{id}：行全字段 + 证据全量 + 争议明细 + 定位/手机窗口/收货码计数；计数投影无哈希字段")
     void detailAggregatesAllFacts() throws Exception {
-        when(errands.orderForAdmin(V2AdminEndpointHarness.TENANT_A, ORDER_ID)).thenReturn(rowOrder());
+        when(errands.adminSummary(V2AdminEndpointHarness.TENANT_A, ORDER_ID)).thenReturn(summary(ErrandAutoCompletionBlockReason.NONE));
         PublicId evidenceId = PublicId.random();
         when(evidence.allEvidence(V2AdminEndpointHarness.TENANT_A, ORDER_ID)).thenReturn(List.of(
                 new ErrandEvidence(evidenceId, V2AdminEndpointHarness.TENANT_A, ORDER_ID,
@@ -319,7 +390,7 @@ class V2AdminErrandControllerTest {
                 new AdminDisputeDetail("AWAITING_CONFIRMATION",
                         new ErrandOrder.Dispute(ErrandDisputeStatus.OPEN, "NOT_DELIVERED", "没收到货",
                                 PUBLISHER_ID, V2AdminEndpointHarness.T0, null, null), null)));
-        when(locations.summary(anyLong(), any(), any())).thenReturn(new ErrandLocationService.LocationSummary(
+        when(locations.authorizedSummary(anyLong(), any())).thenReturn(new ErrandLocationService.LocationSummary(
                 "ACTIVE", null, 30.658D, 104.063D, V2AdminEndpointHarness.T0, V2AdminEndpointHarness.T0,
                 V2AdminEndpointHarness.T0.plusSeconds(86_400), true));
         when(errands.phoneWindow(V2AdminEndpointHarness.TENANT_A, ORDER_ID)).thenReturn(Optional.of(
@@ -329,6 +400,7 @@ class V2AdminErrandControllerTest {
 
         MvcResult result = mvc
                 .perform(get("/api/v2/admin/errand/orders/{id}", ORDER_ID.value())
+                        .param("include", "evidence,location,contact,receipt-status,fulfillment")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(ORDER_ID.value()))
@@ -371,7 +443,7 @@ class V2AdminErrandControllerTest {
     @Test
     @DisplayName("POST /orders/{id}/contact：返回手机号与审计回执；审计摘要不携带手机号")
     void adminContactWritesAuditAndReturnsPhone() throws Exception {
-        when(contacts.adminContactView(anyLong(), any(), any(), any())).thenReturn(
+        when(contacts.authorizedContact(anyLong(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(
                 new ErrandContactService.ContactView("13800005678", false, false, null, true));
 
         mvc.perform(post("/api/v2/admin/errand/orders/{id}/contact", ORDER_ID.value())
@@ -391,7 +463,7 @@ class V2AdminErrandControllerTest {
         assertThat(entry.action()).isEqualTo(AdminAuditService.SensitiveAction.ERRAND_CONTACT_VIEW.actionCode());
         assertThat(entry.targetType()).isEqualTo("errand_order");
         assertThat(entry.targetId()).isEqualTo(ORDER_ID);
-        assertThat(entry.reason()).isEqualTo("用户投诉需要核实配送对话");
+        assertThat(entry.reason()).isEqualTo("履约联系核验");
         // 断言精确手机号而非裸前缀（fullaudit-20261006：前缀 "138" 可作为子串出现在
         // 随机 UUID 中导致间歇性误报——"01a11385" 即含 "138"）
         assertThat(String.valueOf(entry.afterSummary())).as("审计摘要绝不携带手机号")
@@ -411,7 +483,7 @@ class V2AdminErrandControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.action").value("RECEIPT_CODE_RESET"));
 
-        verify(receiptCodes).adminReset(V2AdminEndpointHarness.TENANT_A, ORDER_ID);
+        verify(receiptCodes).resetAndAudit(any(), eq(ORDER_ID), any(), any(), any(), any());
         assertThat(audit.appended).hasSize(1);
         assertThat(audit.appended.get(0).approvalRef()).isNull();
     }
@@ -433,7 +505,7 @@ class V2AdminErrandControllerTest {
                 .andExpect(jsonPath("$.tenantId").value("101"))
                 .andExpect(jsonPath("$.occurredAt").value("2026-03-01T00:00:00Z"));
 
-        verify(receiptCodes).adminReset(V2AdminEndpointHarness.TENANT_A, ORDER_ID);
+        verify(receiptCodes).resetAndAudit(any(), eq(ORDER_ID), any(), any(), any(), any());
         assertThat(audit.appended).hasSize(1);
         var entry = audit.appended.get(0);
         assertThat(entry.action()).isEqualTo(AdminAuditService.SensitiveAction.RECEIPT_CODE_RESET.actionCode());
@@ -995,6 +1067,42 @@ class V2AdminErrandControllerTest {
     }
 
     @Test
+    void lostCreateResponseCannotStartAnotherRoundAfterClose() throws Exception {
+        String body = "{\"kind\":\"CUSTOM\",\"layer\":\"WARN\"}";
+        var request = post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
+                .header("Authorization", "Bearer admin-token").header("Idempotency-Key", "lost-response")
+                .contentType("application/json").content(body);
+        var response = mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse();
+        String taskId = com.jayway.jsonpath.JsonPath.read(response.getContentAsString(), "$.id");
+        mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", taskId)
+                    .header("Authorization", "Bearer admin-token").header("Idempotency-Key", "close-first")
+                    .contentType("application/json").content("{\"expectedVersion\":1,\"result\":\"contacted\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(request).andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(taskId))
+                .andExpect(jsonPath("$.status").value("DONE"));
+    }
+
+    @Test
+    void claimUsesActorAndRejectsStaleFollowUp() throws Exception {
+        when(errands.orderForAdmin(V2AdminEndpointHarness.TENANT_A, ORDER_ID)).thenReturn(rowOrder());
+        var opened = slaTasks.openTask(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
+                com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.CUSTOM,
+                com.feige.v2.commerce.domain.errand.ErrandSlaLayer.WARN, null, null,
+                V2AdminEndpointHarness.ADMIN).task();
+        mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/claim", opened.id().value())
+                        .header("Authorization", "Bearer admin-token").header("Idempotency-Key", "claim-round")
+                        .contentType("application/json").content("{\"expectedVersion\":1,\"reason\":\"checking\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("APPLIED"));
+        mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/follow-up", opened.id().value())
+                        .header("Authorization", "Bearer admin-token").header("Idempotency-Key", "follow-stale")
+                        .contentType("application/json").content("{\"expectedVersion\":1,\"reason\":\"checking\",\"nextFollowUpAt\":\"2030-01-01T00:00:00Z\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/v2/admin/errand/sla-tasks").header("Authorization", "Bearer admin-token"))
+                .andExpect(jsonPath("$.items[0].owner").value(V2AdminEndpointHarness.ADMIN.value()))
+                .andExpect(jsonPath("$.items[0].firstRespondedAt").exists()).andExpect(jsonPath("$.items[0].version").value(2));
+    }
+
+    @Test
     @DisplayName("POST /sla-tasks/{id}/close：关单回执 + SLA_TASK_CLOSE 审计一行；再关 409 不重复落审计")
     void closeSlaTaskAuditsOnceAndConflictsOnReplay() throws Exception {
         var opened = slaTasks.openTask(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
@@ -1006,13 +1114,13 @@ class V2AdminErrandControllerTest {
         mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", opened.id().value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-close-0")
-                        .contentType("application/json").content("{\"result\":\"x\"}"))
+                        .contentType("application/json").content("{\"expectedVersion\":1,\"result\":\"x\"}"))
                 .andExpect(status().isBadRequest());
 
         mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", opened.id().value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-close-1")
-                        .contentType("application/json").content("{\"result\":\"已联系骑手补发收货码\"}"))
+                        .contentType("application/json").content("{\"expectedVersion\":1,\"result\":\"已联系骑手补发收货码\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.receiptId").value(opened.id().value()))
                 .andExpect(jsonPath("$.action").value("SLA_TASK_CLOSE"))
@@ -1026,13 +1134,13 @@ class V2AdminErrandControllerTest {
                 .isEqualTo(AdminAuditService.SensitiveAction.SLA_TASK_CLOSE.actionCode());
         assertThat(entry.targetType()).isEqualTo("errand_sla_task");
         assertThat(entry.targetId()).isEqualTo(opened.id());
-        assertThat(entry.reason()).isEqualTo("已联系骑手补发收货码");
+        assertThat(entry.reason()).isEqualTo("处置跑腿救援任务");
 
         // 终态再关 = 409，且审计不落第二行
         mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", opened.id().value())
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "idem-close-2")
-                        .contentType("application/json").content("{\"result\":\"再次关闭\"}"))
+                        .contentType("application/json").content("{\"expectedVersion\":1,\"result\":\"再次关闭\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
         assertThat(audit.appended).hasSize(1);
@@ -1077,6 +1185,10 @@ class V2AdminErrandControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(filed.id().value()));
+
+        assertThat(audit.appended).extracting(entry -> entry.action())
+                .containsExactly(AdminAuditService.SensitiveAction.ERRAND_SENSITIVE_ORDER_VIEW.actionCode());
+        audit.appended.clear();
 
         mvc.perform(post("/api/v2/admin/errand/risk-appeals/{id}/resolve", filed.id().value())
                         .header("Authorization", "Bearer admin-token")
@@ -1165,6 +1277,15 @@ class V2AdminErrandControllerTest {
                 .andExpect(jsonPath("$.payload.acceptWindowMinutes").value(120))
                 .andExpect(jsonPath("$.payload.itemValueCeilingMinor").value(500000));
 
+        var draftAudit = audit.appended.get(0);
+        assertThat(draftAudit.action()).isEqualTo(AdminAuditService.SensitiveAction.CONFIG_DRAFT_SAVE.actionCode());
+        assertThat(draftAudit.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        assertThat(draftAudit.actorId()).isEqualTo(V2AdminEndpointHarness.ADMIN);
+        assertThat(draftAudit.reason()).isEqualTo("初版配置");
+        assertThat(draftAudit.beforeSummary()).isNull();
+        assertThat(draftAudit.afterSummary()).contains("version=0", "status=DRAFT", "pickupEvidenceReq=REQUIRED");
+        assertThat(draftAudit.occurredAt()).isEqualTo(V2AdminEndpointHarness.T0);
+
         mvc.perform(post("/api/v2/admin/errand/config/drafts")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000ab")
@@ -1243,6 +1364,39 @@ class V2AdminErrandControllerTest {
                 .andExpect(jsonPath("$.scheduled.length()").value(0))
                 .andExpect(jsonPath("$.drafts.length()").value(0))
                 .andExpect(jsonPath("$.history.length()").value(1));
+
+        assertThat(audit.appended).hasSize(2);
+        var publishAudit = audit.appended.get(1);
+        assertThat(publishAudit.action()).isEqualTo(AdminAuditService.SensitiveAction.CONFIG_PUBLISH.actionCode());
+        assertThat(publishAudit.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        assertThat(publishAudit.actorId()).isEqualTo(V2AdminEndpointHarness.ADMIN);
+        assertThat(publishAudit.reason()).isEqualTo("v1 配置");
+        assertThat(publishAudit.beforeSummary()).isNull();
+        assertThat(publishAudit.afterSummary()).contains("version=1", "status=PUBLISHED", "acceptWindowMinutes=90",
+                "approvalMemo=018f0000-0000-7000-8000-0000000000ae");
+        assertThat(publishAudit.approvalRef()).isNull();
+        assertThat(AdminAuditService.SensitiveAction.CONFIG_PUBLISH.requiresApproval()).isFalse();
+        assertThat(publishAudit.occurredAt()).isEqualTo(V2AdminEndpointHarness.T0);
+
+        mvc.perform(post("/api/v2/admin/errand/config/rollback")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b3")
+                        .contentType("application/json")
+                        .content("{\"toVersion\":1,\"changeReason\":\"恢复本校稳定配置\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
+
+        var rollbackAudit = audit.appended.get(2);
+        assertThat(rollbackAudit.action()).isEqualTo(AdminAuditService.SensitiveAction.CONFIG_ROLLBACK.actionCode());
+        assertThat(rollbackAudit.reason()).isEqualTo("恢复本校稳定配置");
+        assertThat(rollbackAudit.beforeSummary()).contains("version=1", "status=PUBLISHED");
+        assertThat(rollbackAudit.afterSummary()).contains("version=2", "status=PUBLISHED", "acceptWindowMinutes=90");
+        assertThat(rollbackAudit.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        assertThat(rollbackAudit.actorId()).isEqualTo(V2AdminEndpointHarness.ADMIN);
+        assertThat(rollbackAudit.approvalRef()).isNull();
+        assertThat(AdminAuditService.SensitiveAction.CONFIG_ROLLBACK.requiresApproval()).isFalse();
+        assertThat(rollbackAudit.occurredAt()).isEqualTo(V2AdminEndpointHarness.T0);
     }
 
     @Test
@@ -1286,12 +1440,24 @@ class V2AdminErrandControllerTest {
         mvc.perform(post("/api/v2/admin/errand/config/scheduled/"
                         + scheduledDraftId + "/cancel")
                         .header("Authorization", "Bearer admin-token")
-                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b2"))
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000b2")
+                        .contentType("application/json")
+                        .content("{\"changeReason\":\"校历调整，取消本次变更\"}"))
                 .andExpect(status().isNoContent());
         mvc.perform(get("/api/v2/admin/errand/config")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scheduled.length()").value(0));
+
+        assertThat(audit.appended).hasSize(3);
+        var cancelAudit = audit.appended.get(2);
+        assertThat(cancelAudit.action()).isEqualTo(AdminAuditService.SensitiveAction.CONFIG_SCHEDULE_CANCEL.actionCode());
+        assertThat(cancelAudit.reason()).isEqualTo("校历调整，取消本次变更");
+        assertThat(cancelAudit.beforeSummary()).contains("version=1", "status=SCHEDULED", "pickupEvidenceMin=2");
+        assertThat(cancelAudit.afterSummary()).contains("version=1", "status=SUPERSEDED", "pickupEvidenceMin=2");
+        assertThat(cancelAudit.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        assertThat(cancelAudit.actorId()).isEqualTo(V2AdminEndpointHarness.ADMIN);
+        assertThat(cancelAudit.occurredAt()).isEqualTo(V2AdminEndpointHarness.T0);
     }
 
     /** 从测试内存 store 里取刚才落下的草稿 id（MockMvc 响应也带 id，但直接读 store 更直接）。 */
@@ -1341,7 +1507,7 @@ class V2AdminErrandControllerTest {
                         .contentType("application/json")
                         .content("{\"tiers\":[{\"tierNo\":5,\"maxWeightGrams\":5000,\"feeMinor\":1000},"
                                 + "{\"tierNo\":2,\"maxWeightGrams\":1000,\"feeMinor\":400}],"
-                                + "\"enabled\":true,\"defaultFeeBearer\":\"SELLER\"}"))
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"SELLER\",\"expectedRevision\":0}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.tiers.length()").value(2))
                 .andExpect(jsonPath("$.tiers[0].tierNo").value(1))
@@ -1355,7 +1521,7 @@ class V2AdminErrandControllerTest {
                         .header("Idempotency-Key", "idem-sh-pricing-2")
                         .contentType("application/json")
                         .content("{\"tiers\":[{\"maxWeightGrams\":1000,\"feeMinor\":300}],"
-                                + "\"enabled\":true,\"defaultFeeBearer\":\"BUYER\"}"))
+                                + "\"enabled\":true,\"defaultFeeBearer\":\"BUYER\",\"expectedRevision\":1}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.defaultFeeBearer").value("BUYER"))
                 .andExpect(jsonPath("$.revision").value(2));
@@ -1401,14 +1567,25 @@ class V2AdminErrandControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private static com.feige.v2.commerce.port.ErrandOrderRepository.AdminOrderSummary summary(ErrandAutoCompletionBlockReason reason) {
+        var at = V2AdminEndpointHarness.T0;
+        return new com.feige.v2.commerce.port.ErrandOrderRepository.AdminOrderSummary(ORDER_ID, "E20260301-0001",
+                "DELIVERED_AWAITING_CONFIRMATION", null, reason.name(), "LOW", "NONE", at.plusSeconds(86400),
+                at, null, PUBLISHER_ID, null, 2000L, "CNY", null, at, 7L, null, null, null, "NONE", null, null);
+    }
+
     private static ErrandOrder rowOrder() {
+        return rowOrder(ErrandAutoCompletionBlockReason.NONE);
+    }
+
+    private static ErrandOrder rowOrder(ErrandAutoCompletionBlockReason blockReason) {
         Map<String, Object> facts = new java.util.HashMap<>();
         facts.put("orderId", ORDER_ID);
         facts.put("tenantId", V2AdminEndpointHarness.TENANT_A);
         facts.put("orderNo", "E20260301-0001");
         facts.put("orderState", ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION);
         facts.put("completion", null);
-        facts.put("blockReason", ErrandAutoCompletionBlockReason.NONE);
+        facts.put("blockReason", blockReason);
         facts.put("riskLevel", ErrandRiskLevel.LOW);
         facts.put("dispute", ErrandOrder.Dispute.none());
         facts.put("autoCompleteDeadlineAt", V2AdminEndpointHarness.T0.plusSeconds(86_400));

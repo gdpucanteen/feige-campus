@@ -1,0 +1,11 @@
+ALTER TABLE secondhand_listing
+    DROP INDEX idx_sh_listing_sale_reminder,
+    DROP COLUMN sale_freshness_anchor_at;
+ALTER TABLE secondhand_listing
+    DROP COLUMN sale_cycle_started_at,
+    DROP COLUMN sale_reminder_cycle_at,
+    DROP COLUMN sale_reminded_at,
+    DROP COLUMN sale_reminder_count;
+ALTER TABLE secondhand_global_setting
+    DROP INDEX idx_sh_setting_sale_reminder,
+    DROP COLUMN sale_reminder_enabled;

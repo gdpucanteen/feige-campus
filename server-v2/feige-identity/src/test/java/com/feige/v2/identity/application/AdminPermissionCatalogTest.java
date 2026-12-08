@@ -24,6 +24,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("AdminPermissionCatalog：校级管理员不得持有跨租户全局配置键")
 class AdminPermissionCatalogTest {
 
+    @Test
+    void financeCanActOnErrandFundsWithoutFulfillmentOrRiderAccess() {
+        assertThat(AdminPermissionCatalog.builtInKeys(ActorRole.FINANCE_OPERATOR)).contains(
+                "errand.funds.refund", "errand.funds.cancel", "errand.funds.complete",
+                "errand.funds.retry-earnings", "errand.funds.resolve-dispute", "errand.funds.rider-default")
+                .doesNotContain("errand.orders", "errand.riders");
+    }
+
     /** 与拦截器注册表 {@code /api/v2/admin/forum/**} 对应的键。 */
     private static final String FORUM_SETTINGS = "forum.settings";
 

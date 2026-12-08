@@ -59,8 +59,11 @@ class SecondhandNotificationTemplatesTest {
     @Test
     void catalogCoversAllSecondhandKindsTheNotifierDeclares() {
         assertThat(SecondhandNotificationKeys.ALL)
-                .hasSize(17)
-                .allMatch(key -> key.startsWith("secondhand."))
+                .hasSize(35)
+                .contains(SecondhandNotificationKeys.SALE_REMINDER, SecondhandNotificationKeys.SALE_TAKEDOWN,
+                        SecondhandNotificationKeys.STOCK_RESTORED, SecondhandNotificationKeys.REFUND_FAILED,
+                        SecondhandNotificationKeys.MEETING_UNAVAILABLE)
+                .allMatch(key -> key.startsWith("secondhand.") || key.startsWith("forum."))
                 .doesNotHaveDuplicates();
     }
 }

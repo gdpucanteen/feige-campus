@@ -109,11 +109,22 @@ export function taroActionPlatform(): Omit<ActionPlatform, 'getFormValues'> {
     track(eventKey: string, params?: Record<string, string>) {
       // 观测通道：weapp 上报 API 可用时上报，否则落 warn（阶段六观测接线点；
       // console 仅允许 warn/error —— 见 eslint no-console 配置）
+      // 埋点不得反向打断业务动作：空事件名上报了也无从归类，直接丢弃；
+      // 上报器同步抛错只落 warn，不向调用方冒泡（点按/跳转不能被埋点带崩）。
+      const key = typeof eventKey === 'string' ? eventKey.trim() : ''
+      if (!key) {
+        console.warn('[lowcode.track] 空事件名，已丢弃')
+        return
+      }
       const reporter = (Taro as unknown as { reportEvent?: (event: string, data: unknown) => void }).reportEvent
       if (typeof reporter === 'function') {
-        reporter.call(Taro, eventKey, params ?? {})
+        try {
+          reporter.call(Taro, key, params ?? {})
+        } catch (cause) {
+          console.warn('[lowcode.track] 上报失败', key, cause)
+        }
       } else {
-        console.warn('[lowcode.track]', eventKey, params ?? {})
+        console.warn('[lowcode.track]', key, params ?? {})
       }
     },
     toast(message: string) {

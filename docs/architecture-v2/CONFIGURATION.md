@@ -186,6 +186,15 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `PUSH_GATEWAY_URL` | 备份/演练时效指标出口（`v2_backup_last_success_timestamp_seconds` 等） |
 | `V2_DRILL_MYSQL_PWD` | `restore-drill.ps1` 的隔离实例口令（变量名由 `-PasswordEnvVar` 指定，脚本内不含明文） |
 
+### 3.11 运营概况页的两个可选数据源（2026-11-30 接线）
+
+| 变量 | 说明 |
+|---|---|
+| `PROMETHEUS_URL` | 运营概况「集群」格的数据源：Prometheus HTTP API 基址（如 `http://prometheus:9090`）。消费方 `SystemHealthProbe#clusterFacts`。**留空 = 未接入**（`available=false` + 原因，页面显示未接入）；单次查询超时 600ms、结果缓存 30s，查询失败不阻塞页面其余格。prod 非必填，但要让集群格有数就必须配。compose 里默认同网 `http://prometheus:9090`，k8s 需在 overlays 的 ConfigMap 补同键 |
+| `OSS_CAPACITY_BYTES` | 运营概况「图片存储」格的容量分母（桶配额，字节）。消费方 `SystemHealthProbe#storageFacts`。**默认 `0` = 自动探测**：先查该键，非 0 用配置值（`capacitySource=CONFIG`）；为 0 时从 `PROMETHEUS_URL` 读 `minio_cluster_capacity_usable_total_bytes`（`capacitySource=MINIO`，结果缓存 60s）；两者都没有才下发 `capacityBytes=0`、`usedPercent`/`projectedDaysToFull=null`（不拿 0 当"空桶"，也不除零）。prod 上用云 OSS（没有 MinIO 指标）时必须填真实套餐容量；用 MinIO 时留 `0` 即可 |
+
+两者的准入默认值都刻意是"未接入/未配置"而不是"猜一个数"：面板上的空白代表事实缺失，不代表健康。
+
 ## 4. 与 `.env.example`（V1 口径）的差异要点
 
 | V1 变量 | V2 处置 | 原因 |

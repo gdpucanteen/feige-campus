@@ -9,6 +9,7 @@ import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
@@ -22,6 +23,7 @@ import com.feige.v2.social.domain.Report;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
+import com.feige.v2.social.port.DirectMessageReportAccessPort;
 import com.feige.v2.social.port.ReportRepository;
 import com.feige.v2.social.port.SecondhandListingVisibilityPort;
 
@@ -53,6 +55,13 @@ public final class ReportApplicationService {
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
     private final SecondhandListingVisibilityPort listingVisibility;
+    private final DirectMessageReportAccessPort directMessageReports;
+    private DirectMessageReportAuthorizer directMessageReportAuthorizer;
+
+    @FunctionalInterface
+    public interface DirectMessageReportAuthorizer {
+        void requireReportable(ActiveTenant reporter, PublicId messageId);
+    }
 
     public ReportApplicationService(ReportRepository reports, CommentRepository comments,
                                     CommentApplicationService commentService,
@@ -62,7 +71,8 @@ public final class ReportApplicationService {
                                     NotificationApplicationService notifications,
                                     java.util.function.Supplier<SocialOperationSettings> settings,
                                     TimeProvider time, UnitOfWork unitOfWork,
-                                    SecondhandListingVisibilityPort listingVisibility) {
+                                    SecondhandListingVisibilityPort listingVisibility,
+                                    DirectMessageReportAccessPort directMessageReports) {
         this.reports = Objects.requireNonNull(reports, "reports");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.commentService = Objects.requireNonNull(commentService, "commentService");
@@ -74,6 +84,12 @@ public final class ReportApplicationService {
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.listingVisibility = Objects.requireNonNull(listingVisibility, "listingVisibility");
+        this.directMessageReports = Objects.requireNonNull(directMessageReports, "directMessageReports");
+    }
+
+    /** The history policy check is invoked from {@link #fileInTx} inside the report write unit of work. */
+    public void setDirectMessageReportAuthorizer(DirectMessageReportAuthorizer authorizer) {
+        this.directMessageReportAuthorizer = Objects.requireNonNull(authorizer, "authorizer");
     }
 
     /** @param foldedByThreshold 本次举报是否刚好触发自动折叠 */
@@ -256,7 +272,14 @@ public final class ReportApplicationService {
             case CONTENT -> Notification.NotificationTargetType.CONTENT;
             case COMMENT -> Notification.NotificationTargetType.COMMENT;
             case USER -> Notification.NotificationTargetType.USER;
-            case LISTING, COURSE -> null;
+            // LISTING 补位（W2-I-P2-005 收口）：商品举报的裁决结论此前只有 CONTENT/COMMENT/USER
+            // 三档有通知——举报人对自己报的商品拿不到任何反馈。契约 Notification.targetType 是
+            // 自由字符串（非枚举），目标类型扩列无需契约变更。
+            case LISTING -> Notification.NotificationTargetType.LISTING;
+            // COURSE 无用户入口（举报 REST 入口未开通），保持不发。
+            case COURSE -> null;
+            // 私信案件沿用举报结果页专属 route；通知只携带目标类型与消息 ID，不复制私信正文。
+            case DIRECT_MESSAGE -> Notification.NotificationTargetType.DIRECT_MESSAGE;
         };
         if (targetType == null) {
             return;
@@ -277,6 +300,12 @@ public final class ReportApplicationService {
             case COMMENT -> {
                 Comment comment = comments.findById(targetId)
                         .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
+                if (comment.anonymous() || comment.parentId() != null && comments.findById(comment.rootId())
+                        .filter(root -> root.tenantId() == comment.tenantId()
+                                && root.contentId().equals(comment.contentId()) && !root.anonymous())
+                        .isEmpty()) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在");
+                }
                 requireAllowed(contentAccess.decideInteract(ctx.viewerAccess(), comment.contentId(),
                         ContentInteractionVerb.REPORT));
             }
@@ -286,6 +315,15 @@ public final class ReportApplicationService {
                 // 的 homeSchoolId 再 requireSameTenant）——论坛审查 2026-10-12 P2-2。
                 if (actors.findActor(targetId).isEmpty()) {
                     throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报用户不存在");
+                }
+            }
+            case DIRECT_MESSAGE -> {
+                if (directMessageReportAuthorizer == null) {
+                    throw ErrorCode.ACCESS_DENIED.of("当前无法验证私信历史访问权限");
+                }
+                directMessageReportAuthorizer.requireReportable(ctx.tenant(), targetId);
+                if (!directMessageReports.reportableBy(ctx.tenantId(), ctx.actorId(), targetId)) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("私信不存在或不可举报");
                 }
             }
             case LISTING -> {
@@ -309,7 +347,7 @@ public final class ReportApplicationService {
             case COMMENT -> comments.findById(targetId)
                     .map(Comment::tenantId)
                     .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
-            case LISTING, COURSE -> ctx.tenantId();
+            case LISTING, COURSE, DIRECT_MESSAGE -> ctx.tenantId();
             // 用户目标的租户 = 目标账号的归属学校（论坛审查 2026-10-12 P2-2）：此前直接返回
             // ctx.tenantId()，让下面的 requireSameTenant 恒真——A 校可对 B 校用户开举报工单并落入
             // A 校队列（A 校管理员可见 B 校用户 PublicId），404/201 差异还构成全局账号存在性预言机。
@@ -342,7 +380,7 @@ public final class ReportApplicationService {
                 commentService.foldByReport(ctx, targetId);
                 yield true;
             }
-            case LISTING, COURSE, USER -> false;
+            case LISTING, COURSE, USER, DIRECT_MESSAGE -> false;
         };
     }
 

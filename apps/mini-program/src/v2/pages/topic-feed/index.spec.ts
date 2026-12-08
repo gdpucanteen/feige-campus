@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
+import { t } from '../../i18n'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -87,7 +88,7 @@ describe('v2 话题内容流', () => {
       },
     ]))
     const wrapper = await mountPage()
-    expect(wrapper.findAll('.v2-topic-feed__state-tag').map((tag) => tag.text())).toEqual(['审核中'])
+    expect(wrapper.findAll('.feige-post-card__state-tag').map((tag) => tag.text())).toEqual(['审核中'])
     wrapper.unmount()
   })
 
@@ -162,8 +163,8 @@ describe('v2 话题内容流', () => {
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-1' })
     await flushPromises()
     // P2-7：话题流与 feed 同构，首图也走批量端点一次取链。
-    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'])
-    expect(wrapper.find('.v2-topic-feed__cover').exists()).toBe(true)
+    expect(contentApi.getMediaDownloadUrls).toHaveBeenCalledWith(['m-1'], expect.objectContaining({ onImage: expect.any(Function) }))
+    expect(wrapper.find('.feige-post-card__cover').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -299,6 +300,23 @@ describe('v2 话题内容流', () => {
     expect(vm.state).toBe('error')
     expect(wrapper.text()).toContain('请求失败，请稍后重试')
     expect(wrapper.find('.feige-error-phase__action').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('403 无服务端文案 → forbidden 档：kind 与专属兜底文案同源（不被通用失败文案替换）', async () => {
+    contentApi.topicContentsPager.mockReturnValue({
+      next: vi.fn(() => Promise.reject(new V2ApiError({
+        code: 'ACCESS_DENIED', number: 10_403, httpStatus: 403,
+        message: '', traceId: 't', retryable: false, details: {}, envelope: true,
+      }))),
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { disabled: boolean; state: string; errorText: string; errorKind: string }
+
+    expect(vm.disabled).toBe(false)
+    expect(vm.state).toBe('error')
+    expect(vm.errorKind).toBe('forbidden')
+    expect(vm.errorText).toBe(t('mini.shared.forbiddenCopy'))
     wrapper.unmount()
   })
 })

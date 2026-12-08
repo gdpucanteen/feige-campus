@@ -1,6 +1,7 @@
 import Taro from '@tarojs/taro'
 import { getNavConfig } from '../services/api/nav'
 import { getMediaDownloadUrls } from '../services/api/content'
+import { DEFAULT_SKIN_POLICY, parseSkinPolicy, type SkinPolicy } from './skin-policy'
 
 /**
  * 底部导航配置（V107）的端上共享层：weapp 原生 custom-tab-bar 与 H5 外壳共用的
@@ -48,6 +49,106 @@ export interface NavItemRuntime {
   path: string
   raised?: boolean
   badge?: 'unread'
+  /** 该槽红点独立色；缺省跟随全局 badgeColor。 */
+  badgeColor?: string
+  /** 该槽红点尺寸（rpx）；0/缺省跟随全局 badgeSize。 */
+  badgeSize?: number
+  /** 是否显示文字；缺省 true。发布键可关掉留纯图标位。 */
+  labelVisible?: boolean
+  /** 该项文字字号（rpx）；缺省继承 glass.labelFontSize。 */
+  labelFontSize?: number
+  /** 该项固定宽度（rpx）；缺省按剩余空间均分。 */
+  slotWidth?: number
+  /** 该项选中态形状；缺省 inherit = 跟随整栏材质。 */
+  activeStyle?: NavActiveStyle
+  /** 该项选中形状（下划线/胶囊/光晕）独立颜色；缺省/空=跟随 selectedColor。 */
+  activeBgColor?: string
+  /** 显式胶囊底片透明度（%）；缺省 16；inherit 液态走全局 activeFillOpacity。 */
+  activeBgOpacity?: number
+  /** 显式胶囊描边透明度（%）；缺省 36；0=无描边。 */
+  activeBorderOpacity?: number
+  /** 显式胶囊/发布键描边颜色；缺省跟随本槽形状色。 */
+  activeBorderColor?: string
+  /** 显式胶囊/发布键描边粗细（px）；缺省 1；0=无边框。 */
+  activeBorderWidth?: number
+  /** 显式下划线粗细（px）；缺省 2；0=不画线。 */
+  underlineWidth?: number
+  /** 显式光晕强度（%）；缺省 42；0=无光晕。 */
+  glowOpacity?: number
+  /** 显式光晕扩散半径（px）；缺省 5。 */
+  glowRadius?: number
+  /** 该项未选中时图标与文字的透明度（%）；缺省 100。 */
+  idleOpacity?: number
+  /** 该项未选中时的形状；缺省 none。 */
+  idleStyle?: 'none' | 'pill' | 'underline'
+  /** 选中态图标尺寸（rpx）；0/缺省=跟随未选中尺寸。 */
+  selectedIconSize?: number
+  /** 未选中形状浓度（%）；缺省 20。 */
+  idleBgOpacity?: number
+  /** 未选中形状独立色；缺省沿用本槽未选中色。 */
+  idleBgColor?: string
+  /** 未选中 pill 描边颜色；缺省跟随本槽未选中形状色。 */
+  idleBorderColor?: string
+  /** 未选中 pill 描边粗细（px）；缺省 0=无边框；仅 idleStyle=pill 生效。 */
+  idleBorderWidth?: number
+  /** 未选中 pill 描边透明度（%）；缺省 36；idleBorderWidth=0 时不生效。 */
+  idleBorderOpacity?: number
+}
+
+export type NavActiveStyle = 'inherit' | 'underline' | 'pill' | 'glow' | 'none'
+
+/** 液态玻璃底栏材质（与 OpenAPI NavGlassConfig 对齐；端上写成 CSS 变量 / SVG 滤镜参数）。 */
+export interface NavGlassRuntime {
+  enabled: boolean
+  fillColor: string
+  fillOpacity: number
+  tintColor: string
+  tintOpacity: number
+  materialOpacity: number
+  blur: number
+  saturation: number
+  refractionEnabled: boolean
+  refraction: number
+  radius: number
+  sideMargin: number
+  bottomGap: number
+  borderWidth: number
+  borderColor: string
+  borderOpacity: number
+  highlightOpacity: number
+  hairlineColor: string
+  hairlineOpacity: number
+  shadowColor: string
+  shadowOpacity: number
+  shadowBlur: number
+  shadowY: number
+  activeFillColor: string
+  activeFillOpacity: number
+  activeBorderOpacity: number
+  activeRadius: number
+  activeIconScale: number
+  createWidth: number
+  createRadius: number
+  createFillOpacity: number
+  badgeSize: number
+  badgeColor: string
+  labelVisible: boolean
+  labelFontSize: number
+  labelWeight: number
+  iconLabelGap: number
+  itemGap: number
+  itemPaddingY: number
+  itemRadius: number
+  darkFillColor: string
+  darkFillOpacity: number
+  darkTintColor: string
+  darkTintOpacity: number
+  darkBorderColor: string
+  darkBorderOpacity: number
+  darkHairlineColor: string
+  darkHairlineOpacity: number
+  darkShadowColor: string
+  darkShadowOpacity: number
 }
 
 /** 上边框/分隔线样式（对标微信 tabBar borderStyle）：black=深色、white=浅色、none=无。 */
@@ -69,8 +170,66 @@ export interface NavConfigRuntime {
   /** 上边框颜色；缺省按 borderStyle 预设（black=深色、white=浅色）。 */
   borderColor?: string
   borderLineStyle: NavBorderLineStyle
+  /** 液态玻璃全维度参数；历史配置缺省时回落 DEFAULT_NAV_GLASS。 */
+  glass: NavGlassRuntime
+  /** 全站皮肤策略（默认/强制 + 底栏跟随）；历史配置缺省时回落默认。 */
+  skinPolicy: SkinPolicy
   version: number
   updatedAt?: string
+}
+
+/** 默认玻璃材质：与 H5 当前 v66 实测参数一致（浅色低透明 + 边缘折射 + 深色独立材质）。 */
+export const DEFAULT_NAV_GLASS: NavGlassRuntime = {
+  enabled: true,
+  fillColor: '#FFFFFF',
+  fillOpacity: 12,
+  tintColor: '#FFFFFF',
+  tintOpacity: 18,
+  materialOpacity: 50,
+  blur: 12,
+  saturation: 210,
+  refractionEnabled: true,
+  refraction: 36,
+  radius: 60,
+  sideMargin: 16,
+  bottomGap: 16,
+  borderWidth: 2,
+  borderColor: '#FFFFFF',
+  borderOpacity: 52,
+  highlightOpacity: 92,
+  hairlineColor: '#101828',
+  hairlineOpacity: 12,
+  shadowColor: '#101828',
+  shadowOpacity: 24,
+  shadowBlur: 88,
+  shadowY: 36,
+  activeFillColor: '#FFFFFF',
+  activeFillOpacity: 14,
+  activeBorderOpacity: 52,
+  activeRadius: 36,
+  activeIconScale: 100,
+  createWidth: 100,
+  createRadius: 32,
+  createFillOpacity: 14,
+  badgeSize: 16,
+  badgeColor: '#E5484D',
+  labelVisible: true,
+  labelFontSize: 24,
+  labelWeight: 500,
+  iconLabelGap: 4,
+  itemGap: 4,
+  itemPaddingY: 8,
+  itemRadius: 36,
+  darkFillColor: '#141416',
+  darkFillOpacity: 26,
+  darkTintColor: '#FFFFFF',
+  darkTintOpacity: 4,
+  darkBorderColor: '#FFFFFF',
+  darkBorderOpacity: 22,
+  darkHairlineColor: '#FFFFFF',
+  darkHairlineOpacity: 10,
+  darkShadowColor: '#000000',
+  darkShadowOpacity: 62,
 }
 
 export const DEFAULT_BORDER_WIDTH = 1
@@ -124,6 +283,8 @@ export const DEFAULT_NAV_CONFIG: NavConfigRuntime = {
   borderStyle: 'black',
   borderWidth: DEFAULT_BORDER_WIDTH,
   borderLineStyle: 'solid',
+  glass: DEFAULT_NAV_GLASS,
+  skinPolicy: DEFAULT_SKIN_POLICY,
   version: 0,
 }
 
@@ -152,9 +313,69 @@ function parseItem(raw: unknown): NavItemRuntime | null {
   }
   if (typeof it.selectedIcon === 'string' && isRenderableIcon(it.selectedIcon)) item.selectedIcon = it.selectedIcon
   if (typeof it.iconSize === 'number' && it.iconSize >= 20 && it.iconSize <= 96) item.iconSize = it.iconSize
+  if (typeof it.selectedIconSize === 'number' && it.selectedIconSize === 0) item.selectedIconSize = 0
+  if (typeof it.selectedIconSize === 'number' && it.selectedIconSize >= 20 && it.selectedIconSize <= 96) {
+    item.selectedIconSize = Math.round(it.selectedIconSize)
+  }
   if (typeof it.color === 'string' && HEX.test(it.color)) item.color = it.color
   if (typeof it.selectedColor === 'string' && HEX.test(it.selectedColor)) item.selectedColor = it.selectedColor
   if (it.badge === 'unread') item.badge = 'unread'
+  if (typeof it.badgeColor === 'string' && HEX.test(it.badgeColor)) item.badgeColor = it.badgeColor
+  if (typeof it.badgeSize === 'number' && it.badgeSize === 0) item.badgeSize = 0
+  if (typeof it.badgeSize === 'number' && it.badgeSize >= 8 && it.badgeSize <= 28) {
+    item.badgeSize = Math.round(it.badgeSize)
+  }
+  if (typeof it.labelVisible === 'boolean') item.labelVisible = it.labelVisible
+  if (typeof it.labelFontSize === 'number' && it.labelFontSize >= 16 && it.labelFontSize <= 40) {
+    item.labelFontSize = Math.round(it.labelFontSize)
+  }
+  if (typeof it.slotWidth === 'number' && it.slotWidth >= 1 && it.slotWidth <= 180) {
+    item.slotWidth = Math.round(it.slotWidth)
+  }
+  if (typeof it.activeStyle === 'string' && ['inherit', 'underline', 'pill', 'glow', 'none'].includes(it.activeStyle)) {
+    item.activeStyle = it.activeStyle as NavActiveStyle
+  }
+  if (typeof it.activeBgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(it.activeBgColor)) {
+    item.activeBgColor = it.activeBgColor
+  }
+  if (typeof it.activeBgOpacity === 'number' && it.activeBgOpacity >= 0 && it.activeBgOpacity <= 100) {
+    item.activeBgOpacity = Math.round(it.activeBgOpacity)
+  }
+  if (typeof it.activeBorderOpacity === 'number' && it.activeBorderOpacity >= 0 && it.activeBorderOpacity <= 100) {
+    item.activeBorderOpacity = Math.round(it.activeBorderOpacity)
+  }
+  if (typeof it.activeBorderColor === 'string' && HEX.test(it.activeBorderColor)) {
+    item.activeBorderColor = it.activeBorderColor
+  }
+  if (typeof it.activeBorderWidth === 'number' && it.activeBorderWidth >= 0 && it.activeBorderWidth <= 8) {
+    item.activeBorderWidth = Math.round(it.activeBorderWidth)
+  }
+  if (typeof it.underlineWidth === 'number' && it.underlineWidth >= 0 && it.underlineWidth <= 8) {
+    item.underlineWidth = Math.round(it.underlineWidth)
+  }
+  if (typeof it.glowOpacity === 'number' && it.glowOpacity >= 0 && it.glowOpacity <= 100) {
+    item.glowOpacity = Math.round(it.glowOpacity)
+  }
+  if (typeof it.glowRadius === 'number' && it.glowRadius >= 0 && it.glowRadius <= 16) {
+    item.glowRadius = Math.round(it.glowRadius)
+  }
+  if (typeof it.idleOpacity === 'number' && it.idleOpacity >= 20 && it.idleOpacity <= 100) {
+    item.idleOpacity = Math.round(it.idleOpacity)
+  }
+  if (it.idleStyle === 'pill' || it.idleStyle === 'underline' || it.idleStyle === 'none') {
+    item.idleStyle = it.idleStyle
+  }
+  if (typeof it.idleBgOpacity === 'number' && it.idleBgOpacity >= 0 && it.idleBgOpacity <= 100) {
+    item.idleBgOpacity = Math.round(it.idleBgOpacity)
+  }
+  if (typeof it.idleBgColor === 'string' && HEX.test(it.idleBgColor)) item.idleBgColor = it.idleBgColor
+  if (typeof it.idleBorderColor === 'string' && HEX.test(it.idleBorderColor)) item.idleBorderColor = it.idleBorderColor
+  if (typeof it.idleBorderWidth === 'number' && it.idleBorderWidth >= 0 && it.idleBorderWidth <= 8) {
+    item.idleBorderWidth = Math.round(it.idleBorderWidth)
+  }
+  if (typeof it.idleBorderOpacity === 'number' && it.idleBorderOpacity >= 0 && it.idleBorderOpacity <= 100) {
+    item.idleBorderOpacity = Math.round(it.idleBorderOpacity)
+  }
   return item
 }
 
@@ -173,6 +394,70 @@ function borderWidthOr(value: unknown): number {
 
 function borderLineStyleOr(value: unknown): NavBorderLineStyle {
   return value === 'dashed' || value === 'dotted' ? value : 'solid'
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+/** 玻璃参数缺字段逐项回落默认；不接受越界值（服务端已校验，端上二次兜底）。 */
+function parseGlass(raw: unknown): NavGlassRuntime {
+  const d = DEFAULT_NAV_GLASS
+  const g = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  const b = (value: unknown, fallback: boolean): boolean => typeof value === 'boolean' ? value : fallback
+  return {
+    enabled: b(g.enabled, d.enabled),
+    fillColor: hexOr(g.fillColor, d.fillColor),
+    fillOpacity: clampNumber(g.fillOpacity, 0, 60, d.fillOpacity),
+    tintColor: hexOr(g.tintColor, d.tintColor),
+    tintOpacity: clampNumber(g.tintOpacity, 0, 60, d.tintOpacity),
+    materialOpacity: clampNumber(g.materialOpacity, 0, 100, d.materialOpacity),
+    blur: clampNumber(g.blur, 0, 40, d.blur),
+    saturation: clampNumber(g.saturation, 100, 300, d.saturation),
+    refractionEnabled: b(g.refractionEnabled, d.refractionEnabled),
+    refraction: clampNumber(g.refraction, 0, 60, d.refraction),
+    radius: clampNumber(g.radius, 0, 80, d.radius),
+    sideMargin: clampNumber(g.sideMargin, 0, 40, d.sideMargin),
+    bottomGap: clampNumber(g.bottomGap, 0, 40, d.bottomGap),
+    borderWidth: clampNumber(g.borderWidth, 0, 8, d.borderWidth),
+    borderColor: hexOr(g.borderColor, d.borderColor),
+    borderOpacity: clampNumber(g.borderOpacity, 0, 100, d.borderOpacity),
+    highlightOpacity: clampNumber(g.highlightOpacity, 0, 100, d.highlightOpacity),
+    hairlineColor: hexOr(g.hairlineColor, d.hairlineColor),
+    hairlineOpacity: clampNumber(g.hairlineOpacity, 0, 40, d.hairlineOpacity),
+    shadowColor: hexOr(g.shadowColor, d.shadowColor),
+    shadowOpacity: clampNumber(g.shadowOpacity, 0, 100, d.shadowOpacity),
+    shadowBlur: clampNumber(g.shadowBlur, 0, 160, d.shadowBlur),
+    shadowY: clampNumber(g.shadowY, 0, 80, d.shadowY),
+    activeFillColor: hexOr(g.activeFillColor, d.activeFillColor),
+    activeFillOpacity: clampNumber(g.activeFillOpacity, 0, 50, d.activeFillOpacity),
+    activeBorderOpacity: clampNumber(g.activeBorderOpacity, 0, 100, d.activeBorderOpacity),
+    activeRadius: clampNumber(g.activeRadius, 0, 60, d.activeRadius),
+    activeIconScale: clampNumber(g.activeIconScale, 90, 130, d.activeIconScale),
+    createWidth: clampNumber(g.createWidth, 60, 140, d.createWidth),
+    createRadius: clampNumber(g.createRadius, 0, 60, d.createRadius),
+    createFillOpacity: clampNumber(g.createFillOpacity, 0, 50, d.createFillOpacity),
+    badgeSize: clampNumber(g.badgeSize, 8, 28, d.badgeSize),
+    badgeColor: hexOr(g.badgeColor, d.badgeColor),
+    labelVisible: b(g.labelVisible, d.labelVisible),
+    labelFontSize: clampNumber(g.labelFontSize, 16, 40, d.labelFontSize),
+    labelWeight: clampNumber(g.labelWeight, 300, 800, d.labelWeight),
+    iconLabelGap: clampNumber(g.iconLabelGap, 0, 20, d.iconLabelGap),
+    itemGap: clampNumber(g.itemGap, 0, 24, d.itemGap),
+    itemPaddingY: clampNumber(g.itemPaddingY, 0, 24, d.itemPaddingY),
+    itemRadius: clampNumber(g.itemRadius, 0, 60, d.itemRadius),
+    darkFillColor: hexOr(g.darkFillColor, d.darkFillColor),
+    darkFillOpacity: clampNumber(g.darkFillOpacity, 0, 60, d.darkFillOpacity),
+    darkTintColor: hexOr(g.darkTintColor, d.darkTintColor),
+    darkTintOpacity: clampNumber(g.darkTintOpacity, 0, 60, d.darkTintOpacity),
+    darkBorderColor: hexOr(g.darkBorderColor, d.darkBorderColor),
+    darkBorderOpacity: clampNumber(g.darkBorderOpacity, 0, 100, d.darkBorderOpacity),
+    darkHairlineColor: hexOr(g.darkHairlineColor, d.darkHairlineColor),
+    darkHairlineOpacity: clampNumber(g.darkHairlineOpacity, 0, 40, d.darkHairlineOpacity),
+    darkShadowColor: hexOr(g.darkShadowColor, d.darkShadowColor),
+    darkShadowOpacity: clampNumber(g.darkShadowOpacity, 0, 100, d.darkShadowOpacity),
+  }
 }
 
 /**
@@ -210,6 +495,8 @@ export function parseNavConfig(raw: unknown): NavConfigRuntime {
     borderWidth: borderWidthOr((source as { borderWidth?: unknown }).borderWidth),
     borderColor: typeof rawBorderColor === 'string' && HEX.test(rawBorderColor) ? rawBorderColor : undefined,
     borderLineStyle: borderLineStyleOr((source as { borderLineStyle?: unknown }).borderLineStyle),
+    glass: parseGlass((source as { glass?: unknown }).glass),
+    skinPolicy: parseSkinPolicy((source as { skinPolicy?: unknown }).skinPolicy),
     version: typeof (source as { version?: unknown }).version === 'number' ? (source as unknown as { version: number }).version : 0,
     updatedAt: typeof (source as { updatedAt?: unknown }).updatedAt === 'string'
       ? (source as unknown as { updatedAt: string }).updatedAt

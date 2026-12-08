@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SLOTS = [
@@ -22,8 +23,30 @@ const SLOTS = [
   { file: '../pages/feedback/index.vue', pageKey: 'feedback-shell' },
   { file: '../pages/help/index.vue', pageKey: 'help-shell' },
   { file: '../pages-trade/errand-order/index.vue', pageKey: 'errand-order-shell' },
+  { file: '../pages-trade/rider-invites/index.vue', pageKey: 'rider-invites-shell' },
   { file: '../pages-trade/secondhand-order/index.vue', pageKey: 'secondhand-order-shell' },
   { file: '../pages-trade/rider-onboarding/index.vue', pageKey: 'rider-onboarding-shell' },
+  // 3.4 第二批：原生页顶部运营位（只接管顶部可配区，业务芯保持硬编码）。
+  { file: '../pages-trade/favorites/index.vue', pageKey: 'favorites-slot' },
+  { file: '../pages-trade/notifications/index.vue', pageKey: 'notifications-slot' },
+  { file: '../pages-trade/membership/index.vue', pageKey: 'membership-slot' },
+  { file: '../pages/topics/index.vue', pageKey: 'topics-slot' },
+  { file: '../pages/topic-feed/index.vue', pageKey: 'topic-feed-slot' },
+  { file: '../pages-trade/listing-publish/index.vue', pageKey: 'listing-publish-slot' },
+  { file: '../pages-trade/errand-publish/index.vue', pageKey: 'errand-publish-slot' },
+  // 3.5 第三批：内容型页面底部第二运营位（独立发布，未发布为空）。
+  { file: '../pages/feed/index.vue', pageKey: 'feed-bottom-slot' },
+  { file: '../pages/topics/index.vue', pageKey: 'topics-bottom-slot' },
+  { file: '../pages/topic-feed/index.vue', pageKey: 'topic-feed-bottom-slot' },
+  { file: '../pages-trade/favorites/index.vue', pageKey: 'favorites-bottom-slot' },
+  { file: '../pages-trade/notifications/index.vue', pageKey: 'notifications-bottom-slot' },
+  { file: '../pages-trade/membership/index.vue', pageKey: 'membership-bottom-slot' },
+  { file: '../pages/content-detail/index.vue', pageKey: 'content-detail-bottom-slot' },
+  { file: '../pages/user-profile/index.vue', pageKey: 'user-profile-bottom-slot' },
+  { file: '../pages-trade/search/index.vue', pageKey: 'search-bottom-slot' },
+  { file: '../pages/chat/index.vue', pageKey: 'chat-bottom-slot' },
+  { file: '../pages/feedback/index.vue', pageKey: 'feedback-bottom-slot' },
+  { file: '../pages-trade/errand-order/index.vue', pageKey: 'errand-order-bottom-slot' },
 ] as const
 
 const FULL_PAGE_HOSTS = [
@@ -44,6 +67,27 @@ describe('原生页壳槽位接线', () => {
       expect(source).toMatch(/import LowcodeShell from ['"](?:\.\.\/)+lowcode\/render\/LowcodeShell\.vue['"]/)
     })
   }
+
+  it('feed-slot：信息流顶部直接用 useLowcodePage 接管，且 pageKey 已登记为可渲染槽位', () => {
+    const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../pages/feed/index.vue'), 'utf8')
+    expect(source).toContain("useLowcodePage('feed-slot'")
+    expect(source).toContain('reportRenderError(context.pageKey')
+  })
+})
+
+describe('LowcodeShell 自身取数生命周期', () => {
+  it('嵌入原生页的壳必须自己触发 refresh，不能只等整页宿主驱动', () => {
+    const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './render/LowcodeShell.vue'), 'utf8')
+    expect(source).toContain('onMounted(')
+    expect(source).toContain('void page.refresh()')
+    expect(source).toContain(':data-page-key="pageKey"')
+  })
+
+  it('底部第二运营位为固定底栏预留高度，避免内容被盖住', () => {
+    const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), './render/LowcodeShell.vue'), 'utf8')
+    expect(source).toContain("[data-page-key$='-bottom-slot']")
+    expect(source).toContain('var(--h5-bottomnav-h, 0px)')
+  })
 })
 
 describe('整页低代码宿主接线（未发布时保留原生兜底）', () => {
@@ -52,7 +96,7 @@ describe('整页低代码宿主接线（未发布时保留原生兜底）', () =
       const source = readFileSync(fileURLToPath(new URL(host.file, import.meta.url)), 'utf8')
       expect(source).toContain(`<LowcodeShell page-key="${host.pageKey}">`)
       expect(source).toContain(`<LowcodeShell page-key="${host.shell}" />`)
-      expect(source).toMatch(/<\/LowcodeShell>\s*<\/template>/)
+      expect(source).toMatch(/<\/LowcodeShell>\s*(?:<!--[\s\S]*?-->\s*)?(?:<LowcodeShell page-key="[^"]+-bottom-slot" \/>\s*)?<\/template>/)
     })
   }
 })

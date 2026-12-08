@@ -11,24 +11,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.port.BlobStorageGateway;
 
-/**
- * {@link VerificationEvidencePort} 的对象存储实现（挂在 {@link S3BlobStorageAdapter} 上）。
- *
- * <p>端口 javadoc 的硬性顺序在对象层面落成三件事实：
- * <ul>
- *   <li><b>stage</b>：生成一次性引用 {@code verification/<校>/<学生>/<类型>/<UUID>}，返回的
- *       上传位是预签名 PUT（{@code uploadWindow} 内有效）；此时对象还不存在，签名过期未上传
- *       即自然作废；</li>
- *   <li><b>seal</b>：向 {@code <ref>.sealed} 写入封存标记（内容=封存人与时刻），标记存在后
- *       才允许 {@code signForRead}——"审核通过后再换图"被对象存储的不可覆盖性挡死；重复
- *       seal 幂等（标记已存在按成功处理）；</li>
- *   <li><b>signForRead</b>：必须已封存；ACL 版本取封存标记的 ETag——封存标记一旦变化
- *       （理论上的撤销重封），旧签名立即失效；已排程清除的材料拒绝签名；</li>
- *   <li><b>schedulePurge</b>：到期即刻物理删除（对象 + 两个标记）；未到期则把清除意图写入
- *       {@code <ref>.purge} 标记（可覆写，支持改期），物理回收由保留期扫描任务按标记执行——
- *       法律保留期内绝不误删。</li>
- * </ul>
- */
+/** 仅允许已核验的独立私有快照进入审核预览。 */
 public final class S3VerificationEvidenceAdapter implements VerificationEvidencePort {
 
     private final S3BlobStorageAdapter storage;
@@ -64,7 +47,7 @@ public final class S3VerificationEvidenceAdapter implements VerificationEvidence
             throw new IllegalArgumentException("上传窗口必须为正");
         }
         if (storage.exists(purgeMarkerOf(evidenceRef))) {
-            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝重签上传 URL: " + evidenceRef);
+            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝重签上传 URL");
         }
         Instant expiresAt = now.plus(uploadWindow);
         BlobStorageGateway.SignedUrl upload = storage.signPut(evidenceRef, expiresAt);
@@ -85,49 +68,54 @@ public final class S3VerificationEvidenceAdapter implements VerificationEvidence
             throw ErrorCode.VALIDATION_FAILED.of("材料内容为空");
         }
         if (storage.exists(purgeMarkerOf(evidenceRef))) {
-            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝写入: " + evidenceRef);
+            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝写入");
         }
         storage.overwrite(evidenceRef, payload);
     }
 
     @Override
-    public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
-        requireRef(evidenceRef);
-        try {
-            storage.put(sealMarkerOf(evidenceRef),
-                    (sealedBy.value() + "@" + now).getBytes(StandardCharsets.UTF_8));
-        } catch (BlobStorageGateway.StorageConflictException alreadySealed) {
-            // 幂等：认证记录落库与材料封存在两个事务里，重试/并发触发的二次 seal 按成功处理
+    public FrozenEvidence freeze(String stagingRef, String sealedRef, Instant now) {
+        requireRef(stagingRef);
+        requireRef(sealedRef);
+        if (stagingRef.equals(sealedRef)) throw new IllegalArgumentException("distinct evidence keys required");
+        int limit = com.feige.v2.identity.application.StudentVerificationApplicationService.MAX_PROXIED_EVIDENCE_BYTES;
+        var metadata = storage.stat(stagingRef).orElseThrow(() -> ErrorCode.CONFLICT.of("尚未收到图片"));
+        if (metadata.byteSize() < 1 || metadata.byteSize() > limit) {
+            throw ErrorCode.VALIDATION_FAILED.of("认证材料尺寸不符合要求");
         }
+        byte[] bytes;
+        try {
+            bytes = storage.readAll(stagingRef, limit);
+        } catch (com.feige.v2.infrastructure.http.HttpTransport.ResponseLimitExceeded oversized) {
+            throw ErrorCode.VALIDATION_FAILED.of("认证材料超过上传限制");
+        }
+        String mime = VerificationImage.inspect(bytes);
+        String digest = VerificationImage.digest(bytes);
+        try {
+            storage.put(sealedRef, bytes, mime);
+        } catch (BlobStorageGateway.StorageConflictException existing) {
+            var frozen = storage.stat(sealedRef).orElseThrow(() -> ErrorCode.CONFLICT.of("请重试材料确认"));
+            if (frozen.byteSize() != bytes.length || !mime.equals(frozen.contentType())
+                    || !digest.equals(VerificationImage.digest(storage.readAll(sealedRef, limit)))) {
+                throw ErrorCode.CONFLICT.of("材料槽已冻结其他内容，请新建材料版本");
+            }
+        }
+        return new FrozenEvidence(bytes.length, mime, digest, now);
+    }
+
+    @Override
+    public void purge(String objectRef) {
+        purgeNow(objectRef);
     }
 
     @Override
     public SignedEvidenceUrl signForRead(String evidenceRef, Instant now, Duration ttl) {
         requireRef(evidenceRef);
-        if (storage.exists(purgeMarkerOf(evidenceRef))) {
-            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝签发读取 URL: " + evidenceRef);
+        if (!evidenceRef.startsWith("verification-sealed/") || !storage.exists(evidenceRef)) {
+            throw ErrorCode.CONFLICT.of("冻结材料不存在");
         }
-        if (!storage.exists(sealMarkerOf(evidenceRef))) {
-            throw ErrorCode.CONFLICT.of("材料尚未封存，读取被拒绝: " + evidenceRef);
-        }
-        // ACL 版本 = 封存标记 ETag：标记变化（撤销重封）即旧签名全体失效
-        String aclVersion = storage.stat(sealMarkerOf(evidenceRef))
-                .map(BlobStorageGateway.MediaMetadata::etag).orElse("sealed");
-        BlobStorageGateway.SignedUrl signed = storage.sign(evidenceRef, now.plus(ttl), aclVersion);
+        BlobStorageGateway.SignedUrl signed = storage.sign(evidenceRef, now.plus(ttl), "frozen");
         return new SignedEvidenceUrl(evidenceRef, signed.url(), signed.expiresAt());
-    }
-
-    @Override
-    public void schedulePurge(String evidenceRef, Instant purgeAt, String reason) {
-        requireRef(evidenceRef);
-        Objects.requireNonNull(purgeAt, "purgeAt");
-        if (!purgeAt.isAfter(Instant.now())) {
-            purgeNow(evidenceRef);
-            return;
-        }
-        // 清除意图落盘（可覆写：改期/换理由），物理回收由保留期扫描按标记执行
-        storage.overwrite(purgeMarkerOf(evidenceRef),
-                (purgeAt + "|" + reason).getBytes(StandardCharsets.UTF_8));
     }
 
     /** 到期材料的物理回收：对象与 seal/purge 标记一起删除。保留期扫描任务可直接调用。 */

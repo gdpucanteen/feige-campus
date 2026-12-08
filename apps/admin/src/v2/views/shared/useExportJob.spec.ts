@@ -13,6 +13,8 @@ vi.mock('../../api/admin', () => adminApi)
 const elMessage = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: elMessage }))
 
+import { EffectScope } from 'vue'
+
 import { useExportJob } from './useExportJob'
 
 function job(jobId: string, state: string, overrides: Record<string, unknown> = {}) {
@@ -75,10 +77,59 @@ describe('导出任务共享逻辑', () => {
     open.mockRestore()
   })
 
-  it('refreshRecords 失败 → 空列表兜底不抛', async () => {
+  it('refreshRecords 失败 → 保留当前列表并告警，绝不把失败清空成"暂无记录"', async () => {
+    adminApi.listExports.mockResolvedValueOnce([job('j0', 'SUCCEEDED')])
     adminApi.listExports.mockRejectedValue(new Error('net'))
     const { refreshRecords, records } = useExportJob()
     await refreshRecords()
-    expect(records.value).toEqual([])
+    expect(records.value).toHaveLength(1)
+    await refreshRecords()
+    expect(records.value).toHaveLength(1)
+    expect(elMessage.warning).toHaveBeenCalled()
+  })
+
+  it('getExport 持续失败 → 轮询仍受 MAX_POLLS 上限约束并停下（原实现会无限轮询）', async () => {
+    adminApi.createExport.mockResolvedValue(job('j5', 'RUNNING'))
+    adminApi.getExport.mockRejectedValue(new Error('net down'))
+    const { start } = useExportJob()
+    await start('ORDERS')
+    // 上限 40 次 × 3s = 120s；第 41 个 tick（123s）触发上限停表 + 告警
+    await vi.advanceTimersByTimeAsync(3 * 1000 * 41)
+    const calls = adminApi.getExport.mock.calls.length
+    expect(calls).toBe(40)
+    expect(elMessage.warning).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10 * 1000)
+    expect(adminApi.getExport.mock.calls.length).toBe(calls)
+  })
+
+  it('MAX_POLLS 到点任务仍未终态 → 明示"仍在后台进行"，不再静默放弃', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    adminApi.createExport.mockResolvedValue(job('j6', 'QUEUED'))
+    adminApi.getExport.mockResolvedValue(job('j6', 'RUNNING'))
+    const { start } = useExportJob()
+    await start('USERS')
+    await vi.advanceTimersByTimeAsync(3 * 1000 * 40)
+    expect(adminApi.getExport.mock.calls.length).toBe(40)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(elMessage.warning).toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it('组件作用域销毁 → 轮询停止（原实现导航后仍空转并在别页弹下载）', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    adminApi.createExport.mockResolvedValue(job('j7', 'RUNNING'))
+    adminApi.getExport.mockImplementation(async () => job('j7', 'RUNNING'))
+    const scope = new EffectScope()
+    const { start } = scope.run(() => useExportJob())!
+    await start('ORDERS')
+    await vi.advanceTimersByTimeAsync(6000)
+    const calls = adminApi.getExport.mock.calls.length
+    expect(calls).toBeGreaterThan(0)
+    scope.stop()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(adminApi.getExport.mock.calls.length).toBe(calls)
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
   })
 })

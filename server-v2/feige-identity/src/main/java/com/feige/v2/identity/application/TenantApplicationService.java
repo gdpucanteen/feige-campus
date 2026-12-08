@@ -140,6 +140,18 @@ public class TenantApplicationService {
         return new ActiveTenant(null, school.schoolId(), null, ActorRole.ANONYMOUS, 0L, Set.of());
     }
 
+    /** 无在线会话的延迟命令只代表当前仍有该校成员关系的原作者。 */
+    public ActiveTenant currentMemberForWrite(PublicId accountId, long schoolId) {
+        var account = accounts.findById(accountId)
+                .orElseThrow(() -> ErrorCode.ACCOUNT_DISABLED.of("作者账号已不可用"));
+        account.requireActive();
+        requireSchool(schoolId).requireAcceptsWrites();
+        var membership = MembershipSelection.select(memberships.findAllByAccountAndTenant(accountId, schoolId))
+                .orElseThrow(() -> ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of("作者在本校的成员关系已停用"));
+        return new ActiveTenant(accountId, schoolId, account.tenantId(), membership.role(),
+                membership.tenantVersion(), Set.of());
+    }
+
     public ActiveTenant requireAdmin(ActiveTenant actor) {
         if (!actor.isAdmin()) {
             throw ErrorCode.ACCESS_DENIED.of("该操作仅管理员可用");

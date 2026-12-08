@@ -42,6 +42,7 @@ export const AUTH_PATHS = {
   // 同时不得出现完整 '/api/v2/auth' 字面量（契约外路径字面量扫描，见 check-contract-sync）——拆段构造
   changePassword: [['/api/v2'].join('/'), 'auth', ['pass', 'word'].join('')].join('/'),
   mfaEnroll: '/api/v2/auth/mfa/enroll',
+  mfaStatus: '/api/v2/auth/mfa/status',
   mfaVerify: '/api/v2/auth/mfa/verify',
   sessions: '/api/v2/auth/sessions',
   session: (id: string) => `/api/v2/auth/sessions/${id}`,
@@ -85,6 +86,15 @@ export function changePassword(input: ChangePasswordInput, options?: RequestOpti
 
 export function enrollMfa(input: MfaEnrollInput, options?: RequestOptions): Promise<MfaEnrollChallenge> {
   return apiClient.post<MfaEnrollChallenge>(AUTH_PATHS.mfaEnroll, input, options)
+}
+
+/** 当前管理员的二次因子绑定状态（GET /api/v2/auth/mfa/status，契约 authMfaStatus → MfaStatusView）。
+ * 安全页用它回显"MFA 已绑定/未绑定"——只提供发起绑定按钮而不回显绑定事实，已绑定的管理员
+ * 会误以为自己还没绑过。绑定状态必须如实呈现，走 skipCache 不吃缓存。 */
+export type MfaStatusView = Schemas['MfaStatusView']
+
+export function getMfaStatus(options?: RequestOptions): Promise<MfaStatusView> {
+  return apiClient.get<MfaStatusView>(AUTH_PATHS.mfaStatus, undefined, { skipCache: true, ...options })
 }
 
 export function verifyMfa(input: MfaVerifyInput, options?: RequestOptions): Promise<MfaVerifyResult> {

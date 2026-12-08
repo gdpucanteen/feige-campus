@@ -67,11 +67,15 @@ class V2AdminReadControllerTest {
         adminAudit = mock(AdminAuditService.class);
         // V69 统计总览新增的两个聚合入口：默认按"空窗"打桩，单个用例可覆写
         lenient().when(adminQueries.queuesWithinTenant(any(), any()))
-                .thenReturn(new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0));
+                .thenReturn(new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0, 0));
         lenient().when(adminQueries.funnelWithinTenant(any(), any(), any()))
                 .thenReturn(new AdminReadGateway.FunnelStats(0, 0, 0, 0, 0, 0, 0, 0));
         lenient().when(adminQueries.dailySeriesWithinTenant(any(), any(), any()))
                 .thenReturn(List.of());
+        // 运营驾驶舱存量事实（在售/均价/跑腿待接单/当日 DAU）：服务端实现恒返回记录，
+        // 这里是 mock，不主动打桩会拿到 null 让控制器 NPE（不是生产缺陷）。单个用例可覆写。
+        lenient().when(adminQueries.opsSnapshotWithinTenant(any(), any()))
+                .thenReturn(new AdminReadGateway.OpsSnapshot(0, null, 0, 0));
         mvc = V2AdminEndpointHarness.mvc(
                 new V2AdminReadController(adminQueries, adminAudit, authors()),
                 V2AdminEndpointHarness.tenants());
@@ -368,11 +372,14 @@ class V2AdminReadControllerTest {
     void statsOverviewAcceptsExplicitWindowAndQueues() throws Exception {
         when(adminQueries.overviewWithinTenant(any(), any(), any())).thenReturn(List.of());
         when(adminQueries.queuesWithinTenant(any(), any()))
-                .thenReturn(new AdminReadGateway.QueuesOverview(3, 1, 2, 4, 5, 6, 7, 8));
+                .thenReturn(new AdminReadGateway.QueuesOverview(3, 1, 2, 4, 5, 6, 7, 8, 0));
         when(adminQueries.funnelWithinTenant(any(), any(), any()))
                 .thenReturn(new AdminReadGateway.FunnelStats(10, 6, 4, 2, 9, 7, 5, 3));
         when(adminQueries.dailySeriesWithinTenant(any(), any(), any())).thenReturn(List.of(
-                new AdminReadGateway.DailySeriesRow("2026-10-08", "newContentCount", 7L)));
+                new AdminReadGateway.DailySeriesRow("2026-10-08", "newContentCount", 7L),
+                new AdminReadGateway.DailySeriesRow("2026-10-08", "secondhandGiftOrderCount", 2L),
+                new AdminReadGateway.DailySeriesRow("2026-10-08", "secondhandGiftOrderCompletedCount", 1L),
+                new AdminReadGateway.DailySeriesRow("2026-10-08", "secondhandOfflineSoldListingCount", 3L)));
 
         mvc.perform(get("/api/v2/admin/stats/overview?from=2026-10-01T00:00:00Z&to=2026-10-09T00:00:00Z")
                         .header("Authorization", "Bearer admin-token"))
@@ -391,7 +398,78 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.funnel.errandOrderDeliveredCount").value(5))
                 .andExpect(jsonPath("$.funnel.errandOrderCompletedCount").value(3))
                 .andExpect(jsonPath("$.series[0].date").value("2026-10-08"))
-                .andExpect(jsonPath("$.series[0].newContentCount").value(7));
+                .andExpect(jsonPath("$.series[0].newContentCount").value(7))
+                .andExpect(jsonPath("$.series[0].secondhandGiftOrderCount").value(2))
+                .andExpect(jsonPath("$.series[0].secondhandGiftOrderCompletedCount").value(1))
+                .andExpect(jsonPath("$.series[0].secondhandOfflineSoldListingCount").value(3));
+    }
+
+    @Test
+    void secondhandEfficiencyIsOptInAndUsesTrustedSchoolAndCutoff() throws Exception {
+        var from = java.time.Instant.parse("2026-10-01T00:00:00Z");
+        var cutoff = java.time.Instant.parse("2026-10-21T00:00:00Z");
+        var filter = new AdminReadGateway.SecondhandEfficiencyFilter("BOOKS", "F2F");
+        when(adminQueries.secondhandEfficiencyWithinTenant(any(), eq(from), eq(cutoff), eq(filter)))
+                .thenReturn(new AdminReadGateway.SecondhandEfficiency(10, 2, 3, 4, 129_600L, 1));
+        String path = "/api/v2/admin/stats/overview?from=" + from + "&to=" + cutoff;
+        mvc.perform(get(path).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondhandEfficiency").doesNotExist());
+        org.mockito.Mockito.verify(adminQueries, org.mockito.Mockito.never())
+                .secondhandEfficiencyWithinTenant(any(), any(), any(), any());
+
+        mvc.perform(get(path + "&includeSecondhandEfficiency=true&schoolId=9999"
+                        + "&secondhandCategory=BOOKS&secondhandTradeMode=F2F")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondhandEfficiency.version").value(2))
+                .andExpect(jsonPath("$.secondhandEfficiency.category").value("BOOKS"))
+                .andExpect(jsonPath("$.secondhandEfficiency.tradeMode").value("F2F"))
+                .andExpect(jsonPath("$.secondhandEfficiency.asOf").value(cutoff.toString()))
+                .andExpect(jsonPath("$.secondhandEfficiency.matureListingCount").value(10))
+                .andExpect(jsonPath("$.secondhandEfficiency.immatureListingCount").value(2))
+                .andExpect(jsonPath("$.secondhandEfficiency.soldWithinSevenDaysCount").value(3))
+                .andExpect(jsonPath("$.secondhandEfficiency.completedListingCount").value(4))
+                .andExpect(jsonPath("$.secondhandEfficiency.medianCompletionSeconds").value(129600))
+                .andExpect(jsonPath("$.secondhandEfficiency.fullyRefundedOrderCount").value(1));
+        var actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        org.mockito.Mockito.verify(adminQueries).secondhandEfficiencyWithinTenant(actor.capture(), eq(from), eq(cutoff),
+                eq(filter));
+        org.junit.jupiter.api.Assertions.assertEquals(101L, actor.getValue().tenantId());
+        mvc.perform(get(path + "&includeSecondhandEfficiency=true&secondhandTradeMode=UNKNOWN")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path + "&includeSecondhandEfficiency=true&secondhandCategory=" + "x".repeat(33))
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void secondhandCompletionGroupsAreOptInAndUseTheCurrentSchool() throws Exception {
+        var from = java.time.Instant.parse("2026-10-01T00:00:00Z");
+        var cutoff = java.time.Instant.parse("2026-10-21T00:00:00Z");
+        var groups = List.of(
+                new AdminReadGateway.SecondhandCompletionGroup("ERRAND", "WECHAT_FALLBACK", 4, 0, 1),
+                new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "NO_PAYMENT", 0, 2, 0));
+        when(adminQueries.secondhandCompletionGroupsWithinTenant(any(), eq(from), eq(cutoff))).thenReturn(groups);
+        String path = "/api/v2/admin/stats/overview?from=" + from + "&to=" + cutoff;
+        mvc.perform(get(path).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondhandCompletions").doesNotExist());
+        org.mockito.Mockito.verify(adminQueries, org.mockito.Mockito.never())
+                .secondhandCompletionGroupsWithinTenant(any(), any(), any());
+        mvc.perform(get(path + "&includeSecondhandCompletions=true&schoolId=9999")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondhandCompletions.asOf").value(cutoff.toString()))
+                .andExpect(jsonPath("$.secondhandCompletions.groups[0].deliveryMode").value("ERRAND"))
+                .andExpect(jsonPath("$.secondhandCompletions.groups[0].paymentChannel").value("WECHAT_FALLBACK"))
+                .andExpect(jsonPath("$.secondhandCompletions.groups[0].paidOrderCount").value(4))
+                .andExpect(jsonPath("$.secondhandCompletions.groups[0].fullyRefundedOrderCount").value(1))
+                .andExpect(jsonPath("$.secondhandCompletions.groups[1].giftOrderCount").value(2));
+        var actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        org.mockito.Mockito.verify(adminQueries).secondhandCompletionGroupsWithinTenant(actor.capture(), eq(from), eq(cutoff));
+        org.junit.jupiter.api.Assertions.assertEquals(101L, actor.getValue().tenantId());
     }
 
     @Test
@@ -544,6 +622,12 @@ class V2AdminReadControllerTest {
         org.assertj.core.api.Assertions.assertThat(order.state()).isEqualTo("ACCEPTED");
 
         stubEmpty();
+        mvc.perform(get("/api/v2/admin/orders?bizType=SECONDHAND&freeGift=true")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(capturedFilter("order").freeGift()).isTrue();
+
+        stubEmpty();
         // REFUNDING/AWAITING_ACCEPT 属于 payment_state/settlement_state 那两列，不在 order_state 里
         for (String bad : List.of("REFUNDING", "AWAITING_ACCEPT", "refund")) {
             mvc.perform(get("/api/v2/admin/orders?state=" + java.net.URLEncoder.encode(bad,
@@ -553,6 +637,47 @@ class V2AdminReadControllerTest {
         }
         mvc.perform(get("/api/v2/admin/orders?bizType=CATERING").header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v2/admin/orders?bizType=ERRAND&freeGift=true")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("GET /orders：refundedAmountMinor 按行如实投影——有退款事实行下发、无事实行省略（契约可选，省略≠0）")
+    void ordersProjectRefundedAmountPerRow() throws Exception {
+        // 有退款事实的行（二手/VIP）：契约可选字段随行下发
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(
+                        rowWith("/orders", "PAID", "refundedAmountMinor", "300")), null, false));
+        mvc.perform(get("/api/v2/admin/orders").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].refundedAmountMinor").value(300));
+
+        // 跑腿单没有退款事实：字段整格省略（NON_NULL 序列化），绝不补 0 冒充事实
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(
+                        rowWith("/orders", "PAID", null, null)), null, false));
+        mvc.perform(get("/api/v2/admin/orders").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].refundedAmountMinor").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /orders：赠送标记只由明确订单事实下发，不从金额零推断")
+    void ordersProjectExplicitFreeGiftFact() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(
+                        rowWith("/orders", "RESERVED", "freeGift", "1")), null, false));
+        mvc.perform(get("/api/v2/admin/orders").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].freeGift").value(true));
+
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(
+                        rowWith("/orders", "PAID", null, null)), null, false));
+        mvc.perform(get("/api/v2/admin/orders").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].freeGift").doesNotExist());
     }
 
     @Test

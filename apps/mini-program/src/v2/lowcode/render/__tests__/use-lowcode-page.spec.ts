@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { instantiateTemplate } from '../../../../../../../packages/api-contract/src/lowcode/templates'
+import { LOWCODE_SCHEMA_LIMITS } from '../../../../../../../packages/api-contract/src/lowcode/page-schema-v3'
 import { createDataSourceFetcher } from '../../data/data-source-fetcher'
 import { createActionRunner, type ActionPlatform } from '../../action/action-executor'
 import type { RuntimeTransport } from '../../runtime/runtime-page-store'
@@ -38,6 +39,7 @@ function buildDeps(overrides: {
   dataGet?: (path: string, query?: Record<string, string | number | undefined>) => Promise<unknown>
   platform?: Omit<ActionPlatform, 'getFormValues'>
   routeContext?: Record<string, string>
+  onRenderIssue?: (issue: { kind: string; message: string }) => void
 }): LowcodePageDeps {
   const runtime = overrides.runtime ?? {
     getRuntimePage: async (pageKey: string) => runtimeResponse(pageKey, 'campus-home-v1', 'rel_home_1'),
@@ -48,6 +50,7 @@ function buildDeps(overrides: {
     dataTransport: { get: (path, query) => dataGet(path, query) },
     platform: overrides.platform ?? fakePlatform(),
     routeContext: overrides.routeContext,
+    onRenderIssue: overrides.onRenderIssue,
   }
 }
 
@@ -392,19 +395,51 @@ describe('useLowcodePage', () => {
     expect(platform.navigateTo).toHaveBeenCalledWith('/v2/pages-trade/campus/index?activityId=act-2026-freshman')
   })
 
-  it('渲染问题上报进入 renderIssues', async () => {
-    const page = useLowcodePage('home', buildDeps({}))
+  it('异步动作：settings-save 期间 pendingActionIds 含 actionId，promise 完成后必复位', async () => {
+    let resolveSave!: (value: { ok: boolean }) => void
+    const saveSettings = vi.fn(() => new Promise<{ ok: boolean }>((resolve) => { resolveSave = resolve }))
+    const platform = fakePlatform()
+    const page = useLowcodePage('settings-lowcode', buildDeps({
+      platform: { ...platform, saveSettings },
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'settings-v1', 'rel_settings_1') },
+    }))
+    await page.refresh()
+    for (const [key, value] of Object.entries({
+      directMessagePolicy: 'EVERYONE',
+      showFollowingList: 'true',
+      showFavoritesList: 'true',
+      showWalletEntry: 'true',
+      allowSearchIndexing: 'false',
+      showCampusBadge: 'true',
+    })) page.setFormField(key, value)
+
+    const result = page.runAction('save-privacy-settings')
+    expect(result?.pending).toBeInstanceOf(Promise)
+    expect(page.pendingActionIds.value.has('save-privacy-settings')).toBe(true)
+
+    resolveSave({ ok: true })
+    await result!.pending
+    expect(page.pendingActionIds.value.has('save-privacy-settings')).toBe(false)
+  })
+
+  it('渲染问题上报进入 renderIssues，并交给遥测钩子', async () => {
+    const onRenderIssue = vi.fn()
+    const page = useLowcodePage('home', buildDeps({ onRenderIssue }))
     page.reportRenderIssue({ kind: 'unknown-type', message: '暂不支持的组件' })
     expect(page.renderIssues.value.join('\n')).toContain('unknown-type')
+    expect(onRenderIssue).toHaveBeenCalledWith(
+      { kind: 'unknown-type', message: '暂不支持的组件' },
+      { pageKey: 'home', releaseId: null },
+    )
   })
 
   it('渲染健壮性：超总节点上限的 schema 被运行时校验挡为 fallback-safe（不渲染不拖垮）', async () => {
     const platform = fakePlatform()
-    // 6 region × 100 节点 = 600 总节点 > 契约 MAX_NODES_TOTAL=300：运行时校验（store 层防线）
+    // 11 region × 100 节点 = 1100 总节点 > 契约 MAX_NODES_TOTAL=1000：运行时校验（store 层防线）
     // 先行拒绝 → fallback-safe，绝不渲染超限内容。渲染端 LOWCODE_RENDER_LIMITS 为纵深防御
     // （防校验被绕/未来上限放宽），其扫描/截断逻辑由纯函数测试钉住。
     const leaf = () => ({ id: 'n', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null })
-    const regions = Array.from({ length: 6 }, (_, r) => ({
+    const regions = Array.from({ length: 11 }, (_, r) => ({
       id: `r${r}`,
       nodes: Array.from({ length: 100 }, (_, i) => ({ ...leaf(), id: `r${r}-n${i}` })),
     }))
@@ -488,14 +523,19 @@ describe('useLowcodePage', () => {
   })
 
   it('regionStyle：stack/row/grid 的 flex 映射与 gap 单位', () => {
-    expect(regionStyle({ type: 'stack', gap: { value: 12, unit: 'rpx' } })).toMatchObject({ 'flex-direction': 'column', gap: '12rpx' })
+    expect(regionStyle({ type: 'stack', gap: { value: 12, unit: 'rpx' } })).toMatchObject({ 'flex-direction': 'column', gap: 'calc(12 * var(--feige-rpx))' })
     expect(regionStyle({ type: 'row', gap: { value: 50, unit: 'percent' } })).toMatchObject({ 'flex-direction': 'row', 'flex-wrap': 'wrap', gap: '50%' })
     expect(regionStyle({ type: 'grid' })).toMatchObject({ 'flex-wrap': 'wrap' })
   })
 
   it('主题解析：未登记主题回退默认主题', () => {
-    expect(resolveThemeTokens('theme-campus-default-v1').primary).toBe('#1677ff')
-    expect(resolveThemeTokens('theme-unknown').primary).toBe('#1677ff')
+    expect(resolveThemeTokens('theme-campus-default-v1')?.primary).toBe('#1677ff')
+    expect(resolveThemeTokens('theme-unknown')?.primary).toBe('#1677ff')
+  })
+
+  it('主题解析：跟随皮肤 / 未指定都返回 undefined（壳不覆盖任何令牌）', () => {
+    expect(resolveThemeTokens('theme-inherit-skin')).toBeUndefined()
+    expect(resolveThemeTokens(undefined)).toBeUndefined()
   })
 
   it('表单收集：setFormField 累积、覆盖同 key、空 key 忽略（不可变更新）', () => {
@@ -564,12 +604,19 @@ describe('useLowcodePage', () => {
     expect(createActionRunner).toBeTypeOf('function')
   })
 
-  it('组合式主题：deps.themeRef 未提供时回退页面 schema 自身 themeRef 解析', async () => {
+  it('组合式主题：deps.themeRef 未提供时取页面 schema 自身 themeRef（模板默认跟皮肤）', async () => {
     const page = useLowcodePage('home', buildDeps({}))
     await page.refresh()
-    // campus-home-v1 模板 themeRef = THEME_CAMPUS（未登记则回退默认 #1677ff；此处断言走 page.themeRef 分支）
-    expect(typeof page.theme.value.primary).toBe('string')
-    expect(page.theme.value.primary).toBe('#1677ff')
+    // campus-home-v1 模板自 2026-12-01 起 themeRef = theme-inherit-skin：
+    // 解析结果为空，壳不覆盖任何 --feige-*，颜色由当前小程序皮肤决定。
+    expect(page.theme.value).toBeUndefined()
+  })
+
+  it('组合式主题：页面显式选了配色时按该主题解析 token', async () => {
+    const deps = buildDeps({})
+    const page = useLowcodePage('home', { ...deps, themeRef: 'theme-campus-default-v1' })
+    await page.refresh()
+    expect(page.theme.value?.primary).toBe('#1677ff')
   })
 
   it('渲染健壮性：truncateSchemaForRender 超限时按上限/深度修剪（保持剩余结构完整）', () => {
@@ -584,17 +631,19 @@ describe('useLowcodePage', () => {
     // 深度 8 层处截断：断言保留链存在（子树在超深处被 [] 化）
     expect((pruned.regions[0].nodes[0] as { nodes?: unknown }).nodes).toBeDefined()
 
-    // 节点数超限：520 个叶子 ⇒ 只保留前 MAX_RENDER_NODES=500 个，剩余被 break 跳过
+    // 节点数超限：上限 + 20 个叶子 ⇒ 只保留前 MAX_RENDER_NODES 个，剩余被 break 跳过
     const leaf = () => ({ id: 'n', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null })
-    const many = { schemaVersion: '3.0', pageKey: 'home', target: ['h5'], pageMeta: { title: 'x', route: { h5: '/home' } }, regions: [{ id: 'r', nodes: Array.from({ length: 520 }, (_, i) => ({ ...leaf(), id: `n${i}` })) }] } as never
+    const overBy = LOWCODE_RENDER_LIMITS.MAX_RENDER_NODES + 20
+    const many = { schemaVersion: '3.0', pageKey: 'home', target: ['h5'], pageMeta: { title: 'x', route: { h5: '/home' } }, regions: [{ id: 'r', nodes: Array.from({ length: overBy }, (_, i) => ({ ...leaf(), id: `n${i}` })) }] } as never
     const cut = truncateSchemaForRender(many, LOWCODE_RENDER_LIMITS)
-    expect(cut.regions[0].nodes).toHaveLength(500)
+    expect(cut.regions[0].nodes).toHaveLength(LOWCODE_RENDER_LIMITS.MAX_RENDER_NODES)
   })
 
-  it('渲染健壮性：渲染端上限（500 节点/8 层）为纵深防御——契约上限（300 节点/4 层）更严，正常发布流不可达 over-limit 分支', async () => {
-    // 契约校验器（store 层防线）先于渲染端执行：MAX_NODE_DEPTH=4 < 渲染端 8、MAX_NODES_TOTAL=300 < 渲染端 500，
-    // 因此 236-239 的 RENDER_OVER_LIMIT 分支在合法发布流中不可达（防校验被绕/未来上限放宽的纵深防御）。
-    // 钉住两层上限的相对关系，防止未来"放宽契约上限但不放宽渲染端"造成 over-limit 突然可达而未测。
+  it('渲染健壮性：渲染端节点上限与契约同源（1000），深度 8 层仍为纵深防御', async () => {
+    // 契约校验器（store 层防线）先于渲染端执行：MAX_NODE_DEPTH=4 < 渲染端 8；
+    // 节点总数两端同源，合法发布流不会因为“契约放宽、渲染端没放宽”而被静默截断。
+    // 仍钉住深度关系，防止未来放宽契约深度时渲染端 over-limit 分支突然可达而未测。
+    expect(LOWCODE_RENDER_LIMITS.MAX_RENDER_NODES).toBe(LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL)
     const platform = fakePlatform()
     let chain: Record<string, unknown> = { id: 's0', componentType: 'text', componentVersion: '1.0.0', props: { content: 'x' }, style: {}, events: [], visibleWhen: null }
     for (let d = 1; d <= 5; d += 1) {

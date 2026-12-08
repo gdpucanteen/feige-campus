@@ -178,11 +178,30 @@ const CLIENT_UNRESOLVED_MAXIMUM = 10
 //   （apps/admin/src/v2/views/nav-config/nav-presets.ts:28-34 的 7 个 `/v2/pages*/**` 默认槽位），
 //   仍是**客户端导航路由**，不是交给别人 fetch 的 API 路径（进的是 switchTab/navigateTo，
 //   无契约路由可对账）。描述符 61 → 62，棘轮同步抬高。
-// 这 62 处全部是导航路由 / 图标 SVG / 客户端内部通道 / 存储直传，无一绕过 apiClient 去 fetch 业务 API；
+// 2026-11-22：小程序跳转兜底 shared/nav-guard.ts 与我的页入口目录 profile-menu.ts 新增导航描述符
+//   （`switchTab({ url: pagePathOf(url) })`、菜单项的 `url: catalog.path` 等），
+//   都是客户端页面路由、不 fetch 业务 API。
+// 2026-11-23：描述符扫描把 `path: string)` / `url: string) =>` 这类函数类型位误算成描述符，
+//   已按 TYPE_NAME_VALUES 前缀排除；导航描述符真实总数仍为 62 处，棘轮保持 62。
+// 2026-11-23（第二次，#12）：跳转 API（navigateTo/redirectTo/switchTab/reLaunch/守卫包装）调用上下文里的
+//   options.url 是客户端页面路由，不是交给别人 fetch 的 API 描述符；extractDescriptorSites 已按前 160 字符
+//   窗口识别跳转调用并排除（nav-guard.ts:89 的 switchTab、transports.ts:57/64/73 三处 navigateTo/switchTab）。
+//   描述符 62 → 58，棘轮同步收紧到 58；被排除的 4 处全是页面路由，无一绕过 apiClient fetch 业务 API。
+// 2026-11-29：小程序五槽底栏 DEFAULT_NAV_ITEMS 补齐「通知 / 我的」两个槽位的页面路由，
+//   以及 parseItem 的 `path: it.path` 透传，共新增 3 处（nav-config.ts:225/226/267）。
+//   仍是客户端页面路由，进的是 switchTab/navigateTo，不 fetch 业务 API。描述符 58 → 61，棘轮同步抬高。
+// 2026-11-29 收口：并行线再补 1 处导航路由描述符，实测 62；仍全部是导航/图标/内部通道/存储直传，
+//   无一绕过 apiClient fetch 业务 API，棘轮 61 → 62。
+// 2026-11-30：管理端 nav-presets.ts 新增 listing-publish 页面预设（:35），只传给小程序导航，
+// 不作为 HTTP API 请求。逐项核对 63 处描述符后保留棘轮监测。
+// 2026-11-30：page-utils.ts 的学校处分补救路径以 { label, url } 返回给页面导航；
+// 新增描述符为客户端页面路由，当前总量 64，未作为 HTTP API 请求。
+// 这 64 处全部是导航路由 / 图标 SVG / 客户端内部通道 / 存储直传，无一绕过 apiClient 去 fetch 业务 API；
 // 属该闸登记的盲区预算，不是新调用面。
-const CLIENT_DESCRIPTOR_MAXIMUM = 62
+const CLIENT_DESCRIPTOR_MAXIMUM = 64
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
+  ['GET /api/v2/agreements/images/{imageId}/preview', '已发布规则富文本的图片标签直接加载二进制图片，不经过 JSON API 客户端'],
   // ---- CT-A1（V94）活动报名链路的 6 条路由：后端与契约已交付，前端页面接入排期在后 ----
   // 这 6 条必须成组存在：只给"报名"不给"我的报名状态/取消"是假闭环（用户报完看不见、退不掉），
   // 只给用户侧不给管理端名单/核销，签到就没有可核销的入口（同 CT-A2 的教训）。
@@ -193,6 +212,7 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
+  ['GET /api/v2/media/{id}/content', '二进制图片读取：调用点 apps/mini-program/src/v2/services/api/protected-media.ts 以字符串拼接构造路径并 fetch 字节，带 Authorization 与二进制响应，A 段 JSON 调用扫描看不见；不是公开读图，仍逐次校验学校/媒体状态/关联对象读权'],
   // 跑腿 V4 第四批（6.2/6.4）与第五批（6.1）：后端/契约/审计已闭环。
   // 2026-10-09：管理端 SLA 任务/申诉列表/区域配置页已落地（apps/admin/src/v2/views/errand/
   // sla-tasks.vue、risk-appeals.vue、zones.vue），此前八条"前端接入排期"豁免随之删除——
@@ -220,6 +240,9 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
   // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。
   ['GET /api/v2/admin/review-notifications/stream', 'SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）'],
+  // 私信最小取证边界：通用账号/会话正文路由保留兼容但恒 403，证据改走举报 ID 绑定入口。
+  ['GET /api/v2/admin/users/{accountId}/dm-conversations', '已 deprecated 且服务端恒拒绝；保留兼容路由防旧客户端误导入，PC 新流程只从案件级私信举报证据读取'],
+  ['GET /api/v2/admin/users/{accountId}/dm-messages', '已 deprecated 且服务端恒拒绝；保留兼容路由防旧客户端误导入，PC 新流程只从案件级私信举报证据读取'],
   // V140 本校邀请排行榜（2026-11-06）：后端 + 契约已交付（前 20 行、myRank=0 表示本窗口无名次），
   // mini 榜单页尚未接入；页面接入后按本表惯例删除登记（STALE_ALLOWLIST 会强制清理）。
   // （2026-11-07 已接入：登记按其自述删除，STALE_ALLOWLIST 清零。）
@@ -533,13 +556,20 @@ function extractAllPathLiterals(source) {
  * 类型位置（`path: string`）不是调用，用一张显式类型名表挡掉；模板/变量则归"转发器"一类。
  */
 const TYPE_NAME_VALUES = new Set(['string', 'number', 'boolean', 'unknown', 'never', 'any', 'RequestInfo', 'URL', 'HttpMethod'])
+const TYPE_NAME_PREFIX = new RegExp(`^(?:${[...TYPE_NAME_VALUES].join('|')})\\b`)
+// Taro 跳转 API（含守卫包装 navigateWithGuard）的 options.url 是客户端页面路由，不是交给别人 fetch 的
+// API 描述符；前 160 字符窗口内出现这些跳转调用即排除（#12 假红：nav-guard 的 switchTab/redirectTo/navigateTo）。
+const NAV_API_CALL = /(?:Taro\.|deps\.|original\.|taro\.)?(?:navigateTo|redirectTo|switchTab|reLaunch|navigateWithGuard)\s*\(/
 
 function extractDescriptorSites(source, tables, consts) {
   const sites = []
   for (const match of source.matchAll(/(?:^|[{,;\n])\s*(path|url)\s*:\s*([^;\n]+?)\s*(?=[,;}]|$)/gm)) {
     const keyOffset = match[0].search(/\b(?:path|url)\s*:/)
     const value = match[2].trim()
-    if (!value || TYPE_NAME_VALUES.has(value)) continue
+    // `url: string) => void` / `path: string): string` 是函数参数类型，不是把路径交出去。
+    if (!value || TYPE_NAME_VALUES.has(value) || TYPE_NAME_PREFIX.test(value)) continue
+    // 跳转调用的 options.url（页面路由），不是 fetch 描述符。
+    if (NAV_API_CALL.test(source.slice(Math.max(0, match.index - 160), match.index))) continue
     const target = resolvePathExpression(value, tables, consts)
     // 前面 220 字符里有 `method: 'POST'` 这类字面量 ⇒ extractClientCalls 的第二种形状已经把它算成调用了，
     // 这类描述符不是盲区；真正的盲区是"只有 path/url、没人声明动词"的那批（A 两种形态都看不见）。
@@ -790,6 +820,7 @@ function scanTenantIdWireType(shape) {
  * 否则一次重命名就能让这一段悄悄变成空转。
  */
 const ADMIN_DOMAIN_PAIRS = [
+  ['AdminErrandPreviewAction', 'ERRAND_PREVIEW_ACTION_DOMAIN'],
   ['AdminContentState', 'CONTENT_STATE_DOMAIN'],
   ['AdminAnnouncementState', 'ANNOUNCEMENT_STATE_DOMAIN'],
   ['AdminPageState', 'PAGE_STATE_DOMAIN'],
@@ -805,6 +836,7 @@ const ADMIN_DOMAIN_PAIRS = [
   // 认证状态不是 Admin* 前缀的那批：它与身份侧、审核队列共用同一枚枚举。
   // 值域链路对前缀无感——下拉里的值来自契约，那契约叫什么都得钉住（§70）。
   ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN'],
+  ['VerificationEvidenceProgress', 'VERIFICATION_EVIDENCE_PROGRESS_DOMAIN'],
   // 这一枚不是下拉（列表路由没有 kind 参数），是**标签表的定义域**：页面按它给中文，
   // 少一格就是审核台上的一串英文原文。F 段的判据本来就只管"契约枚举 ⇄ 前端这一份抄本"，
   // 抄本被用如下拉还是用作标签，由 H 段与前端各自的用例去区分。
@@ -815,6 +847,8 @@ const ADMIN_DOMAIN_PAIRS = [
   // 跑腿 V154：来源类型（NONE = 直接发单，SECONDHAND_ORDER = 二手订单）。行内这一格恒下发，
   // 下拉三格（全部 / 直接发单 / 二手订单）与行 schema 同一枚枚举。
   ['AdminErrandOrderSourceKind', 'ERRAND_SOURCE_KIND_DOMAIN'],
+  // S9 后台交接历史：在途与已取货两个阶段（交接只允许这两种订单态）。
+  ['AdminErrandHandoffStage', 'ADMIN_ERRAND_HANDOFF_STAGE_DOMAIN'],
   // V155 关单方式筛选：与行内同词序的抄本（关闭原因从"只看得见"升级成"能筛"）
   ['AdminErrandOrderCloseKind', 'ERRAND_CLOSE_KIND_DOMAIN'],
   // 跑腿 V4 第四批（6.2/6.4）：SLA 任务/申诉的值域抄本
@@ -824,6 +858,8 @@ const ADMIN_DOMAIN_PAIRS = [
   ['ErrandRiskAppealStatus', 'ERRAND_APPEAL_STATUS_DOMAIN'],
   // 二手商品审核队列（V43）的筛选值域抄本
   ['AdminSecondhandListingState', 'SECONDHAND_LISTING_STATE_DOMAIN'],
+  // 历史匿名保留审批申请状态机
+  ['AdminSecondhandLegacyPolicyApprovalState', 'SECONDHAND_LEGACY_POLICY_APPROVAL_STATE_DOMAIN'],
   // 资金流水（本校全账本）：来源/方向两枚筛选的值域抄本
   ['LedgerSourceType', 'LEDGER_SOURCE_TYPE_DOMAIN'],
   ['LedgerDirection', 'LEDGER_DIRECTION_DOMAIN'],
@@ -839,6 +875,7 @@ const ADMIN_DOMAIN_PAIRS = [
   // V120 客户端错误上报：错误类型 / 处理状态两枚筛选值域抄本
   ['ClientErrorReportType', 'CLIENT_ERROR_TYPE_DOMAIN'],
   ['ClientErrorReportStatus', 'CLIENT_ERROR_STATUS_DOMAIN'],
+  ['SecondhandChannelComplaintChannel', 'SECONDHAND_CHANNEL_COMPLAINT_CHANNEL_DOMAIN'],
   // V135 积分商城：目录上下架与兑换状态机两枚筛选值域抄本
   ['AdminRewardState', 'REWARD_STATE_DOMAIN'],
   ['AdminRewardRedemptionState', 'REWARD_REDEMPTION_STATE_DOMAIN'],
@@ -876,11 +913,16 @@ const ADMIN_PARAM_PAIRS = [
   // 骑手列表：state 筛选与行 schema 的 state 同一枚（骑手生命周期派生态）
   ['/api/v2/admin/errand/riders', 'AdminRiderRow', 'AdminRiderState'],
   // 提现队列（V77）：typed 控制器直查 settlement_record，state 与行 schema 同一枚
+  // 仲裁队列（2026-11-28）：state 筛选与行 schema 的 state 同为 ArbitrationCaseState——三档都在队列里出现
+  ['/api/v2/admin/secondhand/disputes', 'DisputeQueueRow', 'ArbitrationCaseState'],
   ['/api/v2/admin/withdrawals', 'AdminWithdrawalRecord', 'AdminWithdrawalState'],
   // 资金补偿工单（2026-10-29）：state 筛选与行 schema 同一枚
   ['/api/v2/admin/funds/compensation-cases', 'AdminCompensationCase', 'CompensationCaseState'],
   // V129 审批中心：state 筛选与行 schema 共用 AdminApprovalState
   ['/api/v2/admin/approvals', 'AdminApproval', 'AdminApprovalState'],
+  // 匿名内容 SOFT_DELETE 策略的独立审批队列
+  ['/api/v2/admin/secondhand/legacy-anonymous-policy-approvals', 'SecondhandLegacyPolicyApproval',
+    'AdminSecondhandLegacyPolicyApprovalState'],
   // V135 积分商城：目录与兑换队列的 state 筛选各自与行 schema 同一枚枚举
   ['/api/v2/admin/rewards', 'AdminRewardEntry', 'AdminRewardState'],
   ['/api/v2/admin/rewards/redemptions', 'AdminRewardRedemptionEntry', 'AdminRewardRedemptionState'],
@@ -894,10 +936,12 @@ const ADMIN_PARAM_PAIRS = [
  * 这条规矩跟参数叫什么名字无关——下一枚叫 `category`、叫 `channel` 的都得走同一条路。
  */
 const ADMIN_ENUM_PARAM_PAIRS = [
+  ['/api/v2/admin/errand/orders/{id}/action-preview', 'AdminErrandActionPreview', 'action', 'AdminErrandPreviewAction'],
   ['/api/v2/admin/users', 'AdminUserRecord', 'verification', 'VerificationStatus'],
   // 认证队列那枚下拉比 users 早存在（参数叫 status，行里也叫 status）：
   // 这条判据一上线就把它也拽进对账，说明"值域链路"本来就该覆盖它，不是为 §70 特设的。
   ['/api/v2/admin/verifications', 'StudentVerification', 'status', 'VerificationStatus'],
+  ['/api/v2/admin/verifications', 'StudentVerification', 'evidenceProgress', 'VerificationEvidenceProgress'],
   // 跑腿工作台（V4 第二批）：blockReason/riskLevel 两枚 + 救援队列的阻断原因（同名同枚）。
   // completionMethod 不设筛选——完成方式与 state 一一对应（COMPLETED_MANUAL/AUTO/ADMIN），
   // 多一枚冗余筛选只会让"按方式筛"与"按态筛"各说一套。
@@ -923,11 +967,22 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   ['/api/v2/admin/client-errors', 'ClientErrorReport', 'status', 'ClientErrorReportStatus'],
   // V129 审批中心：action 既是筛选参数也是响应行必发格，两侧必须 $ref 同一枚枚举。
   ['/api/v2/admin/approvals', 'AdminApproval', 'action', 'AdminApprovalAction'],
+  ['/api/v2/admin/secondhand/channel-complaints/policy', 'SecondhandChannelComplaintPolicyView', 'channel', 'SecondhandChannelComplaintChannel'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {
   if (!refOrSchema) return null
   if (Array.isArray(refOrSchema.enum)) return refOrSchema
+  // Nullable enum cells are represented as oneOf([$ref, {type: null}]).
+  // Compare the non-null branch with the query enum instead of treating the
+  // wrapper as a second, unrelated domain.
+  if (Array.isArray(refOrSchema.oneOf)) {
+    const alternatives = refOrSchema.oneOf
+    const nonNull = alternatives.filter((candidate) => candidate?.type !== 'null')
+    if (alternatives.length !== 2 || nonNull.length !== 1
+        || !alternatives.some((candidate) => candidate?.type === 'null')) return null
+    return resolveSchema(doc, nonNull[0], problems, where)
+  }
   const ref = refOrSchema.$ref
   if (typeof ref !== 'string' || !ref.startsWith('#/')) return null
   const node = ref.slice(2).split('/').reduce((acc, part) => (acc ? acc[part.replace(/~/g, '/')] : undefined), doc)
@@ -1776,6 +1831,16 @@ function collectContractEmissionCells(doc, problems) {
           noteCell(rowName, prop, def, requiredList, op)
           // 行内一层 $ref：嵌在行里的子对象同样发给页面，它的枚举格若不进分母，
           // "外层每一格都过闸、内层原样透"就成了没人管的漏点（实测的第一例见台账 §75）。
+          // 行内的数组子对象（properties.<p>.items.$ref）：同样是逐行发给页面的东西，
+          // 只扒一层 $ref 时它的枚举格整段不进分母，内层原样透就成了没人管的漏点。
+          // 必须放在下面"非对象就 continue"之前——数组属性没有 $ref，先 continue 就永远走不到这里。
+          // 行内的数组子对象（properties.<p>.items.$ref）：按项目既定口径**不递归**——
+          // V2AdminErrandRiderController 在证件行上写明"门禁的契约枚举格扫描不递归进 documents[]"，
+          // 数组子行里已登记的坐标由下方 EMIT_CELL_ARRAY_INNER 显式豁免（登记盲区，不是通过）。
+          // 要递归时，审批结论 / 骑手证件 / 商品留言一整批形状会同时从"不可见"变成"未登记"，
+          // 那是独立的覆盖工程，不该搭在一次契约补全里顺手抬上来。
+          const itemsRef = def?.type === 'array' && typeof def.items?.$ref === 'string' ? def.items.$ref : null
+          if (itemsRef) continue
           const nestedName = typeof def.$ref === 'string' ? def.$ref.split('/').pop() : null
           const nested = nestedName ? contractEmissionDeref(doc, def) : null
           if (!nested?.properties || Array.isArray(nested.enum)) continue
@@ -2166,12 +2231,35 @@ function checkAdminEmittedDomains(doc, backendReady) {
     table.push({ cell, verdict, required: info.required, routes: [...info.routes].sort().join(', ') })
   }
 
+  // 数组子行（properties.<p>.items.$ref）里已登记的出参格：门禁**不递归**数组子行（项目既定口径，
+  // 见 V2AdminErrandRiderController 证件行上"门禁的契约枚举格扫描不递归进 documents[]"那段注释），
+  // 于是这些坐标在契约侧看得见、在 H 的分母里看不见。它们不是"通过"，是显式登记的盲区：
+  // 逐条写清是哪一枚、为什么看不见、值被什么约束住。
+  const ARRAY_INNER_BLIND = new Map([
+    ['AdminArbitrationCase.state',
+      'AdminOrderDetail.arbitrations[] 的元素状态（数组子行）；调用点已过 requireEmitted，'
+      + '值域 = ArbitrationCase.State，只是契约格不进门禁分母'],
+    ['AdminArbitrationCase.ruling',
+      'AdminOrderDetail.arbitrations[] 的元素结论（数组子行）；同上，值域 = ArbitrationCase.Ruling'],
+    ['AdminSecondhandCompletionGroup.deliveryMode',
+      'AdminSecondhandCompletions.groups[] 的元素交付方式，requireEmitted 校验，由 AdminStateContractVocabularyTest 对账'],
+    ['AdminSecondhandCompletionGroup.paymentChannel',
+      'AdminSecondhandCompletions.groups[] 的元素到账渠道，requireEmitted 校验，由 AdminStateContractVocabularyTest 对账'],
+  ])
+  const arrayInnerBlind = []
   for (const cell of registry.keys()) {
     if (!cells.has(cell)) {
+      if (ARRAY_INNER_BLIND.has(cell)) {
+        arrayInnerBlind.push({ cell, note: ARRAY_INNER_BLIND.get(cell) })
+        continue
+      }
       fail(problems, 'EMIT_CELL_STALE',
         `出参登记表里的 ${cell} 在契约里已经不是管理端响应的枚举格了：改名/删格都要同步登记（留着它，`
         + '闸门会继续为一个不存在的坐标判值域，而真那一格仍然没人管）')
     }
+  }
+  for (const key of ARRAY_INNER_BLIND.keys()) {
+    if (cells.has(key)) fail(problems, 'STALE_ALLOWLIST', `${key} 已经进了 H 的分母，请从 ARRAY_INNER_BLIND 里删掉`)
   }
   // 调用点上的键必须登记过：没登记的键在**运行时**是 domainOfEmitted 直接 500（fail-closed），
   // 但门禁这一侧看不见的话，一次拼写错误就能带着"全绿"上线，然后在第一次真打到那一页时炸。
@@ -2446,7 +2534,7 @@ function checkAdminEmittedDomains(doc, backendReady) {
     cells: cells.size, gated, declaredAbsent, registered: registry.size,
     callSites: sites.size, fieldGaps: fieldGaps.size,
     rows: rows.size, shapes: faces.shapes.length, siteTotal, siteMissing,
-    gapShapeNotes,
+    gapShapeNotes, arrayInnerBlind,
     presentGated, presentTyped, presentBare, presentOpaque, presentUnlocated, presentNotes,
     presentViaNullableHelper, nullableHelpers: helperNames,
     scaleJudged, scalePageJudged, scalePageHits, scaleInline, scaleUndeclared, scaleNotes,
@@ -2649,6 +2737,17 @@ public class OldController {
   say(skipped.status === 'LOST', `破坏：后端根不存在 → status=LOST（下限已登记，缺席≠未接线）`, `status=${skipped.status}`)
 
   // 10) 纯解析函数的钉子：这些一旦腐烂，上面所有对账都会静默失真
+  const enumCell = { type: 'string', enum: ['WECHAT', 'TIANQUE'] }
+  const enumDoc = { components: { schemas: { Channel: enumCell } } }
+  const enumRef = { $ref: '#/components/schemas/Channel' }
+  say(resolveSchema(enumDoc, { oneOf: [enumRef, { type: 'null' }] }, [], 'nullable') === enumCell,
+      '单元：nullable 枚举解析到唯一非 null 分支')
+  say(resolveSchema(enumDoc, { oneOf: [{ type: 'null' }, enumRef] }, [], 'nullable-reversed') === enumCell,
+      '单元：nullable 枚举不依赖 null 分支顺序')
+  say(resolveSchema(enumDoc, { oneOf: [enumRef, { type: 'integer' }, { type: 'null' }] }, [], 'union') === null,
+      '单元：真实多分支 oneOf 不得冒充单一枚举')
+  say(resolveSchema(enumDoc, { oneOf: [enumRef, { type: 'integer' }] }, [], 'non-null-union') === null,
+      '单元：没有 null 分支的 oneOf 不得解包为 nullable 枚举')
   say(normalizePath('/api/v2/contents/{id}') === normalizePath('/api/v2/contents/{contentId}'),
       `单元：不同参数名的路径参数视为同形`)
   say(normalizePath('/api/v2/things/') === '/api/v2/things', `单元：尾斜杠归一`)
@@ -2977,7 +3076,7 @@ async function main() {
     responses: {
       status: responses.status, compared: responses.compared, candidates: responses.candidates,
       unresolved: responses.unresolved, drift: responses.problems.length, ratchetMaximum: RESPONSE_DRIFT_MAXIMUM,
-      notJudged: responses.notJudged,
+      notJudged: responses.notJudged, findings: responses.problems,
     },
     // F 段以前只有人读面、没有机读面：`compared` 不进 --json，读日志的人就分不清
     // "16 项全对上"和"一段都没跑"（这一段是并进来的，别的段都有 compared/candidates 这一对）。
@@ -3111,6 +3210,9 @@ async function main() {
         + `（全部 2xx 动词、含写回执与行内一层 $ref）、登记 ${emissions.registered} 枚、有调用点 ${emissions.callSites} 枚、`
         + `过闸 ${emissions.gated} 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、`
         + `登记"根本不发" ${emissions.declaredAbsent} 枚（前端 field 缺口在册 ${emissions.fieldGaps} 条）`)
+      for (const spot of emissions.arrayInnerBlind ?? []) {
+        console.log(`[check-contract-sync]   · ${spot.cell} —— 数组子行盲区（在册，不算通过）：${spot.note}`)
+      }
       // 第二刀的读数单独一行：它数的是"格 × 发射点"这一层，与上面按格算的分母不是一回事，不能混在一句话里
       console.log(`[check-contract-sync]   逐发射点：契约行 ${emissions.rows} 张 ⇄ Java 视图形状 ${emissions.shapes} 条`
         + `（分量集⊆行属性集）⇒ 格×构造点 ${emissions.siteTotal} 项判定，裸发 ${emissions.siteMissing} 项`)
@@ -3261,11 +3363,13 @@ function scanRequestBodyFields(doc, declared, shape) {
     const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
     for (const match of src.matchAll(methodRe)) {
       const tail = src.slice(match.index, match.index + 1600)
-      const body = tail.match(/@RequestBody\s*(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+(\w+)/)
+      // 允许全限定类型名（AdminOrderActions.OrderActionRequest）：带点号时只认最后一段做记录名，
+      // 否则正则会在点号处退化成单字符（实测被读成 "d"，整条路由判成"没绑成记录"）。
+      const body = tail.match(/@RequestBody\s*(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_.]+)\s+(\w+)/)
       if (!body) continue
       handlers.push({
         key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
-        typeName: body[2],
+        typeName: body[2].split('.').pop(),
         // 请求体变量的**名字**（通常是 body）：I 段要按 `body.columns() == null` 这类守卫
         // 反查"服务端实际强制了哪些分量"，不知道变量名就只能按类型瞎猜。
         paramName: body[3],
@@ -3720,6 +3824,9 @@ const FIXTURE_SUBTREES = [
   // readFileSync(.../src/lowcode/data-source-registry.ts)）。夹具没带这一层时， pristine 样本
   // 在夹具里必然 ENOENT ⇒ 退出码 1 ⇒ 93 条探针全部"没响"，自证整条失去鉴别力。
   join(REPO, 'packages', 'api-contract', 'src'),
+  // 响应视图使用 kernel 的 CursorPage<T> 包装；夹具不带此共享记录时会把泛型分页壳误读成 payload，
+  // pristine 样本凭空制造响应漂移（当前 20 条），S1/S9 就不再是在测门禁自身。
+  join(REPO, 'server-v2', 'feige-kernel', 'src', 'main', 'java'),
   ...CLIENT_ROOTS,
   BACKEND_ROOT,
 ]
@@ -4475,9 +4582,13 @@ const G_MUTATIONS = {
    */
   gReverseEmpty(dir) {
     let touched = 0
-    for (const file of walkJava(inFixture(dir, ADMIN_REST_DIR))) {
+    for (const file of walkJava(inFixture(dir, BACKEND_ROOT))) {
       const src = readFileSync(file, 'utf8')
-      const next = src.replace(/@(Get|Post|Put|Patch|Delete|Request)Mapping\b(\([^)]*\))?/g, '')
+      // 只摘整个后端里的 GET 方法映射；保留类级 @RequestMapping 前缀和其他动词，
+      // 让 B 段仍有稳定输入，但 G 反向确实一个 GET 处理器也看不到。
+      const next = src
+        .replace(/@GetMapping\b(\([^)]*\))?/g, '')
+        .replace(/^[ \t]{4,}@RequestMapping\b[^\r\n]*(?:\r?\n)?/gm, '')
       if (next !== src) {
         writeFileSync(file, next)
         touched += 1

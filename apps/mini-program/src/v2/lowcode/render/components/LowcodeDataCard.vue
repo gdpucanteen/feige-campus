@@ -1,5 +1,5 @@
 <template>
-  <view class="lowcode-data-card">
+  <view class="lowcode-data-card" :style="rootStyle">
     <text class="lowcode-data-card__title">{{ title }}</text>
     <text v-if="subtitle" class="lowcode-data-card__subtitle">{{ subtitle }}</text>
     <text v-if="meta" class="lowcode-data-card__meta">{{ meta }}</text>
@@ -7,16 +7,33 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed } from 'vue'
 import { useMiniI18n } from '../../../i18n'
 
 const { t } = useMiniI18n()
-const props = defineProps<{ padded?: boolean; data?: Record<string, unknown> }>()
+const props = defineProps<{
+  padded?: boolean
+  data?: Record<string, unknown>
+  bgColor?: string
+  borderColor?: string
+  borderWidth?: number
+  radius?: number
+  surfaceStyle?: Record<string, string>
+}>()
 const data = computed(() => props.data ?? {})
 const text = (key: string): string => { const value = data.value[key]; return typeof value === 'string' || typeof value === 'number' ? String(value) : '' }
 const title = computed(() => text('title') || text('name') || t('mini.lowcode.dataCard'))
 const subtitle = computed(() => text('description') || text('content'))
 const meta = computed(() => text('status') || text('date'))
+const rootStyle = computed(() => ({
+  ...(props.bgColor ? { backgroundColor: props.bgColor } : {}),
+  ...(props.radius !== undefined ? { borderRadius: `${rpxLength(props.radius)}` } : {}),
+  ...(props.borderWidth !== undefined && props.borderWidth > 0 && props.borderColor !== undefined
+    ? { border: `${rpxLength(props.borderWidth)} solid ${props.borderColor}` }
+    : {}),
+  ...(props.surfaceStyle ?? {}),
+}))
 </script>
 
 <style>

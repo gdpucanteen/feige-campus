@@ -158,23 +158,31 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
      */
     private record Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
                               Field<String> bizTypeColumn, String reviewQueueState,
-                              Field<String> verificationColumn, Field<byte[]> authorIdColumn) {
+                              Field<String> verificationColumn, Field<byte[]> authorIdColumn,
+                              Field<Integer> freeGiftColumn) {
 
         Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
                    Field<String> bizTypeColumn, String reviewQueueState) {
-            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, null, null);
+            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, null, null, null);
         }
 
         Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
                    Field<String> bizTypeColumn, String reviewQueueState, Field<String> verificationColumn) {
-            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, verificationColumn, null);
+            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, verificationColumn, null, null);
+        }
+
+        Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
+                   Field<String> bizTypeColumn, String reviewQueueState, Field<String> verificationColumn,
+                   Field<byte[]> authorIdColumn) {
+            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, verificationColumn, authorIdColumn, null);
         }
     }
 
     /** 只有 order 的联合派生表有 biz_type 常量列；course 的两个明文列可搜。 */
     private static final Map<String, Filterable> FILTERABLE = Map.of(
             "order", new Filterable(field(name("ord", "state"), String.class), List.of(),
-                    field(name("ord", "biz_type"), String.class), null),
+                    field(name("ord", "biz_type"), String.class), null, null, null,
+                    field(name("ord", "free_gift"), Integer.class)),
             "course", new Filterable(null, List.of(F_NAME, F_CODE), null, null),
             // content 的 state 是真实列；"只看送审队列"= state = UNDER_REVIEW（ContentStatus 的唯一队列态，
             // 出处 feige-content/ContentStatus#submitForReview；真库复现见 AdminReadModelIT 的 reviewOnly 段）。
@@ -197,6 +205,9 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     /** 总览不是表名，是指标集的名字；{@link #overviewMetrics} 用它标记自己产出的行。 */
     private static final String OVERVIEW = "overview";
+
+    /** 客诉预警的响应时限：未结工单超过 24h 未回复即为"逾期"。 */
+    private static final long FEEDBACK_SLA_SECONDS = 24L * 3600L;
 
     /** 两张订单表的金额事实并成一行集（列名对齐二手侧）：订单数与成交额都从这里数。 */
     private static final Table<?> ORDERS = table("(select tenant_id, amount_minor, payment_state, created_at"
@@ -273,16 +284,20 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 // （CREATED/AUTHORIZED/PAID/FAILED/CLOSED/REFUNDED_PARTIAL/REFUNDED_FULL）与订单态域不同源，
                 // 所以这里逐值映射到 AdminOrderState，绝不把支付态原样漏进订单态筛选（否则筛选器会出现域外值）。
                 Map.entry("order", new SubjectSpec(
-                        table("(select id, tenant_id, order_state as state, amount_minor, currency,"
+                        table("(select id, tenant_id, order_state as state, amount_minor,"
+                                + " refunded_minor as refunded_amount_minor, currency,"
                                 + " created_at, buyer_id as buyer_user_id, seller_id as seller_user_id,"
                                 + " cast(null as binary(16)) as rider_user_id,"
-                                + " cast(null as binary(16)) as payment_id, 'SECONDHAND' as biz_type"
+                                + " cast(null as binary(16)) as payment_id, 'SECONDHAND' as biz_type,"
+                                + " free_gift as free_gift"
                                 + " from secondhand_order"
                                 + " union all"
                                 + " select id, tenant_id, order_state as state, fee_minor as amount_minor,"
+                                + " cast(null as signed) as refunded_amount_minor,"
                                 + " currency, created_at, requester_id as buyer_user_id,"
                                 + " cast(null as binary(16)) as seller_user_id, rider_id as rider_user_id,"
-                                + " cast(null as binary(16)) as payment_id, 'ERRAND' as biz_type"
+                                + " cast(null as binary(16)) as payment_id, 'ERRAND' as biz_type,"
+                                + " cast(null as signed) as free_gift"
                                 + " from errand_order"
                                 + " union all"
                                 + " select id, tenant_id,"
@@ -295,10 +310,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                 + " when 'REFUNDED_PARTIAL' then 'CLOSED'"  // 退款金额看 refundedAmountMinor
                                 + " when 'REFUNDED_FULL' then 'CLOSED'"
                                 + " end as state,"
-                                + " amount_minor, currency, created_at, payer_id as buyer_user_id,"
+                                + " amount_minor, refunded_amount_minor, currency, created_at, payer_id as buyer_user_id,"
                                 + " cast(null as binary(16)) as seller_user_id,"
                                 + " cast(null as binary(16)) as rider_user_id,"
-                                + " id as payment_id, 'VIP' as biz_type"
+                                + " id as payment_id, 'VIP' as biz_type, cast(null as signed) as free_gift"
                                 + " from payment_order where business_type = 'VIP') ord"),
                         field(name("ord", "id"), byte[].class),
                         field(name("ord", "tenant_id"), Long.class),
@@ -310,6 +325,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                         "paymentId", false),
                                 new FieldProjection(field(name("ord", "amount_minor"), Long.class),
                                         "amountMinor", false),
+                                new FieldProjection(field(name("ord", "refunded_amount_minor"), Long.class),
+                                        "refundedAmountMinor", false),
+                                new FieldProjection(field(name("ord", "free_gift"), Integer.class),
+                                        "freeGift", false),
                                 new FieldProjection(field(name("ord", "currency"), String.class),
                                         "currency", false),
                                 new FieldProjection(field(name("ord", "buyer_user_id"), byte[].class),
@@ -585,6 +604,13 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 inScope.and(text("state").eq("REVIEWING"))
                         .and(field(name("deleted_at"), LocalDateTime.class).isNull()));
         long openFeedback = count(table(name("feedback_ticket")), inScope.and(text("state").eq("OPEN")));
+        // 客诉预警：未结工单里"已经过了 24 小时还没人回"的那一批。口径只认 OPEN + created_at，
+        // 不去猜分类（ABUSE/PAYMENT/APPEAL 都是问题工单，但 SLA 是时间事实，与分类无关）。
+        long staleFeedback = count(table(name("feedback_ticket")),
+                inScope.and(text("state").eq("OPEN"))
+                        .and(field(name("created_at"), LocalDateTime.class)
+                                .lt(LocalDateTime.ofInstant(now.minusSeconds(FEEDBACK_SLA_SECONDS),
+                                        ZoneOffset.UTC))));
         // 救援任务存量（异常订单卡片的事实地基）：OPEN 即尚未处置，DONE/CANCELLED 是终态。
         long openRescueTasks = count(table(name("errand_sla_task")), inScope.and(text("status").eq("OPEN")));
         // 审批待办（V129）：只数 PENDING 且未过期；APPROVED 是"待执行"而不是"待复核"。
@@ -595,7 +621,43 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         .and(field(name("expires_at"), LocalDateTime.class)
                                 .gt(LocalDateTime.ofInstant(now, ZoneOffset.UTC))));
         return new QueuesOverview(pendingContent, overdueContent, pendingReports, pendingVerifications,
-                pendingSecondhandReviews, openFeedback, openRescueTasks, pendingApprovals);
+                pendingSecondhandReviews, openFeedback, openRescueTasks, pendingApprovals, staleFeedback);
+    }
+
+    /**
+     * 运营驾驶舱存量事实（契约 {@code AdminOpsSnapshot}）。
+     *
+     * <p>三条口径都写死在这里，且都收窄到 scope：
+     * <ul>
+     *   <li>在售 = {@code secondhand_listing.state IN (LISTED, RESERVED)} 且未软删——与商品列表读路径
+     *       同一条软删过滤，避免"卡片数 > 点进去的条数"；</li>
+     *   <li>待接单 = {@code errand_order.order_state IN (CREATED, PAID)} 且 {@code rider_id IS NULL}
+     *       ——已过 accept_deadline 的单仍留在这里，因为"没人接"是事实，不是过期就消失；</li>
+     *   <li>当日 DAU = {@code device_session.issued_at >= 当日 00:00Z} 的去重 account_id。</li>
+     * </ul>
+     * 均价用 SQL AVG 后四舍五入到分；无在售商品时 AVG 为 null，下发 null 而不是 0。
+     */
+    @Override
+    public OpsSnapshot opsSnapshot(TenantScoped scope, Instant dayStart) {
+        Condition inScope = inTenant(scope, "tenant_id");
+        Field<LocalDateTime> deletedAt = field(name("deleted_at"), LocalDateTime.class);
+        Field<String> state = text("state");
+        Condition onSale = inScope.and(state.in("LISTED", "RESERVED")).and(deletedAt.isNull());
+        Table<?> listings = table(name("secondhand_listing"));
+        long onSaleCount = count(listings, onSale);
+        java.math.BigDecimal avgPrice = dsl.select(DSL.avg(field(name("price_minor"), Long.class)))
+                .from(listings)
+                .where(onSale)
+                .fetchOne(0, java.math.BigDecimal.class);
+        long pendingAccept = count(table(name("errand_order")),
+                inScope.and(text("order_state").in("CREATED", "PAID"))
+                        .and(field(name("rider_id"), byte[].class).isNull()));
+        long activeToday = countDistinct(table(name("device_session")),
+                inScope.and(field(name("issued_at"), LocalDateTime.class)
+                        .ge(LocalDateTime.ofInstant(dayStart, ZoneOffset.UTC))), "account_id");
+        Long avgMinor = avgPrice == null ? null
+                : avgPrice.setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+        return new OpsSnapshot(onSaleCount, avgMinor, pendingAccept, activeToday);
     }
 
     @Override
@@ -603,14 +665,18 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         Condition inScope = inTenant(scope, "tenant_id");
         Table<?> errand = table(name("errand_order"));
         long listings = count(table(name("secondhand_listing")),
-                inScope.and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
+                inScope.and(field(name("price_minor"), Long.class).gt(0L))
+                        .and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
         long orders = count(table(name("secondhand_order")),
-                inScope.and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
+                inScope.and(field(name("free_gift"), Integer.class).eq(0))
+                        .and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
         long paid = count(table(name("secondhand_order")),
-                inScope.and(field(name("paid_at"), LocalDateTime.class).isNotNull())
+                inScope.and(field(name("free_gift"), Integer.class).eq(0))
+                        .and(field(name("paid_at"), LocalDateTime.class).isNotNull())
                         .and(inWindow(field(name("paid_at"), LocalDateTime.class), from, to)));
         long completed = count(table(name("secondhand_order")),
-                inScope.and(field(name("completed_at"), LocalDateTime.class).isNotNull())
+                inScope.and(field(name("free_gift"), Integer.class).eq(0))
+                        .and(field(name("completed_at"), LocalDateTime.class).isNotNull())
                         .and(inWindow(field(name("completed_at"), LocalDateTime.class), from, to)));
         long errandCreated = count(errand,
                 inScope.and(inWindow(field(name("created_at"), LocalDateTime.class), from, to)));
@@ -625,6 +691,133 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         .and(inWindow(field(name("completed_at"), LocalDateTime.class), from, to)));
         return new FunnelStats(listings, orders, paid, completed, errandCreated, errandAccepted,
                 errandDelivered, errandCompleted);
+    }
+
+    // Zero-pay goods are completed sales only after the internal seller settlement commits.
+    // Its append-only movement preserves the report's historical cutoff without a provider receipt.
+    private static final String ZERO_PAY_SUBSIDY_SETTLED_BEFORE = """
+            o.paid_minor = 0 AND o.paid_at IS NULL AND EXISTS (
+                SELECT 1 FROM trade_order_move m
+                WHERE m.tenant_id = o.tenant_id AND m.aggregate_type = 'secondhand_order'
+                  AND m.aggregate_id = o.id AND m.action = 'secondhand.subsidy.settled'
+      AND m.settlement_state_to = 'SETTLED' AND m.moved_at < __CUTOFF__
+            )
+            """;
+
+    @Override
+    public SecondhandEfficiency secondhandEfficiency(TenantScoped scope, Instant from, Instant asOf,
+                                                     SecondhandEfficiencyFilter filter) {
+        // The order movement and its payment transition commit together. The immutable movement time
+        // lets an earlier cutoff retain a completion that was fully refunded afterwards.
+        var row = dsl.fetchSingle("""
+                WITH report_window AS (
+                    SELECT CAST(? AS DATETIME(6)) AS starts_at, CAST(? AS DATETIME(6)) AS cutoff
+                ),
+                cohort AS (
+                    SELECT l.tenant_id, l.id, l.first_on_sale_at, w.cutoff,
+                           l.first_on_sale_at + INTERVAL 7 DAY AS seven_day_end
+                    FROM secondhand_listing l CROSS JOIN report_window w
+                    WHERE l.tenant_id = ?
+                      AND l.first_on_sale_at >= w.starts_at AND l.first_on_sale_at < w.cutoff
+                      AND l.first_on_sale_price_minor > 0
+                      AND (? IS NULL OR l.first_on_sale_category = ?)
+                      AND (? IS NULL OR l.first_on_sale_trade_mode = ?)
+                ),
+                completions AS (
+                    SELECT c.*, o.completed_at,
+                           EXISTS (
+                               SELECT 1 FROM trade_order_move m
+                               WHERE m.tenant_id = c.tenant_id AND m.aggregate_type = 'secondhand_order'
+                                 AND m.aggregate_id = o.id AND m.payment_state_to = 'REFUNDED_FULL'
+                                 AND m.payment_state_from <> 'REFUNDED_FULL' AND m.moved_at < c.cutoff
+                           ) AS fully_refunded
+                    FROM cohort c
+                    LEFT JOIN secondhand_order o
+                      ON o.tenant_id = c.tenant_id AND o.listing_id = c.id
+                     AND o.reporting_test_order = FALSE
+                     AND o.free_gift = 0
+                     AND ((o.paid_minor > 0 AND o.paid_at <= o.completed_at) OR (__ZERO_PAY__))
+                     AND o.completed_at >= c.first_on_sale_at AND o.completed_at < c.cutoff
+                ),
+                first_completions AS (
+                    SELECT id, first_on_sale_at, cutoff, seven_day_end,
+                           MIN(CASE WHEN NOT fully_refunded THEN completed_at END) AS first_completed_at,
+                           SUM(fully_refunded) AS refunded_orders
+                    FROM completions
+                    GROUP BY id, first_on_sale_at, cutoff, seven_day_end
+                ),
+                completion_ranks AS (
+                    SELECT TIMESTAMPDIFF(SECOND, first_on_sale_at, first_completed_at) AS elapsed_seconds,
+                           ROW_NUMBER() OVER (ORDER BY TIMESTAMPDIFF(SECOND, first_on_sale_at, first_completed_at), id) AS rn,
+                           COUNT(*) OVER () AS sample_count
+                    FROM first_completions
+                    WHERE first_completed_at IS NOT NULL
+                )
+                SELECT COUNT(CASE WHEN seven_day_end <= cutoff THEN 1 END) AS mature_count,
+                       COUNT(CASE WHEN seven_day_end > cutoff THEN 1 END) AS immature_count,
+                       COUNT(CASE WHEN seven_day_end <= cutoff AND first_completed_at < seven_day_end THEN 1 END) AS seven_day_count,
+                       COUNT(first_completed_at) AS completed_count,
+                       (SELECT ROUND(AVG(elapsed_seconds)) FROM completion_ranks
+                        WHERE rn BETWEEN FLOOR((sample_count + 1) / 2) AND FLOOR((sample_count + 2) / 2)) AS median_seconds,
+                       COALESCE(SUM(refunded_orders), 0) AS fully_refunded_count
+                FROM first_completions
+                """.replace("__ZERO_PAY__", ZERO_PAY_SUBSIDY_SETTLED_BEFORE.replace("__CUTOFF__", "c.cutoff")),
+                LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(asOf, ZoneOffset.UTC),
+                scope.tenantId(), filter.category(), filter.category(), filter.tradeMode(), filter.tradeMode());
+        return new SecondhandEfficiency(row.get("mature_count", Long.class), row.get("immature_count", Long.class),
+                row.get("seven_day_count", Long.class), row.get("completed_count", Long.class),
+                row.get("median_seconds", Long.class), row.get("fully_refunded_count", Long.class));
+    }
+
+    @Override
+    public List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope, Instant from, Instant asOf) {
+        // The completed payment-consumed claim links the trade order (result_id) to the
+        // accepted payment (actor_id). An orphan receipt or a checkout estimate carries no attribution.
+        return dsl.fetch("""
+                WITH report_window AS (
+                    SELECT CAST(? AS DATETIME(6)) AS starts_at, CAST(? AS DATETIME(6)) AS cutoff
+                ),
+                classified AS (
+                    SELECT o.free_gift, o.reporting_test_order,
+                           CASE WHEN UPPER(o.carrier_code) IN ('CAMPUS_PICKUP', 'IN_PERSON', 'ERRAND', 'EXPRESS')
+                                THEN UPPER(o.carrier_code) ELSE 'UNKNOWN' END AS delivery_mode,
+                           CASE WHEN o.free_gift = 1 OR o.paid_minor = 0 THEN 'NO_PAYMENT' ELSE (
+                               SELECT CASE WHEN COUNT(DISTINCT p.id) = 1
+                                            AND MAX(p.channel) IN ('WECHAT', 'WECHAT_FALLBACK', 'TIANQUE')
+                                           THEN UPPER(MAX(p.channel)) ELSE 'UNKNOWN' END
+                               FROM commerce_command_claim c
+                               JOIN payment_order p ON p.id = c.actor_id AND p.tenant_id = c.tenant_id
+                               WHERE c.tenant_id = o.tenant_id AND c.result_id = o.id
+                                 AND c.action = 'secondhand.payment-consumed' AND c.completed_at < w.cutoff
+                                 AND p.biz_type = 'SECONDHAND' AND p.biz_id = o.id AND p.payer_id = o.buyer_id
+                                 AND p.state IN ('PAID', 'REFUNDED_PARTIAL', 'REFUNDED_FULL')
+                                 AND p.paid_at = o.paid_at AND p.amount_minor = o.paid_minor
+                                 AND p.currency = o.currency
+                           ) END AS payment_channel,
+                           o.free_gift = 0 AND EXISTS (
+                               SELECT 1 FROM trade_order_move m
+                               WHERE m.tenant_id = o.tenant_id AND m.aggregate_type = 'secondhand_order'
+                                 AND m.aggregate_id = o.id AND m.payment_state_to = 'REFUNDED_FULL'
+                                 AND m.payment_state_from <> 'REFUNDED_FULL' AND m.moved_at < w.cutoff
+                           ) AS fully_refunded
+                    FROM secondhand_order o CROSS JOIN report_window w
+                    WHERE o.tenant_id = ? AND o.completed_at >= w.starts_at AND o.completed_at < w.cutoff
+                      AND (o.free_gift = 1 OR (o.paid_minor > 0 AND o.paid_at <= o.completed_at) OR (__ZERO_PAY__))
+                )
+                SELECT delivery_mode, payment_channel,
+                       COUNT(CASE WHEN NOT reporting_test_order AND free_gift = 0 THEN 1 END) AS paid_count,
+                       COUNT(CASE WHEN NOT reporting_test_order AND free_gift = 1 THEN 1 END) AS gift_count,
+                       COUNT(CASE WHEN NOT reporting_test_order AND fully_refunded THEN 1 END) AS refunded_count,
+                       COUNT(CASE WHEN reporting_test_order THEN 1 END) AS test_count
+                FROM classified
+                GROUP BY delivery_mode, payment_channel
+                ORDER BY delivery_mode, payment_channel
+                """.replace("__ZERO_PAY__", ZERO_PAY_SUBSIDY_SETTLED_BEFORE.replace("__CUTOFF__", "w.cutoff")),
+                LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(asOf, ZoneOffset.UTC),
+                scope.tenantId()).map(row -> new SecondhandCompletionGroup(
+                row.get("delivery_mode", String.class), row.get("payment_channel", String.class),
+                row.get("paid_count", Long.class), row.get("gift_count", Long.class),
+                row.get("refunded_count", Long.class), row.get("test_count", Long.class)));
     }
 
     /** UTC [from,to)：与 totals/序列同一窗口口径，边界含头不含尾。 */
@@ -659,11 +852,70 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         rows.addAll(dailySumColumn(scope, "errandGmvAmountMinor", table(name("errand_order")),
                 "created_at", "fee_minor", from, to));
         // 二手分项：secondhand_order.amount_minor
-        rows.addAll(dailyCount(scope, "secondhandOrderCount", table(name("secondhand_order")),
-                "created_at", from, to));
-        rows.addAll(dailySumColumn(scope, "secondhandGmvAmountMinor", table(name("secondhand_order")),
-                "created_at", "amount_minor", from, to));
+        Table<?> secondhandOrders = table(name("secondhand_order"));
+        Condition paidSecondhand = text("payment_state").eq("PAID")
+                .and(field(name("free_gift"), Integer.class).eq(0));
+        rows.addAll(dailyCountWhere(scope, "secondhandOrderCount", secondhandOrders,
+                "created_at", paidSecondhand, from, to));
+        rows.addAll(dailyCountWhere(scope, "secondhandGiftOrderCount", secondhandOrders,
+                "created_at", field(name("free_gift"), Integer.class).eq(1), from, to));
+        rows.addAll(dailySumColumnWhere(scope, "secondhandGmvAmountMinor", secondhandOrders,
+                "created_at", "amount_minor", field(name("free_gift"), Integer.class).eq(0), from, to));
+        // ---- 运营驾驶舱扩展：分项平台佣金（利润口径），按订单 paid_at 归日 ----
+        // 二手佣金的事实源是 secondhand_fee_snapshot.platform_revenue_minor（下单时冻结的费率快照），
+        // 按 secondhand_order.paid_at 落窗，避免"用今天的费率去重算历史单"。
+        rows.addAll(dailySecondhandRevenue(scope, from, to));
+        // 跑腿抽成的事实源是 errand_order.platform_fee_minor（同样按 paid_at 落窗）。
+        rows.addAll(dailyErrandPlatformFee(scope, from, to));
+        // 完成单：按 completed_at 归日，供驾驶舱回答"今天完成了几单"
+        rows.addAll(dailyCount(scope, "secondhandOrderCompletedCount", secondhandOrders,
+                "completed_at", from, to));
+        rows.addAll(dailyCountWhere(scope, "secondhandGiftOrderCompletedCount", secondhandOrders,
+                "completed_at", field(name("free_gift"), Integer.class).eq(1), from, to));
+        rows.addAll(dailyCount(scope, "secondhandOfflineSoldListingCount", table(name("secondhand_listing")),
+                "sold_offline_at", from, to));
+        rows.addAll(dailyCount(scope, "errandOrderCompletedCount", table(name("errand_order")),
+                "completed_at", from, to));
         return List.copyOf(rows);
+    }
+
+    /** 二手平台佣金按日：fee 快照 JOIN 订单，只统计已支付且 paid_at 落在窗口内的行。 */
+    private List<DailySeriesRow> dailySecondhandRevenue(TenantScoped scope, Instant from, Instant to) {
+        Table<?> order = table(name("secondhand_order")).as("sh_o");
+        Table<?> fee = table(name("secondhand_fee_snapshot")).as("sh_f");
+        Field<LocalDateTime> paidAt = field(name("sh_o", "paid_at"), LocalDateTime.class);
+        Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, paidAt);
+        Field<Long> revenue = field(name("sh_f", "platform_revenue_minor"), Long.class);
+        return dsl.select(day, DSL.sum(revenue))
+                .from(order)
+                .join(fee).on(field(name("sh_o", "id"), byte[].class)
+                        .eq(field(name("sh_f", "order_id"), byte[].class))
+                        .and(field(name("sh_o", "tenant_id"), Long.class)
+                                .eq(field(name("sh_f", "tenant_id"), Long.class)))
+                        .and(field(name("sh_o", "payment_state"), String.class).eq("PAID")))
+                .where(field(name("sh_o", "tenant_id"), Long.class).in(scope.tenantFilter())
+                        .and(paidAt.isNotNull())
+                        .and(paidAt.ge(LocalDateTime.ofInstant(from, ZoneOffset.UTC)))
+                        .and(paidAt.lt(LocalDateTime.ofInstant(to, ZoneOffset.UTC))))
+                .groupBy(day)
+                .fetch(row -> new DailySeriesRow(row.get(day), "secondhandPlatformRevenueMinor",
+                        row.get(1) == null ? 0L : ((Number) row.get(1)).longValue()));
+    }
+
+    /** 跑腿平台抽成按日：errand_order.platform_fee_minor，只统计已支付且 paid_at 落在窗口内的行。 */
+    private List<DailySeriesRow> dailyErrandPlatformFee(TenantScoped scope, Instant from, Instant to) {
+        Field<LocalDateTime> paidAt = field(name("paid_at"), LocalDateTime.class);
+        Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, paidAt);
+        return dsl.select(day, DSL.sum(field(name("platform_fee_minor"), Long.class)))
+                .from(table(name("errand_order")))
+                .where(inTenant(scope, "tenant_id")
+                        .and(text("payment_state").eq("PAID"))
+                        .and(paidAt.isNotNull())
+                        .and(paidAt.ge(LocalDateTime.ofInstant(from, ZoneOffset.UTC)))
+                        .and(paidAt.lt(LocalDateTime.ofInstant(to, ZoneOffset.UTC))))
+                .groupBy(day)
+                .fetch(row -> new DailySeriesRow(row.get(day), "errandPlatformFeeMinor",
+                        row.get(1) == null ? 0L : ((Number) row.get(1)).longValue()));
     }
 
     /**
@@ -783,12 +1035,20 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     private List<DailySeriesRow> dailySumColumn(TenantScoped scope, String metric, Table<?> target,
                                                 String momentColumn, String amountColumn,
                                                 Instant from, Instant to) {
+        return dailySumColumnWhere(scope, metric, target, momentColumn, amountColumn,
+                DSL.trueCondition(), from, to);
+    }
+
+    private List<DailySeriesRow> dailySumColumnWhere(TenantScoped scope, String metric, Table<?> target,
+                                                     String momentColumn, String amountColumn,
+                                                     Condition extra, Instant from, Instant to) {
         Field<LocalDateTime> moment = field(name(momentColumn), LocalDateTime.class);
         Field<String> day = DSL.field("date_format({0}, '%Y-%m-%d')", String.class, moment);
         return dsl.select(day, DSL.sum(field(name(amountColumn), Long.class)))
                 .from(target)
                 .where(inTenant(scope, "tenant_id").and(window(momentColumn, from, to)))
                 .and(text("payment_state").eq("PAID"))
+                .and(extra)
                 .groupBy(day)
                 .fetch(row -> new DailySeriesRow(row.get(day), metric,
                         row.get(1) == null ? 0L : ((Number) row.get(1)).longValue()));
@@ -875,6 +1135,13 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         + " 没有区分业务来源的列，不能按 bizType 过滤");
             }
             condition = condition.and(capable.bizTypeColumn().eq(filter.bizType().trim()));
+        }
+        if (filter.freeGift() != null) {
+            if (capable.freeGiftColumn() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 不支持免费赠送筛选");
+            }
+            condition = condition.and(capable.freeGiftColumn().eq(filter.freeGift() ? 1 : 0));
         }
         if (filter.hasKeyword()) {
             if (capable.keywordColumns().isEmpty()) {

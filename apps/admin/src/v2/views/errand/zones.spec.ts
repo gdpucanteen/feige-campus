@@ -18,11 +18,15 @@ const mockAdminApi = {
   createErrandZone: vi.fn(),
   updateErrandZone: vi.fn(),
   getErrandCampus: vi.fn(),
+  getErrandSchoolPolicy: vi.fn(),
+  previewErrandTimeZone: vi.fn(),
+  updateErrandSchoolPolicy: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
-vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() } }))
+const mockElMessageBox = { confirm: vi.fn(), prompt: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: mockElMessageBox }))
 
 // 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
 const ZONE_ID = '0198cccc-7bbb-7ccc-8ddd-eeeeffff0001'
@@ -60,6 +64,20 @@ beforeEach(() => {
   mockAdminApi.listErrandZones.mockResolvedValue(pageBody([zoneRow()]))
   // M2-2：本校校区由服务端下发，新建区域默认回填该标识
   mockAdminApi.getErrandCampus.mockResolvedValue({ campusId: CAMPUS_ID, name: '飞哥大学' })
+  mockAdminApi.getErrandSchoolPolicy.mockResolvedValue({
+    publishEnabled: true, acceptEnabled: true, timeZoneId: 'UTC', version: 0,
+    updatedAt: null, changeReason: null, unpaidPendingCount: 0,
+    awaitingAcceptanceCount: 0, inProgressCount: 0,
+  })
+  mockAdminApi.previewErrandTimeZone.mockResolvedValue({
+    currentTimeZoneId: 'UTC', targetTimeZoneId: 'Asia/Shanghai', policyVersion: 0,
+    zoneCount: 0, checksum: 'a'.repeat(64), zones: [], semantics: 'preview',
+  })
+  mockAdminApi.updateErrandSchoolPolicy.mockResolvedValue({
+    publishEnabled: true, acceptEnabled: true, timeZoneId: 'UTC', version: 1,
+    updatedAt: '2026-11-29T00:00:00Z', changeReason: 'test', unpaidPendingCount: 0,
+    awaitingAcceptanceCount: 0, inProgressCount: 0,
+  })
 })
 
 describe('校园区域配置（V2）', () => {
@@ -80,21 +98,27 @@ describe('校园区域配置（V2）', () => {
     wrapper.unmount()
   })
 
-  it('campusId 过滤：形状不对拦下不发请求并明说；合法 UUIDv7 才下发', async () => {
+  it('campusId 过滤：非法串不打服务端；“过滤条件未生效”只在确认动作（Enter/失焦）提醒，不逐键刷屏', async () => {
     const wrapper = await mountPage()
     mockAdminApi.listErrandZones.mockClear()
 
+    // 逐字输入的部分 UUID 必然非法：watch 只重查空/合法值，非法串既不发请求也不弹警告
     wrapper.vm.campusIdFilter = 'not-a-uuid'
     await flushPromises()
     expect(mockAdminApi.listErrandZones).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).not.toHaveBeenCalled()
+
+    // 确认动作（失焦/Enter/手动刷新）才给形状反馈
+    wrapper.vm.checkCampusFilter()
     expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('UUIDv7'))
+    expect(mockAdminApi.listErrandZones).not.toHaveBeenCalled()
 
     wrapper.vm.campusIdFilter = CAMPUS_ID
     await flushPromises()
     expect(mockAdminApi.listErrandZones).toHaveBeenLastCalledWith(expect.objectContaining({ campusId: CAMPUS_ID }))
     wrapper.unmount()
   })
-
+
   /* 7.补.62：本校校区是系统已知的值，不该让人抄 UUIDv7；锁只锁"本校那一行"，别人的行必须能改。 */
   it('新建弹窗默认锁定本校校区并把值带出来；点手动填写解锁且值保留；重开复位', async () => {
     const wrapper = await mountPage()
@@ -240,7 +264,50 @@ describe('校园区域配置（V2）', () => {
     expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('列表已刷新'))
     expect(mockAdminApi.listErrandZones).toHaveBeenCalledTimes(2)
     expect(wrapper.vm.editRow?.version).toBe(3)
+    // 用户改过的名称不能被基线刷新静默覆盖
+    expect(wrapper.vm.editName).toBe('并发竞争')
     expect(wrapper.vm.submitting).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('编辑 409：没动过的字段对齐最新行，已改字段保留（AZ-8）', async () => {
+    mockAdminApi.updateErrandZone.mockRejectedValueOnce(new V2ApiError({
+      code: 'OPTIMISTIC_LOCK_CONFLICT', number: 10_000, httpStatus: 409, message: '区域已被并发修改',
+      traceId: 'tr-zn', retryable: false, details: {}, envelope: true,
+    }))
+    mockAdminApi.listErrandZones
+      .mockResolvedValueOnce(pageBody([zoneRow()]))
+      .mockResolvedValueOnce(pageBody([zoneRow({ name: '西区宿舍区', openMinute: 500, version: 3 })]))
+    const wrapper = await mountPage()
+    wrapper.vm.openEditDialog(zoneRow())
+    await wrapper.vm.submitEdit()
+    await flushPromises()
+
+    // 表单原值来自旧行，没动过 → 应换成最新行；版本号也同步
+    expect(wrapper.vm.editName).toBe('西区宿舍区')
+    expect(wrapper.vm.editOpen).toBe(500)
+    expect(wrapper.vm.editRow?.version).toBe(3)
+    wrapper.unmount()
+  })
+
+  it('未保存离开守卫：改过才确认，取消留在表单（AZ-4）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openCreateDialog()
+    wrapper.vm.closeCreate()
+    expect(wrapper.vm.createVisible).toBe(false)
+    expect(mockElMessageBox.confirm).not.toHaveBeenCalled()
+
+    wrapper.vm.openCreateDialog()
+    wrapper.vm.createName = '西区食堂'
+    mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    wrapper.vm.closeCreate()
+    await flushPromises()
+    expect(wrapper.vm.createVisible).toBe(true)
+
+    mockElMessageBox.confirm.mockResolvedValueOnce(undefined)
+    wrapper.vm.closeCreate()
+    await flushPromises()
+    expect(wrapper.vm.createVisible).toBe(false)
     wrapper.unmount()
   })
 

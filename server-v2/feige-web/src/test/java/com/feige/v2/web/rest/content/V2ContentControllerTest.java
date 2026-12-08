@@ -240,6 +240,7 @@ class V2ContentControllerTest {
         when(record.title()).thenReturn(TITLE);
         when(record.body()).thenReturn("审核中的正文");
         when(record.review()).thenReturn(null);
+        when(record.reviewDueAt()).thenReturn(V2ContentEndpointHarness.T0.plusSeconds(3600));
         when(record.createdAt()).thenReturn(V2ContentEndpointHarness.T0);
         when(record.publishedAt()).thenReturn(null);
         when(record.revision()).thenReturn(1L);
@@ -253,7 +254,85 @@ class V2ContentControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].kind").value("LOST_AND_FOUND"))
                 .andExpect(jsonPath("$.items[0].status").value("UNDER_REVIEW"))
-                .andExpect(jsonPath("$.items[0].canResubmit").value(false));
+                .andExpect(jsonPath("$.items[0].canResubmit").value(false))
+                .andExpect(jsonPath("$.items[0].reviewDueAt").value("2026-03-01T01:00:00Z"))
+                .andExpect(jsonPath("$.items[0].scheduledAt").doesNotExist())
+                .andExpect(jsonPath("$.items[0].reviewApproved").doesNotExist());
+    }
+
+    @Test
+    void readsOwnFullTextAndRevisionWithoutPublicDetailOutlet() throws Exception {
+        ContentRecord record = mock(ContentRecord.class);
+        when(record.id()).thenReturn(CONTENT);
+        when(record.status()).thenReturn(ContentStatus.DRAFT);
+        when(record.title()).thenReturn("旧".repeat(200));
+        when(record.body()).thenReturn("作者完整长文".repeat(300));
+        when(record.revision()).thenReturn(9L);
+        when(record.review()).thenReturn(ReviewRecord.rejected(PublicId.random(),
+                V2ContentEndpointHarness.T0, "公开驳回理由", ReviewRecord.EvidenceType.MANUAL, 9L));
+        when(contents.myContent(TENANT_A, STUDENT, CONTENT)).thenReturn(record);
+        mvc.perform(get("/api/v2/contents/mine/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.body").value("作者完整长文".repeat(300)))
+                .andExpect(jsonPath("$.revision").value(9))
+                .andExpect(jsonPath("$.title").value("旧".repeat(200)))
+                .andExpect(jsonPath("$.rejectReason").value("公开驳回理由"))
+                .andExpect(jsonPath("$.authorId").doesNotExist());
+        verify(contents).myContent(TENANT_A, STUDENT, CONTENT);
+        verifyNoInteractions(outlets);
+    }
+
+    @Test
+    void ownReadNotFoundAndUnauthenticatedDoNotExposeBody() throws Exception {
+        when(contents.myContent(TENANT_A, STUDENT, CONTENT))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在"));
+        mvc.perform(get("/api/v2/contents/mine/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.body").doesNotExist());
+        mvc.perform(get("/api/v2/contents/mine/" + CONTENT.value()))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.body").doesNotExist());
+    }
+
+    @Test
+    void authorListIncludesPersistedReviewAndScheduleFactsButOnlySummary() throws Exception {
+        ContentRecord record = mock(ContentRecord.class);
+        when(record.id()).thenReturn(CONTENT);
+        when(record.type()).thenReturn(ContentType.POST);
+        when(record.status()).thenReturn(ContentStatus.UNDER_REVIEW);
+        when(record.body()).thenReturn("长".repeat(400));
+        when(record.visibility()).thenReturn(mock(ContentVisibilitySnapshot.class));
+        when(record.scheduledAt()).thenReturn(V2ContentEndpointHarness.T0.plusSeconds(7200));
+        when(record.publishAt()).thenReturn(V2ContentEndpointHarness.T0.plusSeconds(7200));
+        when(record.review()).thenReturn(ReviewRecord.approved(PublicId.random(),
+                V2ContentEndpointHarness.T0, "通过", ReviewRecord.EvidenceType.MANUAL, 1L));
+        when(contents.myContents(anyLong(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(record), null, false));
+        mvc.perform(get("/api/v2/contents/mine").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].summary").value("长".repeat(120) + "…"))
+                .andExpect(jsonPath("$.items[0].body").doesNotExist())
+                .andExpect(jsonPath("$.items[0].reviewApproved").value(true))
+                .andExpect(jsonPath("$.items[0].publishAt").value("2026-03-01T02:00:00Z"))
+                .andExpect(jsonPath("$.items[0].reviewDueAt").doesNotExist());
+    }
+
+    @Test
+    void submitReceiptUsesActualMachinePublishedState() throws Exception {
+        when(contents.submitForReview(any(), eq(CONTENT))).thenReturn(result(ContentStatus.PUBLISHED));
+        mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/submit")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "content-submit-published"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("PUBLISHED"));
+    }
+
+    @Test
+    void replayReceiptCanReportAlreadyRejectedDraft() throws Exception {
+        when(contents.submitForReview(any(), eq(CONTENT))).thenReturn(result(ContentStatus.DRAFT));
+        mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/submit")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "content-submit-replay-rejected"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("DRAFT"));
     }
 
     @Test
@@ -394,7 +473,7 @@ class V2ContentControllerTest {
         when(contents.publish(any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
         when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(),
                 realAuthor(), List.of(V2ContentEndpointHarness.signedMedia()), ContentStatus.PUBLISHED));
-        when(mediaAccess.requireAttachableImages(anyLong(), any(), eq(List.of(MEDIA))))
+        when(mediaAccess.requireForumImages(anyLong(), any(), eq(List.of(MEDIA))))
                 .thenReturn(List.of(new MediaRef(new MediaRef.PublicMediaId(MEDIA.value()), MediaRef.Kind.IMAGE,
                         2048L, null)));
 
@@ -413,13 +492,13 @@ class V2ContentControllerTest {
         assertThat(cmd.getValue().media().get(0).kind()).isEqualTo(MediaRef.Kind.IMAGE);
         assertThat(cmd.getValue().media().get(0).sizeBytes()).isEqualTo(2048L);
         // 租户取服务端上下文，归属判定面不由请求体决定
-        verify(mediaAccess).requireAttachableImages(eq(TENANT_A), any(), eq(List.of(MEDIA)));
+        verify(mediaAccess).requireForumImages(eq(TENANT_A), any(), eq(List.of(MEDIA)));
     }
 
     @Test
     @DisplayName("POST /contents 引用他人的/不可用的媒体 → 400：媒体端口按存储事实逐条校验")
     void publishWithForeignMediaIs400() throws Exception {
-        when(mediaAccess.requireAttachableImages(anyLong(), any(), any()))
+        when(mediaAccess.requireForumImages(anyLong(), any(), any()))
                 .thenThrow(ErrorCode.VALIDATION_FAILED.of("媒体不属于当前用户: " + MEDIA.value()));
 
         mvc.perform(post("/api/v2/contents")
@@ -499,7 +578,7 @@ class V2ContentControllerTest {
         when(contents.edit(any(), any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
         when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(),
                 realAuthor(), List.of(), ContentStatus.PUBLISHED));
-        when(mediaAccess.requireAttachableImages(anyLong(), any(), eq(List.of(MEDIA))))
+        when(mediaAccess.requireForumImages(anyLong(), any(), eq(List.of(MEDIA))))
                 .thenReturn(List.of(new MediaRef(new MediaRef.PublicMediaId(MEDIA.value()), MediaRef.Kind.IMAGE,
                         1024L, null)));
 
@@ -513,7 +592,7 @@ class V2ContentControllerTest {
         ArgumentCaptor<ContentCommands.Edit> edit = ArgumentCaptor.forClass(ContentCommands.Edit.class);
         verify(contents).edit(any(), any(), edit.capture(), any());
         assertThat(edit.getValue().media()).hasSize(1);
-        verify(mediaAccess).requireAttachableImages(anyLong(), any(), eq(List.of(MEDIA)));
+        verify(mediaAccess).requireForumImages(anyLong(), any(), eq(List.of(MEDIA)));
     }
 
     @Test

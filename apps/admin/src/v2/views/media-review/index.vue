@@ -237,7 +237,7 @@ async function openDecision(row: QueueRow, decision: 'APPROVE' | 'REJECT'): Prom
     const result = await ElMessageBox.prompt(
       t('admin.v2.mediaReview.decisionMessage', { id: row.mediaId, policy: row.policyCode }),
       title,
-      { inputPlaceholder: placeholder, inputPattern: /^.{4,200}$/, inputErrorMessage: t('admin.v2.mediaReview.reasonLengthInvalid') },
+      { inputPlaceholder: placeholder, inputPattern: /^.{4,500}$/, inputErrorMessage: t('admin.v2.mediaReview.reasonLengthInvalid') },
     )
     reason = String(result.value ?? '').trim()
   } catch {

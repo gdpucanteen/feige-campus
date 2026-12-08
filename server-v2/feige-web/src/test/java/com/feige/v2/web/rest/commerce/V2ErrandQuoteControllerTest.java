@@ -3,6 +3,7 @@ package com.feige.v2.web.rest.commerce;
 import java.util.Optional;
 
 import com.feige.v2.commerce.application.ErrandFulfillmentConfigService;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,16 +35,16 @@ class V2ErrandQuoteControllerTest {
     @Test
     @DisplayName("GET /errand/quote → 200，公式结果 + 区间 + 公式版本 + 时效预估 + CNY + 本校价值声明上限")
     void quoteOk() throws Exception {
-        when(fulfillmentConfigs.quote(V2CommerceEndpointHarness.TENANT_A, 3600))
-                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.QuoteView(600, 200, 10_000_000L, 4, "V1", 35,
+        when(fulfillmentConfigs.quote(Mockito.any(ActiveTenant.class), Mockito.eq(3600)))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.QuoteView(600, 350, 950, 4, "V1", 35,
                         300_000L)));
         mvc.perform(get("/api/v2/errand/quote")
                         .header("Authorization", "Bearer student-token")
                         .param("distanceMeters", "3600"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.suggestedFeeMinor").value(600))
-                .andExpect(jsonPath("$.minFeeMinor").value(200))
-                .andExpect(jsonPath("$.maxFeeMinor").value(10000000))
+                .andExpect(jsonPath("$.minFeeMinor").value(350))
+                .andExpect(jsonPath("$.maxFeeMinor").value(950))
                 .andExpect(jsonPath("$.distanceKmBilled").value(4))
                 .andExpect(jsonPath("$.formulaVersion").value("V1"))
                 .andExpect(jsonPath("$.etaMinutes").value(35))
@@ -54,13 +55,39 @@ class V2ErrandQuoteControllerTest {
     @Test
     @DisplayName("距离越界（50001m）→ 400；未发布策略 → 503 CAPABILITY_NOT_CONFIGURED")
     void quoteGuards() throws Exception {
+        when(fulfillmentConfigs.quote(Mockito.any(ActiveTenant.class), Mockito.eq(0)))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.QuoteView(350, 350, 950, 1, "V1", 15,
+                        500_000L)));
+        mvc.perform(get("/api/v2/errand/quote")
+                        .header("Authorization", "Bearer student-token")
+                        .param("distanceMeters", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.minFeeMinor").value(350))
+                .andExpect(jsonPath("$.maxFeeMinor").value(950))
+                .andExpect(jsonPath("$.distanceKmBilled").value(1));
+
+        when(fulfillmentConfigs.quote(Mockito.any(ActiveTenant.class), Mockito.eq(50_000)))
+                .thenReturn(Optional.of(new ErrandFulfillmentConfigService.QuoteView(950, 350, 950, 50, "V1", 270,
+                        500_000L)));
+        mvc.perform(get("/api/v2/errand/quote")
+                        .header("Authorization", "Bearer student-token")
+                        .param("distanceMeters", "50000"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.distanceKmBilled").value(50));
+
+        mvc.perform(get("/api/v2/errand/quote")
+                        .header("Authorization", "Bearer student-token")
+                        .param("distanceMeters", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
         mvc.perform(get("/api/v2/errand/quote")
                         .header("Authorization", "Bearer student-token")
                         .param("distanceMeters", "50001"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
-        when(fulfillmentConfigs.quote(V2CommerceEndpointHarness.TENANT_A, 800))
+        when(fulfillmentConfigs.quote(Mockito.any(ActiveTenant.class), Mockito.eq(800)))
                 .thenReturn(Optional.empty());
         mvc.perform(get("/api/v2/errand/quote")
                         .header("Authorization", "Bearer student-token")

@@ -1,0 +1,1 @@
+DROP INDEX idx_payment_tenant_biz_history ON payment_order;

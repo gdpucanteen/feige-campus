@@ -52,7 +52,7 @@ public final class JooqDisputeQueueReadPort implements DisputeQueueReadPort {
         Condition condition = cursor == null || cursor.isBlank()
                 ? predicate
                 : predicate.and(ORDER_ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
-        List<SecondhandOrder> fetched = dsl.select(org.jooq.impl.DSL.asterisk())
+        List<SecondhandOrder> fetched = dsl.select(JooqSecondhandOrderRepository.orderColumns())
                 .from(ORDERS)
                 .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ORDER_ID))
                 .where(condition)

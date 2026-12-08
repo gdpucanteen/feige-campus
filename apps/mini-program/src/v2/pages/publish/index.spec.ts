@@ -1,6 +1,6 @@
 /**
  * V2 发帖页用例：草稿保留/恢复闭环 + 学生认证家族错误文案 + 本地校验 +
- * 图片类型真实上传（chooseMedia → uploadMediaFile(CONTENT_IMAGE) → mediaIds 进 createContent）。
+ * 图片类型真实上传（chooseMedia → uploadMediaFile(FORUM_IMAGE) → mediaIds 进 createContent）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -26,16 +26,25 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     // 于是"成功"与"失败"在 state 上无法区分——测试替身必须镜像真实 API，不能少字段。
     vibrateShort: vi.fn(),
   },
-  contentApi: { createContent: vi.fn(), getMediaDownloadUrl: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
+  contentApi: { getMyMediaStatus: vi.fn(), createContent: vi.fn(), getMediaDownloadUrl: vi.fn(), topicsPager: vi.fn(), listFollows: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages, useUnload: taro.useUnload }))
+const sessionClaims = vi.hoisted(() => ({ sub: 'user-a', tnl: 'school-a', sid: 'session-a' }))
+vi.mock('../../services/api/client', async (load) => ({
+  ...await load<typeof import('../../services/api/client')>(),
+  currentAccessToken: () => `test.${btoa(JSON.stringify(sessionClaims))}.test`,
+}))
+vi.mock('@tarojs/taro', () => ({ default: taro, getCurrentPages: taro.getCurrentPages, useDidShow: vi.fn(), useUnload: taro.useUnload }))
+const identity = vi.hoisted(() => ({ me: vi.fn(), myVerification: vi.fn() }))
+vi.mock('../../services/api/identity', async load => ({
+  ...await load<typeof import('../../services/api/identity')>(), ...identity,
+}))
 vi.mock('../../services/api/content', () => contentApi)
 vi.mock('../../services/api/media', () => mediaApi)
 
-const DRAFT_KEY = 'v2_publish_draft_v2'
-const DRAFT_MEDIA_KEY = 'v2_publish_draft_media_v2'
+const DRAFT_KEY = `v2_publish_draft_v2:${encodeURIComponent(JSON.stringify(['user-a', 'school-a']))}`
+const DRAFT_MEDIA_KEY = `v2_publish_draft_media_v2:${encodeURIComponent(JSON.stringify(['user-a', 'school-a']))}`
 /** 发帖页正文产品上限（字数环分母；契约 body maxLength=20000） */
 const BODY_MAX = 5000
 
@@ -68,7 +77,7 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
 interface PublishMediaItem {
   key: string
   filePath: string
-  status: 'uploading' | 'done' | 'failed'
+  status: string
   mediaId?: string
   remoteUrl?: string
   /** 草稿里的媒体引用已被服务端判定不存在（download-url 回 404） */
@@ -77,6 +86,7 @@ interface PublishMediaItem {
 }
 
 interface PublishVm {
+  cancelCompose: () => void
   state: string
   errorText: string
   validationText: string
@@ -92,6 +102,7 @@ interface PublishVm {
   retryMediaItem: (key: string) => Promise<void>
   removeMediaItem: (key: string) => void
   selectKind: (kind: string) => void
+  openScheduleFromAdvanced: () => void
   handlePublish: () => Promise<void>
   retryPublish: () => void
   resumeEditing: () => void
@@ -100,6 +111,13 @@ interface PublishVm {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // clearAllMocks 不清 mockImplementation / once 队列：上传用例会遗留 rejected/resolved 队列，
+  // 下一条用例可能拿到上一条的返回值，出现“File/MIME 偶发丢失”的假红。媒体 mock 每例重置。
+  taro.chooseMedia.mockReset()
+  mediaApi.uploadMediaFile.mockReset()
+  identity.me.mockResolvedValue({ nickname: '' })
+  identity.myVerification.mockResolvedValue({ status: 'UNVERIFIED' })
+  contentApi.getMyMediaStatus.mockImplementation(async (id: string) => ({ id, state: 'AVAILABLE', attachable: true }))
   // feigeToast 3s 同文案去重会跨用例吞掉断言：每用例前清空去重窗
   resetToastDedupeForTest()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
@@ -116,6 +134,7 @@ describe('v2 发帖页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm & {
       form: { body: string; visibility: string }
+      isAuthorVerified: boolean
       handlePublish: () => Promise<void>
     }
     await flushPromises()
@@ -126,6 +145,8 @@ describe('v2 发帖页', () => {
     let payload = contentApi.createContent.mock.calls[0][0] as { visibility?: string }
     expect(payload.visibility).toBe('SCHOOL_ONLY')
 
+    // VERIFIED_ONLY 需已认证作者：用例置已认证后再切该档（未认证前置拦截见下一条用例）
+    vm.isAuthorVerified = true
     vm.form.visibility = 'VERIFIED_ONLY'
     await vm.handlePublish()
     await flushPromises()
@@ -137,6 +158,30 @@ describe('v2 发帖页', () => {
     await flushPromises()
     payload = contentApi.createContent.mock.calls[2][0] as { visibility?: string }
     expect(payload.visibility).toBe('PUBLIC')
+    wrapper.unmount()
+  })
+
+  it('未认证作者选 VERIFIED_ONLY → 本地校验拦截不发请求；禁用档点击不切换', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'ct-v', state: 'UNDER_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string; visibility: string }
+      isAuthorVerified: boolean
+      pickVisibility: (option: { value: string; requiresAuth: boolean }) => void
+      handlePublish: () => Promise<void>
+    }
+    await flushPromises()
+    expect(vm.isAuthorVerified).toBe(false)
+
+    vm.form.body = '未认证选仅认证可见'
+    vm.form.visibility = 'VERIFIED_ONLY'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    expect(vm.validationText).toBeTruthy()
+
+    vm.pickVisibility({ value: 'VERIFIED_ONLY', requiresAuth: true })
+    expect(vm.form.visibility).toBe('VERIFIED_ONLY')
     wrapper.unmount()
   })
 
@@ -581,7 +626,7 @@ describe('v2 发帖页', () => {
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://render-a.jpg' }] })
     })
-    let resolveUpload: (value: { id: string }) => void = () => undefined
+    let resolveUpload: (value: { id: string; state?: string; mimeType?: string }) => void = () => undefined
     mediaApi.uploadMediaFile.mockImplementation(() => new Promise((resolve) => { resolveUpload = resolve }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
@@ -592,13 +637,14 @@ describe('v2 发帖页', () => {
     expect(wrapper.find('.v2-publish__media-mask').exists()).toBe(true)
     expect(wrapper.find('.v2-publish__media-remove').exists()).toBe(true)
 
-    resolveUpload({ id: 'md-render' })
+    resolveUpload({ id: 'md-render', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     await flushPromises()
     expect(wrapper.find('.v2-publish__media-mask').exists()).toBe(false)
 
     // 失败态：蒙层文案「失败·点击重试」；点击蒙层触发重试
+    vm.removeMediaItem(vm.mediaItems[0].key)
     mediaApi.uploadMediaFile.mockRejectedValue(new Error('boom'))
-    await vm.retryMediaItem(vm.mediaItems[0]?.key ?? '')
+    vm.choosePublishImages()
     await flushPromises()
     expect(wrapper.find('.v2-publish__media-mask').text()).toContain('失败·点击重试')
     await wrapper.find('.v2-publish__media-mask').trigger('tap')
@@ -613,7 +659,45 @@ describe('v2 发帖页', () => {
 })
 
 describe('v2 发帖页 · 图片类型真实上传', () => {
-  it('PHOTO 类型选图 → 逐张 uploadMediaFile(purpose=CONTENT_IMAGE)，成功收集 mediaId 并随 createContent 提交', async () => {
+  it('H5 选图及重试保留 File 原名与 MIME', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    const file = new File(['local'], 'synthetic-private.png', { type: 'image/png' })
+    taro.chooseMedia.mockImplementation(({ success }) => success({ tempFiles: [{ tempFilePath: 'blob:local-uuid', originalFileObj: file }] }))
+    mediaApi.uploadMediaFile.mockRejectedValueOnce(new Error('retry')).mockResolvedValueOnce({ id: 'ok', state: 'AVAILABLE', mimeType: file.type })
+    vm.choosePublishImages()
+    await flushPromises()
+    vm.retryMediaItem(vm.mediaItems[0].key)
+    await flushPromises()
+    for (const [input] of mediaApi.uploadMediaFile.mock.calls) {
+      expect(input).toMatchObject({ file, fileName: file.name, mimeType: file.type })
+    }
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('审核中的上传保留原 ID，刷新后才允许带图发布', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '保留我的正文'
+    taro.chooseMedia.mockImplementation(({ success }) => success({ tempFiles: [{ tempFilePath: 'tmp://scan.jpg' }] }))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'm-scan', state: 'SCANNING', mimeType: 'image/jpeg' })
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems[0]).toMatchObject({ mediaId: 'm-scan', status: 'pending' })
+    await vm.handlePublish()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    contentApi.getMyMediaStatus.mockResolvedValue({ id: 'm-scan', state: 'AVAILABLE', attachable: true })
+    await vm.retryMediaItem(vm.mediaItems[0].key)
+    await flushPromises()
+    expect(vm.validationText).toBe('')
+    await vm.handlePublish()
+    expect(contentApi.createContent.mock.calls[0][0].mediaIds).toEqual(['m-scan'])
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('PHOTO 类型选图 → 逐张 uploadMediaFile(purpose=FORUM_IMAGE)，成功收集 mediaId 并随 createContent 提交', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
     vm.selectKind('PHOTO')
@@ -622,13 +706,13 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
       success({ tempFiles: [{ tempFilePath: 'tmp://a.jpg' }, { tempFilePath: 'tmp://b.png' }] })
     })
     mediaApi.uploadMediaFile
-      .mockResolvedValueOnce({ id: 'md-1' })
-      .mockResolvedValueOnce({ id: 'md-2' })
+      .mockResolvedValueOnce({ id: 'md-1', state: 'AVAILABLE', mimeType: 'image/jpeg' })
+      .mockResolvedValueOnce({ id: 'md-2', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     vm.choosePublishImages()
     await flushPromises()
 
     expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(2)
-    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://a.jpg', purpose: 'CONTENT_IMAGE' })
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://a.jpg', purpose: 'FORUM_IMAGE' }, expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(vm.mediaItems.map((item) => item.status)).toEqual(['done', 'done'])
     expect(vm.mediaItems.map((item) => item.mediaId)).toEqual(['md-1', 'md-2'])
 
@@ -663,7 +747,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     expect(contentApi.createContent).not.toHaveBeenCalled()
 
     // 重试成功 → 放行发布
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-fix' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-fix', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     await vm.retryMediaItem(vm.mediaItems[0]?.key ?? '')
     await flushPromises()
     expect(vm.mediaItems[0]?.status).toBe('done')
@@ -685,7 +769,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     expect(vm.MAX_MEDIA_COUNT).toBe(9)
 
     // 挂起上传：uploadMediaFile 不 resolve
-    let resolveUpload: (value: { id: string }) => void = () => undefined
+    let resolveUpload: (value: { id: string; state?: string; mimeType?: string }) => void = () => undefined
     mediaApi.uploadMediaFile.mockImplementation(() => new Promise((resolve) => { resolveUpload = resolve }))
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://slow.jpg' }] })
@@ -709,7 +793,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://question.jpg' }] })
     })
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-question' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-question', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
 
@@ -732,7 +816,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
       success({ tempFiles: [{ tempFilePath: 'tmp://post.jpg' }] })
     })
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-post' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-post', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
 
@@ -792,6 +876,26 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     cappedVm.addPollOption()
     expect(cappedVm.pollOptionInputs).toHaveLength(4)
     capped.unmount()
+  })
+
+  it('失物招领保留方向、物品类别和实际发生时间，缺少事实时不发送', async () => {
+    contentApi.createContent.mockResolvedValue({ id: 'c-found', kind: 'LOST_AND_FOUND', state: 'PENDING_REVIEW' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      lost: { orientation: string; itemCategory: string; date: string; time: string }
+    }
+    vm.form.kind = 'LOST_AND_FOUND'
+    vm.form.body = '在食堂捡到一把伞'
+    await vm.handlePublish()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    vm.lost = { orientation: 'FOUND', itemCategory: '雨伞', date: '2025-01-02', time: '12:30' }
+    await vm.handlePublish()
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({
+      kind: 'LOST_AND_FOUND', lostAndFound: {
+        orientation: 'FOUND', itemCategory: '雨伞', occurredAt: new Date(2025, 0, 2, 12, 30).toISOString(),
+      },
+    })
+    wrapper.unmount()
   })
 
   it('组局发布：PARTY 类型带 party（时间/地点/capacity）进载荷；时间过去/地点空/capacity 越界本地拦截', async () => {
@@ -929,7 +1033,7 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
         success({ tempFiles: [{ tempFilePath: 'tmp://draft-a.jpg' }] })
       },
     )
-    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'm-9' })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'm-9', state: 'AVAILABLE', mimeType: 'image/jpeg' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
     vm.form.kind = 'PHOTO'
@@ -942,6 +1046,166 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     const written = taro.setStorageSync.mock.calls.filter((call) => call[0] === DRAFT_MEDIA_KEY)
     expect(written.length).toBeGreaterThan(0)
     expect(JSON.parse(String(written[written.length - 1][1]))).toEqual([{ key: expect.any(String), mediaId: 'm-9' }])
+    wrapper.unmount()
+  })
+
+  it('页面卸载前保留待审原图；重进遇到查询失败保留正文和引用，刷新后同 ID 发布', async () => {
+    const memory = new Map<string, string>()
+    taro.getStorageSync.mockImplementation(key => memory.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => memory.set(key, value))
+    taro.removeStorageSync.mockImplementation(key => memory.delete(key))
+    taro.chooseMedia.mockImplementation(({ success }) => success({ tempFiles: [{ tempFilePath: 'tmp://must-not-persist.jpg' }] }))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'held', state: 'SCANNING', mimeType: 'image/jpeg' })
+    const first = await mountPage()
+    const editor = first.vm as unknown as PublishVm
+    editor.form.body = '待复审的原文'
+    editor.choosePublishImages()
+    await flushPromises()
+    first.unmount()
+    expect(memory.get(DRAFT_MEDIA_KEY)).toContain('held')
+    expect(memory.get(DRAFT_MEDIA_KEY)).not.toContain('tmp://')
+    contentApi.getMyMediaStatus.mockRejectedValueOnce(new Error('offline'))
+    const second = await mountPage()
+    const restored = second.vm as unknown as PublishVm
+    expect(restored.form.body).toBe('待复审的原文')
+    expect(restored.mediaItems[0]).toMatchObject({ mediaId: 'held', status: 'unknown' })
+    await restored.handlePublish()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    await restored.retryMediaItem(restored.mediaItems[0].key)
+    await flushPromises()
+    await restored.handlePublish()
+    expect(contentApi.createContent.mock.calls[0][0].mediaIds).toEqual(['held'])
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(1)
+    second.unmount()
+  })
+
+  it.each(['REJECTED', 'DELETED'])('服务器回执 %s 仍保存引用，须移除或替换才可发布', async state => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '保留原文'
+    taro.chooseMedia.mockImplementation(({ success }) => success({ tempFiles: [{ tempFilePath: 'tmp://review.png' }] }))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'denied-image', state, mimeType: 'image/png' })
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems[0].status).toBe(state.toLowerCase())
+    await vm.handlePublish()
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+    vm.removeMediaItem(vm.mediaItems[0].key)
+    await vm.handlePublish()
+    expect(contentApi.createContent.mock.calls[0][0]).not.toHaveProperty('mediaIds')
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('上传心跳超时后只接受当前请求的迟到回执，主动重试=%s', async retry => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const wrapper = await mountPage()
+    try {
+      const vm = wrapper.vm as unknown as PublishVm
+      taro.chooseMedia.mockImplementation(({ success }) => success({ tempFiles: [{ tempFilePath: 'tmp://slow' }] }))
+      let finish!: (media: object) => void
+      mediaApi.uploadMediaFile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      vm.choosePublishImages()
+      vi.advanceTimersByTime(12_000)
+      expect(vm.mediaItems[0].status).toBe('failed')
+      if (retry) {
+        mediaApi.uploadMediaFile.mockResolvedValueOnce({ id: 'second', state: 'AVAILABLE', mimeType: 'image/jpeg' })
+        vm.retryMediaItem(vm.mediaItems[0].key)
+        await flushPromises()
+      }
+      finish({ id: 'first', state: 'AVAILABLE', mimeType: 'image/jpeg' })
+      await flushPromises()
+      expect(vm.mediaItems[0]).toMatchObject({ status: 'done', mediaId: retry ? 'second' : 'first' })
+    } finally { wrapper.unmount(); vi.useRealTimers() }
+  })
+
+  it.each([true, false])('切号清理作者/认证/话题/@关注，上一账号延迟回填=%s', async late => {
+    const pending: Array<() => void> = []
+    const delayed = (value: unknown) => late
+      ? new Promise(resolve => { pending.push(() => resolve(value)) }) : Promise.resolve(value)
+    identity.me.mockImplementationOnce(() => delayed({ nickname: '甲作者', mutedUntil: '2099-01-01T00:00:00Z' }))
+      .mockResolvedValue({ nickname: '乙作者' })
+    identity.myVerification.mockImplementationOnce(() => delayed({ status: 'VERIFIED' })).mockResolvedValue({ status: 'UNVERIFIED' })
+    contentApi.topicsPager.mockReturnValueOnce({ next: () => delayed({ items: [{ id: 'a', name: '甲话题' }] }) })
+      .mockReturnValue({ next: async () => ({ items: [{ id: 'b', name: '乙话题' }] }) })
+    contentApi.listFollows.mockImplementationOnce(() => delayed({ items: [{ userId: 'a', handle: '甲关注' }] }))
+      .mockResolvedValue({ items: [{ userId: 'b', handle: '乙关注' }] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & { isAuthorVerified: boolean }
+    try {
+      vm.form.body = '@'
+      await flushPromises()
+      if (!late) expect(wrapper.text()).toContain('甲关注')
+      sessionClaims.sub = 'user-b'
+      const { useDidShow } = await import('@tarojs/taro')
+      vi.mocked(useDidShow).mock.calls.at(-1)![0]()
+      vm.form.body = '乙@'
+      await flushPromises()
+      pending.forEach(finish => finish())
+      await flushPromises()
+      expect(wrapper.text()).toContain('乙作者')
+      expect(wrapper.text()).toContain('乙话题')
+      expect(wrapper.text()).toContain('乙关注')
+      expect(wrapper.text()).not.toContain('甲关注')
+      expect(vm.isAuthorVerified).toBe(false)
+      const { getAccountRestriction } = await import('../shared/account-restriction')
+      expect(getAccountRestriction().kind).toBe('NONE')
+    } finally { wrapper.unmount(); sessionClaims.sub = 'user-a' }
+  })
+
+  it('换账号期间旧状态读返回，不能覆盖另一账号用同 key 的草稿', async () => {
+    const otherKey = encodeURIComponent(JSON.stringify(['user-b', 'school-a']))
+    const memory = new Map([
+      [DRAFT_KEY, JSON.stringify({ form: { kind: 'PHOTO', body: '甲的正文' } })],
+      [DRAFT_MEDIA_KEY, JSON.stringify([{ key: 'same-key', mediaId: 'owned-a' }])],
+      ['v2_publish_draft_v2:' + otherKey, JSON.stringify({ form: { kind: 'PHOTO', body: '乙的正文' } })],
+      ['v2_publish_draft_media_v2:' + otherKey, JSON.stringify([{ key: 'same-key', mediaId: 'owned-b' }])],
+    ])
+    taro.getStorageSync.mockImplementation(key => memory.get(key) ?? '')
+    let finish!: (status: object) => void
+    contentApi.getMyMediaStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    const sheet = vm as PublishVm & { cancelCompose(): void; onLeaveAction(action: string): void; leaveSheetVisible: boolean }
+    sheet.cancelCompose()
+    expect(sheet.leaveSheetVisible).toBe(true)
+    const oldSheetAction = sheet.onLeaveAction
+    try {
+      sessionClaims.sub = 'user-b'
+      const { useDidShow } = await import('@tarojs/taro')
+      vi.mocked(useDidShow).mock.calls.at(-1)![0]()
+      await flushPromises()
+      finish({ id: 'owned-a', state: 'REJECTED', attachable: false })
+      await flushPromises()
+      expect(sheet.leaveSheetVisible).toBe(false)
+      sheet.cancelCompose()
+      oldSheetAction('discard')
+      expect(vm.form.body).toBe('乙的正文')
+      expect(vm.mediaItems[0]).toMatchObject({ mediaId: 'owned-b', status: 'done' })
+    } finally {
+      wrapper.unmount()
+      sessionClaims.sub = 'user-a'
+    }
+  })
+
+  it('全局旧稿的正文隔离；仅迁移本账号已核验的媒体引用', async () => {
+    const unscoped = 'v2_publish_draft_media_v2'
+    const memory = new Map([
+      ['v2_publish_draft_v2', JSON.stringify({ form: { body: '另一账号的私有正文' } })],
+      [unscoped, JSON.stringify([{ key: 'a', mediaId: 'owned' }, { key: 'b', mediaId: 'foreign' }])],
+    ])
+    taro.getStorageSync.mockImplementation(key => memory.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key, value) => memory.set(key, value))
+    taro.removeStorageSync.mockImplementation(key => memory.delete(key))
+    contentApi.getMyMediaStatus.mockImplementation(async id => {
+      if (id === 'foreign') throw new Error('not visible')
+      return { id, state: 'SCANNING', attachable: false }
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    expect(vm.form.body).toBe('')
+    expect(vm.mediaItems.map(item => [item.mediaId, item.status])).toEqual([['owned', 'pending']])
+    expect(JSON.parse(memory.get(unscoped)!)).toEqual([{ key: 'b', mediaId: 'foreign' }])
+    expect(memory.get('v2_publish_draft_v2')).toContain('另一账号')
     wrapper.unmount()
   })
 
@@ -966,7 +1230,7 @@ describe('v2 发帖：附件草稿（论坛 P2-6）', () => {
     wrapper.unmount()
   })
 
-  it('还原项取不到缩略图（如仍在审核）不阻断发布：格子降级为占位，载荷仍带 mediaId', async () => {
+  it('已可用的还原项取不到缩略图，格子降级为占位，载荷仍带 mediaId', async () => {
     const store = new Map<string, string>([
       [DRAFT_KEY, JSON.stringify({ kind: 'PHOTO', title: '', body: '存档正文', anonymous: false })],
       [DRAFT_MEDIA_KEY, JSON.stringify([{ key: 'k-1', mediaId: 'm-1' }])],
@@ -1098,24 +1362,24 @@ describe('v2 发帖：草稿媒体引用失效（F2 任务 3）', () => {
     }))
   }
 
-  it('下载链接 404 → 标记失效并提示"需要重新添加图片"，发布被拦下', async () => {
+  it('本人状态 DELETED → 逐图提示重新添加，阻止发布', async () => {
     mockDraftWithMedia()
-    mediaRejected(404, 'NOT_FOUND')
+    contentApi.getMyMediaStatus.mockResolvedValueOnce({ id: 'm-gone', state: 'DELETED', attachable: false })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
     await flushPromises()
 
-    expect(vm.mediaItems[0].unavailable).toBe(true)
-    expect(wrapper.text()).toContain('需要重新添加图片')
+    expect(vm.mediaItems[0].status).toBe('deleted')
+    expect(wrapper.text()).toContain('图片已删除，请重新添加')
     // 失效的 mediaId 提交上去必然被打回，与其让用户发布失败，不如发布前拦住
     await vm.handlePublish()
     await flushPromises()
-    expect(vm.validationText).toBe('有图片已失效，请重新添加或移除后再发布')
+    expect(vm.validationText).toBe('图片已删除，请重新添加')
     expect(contentApi.createContent).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('非 404（仍在审核 / 网络）不算失效：保留"已上传"占位，不误报也不阻断发布', async () => {
+  it('状态已可用且预览取链失败，保留占位并允许发布', async () => {
     mockDraftWithMedia()
     mediaRejected(403, 'FORBIDDEN')
     const wrapper = await mountPage()
@@ -1123,7 +1387,7 @@ describe('v2 发帖：草稿媒体引用失效（F2 任务 3）', () => {
     await flushPromises()
 
     // 把"这次没取到预览"误报成"图没了"，等于逼用户白重传一遍
-    expect(vm.mediaItems[0].unavailable).toBeFalsy()
+    expect(vm.mediaItems[0].status).toBe('done')
     expect(wrapper.text()).toContain('已上传')
     contentApi.createContent.mockResolvedValue({
       id: 'ct-media', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC',
@@ -1150,6 +1414,75 @@ describe('v2 发帖：草稿信封（F2 任务 3）', () => {
     const call = taro.setStorageSync.mock.calls.filter((entry) => entry[0] === DRAFT_KEY).pop()
     return JSON.parse(String(call?.[1])) as Record<string, unknown>
   }
+
+  interface PartyDraftVm extends DraftVm {
+    partyDate: string
+    partyTime: string
+    partyLocation: string
+    partyCapacity: number
+    draftRestored: boolean
+    leaveSheetVisible: boolean
+    cancelCompose: () => void
+  }
+
+  it.each([
+    { name: '地点', fields: { partyLocation: '西区球馆' } },
+    { name: '人数', fields: { partyCapacity: 4 } },
+    { name: '时间', fields: { partyTime: '18:30' } },
+    { name: '日期', fields: { partyDate: '2027-01-01' } },
+  ])('只填写组局 $name 时也能保存、恢复并提示未发布草稿', async ({ fields }) => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PartyDraftVm
+    vm.form.kind = 'PARTY'
+    Object.assign(vm, fields)
+    await wrapper.vm.$nextTick()
+    vm.cancelCompose()
+    expect(vm.leaveSheetVisible).toBe(true)
+    vm.flushDraftNow()
+    const saved = lastSavedDraft()
+    expect(saved.party).toMatchObject(fields)
+    wrapper.unmount()
+
+    taro.getStorageSync.mockImplementation((key: string) => key === DRAFT_KEY ? JSON.stringify(saved) : '')
+    const restored = await mountPage()
+    const restoredVm = restored.vm as unknown as PartyDraftVm
+    expect(restoredVm).toMatchObject(fields)
+    expect(restoredVm.draftRestored).toBe(true)
+    restored.unmount()
+  })
+
+  it('过期组局只清时间，重新落盘后仍保留地点与人数', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => key === DRAFT_KEY ? JSON.stringify({
+      form: { kind: 'PARTY', title: '', body: '约球', anonymous: false, visibility: 'SCHOOL_ONLY' },
+      party: { partyDate: '2020-01-01', partyTime: '18:30', partyLocation: '西区球馆', partyCapacity: 4 },
+    }) : '')
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PartyDraftVm
+    expect(vm.partyDate).toBe('')
+    expect(vm.partyTime).toBe('')
+    vm.flushDraftNow()
+    expect(lastSavedDraft().party).toMatchObject({ partyLocation: '西区球馆', partyCapacity: 4 })
+    wrapper.unmount()
+  })
+
+  it('只修改组局字段也会防抖保存，包含尚未选完整的日期时间', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PartyDraftVm
+    vm.form.kind = 'PARTY'
+    await wrapper.vm.$nextTick()
+    vm.flushDraftNow()
+    taro.setStorageSync.mockClear()
+    vm.partyLocation = '东区操场'
+    vm.partyCapacity = 3
+    vm.partyTime = '19:00'
+    await wrapper.vm.$nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 550))
+    expect(taro.setStorageSync.mock.calls.some((entry) => entry[0] === DRAFT_KEY)).toBe(true)
+    expect(lastSavedDraft().party).toMatchObject({
+      partyLocation: '东区操场', partyCapacity: 3, partyTime: '19:00', partyDate: '',
+    })
+    wrapper.unmount()
+  })
 
   it('落盘的是整份发布意图：正文 + 类型 + 标题 + 话题 + 投票 + 定时 + 匿名', async () => {
     const wrapper = await mountPage()
@@ -1277,6 +1610,7 @@ describe('v2 发帖：草稿信封（F2 任务 3）', () => {
     vm.scheduledAt = new Date(Date.now() + 3600_000)
     await wrapper.vm.$nextTick()
 
+    vm.cancelCompose()
     vm.onLeaveAction('discard')
     await flushPromises()
     expect(vm.form.body).toBe('')
@@ -1316,6 +1650,7 @@ describe('v2 发帖：离开编辑器三选一（F2 任务 4）', () => {
     // 防抖窗口内此刻尚未落盘——下面那次写入必须是冲刷出来的，不是碰巧等到的
     expect(draftWrites(DRAFT_KEY)).toBe(base)
 
+    vm.cancelCompose()
     vm.onLeaveAction('keep')
     expect(draftWrites(DRAFT_KEY)).toBe(base + 1)
     const written = taro.setStorageSync.mock.calls.find((call) => call[0] === DRAFT_KEY)
@@ -1337,7 +1672,8 @@ describe('v2 发帖：离开编辑器三选一（F2 任务 4）', () => {
     try {
       vm.form.body = '一次编辑'
       await wrapper.vm.$nextTick()
-      vm.onLeaveAction('keep')
+      vm.cancelCompose()
+    vm.onLeaveAction('keep')
       taro.setStorageSync.mockClear()
       // 冲刷时若不掐掉待落盘定时器，500ms 后它会再写一遍——
       // 单次看无害，但它意味着"已经离开的页面还在写 storage"，定时器活过了页面生命周期。
@@ -1358,7 +1694,8 @@ describe('v2 发帖：离开编辑器三选一（F2 任务 4）', () => {
     try {
       vm.form.body = '要放弃的正文'
       await wrapper.vm.$nextTick()
-      vm.onLeaveAction('discard')
+      vm.cancelCompose()
+    vm.onLeaveAction('discard')
       // 必须 tick 一次：清空表单本身也会触发防抖 watch，而 watch 回调是微任务——
       // 不 tick 就推进时间，那个新定时器还没挂上，断言会静默失去意义。
       await wrapper.vm.$nextTick()
@@ -1386,6 +1723,7 @@ describe('v2 发帖：离开编辑器三选一（F2 任务 4）', () => {
     await wrapper.vm.$nextTick()
     const base = draftWrites(DRAFT_KEY)
 
+    vm.cancelCompose()
     vm.onLeaveAction('stay')
     expect(vm.leaveSheetVisible).toBe(false)
     expect(taro.navigateBack).not.toHaveBeenCalled()
@@ -1420,6 +1758,40 @@ describe('v2 发帖：离开编辑器三选一（F2 任务 4）', () => {
     expect(vm.leaveSheetVisible).toBe(true)
     expect(wrapper.findAll('.feige-sheet__label').map((node) => node.text()))
       .toEqual(['返回并保留草稿', '放弃草稿', '继续编辑'])
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发帖：切类型作废旧校验（第十轮 2.30）', () => {
+  it('投票报错后切组局：上一条校验文案立即消失，不挂在别的编辑器底部', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & { pollOptionInputs: string[] }
+    vm.selectKind('POLL')
+    vm.form.body = '夜宵吃啥'
+    vm.pollOptionInputs = ['奶茶', '奶茶']
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.validationText).toBe('投票选项不能重复')
+
+    // 用户在组局编辑器里看到的必须是组局的规则；留着"投票选项不能重复"等于让他无解
+    vm.selectKind('PARTY')
+    await wrapper.vm.$nextTick()
+    expect(vm.validationText).toBe('')
+    wrapper.unmount()
+  })
+
+  it('日期/时间选择器的 class 落在 picker 根节点：flex:1 才有宽度可依', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PARTY')
+    await wrapper.vm.$nextTick()
+    const picks = wrapper.findAll('.v2-publish__party-pick')
+    expect(picks).toHaveLength(2)
+    // 宽度写在内层 view 上不生效（父级是 picker 内部的 block div），类名必须在 picker 自己身上
+    expect(picks[0].element.tagName.toLowerCase()).toContain('picker')
+    vm.openScheduleFromAdvanced()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.v2-publish__schedule-pick')).toHaveLength(2)
     wrapper.unmount()
   })
 })

@@ -10,10 +10,7 @@ import com.feige.v2.kernel.id.PublicId;
 /**
  * 学校级内容访问策略。
  *
- * <p>两个旋钮分开存：{@code mode} 是运营选择的策略形态，{@code studentVerificationEnabled} 是
- * 该校是否真的启用的总开关。开关关掉时 {@link #effectiveMode()} 一律为 OFF，但**不覆写**已存的
- * {@code mode}——运营只是临时停用，重写会把意图丢掉，重新开启时又要人工再选一遍。
- * 读路径只能取 {@link #effectiveMode()}，避免出现"库里看是 OFF、判定用是 VERIFIED_ONLY"的分歧。
+ * <p>mode 决定帖子阅读门槛。studentVerificationEnabled 只决定本校是否受理新的认证申请。
  *
  * <p>{@code policyVersion} 每次变更递增，既做缓存 key 组成（contracts 的
  * {@code ViewerAccess#policyVersion()}），也做乐观锁版本号；两者必须同源，否则
@@ -47,8 +44,6 @@ public record SchoolAccessPolicy(
     /**
      * 变更策略：递增版本，并要求操作者与原因（管理端"改策略"属高风险操作，MFA 在应用层把关）。
      *
-     * <p>这里不禁止 <i>mode != OFF 且开关关闭</i> 的组合：那正是"运营已选好策略、临时关掉总开关"的状态，
-     * 判定侧由 {@link #effectiveMode()} 收敛为 OFF，存储侧保留意图，重新开启即恢复。
      */
     public SchoolAccessPolicy change(PublicId operatorId,
                                      SchoolAccessPolicyMode requestedMode,
@@ -62,9 +57,9 @@ public record SchoolAccessPolicy(
                 Objects.requireNonNull(now, "now"), operatorId, reason.trim());
     }
 
-    /** 判定唯一入口：开关关闭时策略不生效。 */
+    /** 帖子阅读与二手认证消费者共用本校发布的模式。 */
     public SchoolAccessPolicyMode effectiveMode() {
-        return studentVerificationEnabled ? mode : SchoolAccessPolicyMode.OFF;
+        return mode;
     }
 
     public boolean requiresStudentVerification() {

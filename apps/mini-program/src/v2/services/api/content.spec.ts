@@ -32,10 +32,17 @@ import {
   feedPager,
   dmMessagesPager,
   getMediaDownloadUrl,
+  getMediaDownloadUrls,
   getPublicUserProfile,
   getContent,
+  getMyMediaStatus,
+  getMyContent,
   listCommentReplies,
   listComments,
+  listMyLegacyAnonymousComments,
+  republishLegacyAnonymousComment,
+  pinCommentByAuthor,
+  unpinCommentByAuthor,
   listContents,
   listDmConversations,
   listDmConversationsPager,
@@ -51,6 +58,7 @@ import {
   markNotificationRead,
   react,
   recallDmMessage,
+  reportDirectMessage,
   removeReaction,
   replyToComment,
   reportContent,
@@ -86,8 +94,120 @@ beforeEach(() => {
 })
 
 describe('content 模块接线', () => {
+  it('图片字节只向当前媒体的受控地址携带凭证', async () => {
+    const jwt = 'x.' + btoa(JSON.stringify({sub:'student', tnl:1, sid:'session'})) + '.x'
+    taro.getStorageSync.mockImplementation((key: string) => key === 'v2_access_token' ? jwt : '')
+    const controlled = '/api/v2/media/m-1/content'
+    taro.request.mockImplementation(() => ok({ mediaId:'m-1', url: controlled, expiresAt: new Date(Date.now()+60000).toISOString() }))
+    const bytes = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Blob(['image'], {type:'image/png'})))
+    try {
+      const result = await getMediaDownloadUrl('m-1')
+      expect(result.url).toMatch(/^blob:/)
+      expect(bytes.mock.calls[0]?.[0]).toBe('http://localhost:8092' + controlled)
+      expect(bytes.mock.calls[0]?.[1]?.headers).toMatchObject({Authorization: 'Bearer ' + jwt})
+      taro.request.mockImplementation(() => ok({ mediaId:'m-1', url:'https://assets.example.test/file', expiresAt: result.expiresAt }))
+      expect((await getMediaDownloadUrl('m-1')).url).toBe('https://assets.example.test/file')
+      expect(bytes).toHaveBeenCalledTimes(1)
+    } finally { bytes.mockRestore() }
+  })
+  it('批量图片按张显示，慢图占用的下载连接有上限', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => String(i))
+    const jwt = 'x.' + btoa(JSON.stringify({sub:'student', tnl:1, sid:'session'})) + '.x'
+    taro.getStorageSync.mockImplementation((key: string) => key === 'v2_access_token' ? jwt : '')
+    const entries = Object.fromEntries(ids.map(id => [id, { url: '/api/v2/media/' + id + '/content', expiresAt:new Date(Date.now()+60000).toISOString() }]))
+    taro.request.mockImplementation(() => ok({ urls:entries, rejected:[] }))
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const bytes = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      if (!String(url).endsWith('/0/content')) await waiting
+      return new Response(new Blob(['image'], {type:'image/png'}))
+    })
+    const onImage = vi.fn()
+    const batch = getMediaDownloadUrls(ids, { onImage })
+    try {
+      await vi.waitFor(() => expect(onImage).toHaveBeenCalledWith('0', expect.stringMatching(/^blob:/)))
+      expect(bytes.mock.calls.length).toBeLessThanOrEqual(5)
+    } finally { release(); await batch; bytes.mockRestore() }
+  })
+  it('再次读取被拒后释放本人已签发的本地图片', async () => {
+    const jwt = 'x.' + btoa(JSON.stringify({sub:'student', tnl:1, sid:'session'})) + '.x'
+    taro.getStorageSync.mockImplementation((key: string) => key === 'v2_access_token' ? jwt : '')
+    const entry = { mediaId:'deny', url:'/api/v2/media/deny/content', expiresAt:new Date(Date.now()+60000).toISOString() }
+    taro.request.mockImplementation(() => ok(entry))
+    const bytes = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Blob(['image'], {type:'image/png'})))
+      .mockResolvedValueOnce(new Response('{}', {status:403}))
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    try {
+      const before = await getMediaDownloadUrl('deny')
+      await expect(getMediaDownloadUrl('deny')).rejects.toMatchObject({ httpStatus:403 })
+      expect(revoke).toHaveBeenCalledWith(before.url)
+    } finally { revoke.mockRestore(); bytes.mockRestore() }
+  })
+  it('评论列表保留置顶摘要，并且始终跳过列表缓存', async () => {
+    const pinnedComment = { id: 'cm-pin', contentId: 'ct-1', body: '官方答疑', createdAt: '2026-11-30T00:00:00Z' }
+    taro.request.mockImplementation(() => ok({
+      items: [], nextCursor: null, hasMore: false, pinnedComment, pinSource: 'ADMIN',
+    }))
+    const page = await listComments('ct-1', { limit: 20, sort: 'HOTTEST' })
+    expect(page.pinnedComment).toEqual(pinnedComment)
+    expect(page.pinSource).toBe('ADMIN')
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain('/api/v2/contents/ct-1/comments?limit=20&sort=HOTTEST')
+    expect(request.header.Authorization).toBe(`Bearer ${ACCESS_FIXTURE}`)
+  })
+
+  it('本人历史匿名评论列表仅发送游标参数并跳过缓存', async () => {
+    taro.request.mockImplementation(() => ok({ items: [], nextCursor: null, hasMore: false }))
+    await listMyLegacyAnonymousComments({ cursor: 'cm-cursor', limit: 20 })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.url).toContain('/api/v2/comments/me/legacy-anonymous?cursor=cm-cursor&limit=20')
+    expect(JSON.stringify(request.data ?? {})).not.toContain('authorId')
+    expect(JSON.stringify(request.data ?? {})).not.toContain('tenantId')
+  })
+
+  it('实名重发只提交历史评论 ID，由服务端从可信会话确认来源并返回永久映射结果', async () => {
+    taro.request.mockImplementation(() => ok({ id: 'cm-public' }))
+    await republishLegacyAnonymousComment('cm-legacy', { idempotencyKey: 'legacy-repost-0001' })
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toContain('/api/v2/comments/cm-legacy/legacy-republish')
+    expect(request.header['Idempotency-Key']).toBe('legacy-repost-0001')
+    expect(request.data).toBeUndefined()
+  })
+
+  it('作者置顶与取消使用对应帖子/评论路径，不接受客户端租户字段', async () => {
+    taro.request.mockImplementation(() => ok({ contentId: 'ct-1', commentId: 'cm-1', source: 'AUTHOR', revision: 1 }))
+    await pinCommentByAuthor('ct-1', 'cm-1')
+    const pinRequest = taro.request.mock.calls[0][0] as RequestOptions
+    expect(pinRequest.method).toBe('POST')
+    expect(pinRequest.url).toContain('/api/v2/contents/ct-1/comments/cm-1/pin')
+    expect(JSON.stringify(pinRequest.data ?? {})).not.toContain('tenantId')
+    expect(pinRequest.header['Idempotency-Key']).toBeTruthy()
+
+    taro.request.mockClear()
+    await unpinCommentByAuthor('ct-1', 'cm-1')
+    const unpinRequest = taro.request.mock.calls[0][0] as RequestOptions
+    expect(unpinRequest.method).toBe('POST')
+    expect(unpinRequest.url).toContain('/api/v2/contents/ct-1/comments/cm-1/unpin')
+  })
+  it('字节请求过期后使用同一会话的新令牌重取', async () => {
+    const token = (exp: number) => 'x.' + btoa(JSON.stringify({sub:'student', tnl:1, sid:'session', exp})) + '.x'
+    let current = token(2000000000)
+    taro.getStorageSync.mockImplementation((key: string) => key === 'v2_access_token' ? current : '')
+    const entry = { mediaId:'renew', url:'/api/v2/media/renew/content', expiresAt:new Date(Date.now()+60000).toISOString() }
+    taro.request.mockImplementation(() => ok(entry))
+    const bytes = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+      current = token(2000001000)
+      return new Response('{}', {status:401})
+    }).mockResolvedValueOnce(new Response(new Blob(['image'], {type:'image/png'})))
+    try {
+      expect((await getMediaDownloadUrl('renew')).url).toMatch(/^blob:/)
+      expect(bytes.mock.calls[1]?.[1]?.headers).toMatchObject({ Authorization:'Bearer ' + current })
+    } finally { bytes.mockRestore() }
+  })
   it.each([
     ['getContent', () => getContent('c-1'), CONTENT_PATHS.item('c-1')],
+    ['getMyContent', () => getMyContent('c/1'), '/api/v2/contents/mine/c%2F1'],
     ['listComments', () => listComments('c-1'), `${CONTENT_PATHS.comments('c-1')}`],
     ['listCommentReplies', () => listCommentReplies('cm-1'), CONTENT_PATHS.replies('cm-1')],
     ['listFavoriteFolders', () => listFavoriteFolders(), CONTENT_PATHS.favoriteFolders],
@@ -131,6 +251,7 @@ describe('content 模块接线', () => {
     ['setFollow', () => setFollow(bodyFixture({ targetUserId: 'u-1' })), CONTENT_PATHS.follows],
     ['createDmConversation', () => createDmConversation(bodyFixture({ peerUserId: 'u-1' })), CONTENT_PATHS.dmConversations],
     ['sendDmMessage', () => sendDmMessage('dm-1', bodyFixture({ text: 'hi' })), CONTENT_PATHS.dmMessages('dm-1')],
+    ['reportDirectMessage', () => reportDirectMessage('msg-1', bodyFixture({ reason: 'HARASSMENT' })), '/api/v2/dm/messages/msg-1/reports'],
   ])('%s：POST 契约路径 + 请求体透传', async (_name, call, path) => {
     taro.request.mockImplementation(() => ok({}))
     await call()
@@ -268,4 +389,55 @@ describe('content 模块：省略参数时的默认臂', () => {
     expect(request.url).toBe(`http://localhost:8092${CONTENT_PATHS.searchHot}?limit=5`)
     expect(words).toHaveLength(1)
   })
+})
+
+describe('本人编辑全文始终回源（真实client及Taro transport）', () => {
+  it.each([
+    { label: '默认options', options: undefined, id: 'own-fresh-default' },
+    { label: '调用方显式skipCache=false', options: { skipCache: false, headers: { 'X-Edit-Probe': 'fresh' } }, id: 'own-fresh-override' },
+  ])('$label：首稿GET→PATCH409→再读必须取得新revision及20k全文', async ({ options, id }) => {
+    const original = { id, status: 'DRAFT', title: '原始标题', body: '最初的正文', revision: 1 }
+    const latest = { ...original, title: '最新标题', body: '长'.repeat(20_000), revision: 7 }
+    let detailCalls = 0
+    let patchCalls = 0
+    taro.request.mockImplementation((request: RequestOptions) => {
+      if (request.method === 'GET' && request.url.endsWith(`/contents/mine/${id}`)) {
+        detailCalls += 1
+        return ok(detailCalls === 1 ? original : latest)
+      }
+      if (request.method === 'PATCH' && request.url.endsWith(`/contents/${id}`)) {
+        patchCalls += 1
+        return ok({
+          code: 'OPTIMISTIC_LOCK_CONFLICT', number: 40002, httpStatus: 409,
+          message: '内容已更新', traceId: 'owner-cache-probe', retryable: true, details: {},
+        }, 409)
+      }
+      throw new Error(`unexpected request: ${request.method} ${request.url}`)
+    })
+
+    expect(await getMyContent(id, options)).toEqual(original)
+    await expect(updateContent(id, { body: '作者当前编辑', expectedVersion: original.revision },
+      { idempotencyKey: 'owner-cache-conflict-key', skipRetry: true }))
+      .rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK_CONFLICT', httpStatus: 409 })
+    const refreshed = await getMyContent(id, options)
+
+    expect(detailCalls).toBe(2)
+    expect(patchCalls).toBe(1)
+    expect(refreshed.revision).toBe(7)
+    expect(refreshed.body).toHaveLength(20_000)
+    expect(refreshed).toEqual(latest)
+    const lastRequest = taro.request.mock.calls.at(-1)![0] as RequestOptions
+    expect(lastRequest.header.Authorization).toBe(`Bearer ${ACCESS_FIXTURE}`)
+    if (options?.headers) expect(lastRequest.header['X-Edit-Probe']).toBe('fresh')
+  })
+})
+
+it('人工放行同一图片后再次 GET 立即取得新资格', async () => {
+  const id = 'moderated-image'
+  const pending = { id, state: 'SCANNING', attachable: false }
+  const approved = { id, state: 'AVAILABLE', attachable: true }
+  taro.request.mockImplementationOnce(() => ok(pending)).mockImplementationOnce(() => ok(approved))
+  expect(await getMyMediaStatus(id)).toEqual(pending)
+  expect(await getMyMediaStatus(id)).toEqual(approved)
+  expect(taro.request.mock.calls.map(([req]) => req.url)).toEqual(Array(2).fill(`http://localhost:8092/api/v2/media/${id}/status`))
 })

@@ -26,9 +26,13 @@ function pageKeysOfAppConfig(source) {
   const keys = new Set(mainPages.map((page) => page.split('/').at(-2) ?? page))
   const subPackages = [...source.matchAll(/root:\s*'([^']+)',\s*pages:\s*\[(.*?)\]/gs)]
   for (const match of subPackages) {
+    const root = match[1]
     const body = match[2]
     for (const page of body.matchAll(/'([^']+)'/g)) {
-      keys.add(page[1].split('/').at(-2) ?? page[1])
+      // 拼全路径再取目录名：兼容 `pages-trade` 多页分包与 2026-12-01 起的
+      // "单页分包"（root 即页面目录、pages 只有 'index'，如 root: 'v2/pages/content-detail'）。
+      const full = `${root}/${page[1]}`
+      keys.add(full.split('/').at(-2) ?? full)
     }
   }
   return keys
@@ -110,7 +114,25 @@ if (SELFTEST) {
     if (!result.report.staleInCatalog.includes('feed')) fail(`未点名过期条目：${JSON.stringify(result.report)}`)
   }
 
-  console.log(`[check-page-skin-coverage] --selftest 通过：${cases} 例（一致不判红 / 缺条目 / 幽灵条目 / 目录过期）`)
+  // 例 5：单页分包（root = 页面目录，pages 只有 'index'）也要算出页面目录名。
+  {
+    const SINGLE_PACKAGE_FIXTURE = `export default defineAppConfig({
+  pages: ['v2/pages/feed/index'],
+  subPackages: [
+    { root: 'v2/pages/content-detail', pages: ['index'] },
+  ],
+})
+`
+    const result = compare(SINGLE_PACKAGE_FIXTURE, `export const PAGE_CATALOG = [
+  { key: 'feed' },
+  { key: 'content-detail' },
+]
+`)
+    cases += 1
+    if (result.failed) fail(`单页分包夹具被判红：${result.reason} ${JSON.stringify(result.report)}`)
+  }
+
+  console.log(`[check-page-skin-coverage] --selftest 通过：${cases} 例（一致不判红 / 缺条目 / 幽灵条目 / 目录过期 / 单页分包）`)
   process.exit(0)
 }
 

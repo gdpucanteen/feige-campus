@@ -26,12 +26,43 @@
         <span class="v2-pages__stats-item v2-pages__stats-item--muted">
           {{ t('admin.v2.pageRelease.summaryOffline') }} <b>{{ summaryCounts.offline }}</b>
         </span>
+        <!-- 还有未加载的页：这三个数只数已加载行，不注明会被读成全量 -->
+        <span v-if="list.hasMore.value" class="v2-pages__note" data-test="pages-summary-loaded-only">
+          {{ t('admin.v2.pageRelease.summaryLoadedOnly', { n: list.loaded.value.length }) }}
+        </span>
         <span class="v2-pages__note">
           {{ t('admin.v2.pageRelease.notAppliedHint') }}
         </span>
       </div>
 
       <p v-if="list.localNote.value" class="v2-pages__note">{{ list.localNote.value }}</p>
+      <p v-if="overviewError" class="v2-pages__note" data-test="release-overview-error">{{ t('admin.v2.pageRelease.sloLoadFailed') }} {{ overviewError }}</p>
+      <div v-else class="v2-pages__slo" data-test="release-overview">
+        <div class="v2-pages__slo-card">
+          <strong>{{ releaseOverview.total }}</strong>
+          <span>{{ t('admin.v2.pageRelease.sloRecent') }}</span>
+        </div>
+        <div class="v2-pages__slo-card">
+          <strong>{{ releaseOverview.successRate === null ? '—' : releaseOverview.successRate + '%' }}</strong>
+          <span>{{ t('admin.v2.pageRelease.sloSuccessRate') }}</span>
+        </div>
+        <div class="v2-pages__slo-card">
+          <strong>{{ releaseOverview.published }}</strong>
+          <span>{{ t('admin.v2.pageRelease.sloPublished') }}</span>
+        </div>
+        <div class="v2-pages__slo-card">
+          <strong>{{ releaseOverview.failed }}</strong>
+          <span>{{ t('admin.v2.pageRelease.sloFailed') }}</span>
+        </div>
+        <div class="v2-pages__slo-card">
+          <strong>{{ releaseOverview.pending }}</strong>
+          <span>{{ t('admin.v2.pageRelease.sloPending') }}</span>
+        </div>
+        <div class="v2-pages__slo-card">
+          <strong>{{ releaseOverview.rolledBack }}</strong>
+          <span>{{ t('admin.v2.pageRelease.sloRolledBack') }}</span>
+        </div>
+      </div>
       <p class="v2-pages__note">
         {{ t('admin.v2.pageRelease.asyncNote') }}
       </p>
@@ -73,8 +104,11 @@
               <el-button size="small" :disabled="list.busy.value" @click="openEditor(asRow(row))">
                 {{ t('admin.v2.pageRelease.edit') }}
               </el-button>
-              <el-button size="small" :disabled="list.busy.value" @click="cloneVariant(asRow(row))">
+              <el-button size="small" :loading="cloning" :disabled="list.busy.value || cloning" @click="cloneVariant(asRow(row))">
                 {{ t('admin.v2.pageRelease.cloneScheme') }}
+              </el-button>
+              <el-button size="small" :disabled="list.busy.value" data-test="page-release-history" @click="openHistory(asRow(row))">
+                {{ t('admin.v2.pageRelease.historyAction') }}
               </el-button>
               <el-button size="small" type="primary" :disabled="list.busy.value" @click="openAction(asRow(row), 'PUBLISH')">{{ t('admin.v2.pageRelease.publish') }}</el-button>
               <el-button size="small" type="warning" :disabled="list.busy.value" @click="openAction(asRow(row), 'ROLLBACK')">{{ t('admin.v2.pageRelease.rollback') }}</el-button>
@@ -151,6 +185,37 @@
         <el-button @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
       </template>
     </el-dialog>
+
+    <el-drawer v-model="historyVisible" :title="t('admin.v2.pageRelease.historyTitle')" size="760px"
+               data-test="page-release-history-drawer">
+      <p class="v2-pages__note">
+        {{ historyRow?.name }} <code>{{ historyRow?.pageKey || historyRow?.key }}</code>
+      </p>
+      <p v-if="historyError" class="v2-pages__phase v2-pages__phase--error">{{ historyError }}</p>
+      <div v-else-if="historyLoading" class="v2-pages__phase">{{ t('admin.v2.common.loading') }}</div>
+      <el-empty v-else-if="historyRows.length === 0" :description="t('admin.v2.pageRelease.historyEmpty')" />
+      <el-table v-else :data="historyRows" row-key="id" size="small">
+        <el-table-column :label="t('admin.v2.pageRelease.historyState')" width="120">
+          <template #default="{ row }">
+            <el-tag :type="releaseStateTag(row.state)">{{ releaseReceiptStateText(row.state) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.pageRelease.historyRevision')" width="90">
+          <template #default="{ row }">v{{ row.revision }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.pageRelease.historyKind')" width="100">
+          <template #default="{ row }">
+            {{ row.rollbackOf ? t('admin.v2.pageRelease.historyRollback') : t('admin.v2.pageRelease.historyPublish') }}
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.pageRelease.historyTime')" min-width="170">
+          <template #default="{ row }">{{ formatRfc3339(row.publishedAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('admin.v2.pageRelease.historyReason')" min-width="200">
+          <template #default="{ row }">{{ row.failureReason || '—' }}</template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
   </div>
 </template>
 
@@ -158,10 +223,10 @@
 /**
  * V2 平行实现：页面模板发布与回滚（Admin 端）。
  *
- * 契约把 targetVersion/expectedVersion 都写成可选（注释只对 ROLLBACK 声明必填），
- * 但服务端 `releasePage` 两条都要求：缺 targetVersion → 400，缺 expectedVersion → 400。
- * 所以本页把两者都设为必填（比契约严、比服务端宽），并把行里的 `version` 当作
- * expectedVersion 原样回填；行缺 version 时 fail-closed 拦住操作，而不是发一次必然 400 的请求。
+ * 契约现状（openapi.yaml PageReleaseRequest）：expectedVersion 已列入 required（三种动作缺位
+ * 皆 400，与服务端 releasePage 行为一致）；targetVersion 仍可选（OFFLINE 不读该分量）。
+ * 本页维持 fail-closed：行里的 `version` 当作 expectedVersion 原样回填，行缺 version 时
+ * 依旧拦住操作（契约兜底之上多一层本地防线），而不是发一次必然 400 的请求。
  * OFFLINE 已装配（`PagePublisher#offline`）：下线的是当前线上版本，服务端只要求
  * expectedVersion；表单把行上的 version 原样回填成目标修订（服务端对 OFFLINE 不读该分量，
  * 请求仍合法）。下线动作落 operation_audit（PAGE_OFFLINE）。
@@ -174,13 +239,13 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { createPageDraft, getPageDraft, listPages, listPageRevisions, releasePage } from '../../api/admin'
+import { createPageDraft, getPageDraft, listPageReleases, listPages, listPageRevisions, listRecentPageReleases, releasePage } from '../../api/admin'
 import { capabilityNotice, pageActionKey } from '../shared/capability'
 import { PAGE_STATE_DOMAIN, formatRfc3339, maskedOrDash, releaseReceiptStateText, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { V2ApiError } from '../../api/client'
 import { useCursorList } from '../shared/useCursorList'
-import { LOWCODE_SHELL_TEMPLATES, LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
+import type { LowcodePageTemplate, LowcodeShellTemplate } from '../../../../../../packages/api-contract/src/lowcode/templates'
 import type { components } from '@api-schema'
 
 type Schemas = components['schemas']
@@ -217,8 +282,29 @@ const summaryCounts = computed(() => {
   return counts
 })
 
-/** 从模板新建：整页模板 + 原生页壳模板共用同一张契约表（壳模板发布后挂到原生页槽位）。 */
-const templateCatalogRows = [...LOWCODE_TEMPLATES, ...LOWCODE_SHELL_TEMPLATES]
+/** 从模板新建：整页模板 + 原生页壳模板共用同一张契约表（壳模板发布后挂到原生页槽位）。
+ *  2026-11-28：改成进入本页后再异步拉取。templates.ts 约 170KB，原先静态 import 会被
+ *  Rollup 并进 31 个 chunk 共享的 `client` chunk——不做低代码的后台页也在下载它。
+ *  懒加载后只让本页和编辑器路由付这份体积。加载失败就空列表，不拖垮发布页。 */
+const templateCatalogRows = ref<Array<LowcodePageTemplate | LowcodeShellTemplate>>([])
+async function loadTemplateCatalog(): Promise<void> {
+  const { LOWCODE_TEMPLATES, LOWCODE_SHELL_TEMPLATES } = await import(
+    '../../../../../../packages/api-contract/src/lowcode/templates'
+  )
+  templateCatalogRows.value = [...LOWCODE_TEMPLATES, ...LOWCODE_SHELL_TEMPLATES]
+}
+onMounted(() => {
+  loadTemplateCatalog().catch(() => {
+    templateCatalogRows.value = []
+  })
+  // 编辑器是发布中心的主要去向：列表空闲时预取编辑器路由（188KB）与模板目录，
+  // 点"新建/编辑"不再等 chunk 下载。用 idle 回调避免和列表首屏抢带宽；
+  // import 失败静默（用户真点进去时路由会再取一次并正常报错）。
+  const prefetchEditor = (): void => { void import('../page-editor-v3/index.vue').catch(() => undefined) }
+  const idle = (window as unknown as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback
+  if (typeof idle === 'function') idle(prefetchEditor)
+  else window.setTimeout(prefetchEditor, 1500)
+})
 const createVisible = ref(false)
 
 function pickTemplate(templateKey: string): void {
@@ -235,7 +321,11 @@ function openEditor(row: PageRow): void {
  * 取当前 head 草稿的完整 schema 原样复制，不改内容——运营在编辑器里改的是新方案，
  * 旧方案的历史修订和线上状态都不受影响；新方案发布后服务端自动把兄弟方案置为未应用。
  */
+const cloning = ref(false)
+
 async function cloneVariant(row: PageRow): Promise<void> {
+  if (cloning.value) return // 在飞互斥：复制是三连请求（读草稿→建草稿→重拉列表），连点会叠出重复方案
+  cloning.value = true
   const pageKey = row.pageKey || row.key
   try {
     const draft = await getPageDraft(row.id)
@@ -275,6 +365,8 @@ async function cloneVariant(row: PageRow): Promise<void> {
     void router.push({ path: '/v2/editor-v3', query: { pageId: created.pageId } })
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
+  } finally {
+    cloning.value = false
   }
 }
 
@@ -283,6 +375,60 @@ const activeRow = ref<PageRow | null>(null)
 const activeAction = ref<PageAction | null>(null)
 const targetVersion = ref('')
 const reason = ref('')
+
+// 发布历史抽屉：只读 page_release 事实；失败原因/被回滚单由服务端返回，不在前端猜。
+const historyVisible = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+const historyRow = ref<PageRow | null>(null)
+const historyRows = ref<Schemas['PageReleaseReceipt'][]>([])
+
+// 本租户发布 SLO 概览：最近 50 条发布单的状态分布，不按单个页面过滤。
+const overviewRows = ref<Schemas['PageReleaseReceipt'][]>([])
+const overviewError = ref('')
+
+const releaseOverview = computed(() => {
+  const rows = overviewRows.value
+  const count = (state: string) => rows.filter((row) => row.state === state).length
+  const published = count('PUBLISHED')
+  const failed = count('FAILED')
+  const pending = count('PENDING') + count('RENDERING')
+  const rolledBack = count('ROLLED_BACK')
+  const terminal = published + failed + rolledBack
+  return {
+    total: rows.length,
+    published,
+    failed,
+    pending,
+    rolledBack,
+    successRate: terminal === 0 ? null : Math.round((published / terminal) * 100),
+  }
+})
+
+async function loadReleaseOverview(): Promise<void> {
+  overviewError.value = ''
+  try {
+    overviewRows.value = await listRecentPageReleases(50)
+  } catch (cause) {
+    overviewRows.value = []
+    overviewError.value = describeActionFailure(cause)
+  }
+}
+
+async function openHistory(row: PageRow): Promise<void> {
+  historyRow.value = row
+  historyRows.value = []
+  historyError.value = ''
+  historyVisible.value = true
+  historyLoading.value = true
+  try {
+    historyRows.value = await listPageReleases(row.id, 50)
+  } catch (cause) {
+    historyError.value = describeActionFailure(cause)
+  } finally {
+    historyLoading.value = false
+  }
+}
 
 /**
  * 回滚目标修订列表：ROLLBACK 打开时由 listPageRevisions 拉取（服务端事实），
@@ -366,6 +512,11 @@ function prepare(): { ok: true; body: Schemas['PageReleaseRequest'] } | { ok: fa
 
   const text = reason.value.trim()
   if (text.length > 500) return { ok: false as const, warning: t('admin.v2.pageRelease.reasonTooLong') }
+  // 下线与回滚是高后果动作（线上入口立即消失/版本回退）：强制留痕，说明至少 2 个字。
+  // PUBLISH 维持可选（labelReason 口径不变），由服务端审计侧按动作落 PAGE_OFFLINE/PAGE_ROLLBACK。
+  if ((action === 'OFFLINE' || action === 'ROLLBACK') && text.length < 2) {
+    return { ok: false as const, warning: t('admin.v2.pageRelease.reasonRequired') }
+  }
 
   return {
     ok: true as const,
@@ -423,10 +574,12 @@ defineExpose({
   confirm,
   receiptText,
   cloneVariant,
+  cloning,
 })
 
 onMounted(() => {
   void list.reload()
+  void loadReleaseOverview()
 })
 </script>
 
@@ -445,6 +598,27 @@ onMounted(() => {
 }
 .v2-pages__note {
   margin: 0 0 8px;
+  color: var(--feige-text-secondary);
+  font-size: 12px;
+}
+.v2-pages__slo {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.v2-pages__slo-card {
+  padding: 10px 12px;
+  border: 1px solid var(--feige-border-color);
+  border-radius: 8px;
+  background: var(--feige-surface);
+}
+.v2-pages__slo-card strong {
+  display: block;
+  font-size: 20px;
+  line-height: 1.2;
+}
+.v2-pages__slo-card span {
   color: var(--feige-text-secondary);
   font-size: 12px;
 }

@@ -10,7 +10,7 @@
 
     <view class="v2-abk__search">
       <view class="feige-i feige-i-search-gray v2-abk__search-icon" />
-      <input v-model="search" class="v2-abk__search-input" :placeholder="t('mini.addressBook.searchPlaceholder')" placeholder-class="v2-abk__ph" />
+      <input v-model="search" cursor-spacing="20" class="v2-abk__search-input" :placeholder="t('mini.addressBook.searchPlaceholder')" placeholder-class="v2-abk__ph" />
     </view>
     <!-- ══════ 顶部壳 end ══════ -->
 
@@ -55,19 +55,19 @@
     <view v-if="mode === 'form'" class="v2-abk-form">
       <view class="v2-abk-form__field">
         <text class="v2-abk-form__label">{{ t('mini.tpl.address') }}<i class="v2-abk-form__req">*</i></text>
-        <input v-model="form.pointName" class="v2-abk-form__input" :placeholder="t('mini.tpl.e-g-building-8-building-1-parcel-locker')" placeholder-class="v2-abk__ph" :maxlength="120" />
+        <input v-model="form.pointName" cursor-spacing="20" class="v2-abk-form__input" :placeholder="t('mini.tpl.e-g-building-8-building-1-parcel-locker')" placeholder-class="v2-abk__ph" :maxlength="120" />
       </view>
       <view class="v2-abk-form__field">
         <text class="v2-abk-form__label">{{ t('mini.tpl.door-number') }}</text>
-        <input v-model="form.doorDetail" class="v2-abk-form__input" :placeholder="t('mini.tpl.unit-floor-door-number-e-g-unit-2-room-1302')" placeholder-class="v2-abk__ph" :maxlength="120" />
+        <input v-model="form.doorDetail" cursor-spacing="20" class="v2-abk-form__input" :placeholder="t('mini.tpl.unit-floor-door-number-e-g-unit-2-room-1302')" placeholder-class="v2-abk__ph" :maxlength="120" />
       </view>
       <view class="v2-abk-form__field">
         <text class="v2-abk-form__label">{{ t('mini.tpl.contact') }}</text>
-        <input v-model="form.contactName" class="v2-abk-form__input" :placeholder="t('mini.tpl.contact-name-optional')" placeholder-class="v2-abk__ph" :maxlength="32" />
+        <input v-model="form.contactName" cursor-spacing="20" class="v2-abk-form__input" :placeholder="t('mini.tpl.contact-name-optional')" placeholder-class="v2-abk__ph" :maxlength="32" />
       </view>
       <view class="v2-abk-form__field">
         <text class="v2-abk-form__label">{{ t('mini.tpl.phone') }}</text>
-        <input v-model="form.phone" class="v2-abk-form__input" type="number" :placeholder="editingId ? t('mini.tpl.leave-blank-to-keep-the-current-number-enter-a-n') : t('mini.tpl.phone-optional')" placeholder-class="v2-abk__ph" :maxlength="20" />
+        <input v-model="form.phone" cursor-spacing="20" class="v2-abk-form__input" type="number" :placeholder="editingId ? t('mini.tpl.leave-blank-to-keep-the-current-number-enter-a-n') : t('mini.tpl.phone-optional')" placeholder-class="v2-abk__ph" :maxlength="20" />
       </view>
       <view class="v2-abk-form__default">
         <text class="v2-abk-form__default-label">{{ t('mini.tpl.set-as-default-address') }}</text>
@@ -98,6 +98,7 @@ import {
   type AddressBookEntry,
 } from '../../services/api/trade'
 import { errorTextOf } from '../../pages/shared/page-utils'
+import { V2ApiError } from '../../services/api/client'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
 import FeigeSkeleton from '../../pages/shared/FeigeSkeleton.vue'
@@ -292,10 +293,10 @@ async function save(): Promise<void> {
     await load()
     backToList()
   } catch (cause) {
-    const text = errorTextOf(cause, t('mini.tpl.save-failed-try-again-later'))
-    if (text.includes('QUOTA_EXCEEDED')) formError.value = t('mini.tpl.address-book-holds-at-most-50-entries-delete-unu')
-    else if (text.includes('CONFLICT')) formError.value = t('mini.tpl.address-changed-return-to-the-list-and-retry')
-    else formError.value = text
+    const code = cause instanceof V2ApiError ? cause.code : ''
+    if (code === 'QUOTA_EXCEEDED') formError.value = t('mini.tpl.address-book-holds-at-most-50-entries-delete-unu')
+    else if (code === 'CONFLICT') formError.value = t('mini.tpl.address-changed-return-to-the-list-and-retry')
+    else formError.value = errorTextOf(cause, t('mini.tpl.save-failed-try-again-later'))
   } finally {
     working.value = false
   }
@@ -319,6 +320,7 @@ function subOf(entry: AddressBookEntry): string {
 <style lang="scss">
 .v2-abk {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 0 28rpx calc(80rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;

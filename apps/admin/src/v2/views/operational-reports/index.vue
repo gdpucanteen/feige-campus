@@ -23,6 +23,12 @@
       :title="t('admin.v2.operationalReports.retentionWarming')"
     />
 
+    <!-- allSettled 不代表失败被消化：哪个端点挂了就在表格上方明说，而不是一律"暂无数据" -->
+    <el-alert v-if="overviewError" class="v2-reports__alert" type="error" :closable="false"
+              :title="overviewError">{{ overviewError }}</el-alert>
+    <el-alert v-if="retentionError" class="v2-reports__alert" type="error" :closable="false"
+              :title="retentionError">{{ retentionError }}</el-alert>
+
     <el-tabs v-model="activeTab" class="v2-reports__tabs">
       <!-- ── 用户增长 ─────────────────────────────── -->
       <el-tab-pane :label="t('admin.v2.operationalReports.tabUserGrowth')" name="userGrowth">
@@ -78,6 +84,116 @@
             {{ t('admin.v2.operationalReports.exportCsv') }}
           </el-button>
         </div>
+        <section v-if="secondhandEfficiency || filtersApplied"
+                 class="v2-reports__chart-card v2-reports__efficiency" :aria-busy="busy">
+          <h3 class="v2-reports__chart-title">{{ t('admin.v2.operationalReports.efficiencyTitle') }}</h3>
+          <div v-if="(secondhandEfficiency?.version ?? 0) >= 2 || filtersApplied" class="v2-reports__filters">
+            <el-select v-model="draftCategory" filterable allow-create clearable :disabled="busy"
+                       :aria-label="t('admin.v2.operationalReports.efficiencyCategory')"
+                       :placeholder="t('admin.v2.operationalReports.efficiencyCategory')">
+              <el-option v-for="category in categoryOptions" :key="category.code"
+                         :label="category.name" :value="category.code" />
+            </el-select>
+            <el-select v-model="draftTradeMode" clearable :disabled="busy"
+                       :aria-label="t('admin.v2.operationalReports.efficiencyTradeMode')"
+                       :placeholder="t('admin.v2.operationalReports.efficiencyTradeMode')">
+              <el-option v-for="mode in tradeModes" :key="mode.value" :label="mode.label" :value="mode.value" />
+            </el-select>
+            <el-button size="small" data-test="apply-efficiency-filters" :disabled="busy"
+                       @click="applyEfficiencyFilters">{{ t('admin.v2.operationalReports.efficiencyApply') }}</el-button>
+          </div>
+          <p v-if="filtersApplied && !filteredEfficiency" class="v2-reports__note">
+            {{ t('admin.v2.operationalReports.efficiencyFilterUnavailable') }}
+          </p>
+          <div v-if="filteredEfficiency" class="v2-reports__grid-2">
+            <div data-test="secondhand-sell-through">
+              <div>{{ t('admin.v2.operationalReports.efficiencyRate') }}</div>
+              <strong>{{ sellThroughRate }}</strong>
+              <p class="v2-reports__note">{{ t('admin.v2.operationalReports.efficiencyRateSample', {
+                sold: filteredEfficiency.soldWithinSevenDaysCount, mature: filteredEfficiency.matureListingCount,
+                immature: filteredEfficiency.immatureListingCount,
+              }) }}</p>
+            </div>
+            <div data-test="secondhand-median-completion">
+              <div>{{ t('admin.v2.operationalReports.efficiencyMedian') }}</div>
+              <strong>{{ medianCompletion }}</strong>
+              <p class="v2-reports__note">{{ t('admin.v2.operationalReports.efficiencyMedianSample', {
+                completed: filteredEfficiency.completedListingCount,
+                refunded: filteredEfficiency.fullyRefundedOrderCount,
+              }) }}</p>
+            </div>
+          </div>
+          <p v-if="filteredEfficiency" class="v2-reports__note">{{ t('admin.v2.operationalReports.efficiencyAsOf', {
+            asOf: formatRfc3339(filteredEfficiency.asOf), version: filteredEfficiency.version,
+          }) }}</p>
+          <p v-if="filtersApplied && filteredEfficiency" class="v2-reports__note">
+            {{ t('admin.v2.operationalReports.efficiencyFilterNote', {
+              category: categoryOptions.find(entry => entry.code === filteredEfficiency?.category)?.name
+                ?? filteredEfficiency.category ?? t('admin.v2.operationalReports.efficiencyAll'),
+              mode: tradeModes.find(entry => entry.value === filteredEfficiency?.tradeMode)?.label
+                ?? t('admin.v2.operationalReports.efficiencyAll'),
+            }) }}
+          </p>
+        </section>
+        <section v-if="secondhandCompletions" class="v2-reports__chart-card v2-reports__efficiency">
+          <h3 class="v2-reports__chart-title">{{ t('admin.v2.operationalReports.completionsTitle') }}</h3>
+          <p class="v2-reports__note">{{ t('admin.v2.operationalReports.completionsNote', {
+            asOf: formatRfc3339(secondhandCompletions.asOf),
+          }) }}</p>
+          <div class="v2-reports__filters">
+            <label>
+              <span id="secondhand-completion-delivery-label">{{ t('admin.v2.operationalReports.completionsDelivery') }}</span>
+              <select v-model="completionDeliveryMode" data-test="completion-delivery-mode"
+                      aria-labelledby="secondhand-completion-delivery-label" :disabled="busy">
+                <option value="">{{ t('admin.v2.operationalReports.efficiencyAll') }}</option>
+                <option v-for="mode in completionDeliveryOptions" :key="mode" :value="mode">
+                  {{ completionDeliveryLabel(mode) }}
+                </option>
+              </select>
+            </label>
+            <label>
+              <span id="secondhand-completion-payment-label">{{ t('admin.v2.operationalReports.completionsPayment') }}</span>
+              <select v-model="completionPaymentChannel" data-test="completion-payment-channel"
+                      aria-labelledby="secondhand-completion-payment-label" :disabled="busy">
+                <option value="">{{ t('admin.v2.operationalReports.efficiencyAll') }}</option>
+                <option v-for="channel in completionPaymentOptions" :key="channel" :value="channel">
+                  {{ completionPaymentLabel(channel) }}
+                </option>
+              </select>
+            </label>
+            <el-button size="small" data-test="export-completions-csv"
+                       :disabled="busy || !completionGroups.length" @click="exportCompletionsCsv">
+              {{ t('admin.v2.operationalReports.completionsExport') }}
+            </el-button>
+          </div>
+          <div v-if="completionGroups.length" class="v2-reports__completion-table">
+            <table data-test="secondhand-completion-groups">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t('admin.v2.operationalReports.completionsDelivery') }}</th>
+                  <th scope="col">{{ t('admin.v2.operationalReports.completionsPayment') }}</th>
+                  <th scope="col">{{ t('admin.v2.operationalReports.completionsPaid') }}</th>
+                  <th scope="col">{{ t('admin.v2.operationalReports.completionsGift') }}</th>
+                  <th scope="col">{{ t('admin.v2.operationalReports.completionsRefunded') }}</th>
+                  <th v-if="hasTestOrderCounts" scope="col">{{ t('admin.v2.operationalReports.completionsTest') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="group in completionGroups" :key="group.deliveryMode + ':' + group.paymentChannel">
+                  <td>{{ completionDeliveryLabel(group.deliveryMode) }}</td>
+                  <td>{{ completionPaymentLabel(group.paymentChannel) }}</td>
+                  <td>{{ group.paidOrderCount }}</td>
+                  <td>{{ group.giftOrderCount }}</td>
+                  <td>{{ group.fullyRefundedOrderCount }}</td>
+                  <td v-if="hasTestOrderCounts" data-test="test-order-count">{{ group.testOrderCount ?? '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else data-test="secondhand-completion-empty" class="v2-reports__note">
+            {{ t('admin.v2.operationalReports.noData') }}
+          </p>
+        </section>
         <div class="v2-reports__grid-2">
           <div class="v2-reports__chart-card">
             <span class="v2-reports__chart-title">{{ t('admin.v2.operationalReports.chartErrandOrders') }}</span>
@@ -115,6 +231,18 @@
               <polyline :points="secondhandLines.gmv.polyline" class="v2-reports__line v2-reports__line--accent" fill="none" />
               <text v-for="(label, i) in secondhandLines.gmv.labels" :key="'l'+i"
                 :x="16 + (secondhandLines.gmv.stepX ? i * secondhandLines.gmv.stepX : 0)" y="214"
+                class="v2-reports__axis" text-anchor="middle">{{ label }}</text>
+            </svg>
+            <p v-else class="v2-reports__note">{{ t('admin.v2.operationalReports.noData') }}</p>
+          </div>
+          <div v-for="metric in secondhandActivity" :key="metric.key" class="v2-reports__chart-card">
+            <span class="v2-reports__chart-title">{{ metric.label }}</span>
+            <strong v-if="metric.total !== null" :data-test="metric.key">{{ metric.total }}</strong>
+            <svg v-if="metric.line" viewBox="0 0 640 220" preserveAspectRatio="none" role="img"
+                 :aria-label="metric.label" class="v2-reports__svg">
+              <polyline :points="metric.line.polyline" class="v2-reports__line v2-reports__line--primary" fill="none" />
+              <text v-for="(label, i) in metric.line.labels" :key="i"
+                :x="16 + i * metric.line.stepX" y="214"
                 class="v2-reports__axis" text-anchor="middle">{{ label }}</text>
             </svg>
             <p v-else class="v2-reports__note">{{ t('admin.v2.operationalReports.noData') }}</p>
@@ -162,22 +290,39 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  statsOverview, statsRetention,
+  listPublicSecondhandCategories, statsOverview, statsRetention,
   type AdminRetentionReport,
 } from '../../api/admin'
+import { describeLoadFailure } from '../shared/errors'
+import { deliveryModeText, formatRfc3339 } from '../shared/format'
 import type { components } from '@api-schema'
 import type { AdminStatsOverview } from '../../api/admin'
 
 type Schemas = components['schemas']
 type AdminDailySeriesPoint = Schemas['AdminDailySeriesPoint']
+type EfficiencyTradeMode = NonNullable<Schemas['AdminSecondhandEfficiency']['tradeMode']>
+type CompletionGroup = Schemas['AdminSecondhandCompletionGroup']
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const days = ref<7 | 30>(30)
 const activeTab = ref<'userGrowth' | 'content' | 'trade' | 'retention'>('userGrowth')
 const busy = ref(false)
 const overview = ref<AdminStatsOverview | null>(null)
 const retention = ref<AdminRetentionReport | null>(null)
+/** allSettled 的拒绝必须上屏：吞掉后页面把"接口挂了"显示成"暂无数据"，运营会当成没量。 */
+const overviewError = ref('')
+const retentionError = ref('')
+const categoryOptions = ref<Schemas['CatalogList']['items']>([])
+const draftCategory = ref<string>()
+const draftTradeMode = ref<EfficiencyTradeMode>()
+const efficiencyFilters = ref<{ category?: string; tradeMode?: EfficiencyTradeMode }>({})
+const filtersApplied = computed(() => Boolean(efficiencyFilters.value.category || efficiencyFilters.value.tradeMode))
+const tradeModes = computed(() => [
+  { value: 'F2F', label: t('admin.v2.secondhandReview.tradeModeF2F') },
+  { value: 'EXPRESS', label: t('admin.v2.secondhandReview.tradeModeExpress') },
+  { value: 'EXPRESS_PAID', label: t('admin.v2.secondhandReview.tradeModeExpressPaid') },
+])
 
 const DAY_MS = 86_400_000
 
@@ -189,22 +334,70 @@ function windowFor(d: number): { from: string; to: string } {
   }
 }
 
-async function reloadAll(): Promise<void> {
-  busy.value = true
+const reportWindow = ref(windowFor(days.value))
+const completionDeliveryMode = ref<CompletionGroup['deliveryMode'] | ''>('')
+const completionPaymentChannel = ref<CompletionGroup['paymentChannel'] | ''>('')
+
+async function reloadOverview(): Promise<void> {
+  overviewError.value = ''
+  const { category, tradeMode } = efficiencyFilters.value
   try {
-    const w = windowFor(days.value)
-    const [ov, rt] = await Promise.allSettled([
-      statsOverview({ from: w.from, to: w.to }),
-      statsRetention({ from: w.from, to: w.to }),
-    ])
-    overview.value = ov.status === 'fulfilled' ? ov.value : null
-    retention.value = rt.status === 'fulfilled' ? rt.value : null
+    overview.value = await statsOverview({
+      ...reportWindow.value,
+      includeSecondhandEfficiency: true,
+      includeSecondhandCompletions: true,
+      ...(category ? { secondhandCategory: category } : {}),
+      ...(tradeMode ? { secondhandTradeMode: tradeMode } : {}),
+    })
+  } catch (error) {
+    overview.value = null
+    overviewError.value = describeLoadFailure(error)
+  }
+}
+
+async function applyEfficiencyFilters(): Promise<void> {
+  if (busy.value) return
+  const category = draftCategory.value?.trim()
+  if (category && Array.from(category).length > 32) {
+    overviewError.value = t('admin.v2.operationalReports.efficiencyCategoryLimit')
+    return
+  }
+  busy.value = true
+  efficiencyFilters.value = { category: category || undefined, tradeMode: draftTradeMode.value || undefined }
+  try {
+    await reloadOverview()
   } finally {
     busy.value = false
   }
 }
 
-onMounted(() => { void reloadAll() })
+async function reloadAll(): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  retentionError.value = ''
+  try {
+    reportWindow.value = windowFor(days.value)
+    const [, rt] = await Promise.allSettled([
+      reloadOverview(),
+      statsRetention(reportWindow.value),
+    ])
+    if (rt.status === 'fulfilled') {
+      retention.value = rt.value
+    } else {
+      retention.value = null
+      retentionError.value = describeLoadFailure(rt.reason)
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(() => {
+  void reloadAll()
+  void listPublicSecondhandCategories()
+    .then(result => { categoryOptions.value = result.items })
+    .catch(() => undefined)
+})
 
 // ── series 行（按日期升序，窗口补 0） ──────────────────────────
 interface SeriesRow {
@@ -216,15 +409,21 @@ interface SeriesRow {
   errandGmvAmountMinor: number
   secondhandOrderCount: number
   secondhandGmvAmountMinor: number
+  secondhandGiftOrderCompletedCount: number | null
+  secondhandOfflineSoldListingCount: number | null
 }
 
 const seriesRows = computed<SeriesRow[]>(() => {
   const points: AdminDailySeriesPoint[] = overview.value?.series ?? []
   if (points.length === 0) return []
   const byDate = new Map(points.map(p => [p.date, p]))
-  const w = windowFor(days.value)
+  const hasGiftCounts = points.some(p => typeof p.secondhandGiftOrderCompletedCount === 'number')
+  const hasOfflineCounts = points.some(p => typeof p.secondhandOfflineSoldListingCount === 'number')
+  const w = overview.value?.from && overview.value.generatedAt
+    ? { from: overview.value.from, to: overview.value.generatedAt }
+    : reportWindow.value
   const start = w.from.slice(0, 10)
-  const end = w.to.slice(0, 10)
+  const end = new Date(Date.parse(w.to) - 1).toISOString().slice(0, 10)
   const out: SeriesRow[] = []
   const cur = new Date(`${start}T00:00:00Z`)
   const stop = new Date(`${end}T00:00:00Z`)
@@ -240,6 +439,8 @@ const seriesRows = computed<SeriesRow[]>(() => {
       errandGmvAmountMinor: (p as AdminDailySeriesPoint & { errandGmvAmountMinor?: number })?.errandGmvAmountMinor ?? 0,
       secondhandOrderCount: (p as AdminDailySeriesPoint & { secondhandOrderCount?: number })?.secondhandOrderCount ?? 0,
       secondhandGmvAmountMinor: (p as AdminDailySeriesPoint & { secondhandGmvAmountMinor?: number })?.secondhandGmvAmountMinor ?? 0,
+      secondhandGiftOrderCompletedCount: hasGiftCounts ? p?.secondhandGiftOrderCompletedCount ?? 0 : null,
+      secondhandOfflineSoldListingCount: hasOfflineCounts ? p?.secondhandOfflineSoldListingCount ?? 0 : null,
     })
     cur.setUTCDate(cur.getUTCDate() + 1)
   }
@@ -309,6 +510,68 @@ const secondhandLines = computed<{ count: Line; gmv: Line } | null>(() => {
   }
 })
 
+const secondhandActivity = computed(() => [
+  { key: 'gift-completed-total', label: t('admin.v2.operationalReports.chartSecondhandGifts'),
+    values: seriesRows.value.map(row => row.secondhandGiftOrderCompletedCount) },
+  { key: 'offline-sold-total', label: t('admin.v2.operationalReports.chartSecondhandOfflineSold'),
+    values: seriesRows.value.map(row => row.secondhandOfflineSoldListingCount) },
+].map(({ key, label, values }) => {
+  const counts = values.filter(value => value !== null)
+  return {
+    key, label,
+    total: counts.length > 0 ? counts.reduce((a, b) => a + b, 0) : null,
+    line: counts.length > 0 ? buildLine(counts, dateLabels.value) : null,
+  }
+}))
+
+const secondhandEfficiency = computed(() => overview.value?.secondhandEfficiency)
+const filteredEfficiency = computed(() => {
+  const stats = secondhandEfficiency.value
+  const { category, tradeMode } = efficiencyFilters.value
+  return stats?.category === category && stats?.tradeMode === tradeMode ? stats : undefined
+})
+const sellThroughRate = computed(() => {
+  const stats = filteredEfficiency.value
+  if (!stats?.matureListingCount) return t('admin.v2.operationalReports.efficiencyNoSample')
+  return new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits: 1 })
+    .format(stats.soldWithinSevenDaysCount / stats.matureListingCount)
+})
+const medianCompletion = computed(() => {
+  const seconds = filteredEfficiency.value?.medianCompletionSeconds
+  if (seconds === undefined) return t('admin.v2.operationalReports.efficiencyNoSample')
+  const style = { style: 'unit', unitDisplay: 'short', maximumFractionDigits: 1 } as const
+  if (seconds < 3600) {
+    return new Intl.NumberFormat(locale.value, { ...style, unit: 'minute' }).format(seconds / 60)
+  }
+  return new Intl.NumberFormat(locale.value, { ...style, unit: 'hour' }).format(seconds / 3600)
+})
+
+const secondhandCompletions = computed(() => overview.value?.secondhandCompletions)
+const hasTestOrderCounts = computed(() =>
+  secondhandCompletions.value?.groups.some(group => group.testOrderCount !== undefined) ?? false)
+const completionDeliveryOptions: CompletionGroup['deliveryMode'][] =
+  ['CAMPUS_PICKUP', 'IN_PERSON', 'ERRAND', 'EXPRESS', 'UNKNOWN']
+const completionPaymentOptions: CompletionGroup['paymentChannel'][] =
+  ['WECHAT', 'WECHAT_FALLBACK', 'TIANQUE', 'NO_PAYMENT', 'UNKNOWN']
+const completionGroups = computed(() => (secondhandCompletions.value?.groups ?? []).filter(group =>
+  (!completionDeliveryMode.value || group.deliveryMode === completionDeliveryMode.value)
+  && (!completionPaymentChannel.value || group.paymentChannel === completionPaymentChannel.value)))
+
+function completionDeliveryLabel(mode: CompletionGroup['deliveryMode']): string {
+  return mode === 'UNKNOWN' ? t('admin.v2.operationalReports.completionsUnknown') : deliveryModeText(mode)
+}
+
+function completionPaymentLabel(channel: CompletionGroup['paymentChannel']): string {
+  const labels: Record<CompletionGroup['paymentChannel'], string> = {
+    WECHAT: t('admin.v2.operationalReports.completionsWechat'),
+    WECHAT_FALLBACK: t('admin.v2.operationalReports.completionsWechatFallback'),
+    TIANQUE: t('admin.v2.operationalReports.completionsTianque'),
+    NO_PAYMENT: t('admin.v2.operationalReports.completionsNoPayment'),
+    UNKNOWN: t('admin.v2.operationalReports.completionsUnknown'),
+  }
+  return labels[channel]
+}
+
 // ── 留存率 ─────────────────────────────────────────────────
 function nextDayRate(row: { cohortSize: number; retainedNextDay: number }): string {
   if (!row.cohortSize) return '—'
@@ -351,8 +614,20 @@ function exportContentCsv(): void {
 }
 function exportTradeCsv(): void {
   downloadCsv(`trade-${days.value}d.csv`,
-    ['date', 'errandOrderCount', 'errandGmvAmountMinor', 'secondhandOrderCount', 'secondhandGmvAmountMinor'],
-    seriesRows.value.map(r => [r.date, r.errandOrderCount, r.errandGmvAmountMinor, r.secondhandOrderCount, r.secondhandGmvAmountMinor]))
+    ['date', 'errandOrderCount', 'errandGmvAmountMinor', 'secondhandOrderCount', 'secondhandGmvAmountMinor',
+      'secondhandGiftOrderCompletedCount', 'secondhandOfflineSoldListingCount'],
+    seriesRows.value.map(r => [r.date, r.errandOrderCount, r.errandGmvAmountMinor, r.secondhandOrderCount,
+      r.secondhandGmvAmountMinor, r.secondhandGiftOrderCompletedCount ?? '', r.secondhandOfflineSoldListingCount ?? '']))
+}
+function exportCompletionsCsv(): void {
+  const report = secondhandCompletions.value
+  if (busy.value || !report || !completionGroups.value.length) return
+  const from = overview.value?.from ?? reportWindow.value.from
+  downloadCsv(`secondhand-completions-${days.value}d.csv`,
+    ['from', 'asOf', 'deliveryMode', 'paymentChannel', 'paidOrderCount', 'giftOrderCount',
+      'fullyRefundedOrderCount', 'testOrderCount'],
+    completionGroups.value.map(group => [from, report.asOf, group.deliveryMode, group.paymentChannel,
+      group.paidOrderCount, group.giftOrderCount, group.fullyRefundedOrderCount, group.testOrderCount ?? '']))
 }
 function exportRetentionCsv(): void {
   // cohorts 缺失时导出空表头，不要让 .map 抛 TypeError
@@ -419,6 +694,44 @@ function exportRetentionCsv(): void {
   font-size: 13px;
   font-weight: 600;
   color: var(--feige-text-primary);
+}
+.v2-reports__efficiency {
+  margin-bottom: var(--feige-space-3);
+}
+.v2-reports__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--feige-space-2);
+}
+.v2-reports__filters .el-select {
+  width: min(100%, 230px);
+}
+.v2-reports__filters select {
+  margin-inline-start: var(--feige-space-2);
+  padding: var(--feige-space-1) var(--feige-space-2);
+  color: var(--feige-text-primary);
+  background: var(--feige-surface);
+  border: 1px solid var(--feige-border-color);
+  border-radius: var(--feige-radius-sm);
+}
+.v2-reports__completion-table {
+  overflow-x: auto;
+}
+.v2-reports__completion-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.v2-reports__completion-table th,
+.v2-reports__completion-table td {
+  padding: var(--feige-space-2);
+  border-bottom: 1px solid var(--feige-border-color);
+  text-align: start;
+  white-space: nowrap;
+}
+.v2-reports__completion-table :is(th, td):nth-child(n + 3) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 .v2-reports__svg {
   width: 100%;

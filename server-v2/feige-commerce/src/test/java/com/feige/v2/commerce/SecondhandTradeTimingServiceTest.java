@@ -64,7 +64,7 @@ class SecondhandTradeTimingServiceTest {
     @Test
     @DisplayName("保存 48/6 立刻生效、configured=true，且只落在本租户")
     void savedValuesWinAndStayPerTenant() {
-        service.saveSettings(TENANT, 48, 6, PublicId.random(), AT);
+        service.saveSettings(TENANT, 48, 6, PublicId.random(), AT, 0L);
 
         assertThat(service.settings(TENANT).offerTtlHours()).isEqualTo(48);
         assertThat(service.settings(TENANT).acceptedTtlHours()).isEqualTo(6);
@@ -80,7 +80,7 @@ class SecondhandTradeTimingServiceTest {
     @DisplayName("越界配置不落库：还价 0/73、接受后 0/25 都被拒，仍是默认")
     void rejectsOutOfRangeWithoutPersisting() {
         for (int[] pair : new int[][] {{0, 2}, {73, 2}, {24, 0}, {24, 25}}) {
-            assertThatThrownBy(() -> service.saveSettings(TENANT, pair[0], pair[1], PublicId.random(), AT))
+            assertThatThrownBy(() -> service.saveSettings(TENANT, pair[0], pair[1], PublicId.random(), AT, 0L))
                     .as("offer=%d accepted=%d", pair[0], pair[1])
                     .isInstanceOf(V2Exception.class)
                     .extracting(ex -> ((V2Exception) ex).errorCode())

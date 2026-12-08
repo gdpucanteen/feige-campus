@@ -49,6 +49,12 @@
           @change="commitHex"
         />
       </div>
+      <p
+        v-if="hexError"
+        class="cf-custom__error"
+        data-test="color-hex-error"
+        role="alert"
+      >{{ hexError }}</p>
     </div>
   </el-popover>
 </template>
@@ -97,9 +103,14 @@ const displayHex = computed(() => (HEX_RE.test(props.modelValue) ? props.modelVa
   : props.modelValue || t('admin.v2.pageEditor.color.unset')))
 
 const hexDraft = ref('')
+/** 非法 HEX 就地提示：不再静默回滚输入，否则用户看不出为什么不生效。 */
+const hexError = ref('')
 watch(
   () => props.modelValue,
-  (value) => { hexDraft.value = HEX_RE.test(value) ? value : '' },
+  (value) => {
+    hexDraft.value = HEX_RE.test(value) ? value : ''
+    hexError.value = ''
+  },
   { immediate: true },
 )
 
@@ -120,17 +131,33 @@ function isActive(swatch: string): boolean {
 }
 
 function choose(value: string): void {
+  hexError.value = ''
   emit('update:modelValue', value)
 }
 
 function onHexDraft(value: string): void {
   hexDraft.value = value
+  // 用户开始修正输入时先把红字撤掉，避免旧错误压在新内容上；提交时再校验。
+  if (hexError.value) hexError.value = ''
 }
 
 function commitHex(): void {
-  const normalized = normalizeHex(hexDraft.value)
-  if (normalized) emit('update:modelValue', normalized)
-  else hexDraft.value = HEX_RE.test(props.modelValue) ? props.modelValue : ''
+  const raw = hexDraft.value.trim()
+  // 清空输入 = 取消设置：emit ''，由视图层把该键从 schema 删除（无色 ≠ 黑色，不能静默维持旧值）
+  if (!raw) {
+    hexDraft.value = ''
+    hexError.value = ''
+    emit('update:modelValue', '')
+    return
+  }
+  const normalized = normalizeHex(raw)
+  if (normalized) {
+    hexError.value = ''
+    emit('update:modelValue', normalized)
+    return
+  }
+  // 非法输入：保留用户所写并给出就地错误，不再无声回滚到旧值（否则看起来像"点了没反应"）。
+  hexError.value = t('admin.v2.pageEditor.color.invalidHex')
 }
 </script>
 
@@ -187,4 +214,10 @@ function commitHex(): void {
 }
 .cf-custom { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--feige-border-color); }
 .cf-custom__input { flex: 1; }
+.cf-custom__error {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--feige-danger-text, #c22f3c);
+}
 </style>

@@ -95,7 +95,7 @@ public record IdentityConfiguration(IdentityPolicy policy, Duration mfaEnrollmen
         StudentVerificationApplicationService verifications = new StudentVerificationApplicationService(
                 ports.studentVerifications(), ports.accounts(), ports.schools(), ports.accessPolicies(),
                 ports.hmacIndexer(), ports.evidence(), ports.audit(), ports.idempotency(), ports.events(),
-                envelopes, adminMfa, policy, ports.time());
+                envelopes, adminMfa, policy, ports.time(), unitOfWork);
         return new IdentityServices(identity, tenants, verifications, adminMfa);
     }
 

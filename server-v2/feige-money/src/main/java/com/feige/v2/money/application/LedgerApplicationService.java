@@ -112,6 +112,16 @@ public class LedgerApplicationService {
     }
 
     private PostResult postOnce(String businessEventId, long tenantId, List<LedgerLeg> legs, PublicId operatorId) {
+        // A previously committed business fact is authoritative. Resolve its idempotency key before
+        // deriving balances so a legitimate replay still succeeds after later transfers consumed
+        // the original account balance. The unique business-event constraint in append remains the
+        // concurrency arbiter when two first attempts race.
+        List<LedgerEntry> stored = ledger.findByBusinessEvent(businessEventId);
+        if (!stored.isEmpty()) {
+            requireMatchingReplay(businessEventId, tenantId, legs, stored);
+            return new PostResult(LedgerPosting.ofStored(businessEventId, stored), true);
+        }
+
         Instant now = time.now();
         Map<PublicId, LedgerAccount> accounts = ledger.accountsOf(distinctAccountIds(legs));
         Map<AccountSlot, LedgerBalance> checkpoints = ledger.balancesOf(distinctSlots(legs));
@@ -128,6 +138,24 @@ public class LedgerApplicationService {
         projectWallets(appended.entries(), accounts, businessEventId, posting.currency(), now);
         return new PostResult(appended.replayed() ? appended.asPosting(businessEventId) : posting,
                 appended.replayed());
+    }
+
+    private static void requireMatchingReplay(String businessEventId, long tenantId, List<LedgerLeg> requested,
+            List<LedgerEntry> stored) {
+        boolean matches = stored.size() == requested.size();
+        for (int index = 0; matches && index < requested.size(); index++) {
+            LedgerLeg leg = requested.get(index);
+            LedgerEntry entry = stored.get(index);
+            matches = entry.tenantId() == tenantId && entry.accountId().equals(leg.accountId())
+                    && entry.direction() == leg.direction() && entry.slot() == leg.slot()
+                    && entry.amount().equals(leg.amount()) && entry.sourceType() == leg.sourceType()
+                    && entry.sourceId().equals(leg.sourceId())
+                    && Objects.equals(entry.reversalOf(), leg.reversalOf());
+        }
+        if (!matches) {
+            throw ErrorCode.LEDGER_ENTRY_DUPLICATE.of("业务事件 " + businessEventId
+                    + " 已按不同内容落账，拒绝改写资金事实");
+        }
     }
 
     /**
@@ -193,6 +221,14 @@ public class LedgerApplicationService {
     public Optional<LedgerAccount> findPlatformAccount(long tenantId, LedgerAccountType type, AccountNature nature,
                                                        String currency) {
         return ledger.findPlatformAccount(tenantId, type, nature, currency);
+    }
+
+    /** Reads one balance checkpoint without scanning the account's full append-only statement. */
+    public LedgerBalance balanceOf(PublicId accountId, LedgerBalanceSlot slot) {
+        LedgerAccount account = ledger.requireAccount(accountId);
+        AccountSlot key = new AccountSlot(accountId, slot);
+        return ledger.balancesOf(List.of(key)).getOrDefault(key,
+                LedgerBalance.empty(accountId, slot, account.currency(), 0));
     }
 
     public LedgerAccount openAccount(LedgerAccount account) {

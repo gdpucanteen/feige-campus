@@ -4,6 +4,7 @@ import com.feige.v2.contracts.money.SettlementCommand.SettlementKind;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +17,8 @@ import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
 import com.feige.v2.commerce.application.ErrandApplicationService.PaymentSucceededNotice;
+import com.feige.v2.commerce.application.SecondhandErrandPricingService;
+import com.feige.v2.commerce.application.SecondhandSellerAdvancePolicy;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
 import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
@@ -24,12 +27,15 @@ import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.SecondhandErrandPricing;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeBreakdown;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeSnapshot;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
+import com.feige.v2.commerce.port.SecondhandErrandPricingRepository;
+import com.feige.v2.commerce.port.SecondhandListingErrandBearerRepository;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.fakes.CommerceFakes;
@@ -45,6 +51,9 @@ import com.feige.v2.kernel.tx.UnitOfWork;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -56,7 +65,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
  * <ol>
  *   <li><b>归属</b>：只有该笔二手交易的买卖双方能发起配送跑腿，第三方发起一律 ACCESS_DENIED；</li>
  *   <li><b>时机</b>：只认「已付款待发货」（PAID）——未付款交易未成立、已发货交付已发生；</li>
- *   <li><b>去重</b>：同一笔二手交易在途跑腿单最多一张，取消/完结后可再来一单；</li>
+ *   <li><b>去重</b>：同一笔二手交易在途跑腿单最多一张，仅取货前取消可替换，历史取货/完成后不再建第二趟；</li>
  *   <li><b>反作弊</b>：来源交易的对手方不得承接本单（自买自送的第二形态）。</li>
  * </ol>
  *
@@ -248,6 +257,183 @@ class ErrandSourceLinkTest {
                 .doesNotContain(first.orderNo());
     }
 
+    @Test
+    @DisplayName("合票单已取货后被管理员终止：同键回放原单，新键不得再次使用来源运费建单")
+    void pickedUpCancelledSourceCannotSpawnAnotherErrand() {
+        SecondhandOrder trade = paidTrade("SH-picked-cancelled");
+        freezeErrandFee(trade, FEE.minor());
+        IdempotencyKey placementKey = key("picked-cancelled-place");
+        ErrandOrder placed = service.placeOrder(placeFor(trade.orderId()), seller, placementKey);
+        ErrandOrder picked = pickUpSourceErrand(placed);
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, picked.orderId(),
+                ErrandCloseKind.ADMIN_CANCEL, "AP-PICKED-CANCEL", "已取货后终止", "t"), adminTenant());
+
+        assertThat(cancelled.pickedUpAt()).isNotNull();
+        assertThat(cancelled.orderState()).isEqualTo(ErrandOrderState.CANCELLED);
+        assertThat(secondhandOrders.findByIdInTenant(trade.orderId(), TENANT).orElseThrow().orderState())
+                .isEqualTo(TradeOrderState.PAID);
+        assertThat(service.placeOrder(placeFor(trade.orderId()), seller, placementKey).orderId())
+                .isEqualTo(cancelled.orderId());
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId()), seller, key("after-picked-cancel")),
+                ErrorCode.CONFLICT);
+        assertThat(orders.all()).hasSize(1);
+        assertThat(settlements.submissions()).hasSize(1);
+        assertThat(settlements.submissions().getFirst().businessEventId()).endsWith(":RIDER_COMPENSATION");
+    }
+
+    @Test
+    @DisplayName("历史已取货的取消单不得被较新未取货取消单掩盖")
+    void newerUnpickedCancellationCannotHideHistoricalPickup() {
+        SecondhandOrder trade = paidTrade("SH-history-picked");
+        freezeErrandFee(trade, FEE.minor());
+        ErrandOrder placed = service.placeOrder(placeFor(trade.orderId()), seller, key("history-picked"));
+        ErrandOrder picked = pickUpSourceErrand(placed);
+        service.cancel(new CancelErrand(TENANT, picked.orderId(), ErrandCloseKind.ADMIN_CANCEL,
+                "AP-HISTORY-PICKED", "已取货后终止", "t"), adminTenant());
+
+        // 模拟修复前已有的非法重发历史；创建防线必须检查全部来源历史，不能只看最新一张。
+        ErrandOrder legacy = ErrandOrder.open(new ErrandOrder.NewErrandOrder(identifiers.nextPublicId(), TENANT,
+                "ER-LEGACY-UNPICKED", sellerId, campusId, 1, 800, T0, T0.plusSeconds(3600),
+                "东区宿舍", "西区宿舍", "DIGITAL", null, null, FEE, POLICY, time.now(), placed.source()));
+        ErrandOrder latest = legacy.cancel(ErrandCloseKind.USER_CANCEL, null,
+                Supervision.byParty(sellerId, ActorRole.STUDENT, "历史未取货取消", time.now()),
+                legacy.orderState(), legacy.version());
+        orders.put(latest);
+        assertThat(orders.findLatestBySource(TENANT, placed.source().kind(), trade.orderId()).orElseThrow().orderId())
+                .isEqualTo(latest.orderId());
+        assertThat(latest.pickedUpAt()).isNull();
+
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId()), seller, key("history-hidden-retry")),
+                ErrorCode.CONFLICT);
+        assertThat(orders.all()).hasSize(2);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ErrandOrderState.class,
+            names = {"COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN", "POST_COMPLETION_DISPUTE"})
+    @DisplayName("来源交易仍PAID也不得在跑腿完成或售后争议后再开第二趟")
+    void completedOrPostSaleSourceCannotSpawnAnotherErrand(ErrandOrderState state) {
+        SecondhandOrder trade = paidTrade("SH-completed-" + state);
+        freezeErrandFee(trade, FEE.minor());
+        ErrandOrder placed = service.placeOrder(placeFor(trade.orderId()), seller, key("completed-place"));
+        ErrandOrder picked = pickUpSourceErrand(placed);
+        PublicId mediaId = PublicId.random();
+        media.publish(TENANT, mediaId, riderId, "sha256-source-delivery-" + mediaId.value());
+        evidenceService.submit(new ErrandEvidenceService.EvidenceSubmission(TENANT, picked.orderId(),
+                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage.DELIVERY,
+                List.of(mediaId), time.now(), "t"), rider, key("source-delivery-evidence"));
+        ErrandOrder delivered = service.markDelivered(new ErrandApplicationService.RecordDelivery(TENANT,
+                picked.orderId(), "oss://evidence/source-delivery.jpg", "已送达", "t"), rider);
+        Supervision system = Supervision.bySystem(systemOperator, "历史完成事实", "AP-HISTORY-COMPLETED", time.now());
+        Money earning = Money.ofCnyMinor(1455L);
+        ErrandOrder completed = switch (state) {
+            case COMPLETED_MANUAL -> delivered.completeByReceiptCode(
+                    Supervision.byParty(riderId, ActorRole.STUDENT, "收货码完成", time.now()), true,
+                    earning, "证据完整", delivered.orderState(), delivered.version());
+            case COMPLETED_AUTO -> delivered.completeBySystem(system, "history-auto-complete", "通过",
+                    earning, true, false, true, true, false, delivered.orderState(), delivered.version());
+            default -> delivered.completeByAdmin(system, true, earning, "证据完整",
+                    delivered.orderState(), delivered.version());
+        };
+        orders.put(completed);
+        if (state == ErrandOrderState.POST_COMPLETION_DISPUTE) {
+            service.openPostCompletionDispute(new ErrandApplicationService.OpenDispute(TENANT,
+                    completed.orderId(), "DAMAGED", "售后损坏争议", "t"), seller);
+        }
+        assertThat(orders.findById(placed.orderId()).orElseThrow().orderState()).isEqualTo(state);
+
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId()), seller, key("completed-retry")),
+                ErrorCode.CONFLICT);
+        assertThat(orders.all()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("合票取货前取消且无需本单退款时，可复用冻结运费替换同项配送")
+    void unpickedCoveredCancellationStillAllowsReplacement() {
+        SecondhandOrder trade = paidTrade("SH-unpicked-replace");
+        freezeErrandFee(trade, FEE.minor());
+        ErrandOrder first = service.placeOrder(placeFor(trade.orderId()), seller, key("unpicked-first"));
+        service.cancel(new CancelErrand(TENANT, first.orderId(), ErrandCloseKind.USER_CANCEL, null,
+                "取货前重新约时间", "t"), seller);
+
+        ErrandOrder replacement = service.placeOrder(placeFor(trade.orderId()), seller, key("unpicked-replace"));
+        assertThat(replacement.orderId()).isNotEqualTo(first.orderId());
+        assertThat(replacement.coveredBySource()).isTrue();
+        assertThat(replacement.fee()).isEqualTo(FEE);
+        assertThat(replacement.paymentState()).isEqualTo(PaymentState.PAID);
+        assertThat(settlements.submissions()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNKNOWN", "REJECTED", "PARTIAL"})
+    @DisplayName("自付来源单取前取消退款未收敛时禁止新键替换，原键可回放，全额到账后才放行")
+    void unresolvedSourceRefundBlocksReplacementUntilFullyRefunded(String outcome) {
+        SecondhandOrder trade = paidTrade("SH-refund-" + outcome);
+        IdempotencyKey originalKey = key("refund-original");
+        ErrandOrder first = paid(service.placeOrder(placeFor(trade.orderId()), buyer, originalKey));
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, first.orderId(),
+                ErrandCloseKind.USER_CANCEL, null, "取货前取消", "t"), buyer);
+        PublicId ticket = cancelled.pendingRefundTicket();
+        assertThat(cancelled.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        if (outcome.equals("REJECTED")) {
+            service.refundRejected(new ErrandApplicationService.RefundRejection(TENANT, first.orderId(), ticket,
+                    cancelled.refundEventId(ticket), "渠道拒绝，待重试", "t"));
+        } else if (outcome.equals("PARTIAL")) {
+            service.confirmRefund(new ErrandApplicationService.RefundReceipt(TENANT, first.orderId(), ticket,
+                    Money.ofCnyMinor(500L), "partial-refund-" + outcome, "t"));
+        }
+        ErrandOrder unresolved = orders.findById(first.orderId()).orElseThrow();
+        assertThat(service.placeOrder(placeFor(trade.orderId()), buyer, originalKey).orderId())
+                .isEqualTo(first.orderId());
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId()), buyer, key("refund-blocked")),
+                ErrorCode.CONFLICT);
+        assertThat(orders.all()).hasSize(1);
+
+        // 部分回执只归还一部分资金，不能被视为整笔取消的处置完成。
+        if (outcome.equals("PARTIAL")) {
+            assertThat(unresolved.paymentState()).isEqualTo(PaymentState.REFUNDED_PARTIAL);
+            return;
+        }
+        Money remaining = first.paidAmount().subtract(unresolved.refundedAmount());
+        ErrandOrder refunded = service.confirmRefund(new ErrandApplicationService.RefundReceipt(TENANT,
+                first.orderId(), ticket, remaining, "final-refund-" + outcome, "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_FULL);
+        ErrandOrder replacement = service.placeOrder(placeFor(trade.orderId()), buyer, key("refund-complete-replace"));
+        assertThat(replacement.orderId()).isNotEqualTo(first.orderId());
+        assertThat(replacement.paymentState()).isEqualTo(PaymentState.UNPAID);
+    }
+
+    @Test
+    @DisplayName("较新未付款取消不能掩盖同来源更早的在途退款")
+    void newerCancellationCannotHideUnresolvedSourceRefund() {
+        SecondhandOrder trade = paidTrade("SH-refund-hidden");
+        ErrandOrder first = paid(service.placeOrder(placeFor(trade.orderId()), buyer, key("refund-hidden")));
+        service.cancel(new CancelErrand(TENANT, first.orderId(), ErrandCloseKind.USER_CANCEL, null,
+                "取前取消退款在途", "t"), buyer);
+        ErrandOrder legacy = ErrandOrder.open(new ErrandOrder.NewErrandOrder(identifiers.nextPublicId(), TENANT,
+                "ER-LEGACY-REFUND-UNPICKED", buyerId, campusId, 1, 800, T0, T0.plusSeconds(3600),
+                "东区宿舍", "西区宿舍", "DIGITAL", null, null, FEE, POLICY, time.now(), first.source()));
+        orders.put(legacy.cancel(ErrandCloseKind.USER_CANCEL, null,
+                Supervision.byParty(buyerId, ActorRole.STUDENT, "历史未付款取消", time.now()),
+                legacy.orderState(), legacy.version()));
+
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId()), buyer, key("refund-hidden-retry")),
+                ErrorCode.CONFLICT);
+        assertThat(orders.all()).hasSize(2);
+    }
+
+    private ErrandOrder pickUpSourceErrand(ErrandOrder placed) {
+        riders.decide(riderId, RiderEligibility.Decision.ELIGIBLE);
+        ErrandOrder accepted = service.accept(new AcceptErrand(TENANT, placed.orderId(), consent(), "t"), rider);
+        PublicId mediaId = PublicId.random();
+        media.publish(TENANT, mediaId, riderId, "sha256-source-history-" + mediaId.value());
+        evidenceService.submit(new ErrandEvidenceService.EvidenceSubmission(TENANT, accepted.orderId(),
+                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage.PICKUP,
+                List.of(mediaId), time.now(), "t"), rider, key("source-history-evidence"));
+        return service.markPickedUp(new ErrandApplicationService.RecordPickup(TENANT, accepted.orderId(),
+                "oss://evidence/source-history.jpg", "已取货", "t"), rider);
+    }
+
     // ------------------------------------------------------------------ 对手方拦截
 
     @Test
@@ -356,7 +542,14 @@ class ErrandSourceLinkTest {
         assertThat(after.fulfillment().closeKind()).isEqualTo(ErrandCloseKind.SOURCE_INVALIDATED);
         assertThat(after.pendingRefundTicket()).as("已支付：关单时生成退款工单").isNotNull();
         assertThat(settlements.submissions()).as("沿 submitRemainingRefund 同一咽喉投退款").hasSize(1);
-        assertThat(notifications.templates()).contains("errand.source-invalidated");
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.source-invalidated"))
+                .singleElement()
+                .satisfies(notice -> {
+                    assertThat(notice.recipientId()).isEqualTo(placed.publisherId());
+                    assertThat(notice.tenantId()).isEqualTo(TENANT);
+                    assertThat(notice.relatedId()).isEqualTo(placed.orderId());
+                });
     }
 
     @Test
@@ -376,7 +569,14 @@ class ErrandSourceLinkTest {
         assertThat(after.fulfillment().closeKind()).isEqualTo(ErrandCloseKind.SOURCE_INVALIDATED);
         assertThat(after.pendingRefundTicket()).as("已支付：关单时生成退款工单").isNotNull();
         assertThat(settlements.submissions()).as("沿同一咽喉投退款，骑手拿不到这一趟的钱").hasSize(1);
-        assertThat(notifications.templates()).contains("errand.source-invalidated");
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.source-invalidated"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(accepted.publisherId(), accepted.riderId());
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.source-invalidated"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::relatedId)
+                .containsOnly(accepted.orderId());
     }
 
     @Test
@@ -401,7 +601,18 @@ class ErrandSourceLinkTest {
         assertThat(closed).as("货已在骑手手上，一张都不关").isZero();
         ErrandOrder after = orders.findById(picked.orderId()).orElseThrow();
         assertThat(after.orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
-        assertThat(notifications.templates()).contains("errand.source-refunded-pending");
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.source-refunded-pending"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::recipientId)
+                .containsExactlyInAnyOrder(picked.publisherId(), picked.riderId());
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.source-refunded-pending"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::tenantId)
+                .containsOnly(TENANT);
+        assertThat(notifications.all())
+                .filteredOn(notice -> notice.templateKey().equals("errand.source-refunded-pending"))
+                .extracting(com.feige.v2.commerce.port.NotificationPort.Notice::relatedId)
+                .containsOnly(picked.orderId());
         assertThat(settlements.submissions()).isEmpty();
     }
 
@@ -421,6 +632,8 @@ class ErrandSourceLinkTest {
         ErrandOrder picked = service.markPickedUp(new com.feige.v2.commerce.application.ErrandApplicationService
                 .RecordPickup(TENANT, accepted.orderId(), "oss://evidence/pickup.jpg", "已取货", "t"), rider);
 
+        var quote = service.previewFunds(picked,
+                com.feige.v2.commerce.application.ErrandFundsPreview.Action.ORDER_FORCE_CANCEL, null, adminTenant());
         int closed = service.invalidateSource(TENANT, trade.orderId(), "refund-receipt");
 
         assertThat(closed).as("钱不在本单收，已取货也能终止").isEqualTo(1);
@@ -430,6 +643,9 @@ class ErrandSourceLinkTest {
         // 代收单不在本单退款：唯一一笔资金命令是骑手补偿
         assertThat(settlements.submissions()).hasSize(1);
         var compensation = settlements.submissions().get(0);
+        assertThat(quote.legs()).hasSize(1);
+        assertThat(quote.legs().getFirst().amount()).isEqualTo(compensation.amount());
+        assertThat(quote.legs().getFirst().eventId()).isEqualTo(compensation.businessEventId());
         assertThat(compensation.kind()).isEqualTo(SettlementKind.RIDER_EARNING);
         assertThat(compensation.businessEventId()).endsWith(":RIDER_COMPENSATION");
         // 1500 分运费、抽成 300 bps → 应得 1455；补 50% = 727（下限 200、上限 1500 都不触发）
@@ -544,9 +760,13 @@ class ErrandSourceLinkTest {
     }
 
     private PlaceErrandOrder placeFor(PublicId sourceOrderId) {
+        return placeFor(sourceOrderId, FEE, null, null);
+    }
+
+    private PlaceErrandOrder placeFor(PublicId sourceOrderId, Money fee, Long minFeeMinor, Long maxFeeMinor) {
         return new PlaceErrandOrder(TENANT, campusId, 1, 800, T0.minus(Duration.ofHours(1)),
                 T0.plus(Duration.ofHours(6)), "东区宿舍 12 栋", "西区宿舍 5 栋", "DIGITAL", "二手 iPad Air",
-                null, FEE, POLICY, "t", null, null, null,
+                null, fee, POLICY, "t", minFeeMinor, maxFeeMinor, null,
                 ErrandOrder.ErrandSource.SECONDHAND_ORDER, sourceOrderId);
     }
 
@@ -618,20 +838,24 @@ class ErrandSourceLinkTest {
 
     /** 买家承担：冻结的运费进快照（货款 300 + 佣金 3 + 运费 15 = 买家实付 318）。 */
     private void freezeErrandFee(SecondhandOrder trade, long errandFeeMinor) {
+        freezeErrandFee(trade, errandFeeMinor, null);
+    }
+
+    private void freezeErrandFee(SecondhandOrder trade, long errandFeeMinor, Integer pricingRevision) {
         long item = PRICE.minor();
         long commission = 300L;
         SecondhandFeeBreakdown breakdown = new SecondhandFeeBreakdown(Money.ofCnyMinor(item),
                 Money.ZERO_CNY, Money.ofCnyMinor(commission),
                 Money.ofCnyMinor(item + errandFeeMinor), Money.ofCnyMinor(item - commission),
                 Money.ofCnyMinor(commission), Money.ofCnyMinor(errandFeeMinor));
-        snapshotRepo.insert(SecondhandFeeSnapshot.of(TENANT, trade.orderId(), breakdown, T0));
+        snapshotRepo.insert(SecondhandFeeSnapshot.of(TENANT, trade.orderId(), breakdown, T0, pricingRevision));
     }
 
     @Test
     @DisplayName("买家承担：运费已随商品款收进担保户 → 跑腿单直接落 PAID（钱在、归属已定，骑手才看得见这一单）")
     void buyerPaidFeeIsCollectedWithSourceOrder() {
         SecondhandOrder trade = paidTrade("SH-9");
-        freezeErrandFee(trade, FEE.minor());
+        freezeErrandFee(trade, FEE.minor(), 7);
         ErrandOrder placed = service.placeOrder(placeFor(trade.orderId()), seller, key("covered"));
 
         assertThat(placed.orderState()).isEqualTo(ErrandOrderState.PAID);
@@ -641,6 +865,146 @@ class ErrandSourceLinkTest {
         assertThat(placed.funds().payerAccountId()).as("付款账户取来源单的买家").isEqualTo(payerAccount);
         assertThat(placed.funds().holdingAccountId()).as("钱在来源单的担保持有账户里").isEqualTo(holdingAccount);
         assertThat(placed.paidAt()).isNotNull();
+        assertThat(recordComponentValue(placed.source(), "pricingRevision"))
+                .as("买家合票复用商品订单创建时冻结的价目 revision")
+                .isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("二手合票运费按来源订单已收快照核验，不受后来普通跑腿起送价上调影响")
+    void coveredSecondhandFeeUsesPaidSnapshotBeyondCurrentOrdinaryMinimum() {
+        SecondhandOrder trade = paidTrade("SH-9-high-minimum");
+        freezeErrandFee(trade, FEE.minor());
+
+        ErrandOrder placed = service.placeOrder(
+                placeFor(trade.orderId(), FEE, 2_000L, ErrandApplicationService.MAX_FEE_MINOR),
+                seller, key("covered-high-minimum"));
+
+        assertThat(placed.fee()).isEqualTo(FEE);
+        assertThat(placed.coveredBySource()).isTrue();
+        assertThat(placed.paidAmount()).isEqualTo(FEE);
+        assertThat(placed.orderState()).isEqualTo(ErrandOrderState.PAID);
+    }
+
+    @Test
+    @DisplayName("二手卖家包邮垫付按可信重量档价核验，不受普通跑腿起送价约束")
+    void sellerAdvanceUsesCurrentWeightTierBeyondCurrentOrdinaryMinimum() {
+        SecondhandOrder trade = paidTrade("SH-14-low-tier");
+        service.setSellerAdvancePolicy(sellerAdvanceAtDefaultTier());
+
+        ErrandOrder placed = service.placeOrder(
+                placeFor(trade.orderId(), Money.ofCnyMinor(500L), 2_000L,
+                        ErrandApplicationService.MAX_FEE_MINOR),
+                seller, key("advance-low-tier"));
+
+        assertThat(placed.fee()).isEqualTo(Money.ofCnyMinor(500L));
+        assertThat(placed.sellerAdvance()).isTrue();
+        assertThat(placed.orderState()).isEqualTo(ErrandOrderState.PAID);
+        assertThat(placed.funds().payerAccountId()).isNull();
+        assertThat(placed.funds().holdingAccountId()).isNull();
+        assertThat(recordComponentValue(placed.source(), "pricingRevision"))
+                .as("垫付来源订单必须固化实际取价时读到的价目 revision")
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("卖家垫付已取货后取消：保留原单回放，新键不能再垫付第二趟")
+    void sellerAdvancePickedUpCancellationCannotSpawnAnotherErrand() {
+        SecondhandOrder trade = paidTrade("SH-advance-picked-retry");
+        service.setSellerAdvancePolicy(sellerAdvanceAtDefaultTier());
+        Money fee = Money.ofCnyMinor(500L);
+        IdempotencyKey placementKey = key("advance-picked-original");
+        ErrandOrder first = service.placeOrder(placeFor(trade.orderId(), fee, null, null), seller, placementKey);
+        assertThat(first.sellerAdvance()).isTrue();
+        ErrandOrder picked = pickUpSourceErrand(first);
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, picked.orderId(),
+                ErrandCloseKind.ADMIN_CANCEL, "AP-ADVANCE-PICKED-RETRY", "取货后终止", "t"), adminTenant());
+
+        assertThat(service.placeOrder(placeFor(trade.orderId(), fee, null, null), seller, placementKey).orderId())
+                .isEqualTo(cancelled.orderId());
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId(), fee, null, null), seller,
+                key("advance-picked-new")), ErrorCode.CONFLICT);
+        assertThat(orders.all()).hasSize(1);
+        assertThat(settlements.submissions()).hasSize(1);
+        assertThat(settlements.submissions().getFirst().businessEventId()).endsWith(":RIDER_COMPENSATION");
+    }
+
+    @Test
+    @DisplayName("卖家垫付取货前取消后，旧报价被拒，确认当前价才可替换且固化新revision")
+    void unpickedSellerAdvanceReplacementRequiresCurrentPrice() {
+        SecondhandOrder trade = paidTrade("SH-advance-unpicked-replace");
+        var currentPricing = new java.util.concurrent.atomic.AtomicReference<>(
+                new SecondhandErrandPricingRepository.Stored(SecondhandErrandPricing.DEFAULTS, 1, T0, systemOperator));
+        service.setSellerAdvancePolicy(sellerAdvanceWithPricing(currentPricing::get));
+        ErrandOrder first = service.placeOrder(placeFor(trade.orderId(), Money.ofCnyMinor(500L), null, null),
+                seller, key("advance-unpicked-original"));
+        service.cancel(new CancelErrand(TENANT, first.orderId(), ErrandCloseKind.USER_CANCEL, null,
+                "取货前重新约配送", "t"), seller);
+        var repriced = new SecondhandErrandPricing(List.of(new SecondhandErrandPricing.WeightPriceTier(
+                1, 3000, Money.ofCnyMinor(800L))), true, SecondhandErrandPricing.FeeBearer.SELLER);
+        currentPricing.set(new SecondhandErrandPricingRepository.Stored(repriced, 2, T0.plusSeconds(60), systemOperator));
+
+        assertDenied(() -> service.placeOrder(placeFor(trade.orderId(), Money.ofCnyMinor(500L), null, null),
+                seller, key("advance-unpicked-stale")), ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH);
+        assertThat(orders.all()).hasSize(1);
+        ErrandOrder replacement = service.placeOrder(placeFor(trade.orderId(), Money.ofCnyMinor(800L), null, null),
+                seller, key("advance-unpicked-confirmed"));
+        assertThat(replacement.sellerAdvance()).isTrue();
+        assertThat(replacement.paymentState()).isEqualTo(PaymentState.PAID);
+        assertThat(replacement.fee()).isEqualTo(Money.ofCnyMinor(800L));
+        assertThat(recordComponentValue(replacement.source(), "pricingRevision")).isEqualTo(2);
+        assertThat(first.fee()).isEqualTo(Money.ofCnyMinor(500L));
+        assertThat(recordComponentValue(first.source(), "pricingRevision")).isEqualTo(1);
+        assertThat(replacement.funds().payerAccountId()).isNull();
+        assertThat(replacement.funds().holdingAccountId()).isNull();
+        assertThat(settlements.submissions()).isEmpty();
+    }
+
+    private static Object recordComponentValue(Object record, String name) {
+        try {
+            var component = Arrays.stream(record.getClass().getRecordComponents())
+                    .filter(candidate -> candidate.getName().equals(name))
+                    .findFirst().orElse(null);
+            return component == null ? null : component.getAccessor().invoke(record);
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError("record component could not be read: " + name, ex);
+        }
+    }
+
+    private SecondhandSellerAdvancePolicy sellerAdvanceAtDefaultTier() {
+        return sellerAdvanceWithPricing(() -> new SecondhandErrandPricingRepository.Stored(
+                SecondhandErrandPricing.DEFAULTS, 1, T0, systemOperator));
+    }
+
+    private SecondhandSellerAdvancePolicy sellerAdvanceWithPricing(
+            java.util.function.Supplier<SecondhandErrandPricingRepository.Stored> currentPricing) {
+        SecondhandErrandPricingRepository pricingRepository = new SecondhandErrandPricingRepository() {
+            @Override
+            public java.util.Optional<Stored> find(long tenantId) {
+                return java.util.Optional.of(currentPricing.get());
+            }
+
+            @Override
+            public void upsert(long tenantId, Stored stored) {
+                throw new UnsupportedOperationException("只读测试价目");
+            }
+        };
+        SecondhandListingErrandBearerRepository bearerRepository = new SecondhandListingErrandBearerRepository() {
+            @Override
+            public java.util.Optional<SecondhandErrandPricing.FeeBearer> find(long tenantId, PublicId listingId) {
+                return java.util.Optional.of(SecondhandErrandPricing.FeeBearer.SELLER);
+            }
+
+            @Override
+            public void save(long tenantId, PublicId listingId, SecondhandErrandPricing.FeeBearer bearer,
+                             Instant at) {
+                throw new UnsupportedOperationException("只读测试承担方");
+            }
+        };
+        SecondhandErrandPricingService pricing = new SecondhandErrandPricingService(pricingRepository,
+                TimeProvider.fixed(T0));
+        return new SecondhandSellerAdvancePolicy((tenantId, listingId) -> 2_500,
+                bearerRepository, pricing);
     }
 
     @Test
@@ -738,6 +1102,8 @@ class ErrandSourceLinkTest {
         orders.put(advanced);
         riders.decide(riderId, RiderEligibility.Decision.ELIGIBLE);
         ErrandOrder accepted = service.accept(new AcceptErrand(TENANT, advanced.orderId(), consent(), "t"), rider);
+        var action = com.feige.v2.commerce.application.ErrandFundsPreview.Action.ORDER_FORCE_CANCEL;
+        assertThat(service.previewFunds(accepted, action, null, adminTenant()).legs()).isEmpty();
         PublicId mediaId = PublicId.random();
         media.publish(TENANT, mediaId, riderId, "sha256-advance-pickup-" + mediaId.value());
         evidenceService.submit(new com.feige.v2.commerce.application.ErrandEvidenceService.EvidenceSubmission(
@@ -746,6 +1112,7 @@ class ErrandSourceLinkTest {
         ErrandOrder picked = service.markPickedUp(new com.feige.v2.commerce.application.ErrandApplicationService
                 .RecordPickup(TENANT, accepted.orderId(), "oss://evidence/pickup.jpg", "已取货", "t"), rider);
 
+        var quote = service.previewFunds(picked, action, null, adminTenant());
         ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, picked.orderId(),
                 ErrandCloseKind.ADMIN_CANCEL, "AP-ADVANCE-CANCEL-1", "平台裁定终止垫付单", "t"), adminTenant());
 
@@ -753,6 +1120,9 @@ class ErrandSourceLinkTest {
         assertThat(cancelled.fulfillment().closeKind()).isEqualTo(ErrandCloseKind.ADMIN_CANCEL);
         assertThat(settlements.submissions()).as("垫付单不派生退款，只有一笔骑手补偿").hasSize(1);
         var compensation = settlements.submissions().get(0);
+        assertThat(quote.legs()).hasSize(1);
+        assertThat(quote.legs().getFirst().amount()).isEqualTo(compensation.amount());
+        assertThat(quote.legs().getFirst().eventId()).isEqualTo(compensation.businessEventId());
         assertThat(compensation.kind()).isEqualTo(SettlementKind.RIDER_EARNING);
         assertThat(compensation.amount()).isEqualTo(Money.ofCnyMinor(727L));
     }

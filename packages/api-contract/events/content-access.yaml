@@ -54,7 +54,7 @@ events:
           pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
         authorVerification: { type: string, enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED] }
         anonymous: { type: boolean }
-        kind: { type: string, enum: [POST, PHOTO, QUESTION, ANSWER, POLL, REPOST, SECONDHAND, ERRAND] }
+        kind: { type: string, enum: [POST, PHOTO, QUESTION, VENT, LOST_AND_FOUND, ANSWER, POLL, REPOST, SECONDHAND, ERRAND] }
         visibility: { type: string, enum: [PUBLIC, SCHOOL_ONLY, PRIVATE, FRIENDS_ONLY] }
         state: { type: string, enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED] }
         boardId:

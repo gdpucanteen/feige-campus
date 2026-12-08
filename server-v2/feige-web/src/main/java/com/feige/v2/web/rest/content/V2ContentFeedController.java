@@ -1,5 +1,7 @@
 package com.feige.v2.web.rest.content;
 
+import com.feige.v2.contracts.access.BusinessAction;
+
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.ViewerAccess;
@@ -143,15 +145,36 @@ public class V2ContentFeedController {
                                                   @RequestParam(defaultValue = "20") int limit,
                                                   HttpServletRequest request) {
         ViewerAccess viewer = viewer(request);
+        outlets.requireActions(viewer, null, BusinessAction.DISCOVERY_SEARCH);
         String normalized = com.feige.v2.content.application.AggregateSearchService.normalize(q);
         aggregateSearch.recordSearch(viewer.activeTenantId(), viewer.actorId().uuid(), normalized);
-        ContentPage contents = V2ContentController.pageOf(aggregateSearch.searchContents(viewer, normalized,
-                blankToNull(cursor), limit));
-        var users = slice(aggregateSearch.searchUsers(viewer.activeTenantId(), normalized,
-                uuidOrNull(usersCursor), limit), limit);
-        var goods = sliceGoods(aggregateSearch.searchGoods(viewer.activeTenantId(), normalized,
-                uuidOrNull(goodsCursor), limit), limit);
-        return new AggregateSearchResponse(contents, users, goods);
+        var restrictions = new java.util.LinkedHashMap<String, java.util.Map<String, Object>>();
+        ContentPage contents;
+        try {
+            outlets.requireActions(viewer, null, BusinessAction.FORUM_SEARCH);
+            contents = V2ContentController.pageOf(aggregateSearch.searchContents(viewer, normalized, blankToNull(cursor), limit));
+        } catch (com.feige.v2.contracts.access.SchoolActionDenied denied) {
+            restrictions.put("contents", denied.details());
+            contents = new ContentPage(java.util.List.of(), null, false);
+        }
+        UserSearchGroup users;
+        try {
+            outlets.requireActions(viewer, null, BusinessAction.DIRECTORY_SEARCH);
+            users = slice(aggregateSearch.searchUsers(viewer, normalized, uuidOrNull(usersCursor), limit), limit);
+        } catch (com.feige.v2.contracts.access.SchoolActionDenied denied) {
+            restrictions.put("users", denied.details());
+            users = new UserSearchGroup(java.util.List.of(), null, false);
+        }
+        GoodsSearchGroup goods;
+        try {
+            outlets.requireActions(viewer, null, BusinessAction.SECONDHAND_LISTING_SEARCH);
+            goods = sliceGoods(aggregateSearch.searchGoods(viewer.activeTenantId(), normalized,
+                    uuidOrNull(goodsCursor), limit), limit);
+        } catch (com.feige.v2.contracts.access.SchoolActionDenied denied) {
+            restrictions.put("goods", denied.details());
+            goods = new GoodsSearchGroup(java.util.List.of(), null, false);
+        }
+        return new AggregateSearchResponse(contents, users, goods, restrictions);
     }
 
     /** 热搜词（契约 {@code GET /api/v2/search/hot}）：近 7 天搜索次数 TOP，只下发词与次数。 */
@@ -159,6 +182,7 @@ public class V2ContentFeedController {
     public HotWordsResponse searchHotWords(@RequestParam(defaultValue = "10") int limit,
                                             HttpServletRequest request) {
         ViewerAccess viewer = viewer(request);
+        outlets.requireActions(viewer, null, BusinessAction.DISCOVERY_SUGGEST);
         return new HotWordsResponse(aggregateSearch.hotWords(viewer.activeTenantId(), limit).stream()
                 .map(word -> new HotWordItem(word.keyword(), word.hitCount()))
                 .toList());
@@ -200,7 +224,7 @@ public class V2ContentFeedController {
 
     /** 契约 {@code AggregateSearchResponse}：三域分组，各自分页。 */
     public record AggregateSearchResponse(ContentPage contents, UserSearchGroup users,
-                                          GoodsSearchGroup goods) {
+                                          GoodsSearchGroup goods, java.util.Map<String, java.util.Map<String, Object>> restrictions) {
     }
 
     /** 契约 {@code UserSearchGroup}：用户域游标分页组。 */

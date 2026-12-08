@@ -54,13 +54,13 @@ class CommerceFakesErrandAdminQueryTest {
         orders.put(blocked("othertenant", T0.plusSeconds(1_800),
                 ErrandAutoCompletionBlockReason.USER_DISPUTE, TENANT + 1));
 
-        CursorPage<ErrandOrder> queue = orders.findRescueQueue(TENANT, null, null, 10);
+        CursorPage<ErrandOrder> queue = orders.findRescueQueue(TENANT, null, null, 10, T0, java.time.Duration.ofMinutes(10));
 
         assertThat(queue.items()).extracting(ErrandOrder::orderId)
                 .containsExactly(idOf("earlier"), idOf("later"), idOf("nodeadline"));
 
         CursorPage<ErrandOrder> filtered = orders.findRescueQueue(TENANT,
-                ErrandAutoCompletionBlockReason.USER_DISPUTE.name(), null, 10);
+                ErrandAutoCompletionBlockReason.USER_DISPUTE.name(), null, 10, T0, java.time.Duration.ofMinutes(10));
         assertThat(filtered.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("later"));
     }
 
@@ -78,21 +78,21 @@ class CommerceFakesErrandAdminQueryTest {
         orders.put(fourth);
         orders.put(third);
 
-        CursorPage<ErrandOrder> pageOne = orders.findRescueQueue(TENANT, null, null, 1);
+        CursorPage<ErrandOrder> pageOne = orders.findRescueQueue(TENANT, null, null, 1, T0, java.time.Duration.ofMinutes(10));
         assertThat(pageOne.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("first"));
         assertThat(pageOne.hasMore()).isTrue();
         assertThat(pageOne.nextCursor())
                 .isEqualTo(first.autoCompleteDeadlineAt().toEpochMilli() + "|" + first.orderId().value());
 
-        CursorPage<ErrandOrder> pageTwo = orders.findRescueQueue(TENANT, null, pageOne.nextCursor(), 1);
+        CursorPage<ErrandOrder> pageTwo = orders.findRescueQueue(TENANT, null, pageOne.nextCursor(), 1, T0, java.time.Duration.ofMinutes(10));
         assertThat(pageTwo.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("second"));
 
         // 两条无截止单落在队尾（NULLS LAST），游标写成 n|<id> 仍能逐页推进、翻到最后一条自然收尾。
-        CursorPage<ErrandOrder> pageThree = orders.findRescueQueue(TENANT, null, pageTwo.nextCursor(), 1);
+        CursorPage<ErrandOrder> pageThree = orders.findRescueQueue(TENANT, null, pageTwo.nextCursor(), 1, T0, java.time.Duration.ofMinutes(10));
         assertThat(pageThree.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("third"));
         assertThat(pageThree.nextCursor()).startsWith("n|");
 
-        CursorPage<ErrandOrder> pageFour = orders.findRescueQueue(TENANT, null, pageThree.nextCursor(), 1);
+        CursorPage<ErrandOrder> pageFour = orders.findRescueQueue(TENANT, null, pageThree.nextCursor(), 1, T0, java.time.Duration.ofMinutes(10));
         assertThat(pageFour.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("fourth"));
         assertThat(pageFour.hasMore()).isFalse();
         assertThat(pageFour.nextCursor()).isNull();

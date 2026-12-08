@@ -35,6 +35,14 @@ import org.junit.jupiter.api.Test;
  */
 class ApprovalApplicationServiceTest {
 
+    @Test
+    void errandCommitmentChangesAreRejectedByVersionOrRevision() {
+        var commitment = new com.feige.v2.platform.port.ApprovalRepository.ErrandCommitment(7L, "abc", "{}");
+        org.assertj.core.api.Assertions.assertThat(commitment.matches(7L, "abc")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(commitment.matches(8L, "abc")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(commitment.matches(7L, "def")).isFalse();
+    }
+
     private static final long SCHOOL = 1001L;
     private static final Instant T0 = Instant.parse("2026-10-31T02:00:00Z");
     private static final PublicId REQUESTER = PublicId.random();
@@ -285,6 +293,23 @@ class ApprovalApplicationServiceTest {
                         error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
     }
 
+    @Test
+    void legacyExecutionCannotBypassFrozenErrandDecision() {
+        var created = service.create(admin(REQUESTER), new ApprovalApplicationService.CreateApprovalCommand(
+                "ORDER_FORCE_CANCEL", "errand_order", TARGET, null, null, "冻结跑腿取消"), "127.0.0.1", "create",
+                new ApprovalRepository.ErrandCommitment(1,"frozen","{}"));
+        var id = created.request().id();
+        service.decide(admin(REVIEWER_A),id,ApprovalRequest.Decision.APPROVE,"复核通过","127.0.0.1","review");
+        int[] called = {0};
+        assertThatThrownBy(() -> service.execute(admin(REVIEWER_A),id,
+                new ApprovalApplicationService.ApprovalRequirement("ORDER_FORCE_CANCEL","errand_order",TARGET,null,null),
+                () -> { called[0]++; return "bypass"; }))
+                .isInstanceOfSatisfying(com.feige.v2.kernel.error.V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL));
+        assertThat(called[0]).isZero();
+        assertThat(repo.rows.get(id).state()).isEqualTo(ApprovalRequest.State.APPROVED);
+    }
+
     // ------------------------------------------------------------------ 替身与工厂
 
     private static ActiveTenant admin(PublicId actor) {
@@ -303,6 +328,13 @@ class ApprovalApplicationServiceTest {
 
         private final Map<PublicId, ApprovalRequest> rows = new LinkedHashMap<>();
         private final List<ApprovalDecision> decisions = new ArrayList<>();
+        private final Map<PublicId, ErrandCommitment> commitments = new LinkedHashMap<>();
+        @Override public void insertErrandCommitment(ApprovalRequest request, ErrandCommitment commitment) {
+            commitments.put(request.id(),commitment);
+        }
+        @Override public Optional<ErrandCommitment> errandCommitment(long tenant, PublicId id) {
+            return find(tenant,id).isPresent() ? Optional.ofNullable(commitments.get(id)) : Optional.empty();
+        }
 
         @Override
         public Optional<ApprovalRequest> find(long tenantId, PublicId approvalId) {

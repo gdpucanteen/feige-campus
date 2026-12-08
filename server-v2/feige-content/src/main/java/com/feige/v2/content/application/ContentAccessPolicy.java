@@ -67,7 +67,7 @@ public final class ContentAccessPolicy {
         this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
-    /** 策略变更事件消费方（每个副本）必须调用：快照缓存的正确性依赖这条显式失效。 */
+    /** 策略变更事件提前淘汰本副本的快照。 */
     public void invalidatePolicy(long tenantId) {
         policyCache.remove(tenantId);
     }
@@ -161,16 +161,26 @@ public final class ContentAccessPolicy {
     // ------------------------------------------------------------------ 策略版本
 
     public SchoolAccessPolicy policyOf(long tenantId) {
+        return refreshPolicy(tenantId, time.now());
+    }
+
+    public SchoolAccessPolicy policyOf(long tenantId, ViewerAccess viewer) {
         Instant now = time.now();
         CachedPolicy cached = policyCache.get(tenantId);
-        if (cached != null && !cached.expired(now)) {
+        if (cached != null && !cached.expired(now) && viewer.activeTenantId() == tenantId
+                && cached.policy().sameVersionAs(viewer.policyVersion())) {
             metrics.accessPolicyCache("hit");
             return cached.policy();
         }
+        return refreshPolicy(tenantId, now);
+    }
+
+    private SchoolAccessPolicy refreshPolicy(long tenantId, Instant now) {
         metrics.accessPolicyCache("miss");
         SchoolAccessPolicy fresh = policyRepository.currentPolicy(tenantId, now);
-        policyCache.put(tenantId, new CachedPolicy(fresh, now));
-        return fresh;
+        return policyCache.compute(tenantId, (id, previous) ->
+                previous != null && previous.policy().policyVersion() > fresh.policyVersion()
+                        ? previous : new CachedPolicy(fresh, now)).policy();
     }
 
     private record CachedPolicy(SchoolAccessPolicy policy, Instant loadedAt) {
@@ -192,7 +202,7 @@ public final class ContentAccessPolicy {
 
     private AccessPolicyRequest newRequest(ViewerAccess viewer, ContentVisibilitySnapshot snapshot,
                                            AccessPurpose purpose, String reviewJustification) {
-        SchoolAccessPolicy policy = policyOf(snapshot.contentSchoolId());
+        SchoolAccessPolicy policy = policyOf(snapshot.contentSchoolId(), viewer);
         return new AccessPolicyRequest(policy, viewer, snapshot, purpose, reviewJustification,
                 relationshipExists(viewer, snapshot));
     }

@@ -32,6 +32,11 @@ import com.feige.v2.social.port.UserProfilePrivacyPort;
  * 关注列表会披露"谁关注了谁"，因此 follower 自己的隐私也必须参与过滤。
  */
 public final class FollowApplicationService {
+    private com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort decisions) {
+        actionDecisions = java.util.Objects.requireNonNull(decisions);
+    }
 
     private final FollowRepository follows;
     private final UserProfilePrivacyPort privacy;
@@ -67,9 +72,14 @@ TimeProvider time, UnitOfWork unitOfWork) {
     public record FollowResult(boolean created, boolean replay, PublicId followerId, PublicId followeeId) {
     }
 
-    /** 契约 {@code Follow} 条目：对方公开标识 + 关系发生时间，隐私过滤后再补充展示信息。 */
+    /**
+     * 契约 {@code Follow} 条目：对方公开标识 + 关系发生时间 + 查看者关注态，
+     * 隐私过滤后再补充展示信息。{@code viewerFollows} 供粉丝列表显示真实的
+     * 「回关/已关注」初始状态（走查 2026-11-27：此前契约不带该字段，前端只能会话内本地标记，
+     * 重进页面已回关的粉丝又显示「回关」——旧实现失真场景）。
+     */
     public record FollowEntry(PublicId userId, String handle, VerificationStatus verification,
-                              java.time.Instant followedAt) {
+                              java.time.Instant followedAt, boolean viewerFollows) {
     }
 
     /** 契约 {@code FollowState}：当前关系结论，{@code followedAt} 仅在生效关系存在时非空。 */
@@ -77,6 +87,8 @@ TimeProvider time, UnitOfWork unitOfWork) {
     }
 
     public FollowResult follow(SocialCommandContext ctx, PublicId followeeId, String source) {
+        if (actionDecisions != null) actionDecisions.require(ctx.tenant(), null, followeeId,
+                com.feige.v2.contracts.access.BusinessAction.FORUM_FOLLOW_AUTHOR);
         return unitOfWork.inTransaction(() -> followInTx(ctx, followeeId, source));
     }
 
@@ -179,17 +191,31 @@ TimeProvider time, UnitOfWork unitOfWork) {
                 ? follows.countActiveFollowers(targetId, viewer.activeTenantId())
                 : follows.countActiveFollowing(targetId, viewer.activeTenantId());
         List<FollowEntry> entries = new ArrayList<>(page.items().size());
+        List<FollowFact> visible = new ArrayList<>(page.items().size());
+        List<PublicId> candidates = new ArrayList<>(page.items().size());
         for (FollowFact fact : page.items()) {
             PublicId candidate = followers ? fact.followerId() : fact.followeeId();
             if (!candidate.equals(viewer.actorId())
                     && !privacy.accessOf(viewer, candidate).profileVisible()) {
                 continue;
             }
+            visible.add(fact);
+            candidates.add(candidate);
+        }
+        // viewerFollows：一次集合查询批量判定查看者对本页候选的生效关注（不在循环里逐个 findActive），
+        // 粉丝列表据此还原「回关/已关注」的真实初始状态；条目即查看者本人时不在集合内（恒 false，不能关注自己）。
+        java.util.Set<PublicId> followedByViewer = candidates.isEmpty()
+                ? java.util.Set.of()
+                : follows.followingAmong(viewer.actorId(), candidates, viewer.activeTenantId());
+        for (int i = 0; i < visible.size(); i++) {
+            FollowFact fact = visible.get(i);
+            PublicId candidate = candidates.get(i);
             Optional<AuthorSnapshot> snapshot = actors.findActor(candidate);
             entries.add(new FollowEntry(candidate,
                     snapshot.map(actor -> actor.handle()).orElse(candidate.value().substring(0, 8)),
                     snapshot.map(actor -> actor.verification()).orElse(VerificationStatus.UNVERIFIED),
-                    fact.createdAt()));
+                    fact.createdAt(),
+                    followedByViewer.contains(candidate)));
         }
         return new FollowListResult(List.copyOf(entries), page.nextCursor(), page.hasMore(), total);
     }

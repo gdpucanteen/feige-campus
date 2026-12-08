@@ -27,11 +27,15 @@ class DirectMessageDeliveryLoopTest {
     void localDeliveryMarksDeliveredAt() {
         world.realtime.routeTo(SocialFixtures.DM_RECEIVER, SocialFixtures.OWNER_INSTANCE, 1L);
 
-        world.messageService.send(world.sender("dm-online-1"), SocialFixtures.DM_RECEIVER, "在线直收", null);
-
-        assertThat(world.realtime.pushes).hasSize(1);
-        assertThat(world.messages.only().deliveredAt())
-                .as("本地送达必须落 delivered_at，否则补发真源失真").isNotNull();
+        world.messageService.send(world.sender("dm-online-1"), SocialFixtures.DM_RECEIVER, "one", null);
+        world.messageService.send(world.sender("dm-online-2"), SocialFixtures.DM_RECEIVER, "two", null);
+        var first = world.realtime.pushes.getFirst().receipt();
+        var second = world.realtime.pushes.getLast().receipt();
+        assertThat(world.messages.byRecipient(SocialFixtures.DM_RECEIVER))
+                .allMatch(message -> message.deliveredAt() == null);
+        world.messageService.markDeliveredFromFanout(second);
+        assertThat(world.messages.findById(first.messageId()).orElseThrow().deliveredAt()).isNull();
+        assertThat(world.messages.findById(second.messageId()).orElseThrow().deliveredAt()).isNotNull();
     }
 
     @Test
@@ -49,6 +53,8 @@ class DirectMessageDeliveryLoopTest {
         world.realtime.routeTo(SocialFixtures.DM_RECEIVER, SocialFixtures.OWNER_INSTANCE, 2L);
         int delivered = world.messageService.flushAllUndelivered(world.receiver("dm-flush-01"));
 
+        world.realtime.pushes.stream().skip(2)
+                .forEach(push -> world.messageService.markDeliveredFromFanout(push.receipt()));
         assertThat(delivered).as("两条离线消息全部补投").isEqualTo(2);
         assertThat(world.messages.byRecipient(SocialFixtures.DM_RECEIVER))
                 .allMatch(message -> message.deliveredAt() != null);

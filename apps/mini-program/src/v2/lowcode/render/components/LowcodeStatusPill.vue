@@ -5,6 +5,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 状态胶囊：语义色（success/warning/danger/info/neutral）决定默认配色，
  * 背景色/文字颜色/圆角/字号/内边距均可由 props 覆盖。
@@ -31,9 +32,9 @@ const tone = computed(() => {
 const pillStyle = computed(() => ({
   backgroundColor: props.bgColor || TONE_BG[tone.value],
   color: props.textColor || TONE_TEXT[tone.value],
-  borderRadius: props.radius !== undefined ? `${props.radius}rpx` : 'var(--feige-radius-full)',
-  fontSize: `calc(${props.fontSize ?? 22}rpx * var(--feige-font-scale, 1))`,
-  padding: props.padding !== undefined ? `${props.padding}rpx 20rpx` : '6rpx 20rpx',
+  borderRadius: props.radius !== undefined ? `${rpxLength(props.radius)}` : 'var(--feige-radius-full)',
+  fontSize: `calc(${rpxLength(props.fontSize ?? 22)} * var(--feige-font-scale, 1))`,
+  padding: props.padding !== undefined ? `${rpxLength(props.padding)} ${rpxLength(20)}` : `${rpxLength(6)} ${rpxLength(20)}`,
 }))
 
 const TONE_BG: Record<string, string> = {
@@ -44,10 +45,10 @@ const TONE_BG: Record<string, string> = {
   neutral: 'var(--feige-surface-muted)',
 }
 const TONE_TEXT: Record<string, string> = {
-  success: 'var(--feige-success)',
+  success: 'var(--feige-success-text)',
   warning: 'var(--feige-warning)',
-  danger: 'var(--feige-danger)',
-  info: 'var(--feige-info)',
+  danger: 'var(--feige-danger-text)',
+  info: 'var(--feige-info-text)',
   neutral: 'var(--feige-text-secondary)',
 }
 </script>

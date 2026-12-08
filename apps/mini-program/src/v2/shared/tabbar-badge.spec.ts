@@ -9,9 +9,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { api } = vi.hoisted(() => ({
   api: {
     listNotifications: vi.fn(),
+    getDmUnreadSummary: vi.fn(),
   },
 }))
 
+vi.mock('../stores/forum-draft-owner', () => ({ forumDraftScope: () => ({ session: 'current' }) }))
 vi.mock('../services/api/content', () => api)
 
 let currentPage: unknown = null
@@ -25,31 +27,39 @@ import { refreshWeappNotifDot } from './tabbar-badge'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  api.getDmUnreadSummary.mockResolvedValue({ unreadConversations: 0, pendingRequests: 0 })
   currentPage = null
   api.listNotifications.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, unreadCount: 0 })
 })
 
 describe('weapp 未读红点（refreshWeappNotifDot）', () => {
+  it('51 条消息只计一个未读会话，导航合并两个布尔值', async () => {
+    api.getDmUnreadSummary.mockResolvedValueOnce({ totalUnread: 51, unreadConversations: 1, pendingRequests: 0 })
+    const setData = vi.fn()
+    currentPage = { getTabBar: () => ({ setData }) }
+    await expect(refreshWeappNotifDot()).resolves.toBe(true)
+    expect(setData).toHaveBeenCalledWith({ notifDot: true, dmDot: true })
+  })
   it('服务端说有条未读：点亮并回 true', async () => {
     api.listNotifications.mockResolvedValueOnce({ items: [], hasMore: false, nextCursor: null, unreadCount: 3 })
     const setData = vi.fn()
     currentPage = { getTabBar: () => ({ setData }) }
 
     await expect(refreshWeappNotifDot()).resolves.toBe(true)
-    expect(setData).toHaveBeenCalledWith({ notifDot: true })
+    expect(setData).toHaveBeenCalledWith({ notifDot: true, dmDot: false })
   })
 
   it('unreadCount 为 0：熄灭；缺席（不是数字）同样不点亮，不靠"列表非空"猜', async () => {
     const setData = vi.fn()
     currentPage = { getTabBar: () => ({ setData }) }
     await expect(refreshWeappNotifDot()).resolves.toBe(false)
-    expect(setData).toHaveBeenCalledWith({ notifDot: false })
+    expect(setData).toHaveBeenCalledWith({ notifDot: false, dmDot: false })
 
     const setData2 = vi.fn()
     currentPage = { getTabBar: () => ({ setData: setData2 }) }
     api.listNotifications.mockResolvedValueOnce({ items: [{ id: 'n-1' }], hasMore: false, nextCursor: null })
     await expect(refreshWeappNotifDot()).resolves.toBe(false)
-    expect(setData2).toHaveBeenCalledWith({ notifDot: false })
+    expect(setData2).toHaveBeenCalledWith({ notifDot: false, dmDot: false })
   })
 
   it('取不到 tabBar（非 tab 页/组件未就绪）：直接返回 null，且一次请求都不发', async () => {

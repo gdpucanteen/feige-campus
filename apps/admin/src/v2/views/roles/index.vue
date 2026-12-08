@@ -108,6 +108,7 @@
                 size="small"
                 :type="asRole(row).status === 'DISABLED' ? 'success' : 'warning'"
                 plain
+                :disabled="mutating"
                 data-test="role-toggle-status"
                 @click="toggleStatus(asRole(row))"
               >{{ asRole(row).status === 'DISABLED' ? t('admin.v2.security.rbac.enableRole') : t('admin.v2.security.rbac.disableRole') }}</el-button>
@@ -115,6 +116,7 @@
                 size="small"
                 type="danger"
                 plain
+                :disabled="mutating"
                 data-test="role-delete"
                 @click="removeRole(asRole(row))"
               >{{ t('admin.v2.security.rbac.deleteRole') }}</el-button>
@@ -156,6 +158,7 @@
       :title="editingRoleId === null ? t('admin.v2.security.rbac.newRole') : t('admin.v2.security.rbac.editRole')"
       width="720px"
       :close-on-click-modal="false"
+      :before-close="beforeEditorClose"
     >
       <el-form label-width="96px">
         <el-form-item :label="t('admin.v2.security.rbac.editorName')">
@@ -204,7 +207,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editorVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button @click="closeEditor">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button
           type="primary"
           :loading="saving"
@@ -284,7 +287,7 @@
               size="small"
               type="danger"
               plain
-              :disabled="!canManageRoles"
+              :disabled="!canManageRoles || mutating"
               data-test="member-remove"
               @click="removeMember(asMember(row))"
             >{{ t('admin.v2.security.rbac.removeAssignment') }}</el-button>
@@ -335,6 +338,7 @@ import {
   type AdminRoleViewRow,
 } from '../../api/admin'
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
+import { useUnsavedDialogGuard } from '../shared/useUnsavedDialogGuard'
 import { formatRfc3339, maskedOrDash } from '../shared/format'
 import { usePermissions } from '../../shared/permissions'
 
@@ -356,7 +360,22 @@ const editingRoleId = ref<string | null>(null)
 const editorName = ref('')
 const editorDescription = ref('')
 const editorPicked = ref<string[]>([])
+const editorBaseline = ref('')
+const editorDirty = computed(() => editorVisible.value && JSON.stringify({
+  name: editorName.value, description: editorDescription.value, picked: editorPicked.value,
+}) !== editorBaseline.value)
+const { guardClose: guardEditorClose } = useUnsavedDialogGuard(() => editorDirty.value)
+
+function beforeEditorClose(done: () => void): void {
+  guardEditorClose(done)
+}
+
+function closeEditor(): void {
+  guardEditorClose(() => { editorVisible.value = false })
+}
 const saving = ref(false)
+// 互斥在飞锁：停用/启用、删角色、解除指派共用，防止连点触发重复写（幂等性不够：解除指派会二次刷新）。
+const mutating = ref(false)
 
 async function load(): Promise<void> {
   phase.value = 'loading'
@@ -385,6 +404,7 @@ function openCreate(): void {
   editorName.value = ''
   editorDescription.value = ''
   editorPicked.value = []
+  editorBaseline.value = JSON.stringify({ name: '', description: '', picked: [] })
   editorVisible.value = true
 }
 
@@ -393,6 +413,9 @@ function openEdit(role: AdminRoleViewRow): void {
   editorName.value = role.name
   editorDescription.value = role.description ?? ''
   editorPicked.value = [...role.permissionKeys]
+  editorBaseline.value = JSON.stringify({
+    name: editorName.value, description: editorDescription.value, picked: editorPicked.value,
+  })
   editorVisible.value = true
 }
 
@@ -400,6 +423,7 @@ function openEdit(role: AdminRoleViewRow): void {
 /** 停用/启用：名称与权限集原样回传，只改状态（整体替换语义下的最小改动）。
  *  停用会立即收回该角色下所有成员的权限——提交前确认，避免误停用把一批运营挡在门外。 */
 async function toggleStatus(role: AdminRoleViewRow): Promise<void> {
+  if (mutating.value) return
   const next = role.status === 'DISABLED' ? 'ACTIVE' : 'DISABLED'
   if (next === 'DISABLED') {
     const confirmed = await ElMessageBox.confirm(
@@ -409,6 +433,7 @@ async function toggleStatus(role: AdminRoleViewRow): Promise<void> {
     ).then(() => true).catch(() => false)
     if (!confirmed) return
   }
+  mutating.value = true
   try {
     await updateAdminRole(role.roleId, {
       name: role.name,
@@ -422,6 +447,8 @@ async function toggleStatus(role: AdminRoleViewRow): Promise<void> {
     await load()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
+  } finally {
+    mutating.value = false
   }
 }
 
@@ -476,12 +503,14 @@ function asMember(row: unknown): AdminRoleMember {
 
 /** 成员行直接解除指派（与用户管理的解除同一条接口）；成功后刷新成员与角色列表。 */
 async function removeMember(member: AdminRoleMember): Promise<void> {
+  if (mutating.value) return
   const confirmed = await ElMessageBox.confirm(
     t('admin.v2.security.rbac.removeAssignConfirm'),
     t('admin.v2.security.rbac.removeAssignment'),
     { type: 'warning' },
   ).then(() => true).catch(() => false)
   if (!confirmed) return
+  mutating.value = true
   try {
     await assignAccountRole(member.accountId, { roleId: null })
     ElMessage.success(t('admin.v2.security.rbac.assignSuccess'))
@@ -489,6 +518,8 @@ async function removeMember(member: AdminRoleMember): Promise<void> {
     await load()
   } catch (cause) {
     ElMessage.error(describeActionFailure(cause))
+  } finally {
+    mutating.value = false
   }
 }
 
@@ -543,12 +574,14 @@ async function saveRole(): Promise<void> {
 }
 
 async function removeRole(role: AdminRoleViewRow): Promise<void> {
+  if (mutating.value) return
   const confirmed = await ElMessageBox.confirm(
     t('admin.v2.security.rbac.deleteConfirm', { name: role.name }),
     t('admin.v2.security.rbac.deleteRole'),
     { type: 'warning' },
   ).then(() => true).catch(() => false)
   if (!confirmed) return
+  mutating.value = true
   try {
     await deleteAdminRole(role.roleId)
     ElMessage.success(t('admin.v2.security.rbac.successDeleted'))
@@ -556,12 +589,15 @@ async function removeRole(role: AdminRoleViewRow): Promise<void> {
   } catch (cause) {
     // 409 = 仍有在册成员：提示去用户管理解除指派。
     ElMessage.error(describeActionFailure(cause))
+  } finally {
+    mutating.value = false
   }
 }
 
 defineExpose({
-  phase, errorText, roles, catalog, canManageRoles,
+  phase, errorText, roles, catalog, canManageRoles, mutating,
   editorVisible, editingRoleId, editorName, editorDescription, editorPicked, saving,
+  editorDirty, closeEditor, beforeEditorClose,
   detailVisible, detailRole, detailKeys, membersVisible, membersRole, members, membersHasMore,
   load, openCreate, openEdit, saveRole, removeRole, toggleStatus, openDetail, openMembers,
   loadMembers, groupFullyPicked, toggleGroup,

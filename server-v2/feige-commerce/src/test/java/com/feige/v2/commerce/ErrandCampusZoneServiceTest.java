@@ -1,6 +1,7 @@
 package com.feige.v2.commerce;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -9,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.feige.v2.commerce.application.ErrandCampusZoneService;
+import com.feige.v2.commerce.port.ErrandCampusPolicyRepository;
 import com.feige.v2.commerce.port.ErrandCampusZoneRepository;
 import com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow;
 import com.feige.v2.kernel.error.V2Exception;
@@ -36,6 +38,9 @@ class ErrandCampusZoneServiceTest {
     private static final PublicId ADMIN = PublicId.parse("018f0000-0000-7000-8000-000000000003");
 
     private final Map<String, ZoneRow> store = new LinkedHashMap<>();
+    private final Map<Long, ErrandCampusPolicyRepository.PolicyRow> policyStore = new LinkedHashMap<>();
+    private final List<ErrandCampusPolicyRepository.PolicyAudit> policyAudits = new ArrayList<>();
+    private int policyReadCount;
     /** CAS 失败注入点：并发改动用例里让下一次 compareAndSet 返回 0 行（顺序单测无法真并发）。 */
     private boolean failNextCas;
 
@@ -77,6 +82,13 @@ class ErrandCampusZoneServiceTest {
         }
 
         @Override
+        public List<ZoneRow> findAllByTenant(long tenantId, int limit) {
+            return store.values().stream().filter(row -> row.tenantId() == tenantId)
+                    .sorted(Comparator.comparing((ZoneRow row) -> row.campusId().value())
+                            .thenComparing(row -> row.id().value())).limit(limit).toList();
+        }
+
+        @Override
         public CursorPage<ZoneRow> page(long tenantId, PublicId campusId, String cursor, int limit) {
             List<ZoneRow> rows = store.values().stream()
                     .filter(row -> row.tenantId() == tenantId)
@@ -113,8 +125,25 @@ class ErrandCampusZoneServiceTest {
         }
     };
 
+    private final ErrandCampusPolicyRepository policies = new ErrandCampusPolicyRepository() {
+        @Override
+        public Optional<PolicyRow> find(long tenantId) {
+            policyReadCount++;
+            return Optional.ofNullable(policyStore.get(tenantId));
+        }
+
+        @Override
+        public boolean save(PolicyRow next, long expectedVersion, PolicyAudit audit) {
+            PolicyRow current = policyStore.get(next.tenantId());
+            if (current == null ? expectedVersion != 0 : current.version() != expectedVersion) return false;
+            policyStore.put(next.tenantId(), next);
+            policyAudits.add(audit);
+            return true;
+        }
+    };
+
     private final ErrandCampusZoneService service =
-            new ErrandCampusZoneService(zones, TimeProvider.fixed(T0), UnitOfWork.passthrough());
+            new ErrandCampusZoneService(zones, policies, TimeProvider.fixed(T0), UnitOfWork.passthrough());
 
     // ------------------------------------------------------------------ 配置
 
@@ -235,6 +264,15 @@ class ErrandCampusZoneServiceTest {
                 Instant.parse("2026-09-29T12:00:00Z"))).doesNotThrowAnyException();
     }
 
+    @Test
+    void equalOpenAndCloseMinutesDefineAZeroWidthWindow() {
+        service.upsert(TENANT, null, CAMPUS, "零宽窗口", 480, 480, true, ADMIN);
+        assertThatThrownBy(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-29T08:00:00Z")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+    }
+
     // ------------------------------------------------------------------ 摘要
 
     @Test
@@ -256,6 +294,140 @@ class ErrandCampusZoneServiceTest {
         assertThat(disabled.configured()).isTrue();
         assertThat(disabled.serviceableNow()).isFalse();
         assertThat(disabled.openZoneCount()).isZero();
+    }
+
+    @Test
+    void timezonePreviewKeepsStoredMinutesAndLocalZoneControlsTheWindow() {
+        ZoneRow zone = service.upsert(TENANT, null, CAMPUS, "东区", 480, 600, true, ADMIN);
+        var preview = service.previewTimeZoneChange(TENANT, "Asia/Shanghai");
+
+        assertThat(preview.currentTimeZoneId()).isEqualTo("UTC");
+        assertThat(preview.targetTimeZoneId()).isEqualTo("Asia/Shanghai");
+        assertThat(preview.zoneCount()).isEqualTo(1);
+        assertThat(preview.zones()).singleElement().satisfies(row -> {
+            assertThat(row.id()).isEqualTo(zone.id());
+            assertThat(row.openMinute()).isEqualTo(480);
+            assertThat(row.closeMinute()).isEqualTo(600);
+            assertThat(row.beforeInterpretation()).isEqualTo("UTC 08:00 → 10:00");
+            assertThat(row.afterInterpretation()).isEqualTo("Asia/Shanghai 08:00 → 10:00");
+        });
+
+        var saved = service.updateSchoolPolicy(TENANT,
+                new ErrandCampusZoneService.CampusPolicyChange(true, true, "Asia/Shanghai", 0,
+                        "设置本校时区", preview.checksum()), ADMIN);
+        assertThat(saved.timeZoneId()).isEqualTo("Asia/Shanghai");
+        assertThat(saved.version()).isEqualTo(1);
+        assertThat(policyAudits).singleElement().satisfies(audit -> {
+            assertThat(audit.beforeTimeZone()).isEqualTo(ZoneId.of("UTC"));
+            assertThat(audit.afterTimeZone()).isEqualTo(ZoneId.of("Asia/Shanghai"));
+        });
+
+        policyReadCount = 0;
+        assertThatCode(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-30T00:30:00Z"))).doesNotThrowAnyException();
+        assertThat(policyReadCount).isEqualTo(1);
+        assertThatThrownBy(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-30T08:30:00Z")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+        assertThat(policyStore).containsKey(TENANT).doesNotContainKey(OTHER_TENANT);
+    }
+
+    @Test
+    void staleTimezonePreviewAndInvalidZoneAreRejected() {
+        service.upsert(TENANT, null, CAMPUS, "东区", 480, 600, true, ADMIN);
+        var preview = service.previewTimeZoneChange(TENANT, "Asia/Shanghai");
+        service.upsert(TENANT, null, CAMPUS, "西区", 600, 720, true, ADMIN);
+
+        assertThatThrownBy(() -> service.updateSchoolPolicy(TENANT,
+                new ErrandCampusZoneService.CampusPolicyChange(true, true, "Asia/Shanghai", 0,
+                        "设置本校时区", preview.checksum()), ADMIN))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
+        assertThatThrownBy(() -> service.previewTimeZoneChange(TENANT, "UTC+8"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void timezonePreviewLimitExplainsBlockedSafeSwitchAndSupportPath() {
+        for (int i = 0; i < 1001; i++) {
+            service.upsert(TENANT, null, PublicId.random(), "区域" + i, 480, 600, true, ADMIN);
+        }
+
+        assertThatThrownBy(() -> service.previewTimeZoneChange(TENANT, "Asia/Shanghai"))
+                .isInstanceOfSatisfying(V2Exception.class, ex -> {
+                    assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED");
+                    assertThat(ex.getMessage()).contains("超过时区预览上限")
+                            .contains("阻止本次安全时区切换").contains("联系平台支持协助制定完整核查方案");
+                    assertThat(ex.getMessage()).doesNotContain("分校区逐批核查");
+                });
+    }
+
+    @Test
+    void schoolPauseIsIndependentAndRequiresFreshPolicyVersion() {
+        var saved = service.updateSchoolPolicy(TENANT,
+                new ErrandCampusZoneService.CampusPolicyChange(false, true, "UTC", 0,
+                        "本校暫停发单", null), ADMIN);
+        assertThat(saved.publishEnabled()).isFalse();
+        assertThatCode(() -> service.assertSchoolAcceptingEnabled(TENANT)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> service.assertSchoolPublishingEnabled(TENANT))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
+        assertThatCode(() -> service.assertSchoolPublishingEnabled(OTHER_TENANT)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> service.updateSchoolPolicy(TENANT,
+                new ErrandCampusZoneService.CampusPolicyChange(true, true, "UTC", 0,
+                        "过期版本覆盖", null), ADMIN))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
+    }
+
+    @Test
+    void shanghaiCrossMidnightWindowUsesLocalHalfOpenBoundaries() {
+        service.upsert(TENANT, null, CAMPUS, "夜间区", 1320, 360, true, ADMIN);
+        var preview = service.previewTimeZoneChange(TENANT, "Asia/Shanghai");
+        service.updateSchoolPolicy(TENANT,
+                new ErrandCampusZoneService.CampusPolicyChange(true, true, "Asia/Shanghai", 0,
+                        "按本地营业时间", preview.checksum()), ADMIN);
+
+        assertThatThrownBy(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-29T13:59:59Z")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+        assertThatCode(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-29T14:00:00Z"))).doesNotThrowAnyException();
+        assertThatCode(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-29T16:00:00Z"))).doesNotThrowAnyException(); // 本地午夜
+        assertThatCode(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-29T21:59:59Z"))).doesNotThrowAnyException();
+        assertThatThrownBy(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-09-29T22:00:00Z")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void daylightSavingRepeatedLocalMinuteAppliesToBothInstantsAndGapHasNoOpenInstant() {
+        service.upsert(TENANT, null, CAMPUS, "凌晨窗口", 90, 150, true, ADMIN);
+        var preview = service.previewTimeZoneChange(TENANT, "America/New_York");
+        service.updateSchoolPolicy(TENANT,
+                new ErrandCampusZoneService.CampusPolicyChange(true, true, "America/New_York", 0,
+                        "配置本地时区", preview.checksum()), ADMIN);
+
+        assertThatCode(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-11-01T05:45:00Z"))).doesNotThrowAnyException(); // 01:45 EDT
+        assertThatCode(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-11-01T06:45:00Z"))).doesNotThrowAnyException(); // 01:45 EST
+        ZoneRow row = findByCampusName(TENANT, CAMPUS, "凌晨窗口");
+        service.upsert(TENANT, row.id(), CAMPUS, row.name(), 120, 180, true, ADMIN); // 02:00–03:00
+        assertThatThrownBy(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-03-08T06:59:59Z")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+        assertThatThrownBy(() -> service.assertServiceableAt(TENANT, CAMPUS,
+                Instant.parse("2026-03-08T07:00:00Z")))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
     }
 
     private ZoneRow findByCampusName(long tenantId, PublicId campusId, String name) {

@@ -65,7 +65,7 @@ public final class JooqTopicQueryAdapter implements TopicQueryPort {
                 .map(row -> toSummary(row, contentCount)).toList();
         String nextCursor = fetched.size() > bounded
                 ? PublicId.parse(UuidBytes.toString(java.util.Objects.requireNonNull(
-                        fetched.get(bounded).get(ID), "topic.id"))).value()
+                        fetched.get(bounded - 1).get(ID), "topic.id"))).value()
                 : null;
         return new CursorPage<>(items, nextCursor, fetched.size() > bounded);
     }

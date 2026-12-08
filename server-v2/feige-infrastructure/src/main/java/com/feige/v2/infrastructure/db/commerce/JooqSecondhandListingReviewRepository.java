@@ -43,6 +43,36 @@ public final class JooqSecondhandListingReviewRepository implements SecondhandLi
     }
 
     @Override
+    public java.util.Optional<ReviewRecord> findLatestForListing(long tenantId, PublicId listingId) {
+        return dsl.select(ID, TENANT_ID, LISTING_ID, REVIEWER_ID, DECISION, REASON, DECISION_AT)
+                .from(table(name("secondhand_listing_review")))
+                .where(TENANT_ID.eq(tenantId).and(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid()))))
+                .orderBy(DECISION_AT.desc(), ID.desc())
+                .limit(1)
+                .fetchOptional(row -> new ReviewRecord(new PublicId(UuidBytes.fromBytes(row.get(ID))),
+                        row.get(TENANT_ID), new PublicId(UuidBytes.fromBytes(row.get(LISTING_ID))),
+                        new PublicId(UuidBytes.fromBytes(row.get(REVIEWER_ID))),
+                        ReviewRecord.Decision.valueOf(row.get(DECISION)), row.get(REASON),
+                        row.get(DECISION_AT).toInstant(java.time.ZoneOffset.UTC)));
+    }
+
+    @Override
+    public java.util.Optional<ReviewRecord> findDecisionForUpdate(long tenantId, PublicId listingId,
+                                                                   PublicId reviewDecisionId) {
+        return dsl.select(ID, TENANT_ID, LISTING_ID, REVIEWER_ID, DECISION, REASON, DECISION_AT)
+                .from(table(name("secondhand_listing_review")))
+                .where(TENANT_ID.eq(tenantId)
+                        .and(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))
+                        .and(ID.eq(UuidBytes.toBytes(reviewDecisionId.uuid()))))
+                .forUpdate()
+                .fetchOptional(row -> new ReviewRecord(new PublicId(UuidBytes.fromBytes(row.get(ID))),
+                        row.get(TENANT_ID), new PublicId(UuidBytes.fromBytes(row.get(LISTING_ID))),
+                        new PublicId(UuidBytes.fromBytes(row.get(REVIEWER_ID))),
+                        ReviewRecord.Decision.valueOf(row.get(DECISION)), row.get(REASON),
+                        row.get(DECISION_AT).toInstant(java.time.ZoneOffset.UTC)));
+    }
+
+    @Override
     public void insert(ReviewRecord record) {
         Objects.requireNonNull(record, "record");
         dsl.insertInto(table(name("secondhand_listing_review")))

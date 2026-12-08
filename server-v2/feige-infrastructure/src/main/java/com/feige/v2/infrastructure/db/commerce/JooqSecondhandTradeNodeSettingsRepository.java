@@ -32,6 +32,12 @@ public final class JooqSecondhandTradeNodeSettingsRepository implements Secondha
             field(name("secondhand_trade_node_setting", "auto_release_grace_days"), Integer.class);
     private static final Field<Integer> T_EVIDENCE =
             field(name("secondhand_trade_node_setting", "evidence_hours"), Integer.class);
+    private static final Field<Integer> T_GIFT_CLAIM =
+            field(name("secondhand_trade_node_setting", "gift_claim_hours"), Integer.class);
+    private static final Field<Integer> T_CHECKOUT_QUOTE =
+            field(name("secondhand_trade_node_setting", "checkout_quote_minutes"), Integer.class);
+    private static final Field<Integer> T_REVISION =
+            field(name("secondhand_trade_node_setting", "revision"), Integer.class);
     private static final Field<LocalDateTime> T_UPDATED =
             field(name("secondhand_trade_node_setting", "updated_at"), LocalDateTime.class);
     private static final Field<byte[]> T_UPDATED_BY =
@@ -50,9 +56,44 @@ public final class JooqSecondhandTradeNodeSettingsRepository implements Secondha
 
     @Override
     public Optional<SecondhandTradeNodeSettings> find(long tenantId) {
-        return dsl.select(T_GRACE, T_EVIDENCE).from(TERMS).where(T_TENANT.eq(tenantId))
+        return dsl.select(T_GRACE, T_EVIDENCE, T_GIFT_CLAIM, T_CHECKOUT_QUOTE).from(TERMS).where(T_TENANT.eq(tenantId))
                 .fetchOptional(record ->
-                        SecondhandTradeNodeSettings.of(record.get(T_GRACE), record.get(T_EVIDENCE)));
+                        new SecondhandTradeNodeSettings(record.get(T_GRACE), record.get(T_EVIDENCE),
+                                record.get(T_GIFT_CLAIM), record.get(T_CHECKOUT_QUOTE)));
+    }
+
+    @Override
+    public Optional<Snapshot> findVersioned(long tenantId) {
+        return dsl.select(T_GRACE, T_EVIDENCE, T_GIFT_CLAIM, T_CHECKOUT_QUOTE, T_REVISION)
+                .from(TERMS).where(T_TENANT.eq(tenantId))
+                .fetchOptional(record -> new Snapshot(new SecondhandTradeNodeSettings(record.get(T_GRACE),
+                        record.get(T_EVIDENCE), record.get(T_GIFT_CLAIM), record.get(T_CHECKOUT_QUOTE)),
+                        record.get(T_REVISION)));
+    }
+
+    @Override
+    public boolean saveVersioned(long tenantId, SecondhandTradeNodeSettings settings, PublicId updatedBy,
+                                 Instant at, long expectedVersion) {
+        Objects.requireNonNull(settings, "settings");
+        if (expectedVersion == 0) {
+            try {
+                dsl.insertInto(TERMS).set(T_TENANT, tenantId).set(T_GRACE, settings.autoReleaseGraceDays())
+                        .set(T_EVIDENCE, settings.evidenceHours()).set(T_GIFT_CLAIM, settings.giftClaimHours())
+                        .set(T_CHECKOUT_QUOTE, settings.checkoutQuoteMinutes())
+                        .set(T_REVISION, 1)
+                        .set(T_UPDATED, utcOf(at)).set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid())).execute();
+                return true;
+            } catch (RuntimeException ex) {
+                if (!CommerceValues.isDuplicateKey(ex)) { throw ex; }
+                return false;
+            }
+        }
+        return dsl.update(TERMS).set(T_GRACE, settings.autoReleaseGraceDays())
+                .set(T_EVIDENCE, settings.evidenceHours()).set(T_GIFT_CLAIM, settings.giftClaimHours())
+                .set(T_CHECKOUT_QUOTE, settings.checkoutQuoteMinutes())
+                .set(T_REVISION, Math.toIntExact(expectedVersion) + 1)
+                .set(T_UPDATED, utcOf(at)).set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid()))
+                .where(T_TENANT.eq(tenantId)).and(T_REVISION.eq(Math.toIntExact(expectedVersion))).execute() > 0;
     }
 
     @Override
@@ -64,11 +105,15 @@ public final class JooqSecondhandTradeNodeSettingsRepository implements Secondha
                 .set(T_TENANT, tenantId)
                 .set(T_GRACE, settings.autoReleaseGraceDays())
                 .set(T_EVIDENCE, settings.evidenceHours())
+                .set(T_GIFT_CLAIM, settings.giftClaimHours())
+                .set(T_CHECKOUT_QUOTE, settings.checkoutQuoteMinutes())
                 .set(T_UPDATED, stamp)
                 .set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid()))
                 .onDuplicateKeyUpdate()
                 .set(T_GRACE, settings.autoReleaseGraceDays())
                 .set(T_EVIDENCE, settings.evidenceHours())
+                .set(T_GIFT_CLAIM, settings.giftClaimHours())
+                .set(T_CHECKOUT_QUOTE, settings.checkoutQuoteMinutes())
                 .set(T_UPDATED, stamp)
                 .set(T_UPDATED_BY, UuidBytes.toBytes(updatedBy.uuid()))
                 .execute();

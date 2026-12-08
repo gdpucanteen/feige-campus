@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.List;
 
 import com.feige.v2.commerce.port.ErrandHandoffRepository;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
@@ -28,6 +29,7 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Table;
+import org.jooq.InsertSetMoreStep;
 
 /**
  * {@code errand_handoff} 的 jOOQ 仓储（6.1 骑手中转交接）。
@@ -64,6 +66,34 @@ public final class JooqErrandHandoffRepository implements ErrandHandoffRepositor
             field(name("errand_handoff", "updated_at"), LocalDateTime.class);
     private static final Field<Long> ROW_VERSION = field(name("errand_handoff", "row_version"), Long.class);
 
+    private static final Table<?> LOCATION_FACTS = table(name("errand_handoff_location_fact"));
+    private static final Field<Long> LF_TENANT = field(name("errand_handoff_location_fact", "tenant_id"), Long.class);
+    private static final Field<byte[]> LF_HANDOFF = field(name("errand_handoff_location_fact", "handoff_id"), byte[].class);
+    private static final Field<byte[]> LF_ORDER = field(name("errand_handoff_location_fact", "order_id"), byte[].class);
+    private static final Field<String> LF_STAGE = field(name("errand_handoff_location_fact", "stage"), String.class);
+    private static final Field<byte[]> LF_FROM_RIDER = field(name("errand_handoff_location_fact", "from_rider"), byte[].class);
+    private static final Field<byte[]> LF_TO_RIDER = field(name("errand_handoff_location_fact", "to_rider"), byte[].class);
+    private static final Field<LocalDateTime> LF_HANDOFF_AT = field(name("errand_handoff_location_fact", "handoff_at"), LocalDateTime.class);
+    private static final Field<Integer> LF_FROM_VERSION = field(name("errand_handoff_location_fact", "from_consent_version"), Integer.class);
+    private static final Field<String> LF_FROM_TEXT = field(name("errand_handoff_location_fact", "from_consent_text_version"), String.class);
+    private static final Field<LocalDateTime> LF_FROM_CONSENTED = field(name("errand_handoff_location_fact", "from_consented_at"), LocalDateTime.class);
+    private static final Field<Integer> LF_TO_VERSION = field(name("errand_handoff_location_fact", "to_consent_version"), Integer.class);
+    private static final Field<String> LF_TO_TEXT = field(name("errand_handoff_location_fact", "to_consent_text_version"), String.class);
+    private static final Field<LocalDateTime> LF_TO_CONSENTED = field(name("errand_handoff_location_fact", "to_consented_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> LF_EXPIRES = field(name("errand_handoff_location_fact", "coordinates_expires_at"), LocalDateTime.class);
+    private static final Field<java.math.BigDecimal> LF_FROM_FIRST_LAT = decimalField("from_first_lat");
+    private static final Field<java.math.BigDecimal> LF_FROM_FIRST_LNG = decimalField("from_first_lng");
+    private static final Field<Integer> LF_FROM_FIRST_ACCURACY = intField("from_first_accuracy_m");
+    private static final Field<LocalDateTime> LF_FROM_FIRST_CAPTURED = dateField("from_first_captured_at");
+    private static final Field<java.math.BigDecimal> LF_FROM_LAST_LAT = decimalField("from_last_lat");
+    private static final Field<java.math.BigDecimal> LF_FROM_LAST_LNG = decimalField("from_last_lng");
+    private static final Field<Integer> LF_FROM_LAST_ACCURACY = intField("from_last_accuracy_m");
+    private static final Field<LocalDateTime> LF_FROM_LAST_CAPTURED = dateField("from_last_captured_at");
+    private static final Field<java.math.BigDecimal> LF_TO_FIRST_LAT = decimalField("to_first_lat");
+    private static final Field<java.math.BigDecimal> LF_TO_FIRST_LNG = decimalField("to_first_lng");
+    private static final Field<Integer> LF_TO_FIRST_ACCURACY = intField("to_first_accuracy_m");
+    private static final Field<LocalDateTime> LF_TO_FIRST_CAPTURED = dateField("to_first_captured_at");
+
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_ID, FROM_RIDER, TO_RIDER, STAGE,
             EVIDENCE_MEDIA_ID, FROM_CONFIRMED_AT, TO_CONFIRMED_AT, STATUS, CREATED_BY, CREATED_AT,
             UPDATED_AT, ROW_VERSION};
@@ -72,6 +102,82 @@ public final class JooqErrandHandoffRepository implements ErrandHandoffRepositor
 
     public JooqErrandHandoffRepository(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public boolean insertLocationFact(ErrandHandoffRepository.HandoffLocationFact fact) {
+        Objects.requireNonNull(fact, "fact");
+        var query = dsl.insertInto(LOCATION_FACTS)
+                .set(LF_TENANT, fact.tenantId())
+                .set(LF_HANDOFF, UuidBytes.toBytes(fact.handoffId().uuid()))
+                .set(LF_ORDER, UuidBytes.toBytes(fact.orderId().uuid()))
+                .set(LF_STAGE, fact.stage())
+                .set(LF_FROM_RIDER, UuidBytes.toBytes(fact.fromRider().uuid()))
+                .set(LF_TO_RIDER, UuidBytes.toBytes(fact.toRider().uuid()))
+                .set(LF_HANDOFF_AT, utc(fact.handoffAt()))
+                .set(LF_FROM_VERSION, fact.fromConsentVersion())
+                .set(LF_FROM_TEXT, fact.fromConsentTextVersion())
+                .set(LF_FROM_CONSENTED, utc(fact.fromConsentedAt()))
+                .set(LF_TO_VERSION, fact.toConsentVersion())
+                .set(LF_TO_TEXT, fact.toConsentTextVersion())
+                .set(LF_TO_CONSENTED, utc(fact.toConsentedAt()))
+                .set(LF_EXPIRES, utc(fact.coordinatesExpiresAt()));
+        query = setPoint(query, fact.fromFirstPoint(), LF_FROM_FIRST_LAT, LF_FROM_FIRST_LNG,
+                LF_FROM_FIRST_ACCURACY, LF_FROM_FIRST_CAPTURED);
+        query = setPoint(query, fact.fromLastPoint(), LF_FROM_LAST_LAT, LF_FROM_LAST_LNG,
+                LF_FROM_LAST_ACCURACY, LF_FROM_LAST_CAPTURED);
+        query = setPoint(query, fact.toFirstPoint(), LF_TO_FIRST_LAT, LF_TO_FIRST_LNG,
+                LF_TO_FIRST_ACCURACY, LF_TO_FIRST_CAPTURED);
+        try {
+            query.execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public List<ErrandHandoffRepository.HandoffLocationFact> findLocationFacts(long tenantId, PublicId orderId) {
+        return dsl.select(LF_TENANT, LF_HANDOFF, LF_ORDER, LF_STAGE, LF_FROM_RIDER, LF_TO_RIDER, LF_HANDOFF_AT,
+                        LF_FROM_VERSION, LF_FROM_TEXT, LF_FROM_CONSENTED,
+                        LF_FROM_FIRST_LAT, LF_FROM_FIRST_LNG, LF_FROM_FIRST_ACCURACY, LF_FROM_FIRST_CAPTURED,
+                        LF_FROM_LAST_LAT, LF_FROM_LAST_LNG, LF_FROM_LAST_ACCURACY, LF_FROM_LAST_CAPTURED,
+                        LF_TO_VERSION, LF_TO_TEXT, LF_TO_CONSENTED,
+                        LF_TO_FIRST_LAT, LF_TO_FIRST_LNG, LF_TO_FIRST_ACCURACY, LF_TO_FIRST_CAPTURED, LF_EXPIRES)
+                .from(LOCATION_FACTS)
+                .where(LF_TENANT.eq(tenantId).and(LF_ORDER.eq(UuidBytes.toBytes(orderId.uuid()))))
+                .orderBy(LF_HANDOFF_AT.asc(), LF_HANDOFF.asc())
+                .fetch(this::mapLocationFact);
+    }
+
+    @Override
+    public int eraseExpiredLocationCoordinates(Instant now, int limit) {
+        if (limit < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("交接定位保留清理批量必须大于零");
+        }
+        var ids = dsl.select(LF_TENANT, LF_HANDOFF)
+                .from(LOCATION_FACTS)
+                .where(LF_EXPIRES.le(utc(now)).and(LF_FROM_FIRST_LAT.isNotNull()
+                        .or(LF_FROM_LAST_LAT.isNotNull()).or(LF_TO_FIRST_LAT.isNotNull())))
+                .orderBy(LF_EXPIRES.asc(), LF_TENANT.asc(), LF_HANDOFF.asc())
+                .limit(limit)
+                .fetch();
+        int erased = 0;
+        for (Record row : ids) {
+            erased += dsl.update(LOCATION_FACTS)
+                    .set(LF_FROM_FIRST_LAT, (java.math.BigDecimal) null).set(LF_FROM_FIRST_LNG, (java.math.BigDecimal) null)
+                    .set(LF_FROM_FIRST_ACCURACY, (Integer) null).set(LF_FROM_FIRST_CAPTURED, (LocalDateTime) null)
+                    .set(LF_FROM_LAST_LAT, (java.math.BigDecimal) null).set(LF_FROM_LAST_LNG, (java.math.BigDecimal) null)
+                    .set(LF_FROM_LAST_ACCURACY, (Integer) null).set(LF_FROM_LAST_CAPTURED, (LocalDateTime) null)
+                    .set(LF_TO_FIRST_LAT, (java.math.BigDecimal) null).set(LF_TO_FIRST_LNG, (java.math.BigDecimal) null)
+                    .set(LF_TO_FIRST_ACCURACY, (Integer) null).set(LF_TO_FIRST_CAPTURED, (LocalDateTime) null)
+                    .where(LF_TENANT.eq(row.get(LF_TENANT)).and(LF_HANDOFF.eq(row.get(LF_HANDOFF))))
+                    .and(LF_EXPIRES.le(utc(now))).execute();
+        }
+        return erased;
     }
 
     @Override
@@ -243,5 +349,50 @@ public final class JooqErrandHandoffRepository implements ErrandHandoffRepositor
                 requireInstant(row.get(CREATED_AT), "created_at", "中转交接", handoffId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "中转交接", handoffId),
                 requireColumn(row.get(ROW_VERSION), "row_version", "中转交接", handoffId));
+    }
+
+    private ErrandHandoffRepository.HandoffLocationFact mapLocationFact(Record row) {
+        return new ErrandHandoffRepository.HandoffLocationFact(
+                row.get(LF_TENANT), id(row.get(LF_HANDOFF)), id(row.get(LF_ORDER)), row.get(LF_STAGE),
+                id(row.get(LF_FROM_RIDER)), id(row.get(LF_TO_RIDER)), instant(row.get(LF_HANDOFF_AT)),
+                row.get(LF_FROM_VERSION), row.get(LF_FROM_TEXT), instant(row.get(LF_FROM_CONSENTED)),
+                point(row, LF_FROM_FIRST_LAT, LF_FROM_FIRST_LNG, LF_FROM_FIRST_ACCURACY, LF_FROM_FIRST_CAPTURED),
+                point(row, LF_FROM_LAST_LAT, LF_FROM_LAST_LNG, LF_FROM_LAST_ACCURACY, LF_FROM_LAST_CAPTURED),
+                row.get(LF_TO_VERSION), row.get(LF_TO_TEXT), instant(row.get(LF_TO_CONSENTED)),
+                point(row, LF_TO_FIRST_LAT, LF_TO_FIRST_LNG, LF_TO_FIRST_ACCURACY, LF_TO_FIRST_CAPTURED),
+                instant(row.get(LF_EXPIRES)));
+    }
+
+    private static <R extends Record> InsertSetMoreStep<R> setPoint(InsertSetMoreStep<R> query,
+                                 com.feige.v2.commerce.domain.errand.ErrandLocationTrack.Point point,
+                                 Field<java.math.BigDecimal> latitude, Field<java.math.BigDecimal> longitude,
+                                 Field<Integer> accuracy, Field<LocalDateTime> capturedAt) {
+        return query.set(latitude, point == null ? null : java.math.BigDecimal.valueOf(point.latitude()))
+                .set(longitude, point == null ? null : java.math.BigDecimal.valueOf(point.longitude()))
+                .set(accuracy, point == null ? null : point.accuracyMeters())
+                .set(capturedAt, utc(point == null ? null : point.capturedAt()));
+    }
+
+    private static com.feige.v2.commerce.domain.errand.ErrandLocationTrack.Point point(
+            Record row, Field<java.math.BigDecimal> latitude, Field<java.math.BigDecimal> longitude,
+            Field<Integer> accuracy, Field<LocalDateTime> capturedAt) {
+        java.math.BigDecimal lat = row.get(latitude);
+        if (lat == null) {
+            return null;
+        }
+        return new com.feige.v2.commerce.domain.errand.ErrandLocationTrack.Point(lat.doubleValue(),
+                row.get(longitude).doubleValue(), row.get(accuracy), instant(row.get(capturedAt)));
+    }
+
+    private static Field<java.math.BigDecimal> decimalField(String column) {
+        return field(name("errand_handoff_location_fact", column), java.math.BigDecimal.class);
+    }
+
+    private static Field<Integer> intField(String column) {
+        return field(name("errand_handoff_location_fact", column), Integer.class);
+    }
+
+    private static Field<LocalDateTime> dateField(String column) {
+        return field(name("errand_handoff_location_fact", column), LocalDateTime.class);
     }
 }

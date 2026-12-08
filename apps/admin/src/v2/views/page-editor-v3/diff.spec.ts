@@ -83,6 +83,18 @@ describe('diffPageSchemas：修订对比', () => {
     expect(diff.nodesChanged).toEqual([])
   })
 
+  /**
+   * 回归：settingsChangedOf 此前漏比 pageMeta.route（与 templateKey）——
+   * 纯路由变更会被误判为"无差异"（isEmptyDiff=true），面板不显示任何改动。
+   */
+  it('仅 route 变化不是空差异，settingsChanged 列出 route', () => {
+    const before = schema({ nodes: [text('a')] })
+    const after = schema({ nodes: [text('a')], pageMeta: { route: { h5: '/new-path' } } })
+    const diff = diffPageSchemas(before, after)
+    expect(diff.settingsChanged).toEqual(['route'])
+    expect(isEmptyDiff(diff)).toBe(false)
+  })
+
   it('区域数量变化单独计入', () => {
     const before = schema({ nodes: [] })
     const after = { ...schema({ nodes: [] }), regions: [{ id: 'r1', nodes: [] }, { id: 'r2', nodes: [] }] }

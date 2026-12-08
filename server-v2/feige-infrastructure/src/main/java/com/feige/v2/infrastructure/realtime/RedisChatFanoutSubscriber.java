@@ -32,14 +32,11 @@ public final class RedisChatFanoutSubscriber implements MessageListener {
     private static final JsonMapper MAPPER = new JsonMapper();
 
     private final InMemoryRealtimeDelivery local;
-    private final java.util.function.Consumer<RealtimeDeliveryPort.Receipt> deliveredListener;
     private com.feige.v2.kernel.observability.V2Metrics metrics =
             com.feige.v2.kernel.observability.V2Metrics.noop();
 
-    public RedisChatFanoutSubscriber(InMemoryRealtimeDelivery local,
-                                     java.util.function.Consumer<RealtimeDeliveryPort.Receipt> deliveredListener) {
+    public RedisChatFanoutSubscriber(InMemoryRealtimeDelivery local) {
         this.local = Objects.requireNonNull(local, "local");
-        this.deliveredListener = deliveredListener;
     }
 
     public void setMetrics(com.feige.v2.kernel.observability.V2Metrics metrics) {
@@ -71,15 +68,6 @@ public final class RedisChatFanoutSubscriber implements MessageListener {
         RealtimeDeliveryPort.Result result = local.deliver(receipt);
         if (result.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL) {
             metrics.wsRelayCrossInstance("delivered");
-        }
-        if (result.outcome() == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL && deliveredListener != null) {
-            try {
-                deliveredListener.accept(receipt);
-            } catch (RuntimeException listenerFailed) {
-                // 补投递事实失败不反噬订阅线程：消息仍会被重连补发路径再置一次（幂等 UPDATE）
-                log.warn("聊天扇出投递事实补记失败 recipient={} code={}", receipt.recipientId(),
-                        listenerFailed.getClass().getSimpleName());
-            }
         }
     }
 

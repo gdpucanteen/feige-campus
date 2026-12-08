@@ -25,15 +25,17 @@
  */
 import { computed, ref } from 'vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   src?: string | null
   /** Taro image mode，默认 aspectFill */
   mode?: string
   /** 宽高比（高/宽，如 3:4 传 0.75）：以 padding-top 撑高，配合绝对定位图层；不传则容器高度交给页面布局 */
   ratio?: number
-  /** 懒加载开关（默认 true） */
+  /** 懒加载开关（默认 true，与 LowcodeImage 口径一致；显式传 false 可关闭） */
   lazy?: boolean
-}>()
+}>(), {
+  lazy: true,
+})
 
 const loaded = ref(false)
 const failed = ref(false)
@@ -50,7 +52,7 @@ const frameStyle = computed(() => (props.ratio ? { paddingTop: `${Math.round(pro
 }
 .feige-img__img {
   position: absolute;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   width: 100%;
   height: 100%;
   opacity: 0;
@@ -61,7 +63,7 @@ const frameStyle = computed(() => (props.ratio ? { paddingTop: `${Math.round(pro
 }
 .feige-img__fallback {
   position: absolute;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   display: flex;
   align-items: center;
   justify-content: center;

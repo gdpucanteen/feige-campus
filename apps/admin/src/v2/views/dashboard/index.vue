@@ -227,6 +227,14 @@
             <span class="v2-dashboard__screen-kpi-value">{{ windowSecondhandTotal }}</span>
           </div>
           <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.kpiGiftClaims') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">{{ windowGiftTotal }}</span>
+          </div>
+          <div class="v2-dashboard__screen-kpi">
+            <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.kpiGiftCompleted') }}</span>
+            <span class="v2-dashboard__screen-kpi-value">{{ windowGiftCompletedTotal }}</span>
+          </div>
+          <div class="v2-dashboard__screen-kpi">
             <span class="v2-dashboard__screen-kpi-label">{{ t('admin.v2.dashboard.kpiErrandOrders') }}</span>
             <span class="v2-dashboard__screen-kpi-value">{{ windowErrandTotal }}</span>
           </div>
@@ -274,8 +282,14 @@
       </div>
     </template>
 
-    <!-- 大屏首次进入、数据未到时的轻量占位 -->
-    <div v-else-if="screenMode && phase === 'loading'" class="v2-dashboard__phase">{{ t('admin.v2.common.loading') }}</div>
+    <!-- 大屏首次进入、数据未到时的轻量占位；加载失败也给退出大屏的出口，不留整页空白死胡同 -->
+    <div v-else-if="screenMode" class="v2-dashboard__phase">
+      <template v-if="phase === 'error'">
+        <p class="v2-dashboard__phase--error">{{ errorText }}</p>
+        <el-button @click="exitScreen">{{ t('admin.v2.dashboard.exitScreen') }}</el-button>
+      </template>
+      <template v-else>{{ t('admin.v2.common.loading') }}</template>
+    </div>
   </div>
 </template>
 
@@ -481,9 +495,14 @@ function onPresetChange(): void {
   void reload()
 }
 
-/** daterange 的 change 在完整选完一段（或清空）时触发；清空不动当前窗口，选完才切到自定义。 */
+/** daterange 的 change 在完整选完一段（或清空）时触发；清空回落到默认近7天（与 overview 同口径），
+ *  否则 rangeKey 卡死在 'custom' 而 activeWindow 变 null，reload 直接 return，整页静默失效。 */
 function onCustomRangeChange(value: unknown): void {
-  if (!Array.isArray(value) || value.length !== 2 || !value[0] || !value[1]) return
+  if (!Array.isArray(value) || value.length !== 2 || !value[0] || !value[1]) {
+    rangeKey.value = 'last7'
+    void reload()
+    return
+  }
   customRange.value = [String(value[0]), String(value[1])]
   rangeKey.value = 'custom'
   void reload()
@@ -563,6 +582,10 @@ let clockTimer: ReturnType<typeof setInterval> | null = null
 /** 窗口内跑腿/二手订单合计：series 扩展格是可选，缺省按 0；不新拉接口。 */
 const windowSecondhandTotal = computed(() => seriesPoints.value.reduce(
   (sum, point) => sum + (point.secondhandOrderCount ?? 0), 0))
+const windowGiftTotal = computed(() => seriesPoints.value.reduce(
+  (sum, point) => sum + (point.secondhandGiftOrderCount ?? 0), 0))
+const windowGiftCompletedTotal = computed(() => seriesPoints.value.reduce(
+  (sum, point) => sum + (point.secondhandGiftOrderCompletedCount ?? 0), 0))
 const windowErrandTotal = computed(() => seriesPoints.value.reduce(
   (sum, point) => sum + (point.errandOrderCount ?? 0), 0))
 
@@ -605,7 +628,9 @@ const seriesPoints = computed<SeriesPoint[]>(() => {
 
 const seriesAllZero = computed(() => seriesPoints.value.every((point) =>
   point.newContentCount === 0 && point.newVerificationCount === 0 && point.newSessionCount === 0
-    && point.orderCount === 0 && point.gmvAmountMinor === 0))
+    && point.orderCount === 0 && point.gmvAmountMinor === 0
+    && (point.secondhandGiftOrderCount ?? 0) === 0
+    && (point.secondhandGiftOrderCompletedCount ?? 0) === 0))
 
 /** 复用既有实例；error→success 之间容器会被 v-if 重建，绑在旧 DOM 上的实例必须换掉。 */
 function ensureChart(el: HTMLElement, existing: echarts.ECharts | null): echarts.ECharts {
@@ -644,6 +669,17 @@ function chartPalette(): string[] {
     tokenColor('--feige-chart-4', '#c2413b'),
     tokenColor('--feige-chart-5', '#b7791f'),
   ]
+}
+
+/**
+ * GMV 轴标签：minor 整数统一走 shared/format 的 formatMoneyMinor（整数运算、跟随当前币种）
+ * 后剥掉货币符号——轴 name 已注明「元」，页面里不再裸做 /100 浮点换算。
+ * 符号剥离按 formatMoneyMinor 的拼装规则反向移除一次（CNY 前缀 ¥，其余币种前缀 `XXX `）。
+ */
+function minorToAxisLabel(value: number): string {
+  const code = currency.value
+  const symbol = code === 'CNY' ? '¥' : `${code} `
+  return formatMoneyMinor(value, code).replace(symbol, '')
 }
 
 const CHART_FONT = "'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif"
@@ -755,8 +791,8 @@ function renderOrderChart(): void {
         nameTextStyle: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, padding: [0, 0, 6, 0] },
         axisLine: { show: false },
         axisTick: { show: false },
-        // 数据保持 minor 整数，只有轴标签做一次展示换算（÷100）
-        axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, formatter: (value: number) => (value / 100).toFixed(0) },
+        // 数据保持 minor 整数，只有轴标签经 minorToAxisLabel 做一次整数运算展示换算
+        axisLabel: { color: chrome.axis, fontSize: 11, fontFamily: CHART_FONT, formatter: minorToAxisLabel },
       },
     ],
     series: [
@@ -805,7 +841,9 @@ function renderQueueChart(): void {
     { name: t('admin.v2.dashboard.queuePendingApproval'), value: q.pendingApprovalCount ?? 0 },
   ].filter((d) => d.value > 0)
   if (data.length === 0) return
-  queueChart ??= echarts.init(queueChartEl.value, undefined, { renderer: 'svg' })
+  // 与 renderScreenQueueChart 同口径：error→success 之间容器会被 v-if 重建，
+  // ??= 会把绑在已脱离 DOM 的旧实例继续用（画面冻结且 resize 报错），必须走 ensureChart 换绑。
+  queueChart = ensureChart(queueChartEl.value, queueChart)
   const option: EChartsCoreOption = {
     color: chartPalette(),
     textStyle: { fontFamily: CHART_FONT, color: chrome.text, fontSize: 12 },
@@ -876,11 +914,13 @@ function renderScreenOrderChart(): void {
   const points = seriesPoints.value
   const errandLabel = t('admin.v2.dashboard.kpiErrandOrders')
   const secondhandLabel = t('admin.v2.dashboard.kpiSecondhandOrders')
+  const giftLabel = t('admin.v2.dashboard.kpiGiftClaims')
+  const giftCompletedLabel = t('admin.v2.dashboard.kpiGiftCompleted')
   const gmvLabel = t('admin.v2.dashboard.chartOrderGmv')
   const option: EChartsCoreOption = {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'axis', ...SCREEN_TOOLTIP },
-    legend: { data: [errandLabel, secondhandLabel, gmvLabel], textStyle: { color: SCREEN_AXIS_COLOR }, bottom: 0 },
+    legend: { type: 'scroll', data: [errandLabel, secondhandLabel, giftLabel, giftCompletedLabel, gmvLabel], textStyle: { color: SCREEN_AXIS_COLOR }, bottom: 0 },
     grid: { left: 48, right: 60, top: 24, bottom: 40 },
     xAxis: {
       type: 'category', data: points.map((point) => point.date),
@@ -891,13 +931,15 @@ function renderScreenOrderChart(): void {
       { type: 'value', name: t('admin.v2.dashboard.chartOrdersAxis'), nameTextStyle: { color: SCREEN_AXIS_COLOR }, axisLabel: { color: SCREEN_AXIS_COLOR }, splitLine: { lineStyle: { color: SCREEN_SPLIT_LINE } } },
       {
         type: 'value', name: t('admin.v2.dashboard.chartGmvAxis'), nameTextStyle: { color: SCREEN_AXIS_COLOR },
-        axisLabel: { color: SCREEN_AXIS_COLOR, formatter: (value: number) => (value / 100).toFixed(0) },
+        axisLabel: { color: SCREEN_AXIS_COLOR, formatter: minorToAxisLabel },
         splitLine: { show: false },
       },
     ],
     series: [
       { name: errandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#5b9dff' }, data: points.map((p) => p.errandOrderCount ?? 0) },
       { name: secondhandLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#a9c8ff', borderColor: '#0b2140', borderWidth: 1 }, data: points.map((p) => p.secondhandOrderCount ?? 0) },
+      { name: giftLabel, type: 'bar', stack: 'orders', itemStyle: { color: '#66c5a7' }, data: points.map((p) => p.secondhandGiftOrderCount ?? 0) },
+      { name: giftCompletedLabel, type: 'line', yAxisIndex: 0, showSymbol: points.length <= 32, itemStyle: { color: '#ffb36b' }, data: points.map((p) => p.secondhandGiftOrderCompletedCount ?? 0) },
       {
         name: gmvLabel, type: 'line', yAxisIndex: 1, smooth: true, showSymbol: points.length <= 32, symbol: 'diamond',
         itemStyle: { color: '#f2c66d' }, lineStyle: { width: 2, type: 'dashed', color: '#f2c66d' },
@@ -1259,7 +1301,7 @@ defineExpose({
   RANGE_PRESETS, QUEUE_CARDS, COVERAGE_MATRIX, MAX_RANGE_DAYS,
   coverageStateText,
   screenMode, enterScreen, exitScreen, clockText, freshnessText, refreshFailed,
-  windowSecondhandTotal, windowErrandTotal, POLL_INTERVAL_MS,
+  windowSecondhandTotal, windowGiftTotal, windowGiftCompletedTotal, windowErrandTotal, seriesAllZero, POLL_INTERVAL_MS,
 })
 
 onMounted(() => {
@@ -1569,12 +1611,13 @@ html.dark .v2-dashboard__queue {
 }
 .v2-dashboard__screen-kpis {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 16px;
 }
 .v2-dashboard__screen-kpi {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 8px;
   padding: 16px;
   background: linear-gradient(180deg, rgba(22, 48, 82, 0.9), rgba(13, 33, 60, 0.86));
@@ -1591,8 +1634,7 @@ html.dark .v2-dashboard__queue {
   font-weight: 700;
   color: #f2f7ff;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  letter-spacing: -0.5px;
+  overflow-wrap: anywhere;
 }
 .v2-dashboard__screen-main {
   display: grid;
@@ -1681,9 +1723,15 @@ html.dark .v2-dashboard__queue {
   --el-button-hover-border-color: #5b9dff;
   --el-button-hover-text-color: #f2f7ff;
 }
+@media (max-width: 1900px) {
+  .v2-dashboard__screen-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 1200px) {
-  .v2-dashboard__screen-kpis { grid-template-columns: repeat(2, 1fr); }
+  .v2-dashboard__screen-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .v2-dashboard__screen-main { grid-template-columns: 1fr; }
   .v2-dashboard__screen-alerts { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 600px) {
+  .v2-dashboard__screen-kpis { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

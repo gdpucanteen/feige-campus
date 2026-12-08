@@ -414,8 +414,16 @@ async function httpScenario(name, runner, context, env, certificateMetadata) {
       const second = await runner.request(name, 'POST', '/api/v2/callbacks/wechat/pay', callbackBody)
       assertions.push({ name: 'callback_first_accepted', passed: accepted(first, [200]) })
       assertions.push({ name: 'callback_replay_acknowledged', passed: accepted(second, [200]) })
-      assertions.push({ name: 'single_ledger_posting', passed: first.body?.ledgerPostings === undefined || first.body?.ledgerPostings === 1 })
-      assertions.push(amountAssertion(first.body?.amountMinor ?? amountMinor, amountMinor))
+      assertions.push({ name: 'single_ledger_posting', passed: first.body?.ledgerPostings === 1 && second.body?.ledgerPostings === 1 })
+      assertions.push(amountAssertion(first.body?.amountMinor, amountMinor))
+      assertions.push(amountAssertion(second.body?.amountMinor, amountMinor))
+      if (name === 'out-of-order') {
+        assertions.push({
+          name: 'out_of_order_transition_evidence',
+          passed: false,
+          reason: 'Repeating one callback proves replay only; distinct signed callbacks and final backend state evidence are required.',
+        })
+      }
     }
   } else if (name === 'timeout') {
     if (!context.paymentId) {
@@ -450,7 +458,7 @@ async function httpScenario(name, runner, context, env, certificateMetadata) {
     name,
     status: passed ? 'PASS_EXTERNAL' : 'FAIL',
     passed,
-    externalVerified: true,
+    externalVerified: passed && scenarioEvidence.length > 0,
     productionReady: false,
     assertions,
     evidence: scenarioEvidence,
@@ -574,7 +582,9 @@ export async function runHarness(input = {}) {
   }
 
   document.finishedAt = isoNow()
-  document.productionReady = document.status === 'PASS_EXTERNAL' && options.environment === 'production' && Boolean(baseUrl && external)
+  document.productionReady = document.status === 'PASS_EXTERNAL' && options.environment === 'production'
+    && SCENARIOS.every((name) => document.scenarios.some((scenario) => scenario.name === name && scenario.passed))
+    && Boolean(baseUrl && external)
   if (!document.productionReady && document.status === 'PASS_EXTERNAL') document.status = 'PASS_EXTERNAL_UNVERIFIED_PRODUCTION'
   const evidenceDir = await saveEvidence(options.evidenceDir, document)
   const exitCode = document.status.startsWith('FAIL') ? 1 : 0

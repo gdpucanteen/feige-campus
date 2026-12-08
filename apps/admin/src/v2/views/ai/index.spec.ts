@@ -10,6 +10,9 @@ import zhTW from '../../../../../../packages/i18n/src/locales/zh-TW/admin.json'
 const mockAi = { createAiConversation: vi.fn(), streamAiMessage: vi.fn(), listAiUsage: vi.fn() }
 vi.mock('../../api/admin', () => mockAi)
 
+const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+
 const conversationId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 const eventId = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
 
@@ -191,5 +194,31 @@ describe('admin AI V2 page', () => {
     expect(failed.vm.usageRows).toHaveLength(0)
     expect(failed.vm.usageError).toContain('账本读取失败')
     failed.unmount()
+  })
+
+  it('用量续页失败：表里已有行时 usageError 区块不渲染，必须同时弹 toast 才可见', async () => {
+    const record = {
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004',
+      occurredAt: '2026-11-01T02:00:00Z',
+      conversationId,
+      scene: 'RAG_QA',
+      model: 'doubao-pro',
+      inputUnits: 120,
+      outputUnits: 40,
+      chargedUnits: 12,
+      refundedUnits: 0,
+      status: 'CHARGED',
+    }
+    mockAi.listAiUsage
+      .mockResolvedValueOnce({ items: [record], nextCursor: 'usage-1', hasMore: true })
+      .mockRejectedValueOnce(new Error('第二页失败'))
+    const wrapper = await mountPage()
+    await wrapper.vm.openUsage()
+    expect(wrapper.vm.usageRows).toHaveLength(1)
+    await wrapper.vm.loadMoreUsage()
+    expect(wrapper.vm.usageRows).toHaveLength(1) // 失败页不追加
+    expect(wrapper.vm.usageError).toContain('第二页失败')
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('第二页失败'))
+    wrapper.unmount()
   })
 })

@@ -100,15 +100,9 @@ public final class AccessPolicyEngine {
             return allow(snapshot);
         }
         ViewerAccess viewer = request.viewer();
-        if (!viewer.verified()) {
-            return AccessDecision.deny(snapshot.denialCode());
-        }
-        if (mode == SchoolAccessPolicyMode.VERIFIED_ONLY) {
-            return allow(snapshot);
-        }
-        Long viewerSchool = viewer.verificationSchoolId();
-        boolean sameSchool = viewerSchool != null && viewerSchool == request.authorSchoolReference();
-        return sameSchool ? allow(snapshot) : AccessDecision.deny(snapshot.denialCode());
+        Long school = viewer.verificationSchoolId();
+        boolean sameSchool = school != null && school == request.authorSchoolReference();
+        return mode.allowsVerifiedAuthorRead(viewer.verified(),sameSchool) ? allow(snapshot) : AccessDecision.deny(snapshot.denialCode());
     }
 
     private boolean inReviewScope(ViewerAccess viewer, ContentVisibilitySnapshot snapshot) {

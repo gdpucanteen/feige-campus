@@ -172,4 +172,19 @@ describe('v2 管理端话题管理页', () => {
     expect(adminApi.listAdminTopics.mock.calls.length).toBeGreaterThanOrEqual(2)
     wrapper.unmount()
   })
+
+  it('停用理由校验同时钉住契约上下限：512 字放行，513 字拦住', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ListVm
+    const row = { id: 't-max', name: '校园树洞', contentCount: 0 }
+    elMessageBox.prompt.mockResolvedValueOnce({ value: 'x' })
+    await vm.archive(row)
+    const options = elMessageBox.prompt.mock.calls.at(-1)?.[2] as { inputValidator: (v: string) => true | string }
+    expect(typeof options.inputValidator).toBe('function')
+    expect(options.inputValidator('ab')).toBe(true)
+    expect(options.inputValidator('a'.repeat(512))).toBe(true)
+    expect(options.inputValidator('a'.repeat(513))).toBe('停用理由至少 2 个字')
+    expect(options.inputValidator('')).not.toBe(true)
+    wrapper.unmount()
+  })
 })

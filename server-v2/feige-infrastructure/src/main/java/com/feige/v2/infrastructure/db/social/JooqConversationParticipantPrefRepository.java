@@ -44,6 +44,8 @@ public final class JooqConversationParticipantPrefRepository implements Conversa
             field(name("conversation_participant_pref", "muted_until"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("conversation_participant_pref", "created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> UPDATED_AT =
+            field(name("conversation_participant_pref", "updated_at"), LocalDateTime.class);
 
     private final DSLContext dsl;
 
@@ -78,8 +80,10 @@ public final class JooqConversationParticipantPrefRepository implements Conversa
                 .set(TENANT_ID, tenantId)
                 .set(PINNED_AT, pinned)
                 .set(CREATED_AT, now)
+                .set(UPDATED_AT, now)
                 .onDuplicateKeyUpdate()
                 .set(PINNED_AT, pinned)
+                .set(UPDATED_AT, now)
                 .execute();
     }
 
@@ -95,8 +99,10 @@ public final class JooqConversationParticipantPrefRepository implements Conversa
                 .set(TENANT_ID, tenantId)
                 .set(MUTED_UNTIL, muted)
                 .set(CREATED_AT, now)
+                .set(UPDATED_AT, now)
                 .onDuplicateKeyUpdate()
                 .set(MUTED_UNTIL, muted)
+                .set(UPDATED_AT, now)
                 .execute();
     }
 

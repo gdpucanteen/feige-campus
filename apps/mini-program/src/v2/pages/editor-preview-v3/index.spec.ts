@@ -182,6 +182,29 @@ describe('editor-preview-v3', () => {
     standalone.unmount()
   })
 
+  it('画布内加选点选 → tap 消息带 additive=true（AD-10）', async () => {
+    const wrapper = await mountPreview('?sourceId=editor-9')
+    pushDocument('editor-9', 1)
+    await flushPromises()
+
+    wrapper.findComponent({ name: 'LowcodeNode' }).vm.$emit('shell-tap', {
+      nodeId: 'home-title',
+      parentNodeId: null,
+      additive: true,
+    })
+    await flushPromises()
+
+    const tap = pageChannel().sent.find((m) => (m as { type?: string }).type === 'lowcode-v3-tap')
+    expect(tap).toMatchObject({
+      type: 'lowcode-v3-tap',
+      sourceId: 'editor-9',
+      nodeId: 'home-title',
+      regionId: 'header-region',
+      additive: true,
+    })
+    wrapper.unmount()
+  })
+
   it('画布拖排：dragstart + shell-drop 组装 move 消息发往绑定会话', async () => {
     const wrapper = await mountPreview('?sourceId=editor-9')
     pushDocument('editor-9', 1)
@@ -288,6 +311,10 @@ describe('editor-preview-v3', () => {
     const main = wrapper.find('main').element as HTMLElement
     expect(main.style.getPropertyValue('--preview-page-bg')).toBe('#14161c')
     expect(main.style.color).toBe('rgb(230, 232, 238)')
+    // 只改背景/正文不够：卡片、输入默认读这些变量，必须一起落到预览根。
+    expect(main.style.getPropertyValue('--feige-surface')).toBe('#1f2530')
+    expect(main.style.getPropertyValue('--feige-text')).toBe('#e6e8ee')
+    expect(main.style.getPropertyValue('--feige-border')).toBe('#3a4252')
     wrapper.unmount()
   })
 

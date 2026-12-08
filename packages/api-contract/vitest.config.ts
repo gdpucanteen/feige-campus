@@ -6,7 +6,9 @@ const projectRoot = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   root: projectRoot,
+  cacheDir: resolve(projectRoot, 'node_modules/.vitest-cache'),
   test: {
+    fsModuleCachePath: resolve(projectRoot, 'node_modules/.vitest-cache'),
     environment: 'node',
     globals: true,
     include: ['tests/**/*.{test,spec}.ts'],

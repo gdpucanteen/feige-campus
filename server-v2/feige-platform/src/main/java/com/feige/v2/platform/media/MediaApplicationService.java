@@ -21,6 +21,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.platform.jobs.DurableJob;
 import com.feige.v2.platform.port.BlobStorageGateway;
@@ -81,6 +82,7 @@ public final class MediaApplicationService {
     private final MediaPolicy policy;
     private final TimeProvider time;
     private final MediaIdempotencyLog idempotency;
+    private final UnitOfWork unitOfWork;
     private com.feige.v2.kernel.observability.V2Metrics metrics =
             com.feige.v2.kernel.observability.V2Metrics.noop();
     /** 图片机审端口（CP-04）：缺席 = 未接入，送审媒体全部进人工队列（显式降级，不阻断装配）。 */
@@ -115,6 +117,20 @@ public final class MediaApplicationService {
                                   MediaPolicy policy,
                                   TimeProvider time,
                                   MediaIdempotencyLog idempotency) {
+        this(media, storage, virusScanner, moderationQueue, jobs, access, policy, time, idempotency,
+                UnitOfWork.passthrough());
+    }
+
+    public MediaApplicationService(MediaObjectRepository media,
+                                  BlobStorageGateway storage,
+                                  VirusScanGateway virusScanner,
+                                  ModerationQueueRepository moderationQueue,
+                                  DurableJobRepository jobs,
+                                  ContentAccessGateway access,
+                                  MediaPolicy policy,
+                                  TimeProvider time,
+                                  MediaIdempotencyLog idempotency,
+                                  UnitOfWork unitOfWork) {
         this.media = Objects.requireNonNull(media, "media");
         this.storage = Objects.requireNonNull(storage, "storage");
         this.virusScanner = Objects.requireNonNull(virusScanner, "virusScanner");
@@ -124,6 +140,7 @@ public final class MediaApplicationService {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 上传受理。 */
@@ -162,32 +179,15 @@ public final class MediaApplicationService {
                 policy.maxImagePixels(), policy.maxImageDimension());
 
         String sha256 = sha256Hex(payload);
-        String objectKey = objectKeyOf(tenantId, sha256, sniffed);
-        Optional<MediaObject> existing = media.findByObjectKey(objectKey);
+        String logicalKey = objectKeyOf(tenantId, sha256, sniffed);
+        Optional<MediaObject> existing = media.findByLogicalKey(logicalKey);
         if (existing.isPresent()) {
-            MediaObject hit = existing.get();
-            if (hit.tenantId() != tenantId) {
-                // 内容寻址跨租户命中：既不能把他人 key 暴露出去，也不能计入本校配额
-                throw ErrorCode.MEDIA_REJECTED.of("相同内容已在平台其它租户登记，本次上传不予复用");
-            }
-            if (!hit.ownerId().equals(command.ownerId())) {
-                // 不把同校其他用户的媒体 ID 当作幂等结果泄露给当前用户。
-                throw ErrorCode.CONFLICT.of("相同内容已由其他用户登记，不能复用其媒体记录");
-            }
-            if (hit.deleted()) {
-                if (!hit.reclaimableAt(time.now())) {
-                    throw ErrorCode.CONFLICT.of("对象处于回收期内（至 " + hit.retentionUntil()
-                            + "），同一内容暂不可复用");
-                }
-                storage.delete(hit.objectKey());
-                media.purge(hit.id(), time.now());
-            } else {
-                return MediaUploadReceipt.reused(hit);
-            }
+            return reusedUploadForOwner(existing.get(), tenantId, command.ownerId());
         }
         enforceQuota(tenantId, command.ownerId(), payload.length);
 
         PublicId mediaId = PublicId.random();
+        String objectKey = MediaObject.generationKey(logicalKey, mediaId);
         Instant now = time.now();
         MediaObject object = MediaObject.fresh(mediaId, tenantId, command.ownerId(), objectKey, sniffed,
                 payload.length, sha256, now);
@@ -196,22 +196,29 @@ public final class MediaApplicationService {
         if (verdict == VirusScanGateway.Verdict.INFECTED) {
             // 命中特征：留证但隔离，永不签发可读 URL
             storage.put(objectKey, payload);
-            media.insert(object.rejected());
+            if (!media.insert(object.rejected())) {
+                storage.delete(objectKey);
+                throw ErrorCode.CONFLICT.of("对象登记冲突，请重试");
+            }
             throw ErrorCode.MEDIA_REJECTED.of("病毒扫描不通过，对象已隔离: " + objectKey);
         }
         if (verdict != VirusScanGateway.Verdict.CLEAN) {
             // PENDING 或扫描器不可用：隔离 + 复检任务，绝不按干净放行
             MediaObject quarantined = object.quarantinedForScan();
             storage.put(objectKey, payload);
-            media.insert(quarantined);
+            if (!media.insert(quarantined)) {
+                storage.delete(objectKey);
+                throw ErrorCode.CONFLICT.of("对象登记冲突，请重试");
+            }
             schedule(JOB_SCAN_RETRY, mediaId.value(), Duration.ofMinutes(2));
             return MediaUploadReceipt.pendingScan(quarantined);
         }
 
         storage.put(objectKey, payload);
         if (!media.insert(object)) {
-            return media.findByObjectKey(objectKey)
-                    .map(MediaUploadReceipt::reused)
+            storage.delete(objectKey);
+            return media.findByLogicalKey(logicalKey)
+                    .map(hit -> reusedUploadForOwner(hit, tenantId, command.ownerId()))
                     .orElseThrow(() -> ErrorCode.CONFLICT.of("对象登记失败，请重试: " + objectKey));
         }
         MediaObject effective = object;
@@ -235,6 +242,19 @@ public final class MediaApplicationService {
         return MediaUploadReceipt.accepted(effective, requiresReview);
     }
 
+    private static MediaUploadReceipt reusedUploadForOwner(MediaObject hit, long tenantId, PublicId ownerId) {
+        if (hit.tenantId() != tenantId) {
+            throw ErrorCode.MEDIA_REJECTED.of("相同内容已在平台其它租户登记，本次上传不予复用");
+        }
+        if (!hit.ownerId().equals(ownerId)) {
+            throw ErrorCode.CONFLICT.of("相同内容已由其他用户登记，不能复用其媒体记录");
+        }
+        if (hit.deleted()) {
+            throw ErrorCode.CONFLICT.of("对象仍在回收流程中，同一内容暂不可复用");
+        }
+        return MediaUploadReceipt.reused(hit);
+    }
+
     /**
      * 受理直传：先登记隔离的媒体行，再签发只允许写入该对象 key 的 PUT 凭据。
      *
@@ -255,6 +275,7 @@ public final class MediaApplicationService {
         }
         require(command.fileName() != null && !command.fileName().isBlank() && command.fileName().length() <= 255,
                 ErrorCode.VALIDATION_FAILED, "文件名缺失或超长");
+        checkForumUpload(tenant, command.uploadPurpose());
         String checksum = command.checksumSha256();
         if (checksum == null || !checksum.matches("[0-9a-f]{64}")) {
             throw ErrorCode.VALIDATION_FAILED.of("checksumSha256 必须是 64 位小写十六进制");
@@ -262,6 +283,10 @@ public final class MediaApplicationService {
         MediaType declared = MediaType.byMime(command.mimeType());
         if (declared == null || !policy.typeAllowed(declared)) {
             throw ErrorCode.MEDIA_REJECTED.of("MIME 不在媒体白名单内: " + command.mimeType());
+        }
+        if ("AGREEMENT_IMAGE".equals(command.uploadPurpose())) {
+            if (!tenant.isPlatformAdmin()) throw ErrorCode.ACCESS_DENIED.of("规则素材仅供平台管理员上传");
+            require(declared.isImage(), ErrorCode.MEDIA_REJECTED, "规则素材必须是图片");
         }
         require(command.sizeBytes() > 0 && command.sizeBytes() <= policy.effectiveLimitFor(declared),
                 ErrorCode.MEDIA_REJECTED, "媒体大小超过类型上限");
@@ -274,37 +299,20 @@ public final class MediaApplicationService {
                 return replayedPreparation(tenantId, command, recorded);
             }
         }
-        String objectKey = objectKeyOf(tenantId, checksum, declared);
-        Optional<MediaObject> existing = media.findByObjectKey(objectKey);
+        String logicalKey = uploadKey(tenantId, checksum, declared, command.uploadPurpose());
+        Optional<MediaObject> existing = media.findByLogicalKey(logicalKey);
         UploadPreparation result;
         if (existing.isPresent()) {
-            MediaObject hit = existing.get();
-            if (hit.tenantId() != tenantId) {
-                throw ErrorCode.MEDIA_REJECTED.of("相同内容已登记在其他租户");
-            }
-            if (!hit.ownerId().equals(command.ownerId())) {
-                throw ErrorCode.CONFLICT.of("相同内容已由其他用户登记");
-            }
-            if (hit.deleted()) {
-                throw ErrorCode.CONFLICT.of("媒体处于回收期，暂不能复用");
-            }
-            // 隐私硬闸（安全批次）：stripExif 是"这份内容按什么用途登记"的既成事实。
-            // 同一份字节先按聊天/证据等保留元数据的用途登记过，再以公开图用途申请复用时，
-            // 直接复用会绕过 EXIF 剥离（公开内容带 GPS/机型）。这里显式拒绝而不是静默复用：
-            // 客户端可换图或先删除原登记；不把原不可见用途的媒体变成公开图。
-            if (command.stripExif() && !hit.stripExif()) {
-                throw ErrorCode.CONFLICT.of(
-                        "相同内容已按保留元数据的用途登记过，不能复用为公开图片（应先按公开用途重新上传）");
-            }
-            result = preparationForExisting(hit);
+            result = preparationForOwner(existing.get(), tenantId, command);
         } else {
             enforceQuota(tenantId, command.ownerId(), command.sizeBytes());
             PublicId mediaId = PublicId.random();
+            String objectKey = MediaObject.generationKey(logicalKey, mediaId);
             MediaObject pending = MediaObject.pendingUpload(mediaId, tenantId, command.ownerId(), objectKey, declared,
-                    command.sizeBytes(), checksum, command.stripExif(), time.now());
+                    command.sizeBytes(), checksum, command.stripExif(), command.uploadPurpose(), time.now());
             UploadPreparation prepared = issueUploadPreparation(pending);
             if (!media.insert(pending)) {
-                result = media.findByObjectKey(objectKey).map(this::preparationForExisting)
+                result = media.findByLogicalKey(logicalKey).map(hit -> preparationForOwner(hit, tenantId, command))
                         .orElseThrow(() -> ErrorCode.CONFLICT.of("媒体登记冲突，请重试"));
             } else {
                 result = prepared;
@@ -316,23 +324,47 @@ public final class MediaApplicationService {
         return result;
     }
 
-    /** 重放：指纹一致返回首次受理结果；不一致说明同键被用于不同请求体，按契约 409。 */
-    private UploadPreparation replayedPreparation(long tenantId, MediaUploadPreparation command,
-                                                  MediaIdempotencyLog.RecordedResult recorded) {
-        if (!recorded.requestFingerprint().equals(uploadFingerprint(command))) {
-            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键已被不同的媒体登记请求体使用");
-        }
-        PublicId mediaId = PublicId.parse(recorded.resultRef());
-        MediaObject hit = media.findById(mediaId)
-                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("幂等记录指向的媒体不存在: " + recorded.resultRef()));
+    private UploadPreparation preparationForOwner(MediaObject hit, long tenantId, MediaUploadPreparation command) {
         if (hit.tenantId() != tenantId) {
-            throw ErrorCode.CONFLICT.of("幂等记录指向其他租户的媒体");
+            throw ErrorCode.MEDIA_REJECTED.of("相同内容已登记在其他租户");
+        }
+        if (!hit.ownerId().equals(command.ownerId())) {
+            throw ErrorCode.CONFLICT.of("相同内容已由其他用户登记");
+        }
+        if (hit.deleted()) {
+            throw ErrorCode.CONFLICT.of("媒体处于回收期，暂不能复用");
+        }
+        // 隐私硬闸（安全批次）：stripExif 是"这份内容按什么用途登记"的既成事实。
+        // 同一份字节先按聊天/证据等保留元数据的用途登记过，再以公开图用途申请复用时，
+        // 直接复用会绕过 EXIF 剥离（公开内容带 GPS/机型）。这里显式拒绝而不是静默复用：
+        // 客户端可换图或先删除原登记；不把原不可见用途的媒体变成公开图。
+        if (command.stripExif() && !hit.stripExif()) {
+            throw ErrorCode.CONFLICT.of(
+                    "相同内容已按保留元数据的用途登记过，不能复用为公开图片（应先按公开用途重新上传）");
         }
         return preparationForExisting(hit);
     }
 
+    /** 重放：指纹一致返回首次受理结果；不一致说明同键被用于不同请求体，按契约 409。 */
+    private UploadPreparation replayedPreparation(long tenantId, MediaUploadPreparation command,
+                                                  MediaIdempotencyLog.RecordedResult recorded) {
+        PublicId mediaId = PublicId.parse(recorded.resultRef());
+        MediaObject hit = media.findById(mediaId)
+                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("幂等记录指向的媒体不存在: " + recorded.resultRef()));
+        boolean legacyMatch = hit.uploadPurpose() == null && !"FORUM_IMAGE".equals(command.uploadPurpose())
+                && recorded.requestFingerprint().equals(baseUploadFingerprint(command));
+        if (!legacyMatch && !recorded.requestFingerprint().equals(uploadFingerprint(command))) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键已被不同的媒体登记请求体使用");
+        }
+        return preparationForOwner(hit, tenantId, command);
+    }
+
     /** 请求体规范化摘要：参与幂等判定的全部字段进指纹，防止同键套用不同体。 */
     private static String uploadFingerprint(MediaUploadPreparation command) {
+        return baseUploadFingerprint(command) + (command.uploadPurpose() == null ? "" : ";purpose=" + command.uploadPurpose());
+    }
+
+    private static String baseUploadFingerprint(MediaUploadPreparation command) {
         return "owner=" + command.ownerId().value()
                 + ";fileName=" + command.fileName()
                 + ";mime=" + command.mimeType()
@@ -358,6 +390,10 @@ public final class MediaApplicationService {
         tenant.requireSameTenant(object.tenantId());
         if (tenant.actorId() == null || !tenant.actorId().equals(object.ownerId())) {
             throw ErrorCode.ACCESS_DENIED.of("只有媒体所有者可以上传");
+        }
+        checkForumUpload(tenant, object.uploadPurpose());
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
         }
         if (!MediaObject.PENDING_UPLOAD.equals(object.moderationState())) {
             // 已上传/已在扫描/已复核：重复调用无副作用，交由 complete 幂等处理
@@ -423,6 +459,10 @@ public final class MediaApplicationService {
         if (!tenant.actorId().equals(object.ownerId())) {
             throw ErrorCode.ACCESS_DENIED.of("只有媒体所有者可以完成上传");
         }
+        checkForumUpload(tenant, object.uploadPurpose());
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
+        }
         if (!MediaObject.PENDING_UPLOAD.equals(object.moderationState())) {
             return MediaUploadReceipt.reused(object);
         }
@@ -466,7 +506,11 @@ public final class MediaApplicationService {
             if (cleanedOpt.isPresent()) {
                 byte[] cleaned = cleanedOpt.get();
                 String newSha = sha256Hex(cleaned);
-                String newKey = objectKeyOf(tenant.tenantId(), newSha, sniffed);
+                String cleanedLogicalKey = uploadKey(tenant.tenantId(), newSha, sniffed, current.uploadPurpose());
+                if (media.findByLogicalKey(cleanedLogicalKey).isPresent()) {
+                    throw ErrorCode.CONFLICT.of("清洗后的图片已登记，请使用现有媒体或更换图片");
+                }
+                String newKey = MediaObject.generationKey(cleanedLogicalKey, current.id());
                 boolean written = false;
                 try {
                     storage.put(newKey, cleaned);
@@ -481,6 +525,9 @@ public final class MediaApplicationService {
                     if (!rekeyed) {
                         // 并发改动：丢弃刚写入的清洗对象，按原字节让客户端重试
                         storage.delete(newKey);
+                        if (media.findByLogicalKey(cleanedLogicalKey).isPresent()) {
+                            throw ErrorCode.CONFLICT.of("清洗后的图片已登记，请使用现有媒体或更换图片");
+                        }
                         throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 EXIF 清理时发生并发冲突，请重试");
                     }
                     String oldKey = current.objectKey();
@@ -713,6 +760,61 @@ public final class MediaApplicationService {
      * 内容策略只读取 {@link ContentAccessGateway#decideBatch} 的结论，媒体侧不判断读者身份细节。
      */
     public BlobStorageGateway.SignedUrl issueDownloadUrl(PublicId mediaId, ViewerAccess viewer) {
+        MediaObject object = requireReadableObject(mediaId, viewer);
+        var expiresAt = time.now().plus(policy.signedUrlTtl());
+        var type = MediaType.byMime(object.mimeType());
+        if (type != null && type.isImage()) {
+            return new BlobStorageGateway.SignedUrl("/api/v2/media/" + mediaId.value() + "/content", expiresAt, aclVersion(object), null);
+        }
+        return storage.sign(object.objectKey(), expiresAt, aclVersion(object));
+    }
+
+    public record ImageContent(String mimeType, java.io.InputStream body, long size) {}
+
+    public ImageContent readImage(PublicId mediaId, ViewerAccess viewer) {
+        return readImageObject(requireReadableObject(mediaId, viewer));
+    }
+
+    public ImageContent readPublicAgreementImage(PublicId mediaId,
+            com.feige.v2.platform.operation.AgreementStore agreements) {
+        MediaObject object = require(mediaId);
+        if (!"AGREEMENT_IMAGE".equals(object.uploadPurpose()) || !object.distributable()
+                || !agreements.isCurrentPublicImage(mediaId, object.sha256())) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("规则图片不存在或已下线");
+        }
+        return readImageObject(object);
+    }
+
+    /** The caller has already authorized the read of the containing published revision. */
+    public String signArchivedAgreementImage(PublicId revisionId, PublicId mediaId,
+            com.feige.v2.platform.operation.AgreementStore agreements) {
+        var object = media.findById(mediaId).orElse(null);
+        if (object == null || !object.distributable() || !"AGREEMENT_IMAGE".equals(object.uploadPurpose())
+                || !agreements.isArchivedImage(revisionId, mediaId, object.sha256())) return null;
+        try {
+            return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object)).url();
+        } catch (BlobStorageGateway.StorageCapabilityException unavailable) {
+            return null;
+        }
+    }
+
+    private ImageContent readImageObject(MediaObject object) {
+        var type = MediaType.byMime(object.mimeType());
+        if (type == null || !type.isImage() || !policy.typeAllowed(type) || object.byteSize() <= 0
+                || object.byteSize() > policy.effectiveLimitFor(type)) {
+            throw ErrorCode.MEDIA_REJECTED.of("图片类型或大小不符合策略");
+        }
+        byte[] bytes;
+        try {
+            bytes = storage.readAll(object.objectKey(), object.byteSize());
+        } catch (BlobStorageGateway.StorageCapabilityException ex) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("对象存储未提供图片读取能力");
+        }
+        if (bytes.length != object.byteSize()) throw ErrorCode.INTERNAL_ERROR.of("图片读取不完整");
+        return new ImageContent(type.mime(), new java.io.ByteArrayInputStream(bytes), bytes.length);
+    }
+
+    private MediaObject requireReadableObject(PublicId mediaId, ViewerAccess viewer) {
         Objects.requireNonNull(viewer, "viewer");
         MediaObject object = require(mediaId);
         if (viewer.activeTenantId() != object.tenantId()) {
@@ -725,10 +827,14 @@ public final class MediaApplicationService {
             throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("媒体尚未通过审核，不可分发: " + mediaId);
         }
         boolean owner = viewer.actorId() != null && viewer.actorId().equals(object.ownerId());
-        if (!owner && !readableViaLinkedContent(object, viewer)) {
-            throw ErrorCode.CONTENT_VISIBILITY_DENIED.of("读者无权读取该媒体: " + mediaId);
+        var posts = media.linkedContentIds(mediaId);
+        var comments = media.linkedCommentIds(mediaId);
+        if (posts.isEmpty() && comments.isEmpty()) {
+            if (owner) return object;
+        } else if (authorizedForumLink(viewer, mediaId, posts, comments)) {
+            return object;
         }
-        return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
+        throw ErrorCode.CONTENT_VISIBILITY_DENIED.of("读者无权读取该媒体: " + mediaId);
     }
 
     /**
@@ -761,6 +867,34 @@ public final class MediaApplicationService {
     }
 
     /**
+     * 管理端素材批量预览签发（2026-11-20）：授权语义与 {@link #issueAdminPreviewUrl} 完全一致
+     * （本租户、APPROVED、未隔离、未删除——学生端属主/可见性语义不适用于管理台审核场景），
+     * 供审核队列缩略图一次一签：此前逐图 GET 一页最多 180 个请求。上限与 C 端批量同款
+     * （{@link #MAX_BATCH_DOWNLOAD_URLS}）。部分失败不拖垮整批，结构复用
+     * {@link #issueDownloadUrls} 的 issued/rejected 穷尽形状（不许静默丢失）。
+     */
+    public BatchDownloadUrls issueAdminPreviewUrls(ActiveTenant admin, List<PublicId> mediaIds) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(mediaIds, "mediaIds");
+        if (mediaIds.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("mediaIds 不能为空");
+        }
+        if (mediaIds.size() > MAX_BATCH_DOWNLOAD_URLS) {
+            throw ErrorCode.VALIDATION_FAILED.of("单次批量签发上限 " + MAX_BATCH_DOWNLOAD_URLS + " 条");
+        }
+        List<IssuedUrl> issued = new ArrayList<>(mediaIds.size());
+        List<RejectedMedia> rejected = new ArrayList<>();
+        for (PublicId mediaId : mediaIds) {
+            try {
+                issued.add(new IssuedUrl(mediaId, issueAdminPreviewUrl(admin, mediaId)));
+            } catch (V2Exception ex) {
+                rejected.add(new RejectedMedia(mediaId, ex.errorCode()));
+            }
+        }
+        return new BatchDownloadUrls(List.copyOf(issued), List.copyOf(rejected));
+    }
+
+    /**
      * 「这个媒体能否作为对外内容位（活动封面等）」的写入门禁：不看文件本身，只校验归属与审核态。
      *
      * <p>写路径必须在落库前调用：指向别校媒体 → {@code TENANT_MISMATCH}；已进回收 → {@code CONTENT_DELETED}；
@@ -774,7 +908,8 @@ public final class MediaApplicationService {
     private MediaObject requireAdminApprovedMediaObject(ActiveTenant admin, PublicId mediaId) {
         Objects.requireNonNull(admin, "admin");
         Objects.requireNonNull(mediaId, "mediaId");
-        MediaObject object = require(mediaId);
+        MediaObject object = media.findByIdForUpdate(mediaId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));
         admin.requireSameTenant(object.tenantId());
         if (object.deleted()) {
             throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
@@ -792,13 +927,23 @@ public final class MediaApplicationService {
      * 身份侧审计端口），这里是纯签发。
      */
     public AuditPreview issueAdminAuditUrl(ActiveTenant admin, PublicId mediaId) {
+        return issueAdminAuditUrl(admin, mediaId, null);
+    }
+
+    public AuditPreview issueAdminAuditUrl(ActiveTenant admin, PublicId mediaId, Instant retainedUntil) {
         MediaObject object = require(mediaId);
         admin.requireSameTenant(object.tenantId());
         if (object.deleted()) {
             throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
         }
+        Instant now = time.now();
+        if (retainedUntil != null && !now.isBefore(retainedUntil)) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已过保留期限");
+        }
+        Instant expiry = now.plus(policy.signedUrlTtl());
+        if (retainedUntil != null && retainedUntil.isBefore(expiry)) expiry = retainedUntil;
         return new AuditPreview(
-                storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object)),
+                storage.sign(object.objectKey(), expiry, aclVersion(object)),
                 object.moderationState());
     }
 
@@ -842,6 +987,7 @@ public final class MediaApplicationService {
                 issued.add(new IssuedUrl(mediaId, issueDownloadUrl(mediaId, viewer)));
             } catch (V2Exception ex) {
                 // 领域校验结论（租户不符/已删除/未过审/隔离/无可见性）→ 转 rejected 条目。
+                if (ex.errorCode().httpStatus() >= 500) throw ex;
                 rejected.add(new RejectedMedia(mediaId, ex.errorCode()));
             }
         }
@@ -871,23 +1017,56 @@ public final class MediaApplicationService {
     /** 批量取链上限：与契约 {@code mediaIds} 的 {@code maxItems} 同源，改一处要改两处。 */
     public static final int MAX_BATCH_DOWNLOAD_URLS = 50;
 
-    /** 挂载到内容后按内容策略判定：任一挂载内容对该读者可读即可读。 */
-    private boolean readableViaLinkedContent(MediaObject object, ViewerAccess viewer) {
-        List<PublicId> contentIds = media.linkedContentIds(object.id());
-        if (contentIds.isEmpty()) {
-            return false;
+    public interface ForumMediaAccess {
+        boolean readable(ViewerAccess viewer, PublicId mediaId, PublicId targetId, boolean comment);
+    }
+
+    private java.util.function.Consumer<ActiveTenant> forumUploadAccess;
+    public void setForumUploadAccess(java.util.function.Consumer<ActiveTenant> guard) {
+        forumUploadAccess = Objects.requireNonNull(guard);
+    }
+    private void checkForumUpload(ActiveTenant actor, String purpose) {
+        if (!"FORUM_IMAGE".equals(purpose)) return;
+        if (forumUploadAccess == null) throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("缺少论坛附件准入服务");
+        forumUploadAccess.accept(actor);
+    }
+
+    private static String uploadKey(long tenantId, String checksum, MediaType type, String purpose) {
+        String key = objectKeyOf(tenantId, checksum, type);
+        return purpose == null ? key : "uploads/" + purpose + "/" + key;
+    }
+
+    private ForumMediaAccess forumAccess;
+
+    public void setForumAccess(ForumMediaAccess forumAccess) {
+        this.forumAccess = Objects.requireNonNull(forumAccess);
+    }
+
+    private boolean authorizedForumLink(ViewerAccess viewer, PublicId mediaId, List<PublicId> posts, List<PublicId> comments) {
+        if (forumAccess == null) {
+            return access.decideBatch(viewer, posts).values().stream().anyMatch(AccessDecision::allowed);
         }
-        Map<PublicId, AccessDecision> decisions = access.decideBatch(viewer, contentIds);
-        return contentIds.stream()
-                .map(decisions::get)
-                .filter(Objects::nonNull)
-                .anyMatch(AccessDecision::allowed);
+        V2Exception restriction = null;
+        for (boolean comment : List.of(false, true)) {
+            for (var id : comment ? comments : posts) {
+                try {
+                    if (forumAccess.readable(viewer, mediaId, id, comment)) return true;
+                } catch (com.feige.v2.contracts.access.SchoolActionDenied denied) {
+                    restriction = denied;
+                } catch (V2Exception ex) {
+                    if (ex.errorCode().httpStatus() != 404 && ex.errorCode().httpStatus() != 403) throw ex;
+                }
+            }
+        }
+        if (restriction != null) throw restriction;
+        return false;
     }
 
     /** 内容上下文挂载媒体前的强校验：未通过审核的媒体不得出现在已发布内容里。 */
     public void assertAttachable(ActiveTenant tenant, PublicId mediaId) {
         Objects.requireNonNull(tenant, "tenant");
-        MediaObject object = require(mediaId);
+        MediaObject object = media.findByIdForUpdate(mediaId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));
         tenant.requireSameTenant(object.tenantId());
         if (object.deleted()) {
             throw ErrorCode.CONTENT_DELETED.of("媒体已删除，不能挂载: " + mediaId);
@@ -919,7 +1098,7 @@ public final class MediaApplicationService {
         MediaObject released = new MediaObject(object.id(), object.tenantId(), object.ownerId(), object.objectKey(),
                 object.mimeType(), object.byteSize(), object.sha256(), object.magicSniffed(),
                 MediaObject.PENDING, false, object.retentionUntil(), object.createdAt(), object.deletedAt(),
-                object.stripExif(), object.version() + 1);
+                object.stripExif(), object.uploadPurpose(), object.version() + 1);
         if (!media.update(released, object.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 复检并发冲突");
         }
@@ -930,10 +1109,21 @@ public final class MediaApplicationService {
     /** 逻辑删除：进入回收期，ACL 版本立即变化使既有签名失效。 */
     public MediaObject retire(ActiveTenant tenant, PublicId mediaId) {
         Objects.requireNonNull(tenant, "tenant");
-        MediaObject object = require(mediaId);
+        return unitOfWork.inTransaction(() -> retireInTransaction(tenant, mediaId));
+    }
+
+    private MediaObject retireInTransaction(ActiveTenant tenant, PublicId mediaId) {
+        MediaObject object = media.findByIdForUpdate(mediaId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));
         tenant.requireSameTenant(object.tenantId());
+        if (tenant.actorId() == null || !tenant.actorId().equals(object.ownerId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只有媒体所有者可以退休");
+        }
         if (object.deleted()) {
             return object;
+        }
+        if (media.hasLiveReferences(mediaId, null)) {
+            throw ErrorCode.CONFLICT.of("媒体仍被内容或证据引用，不能退休: " + mediaId);
         }
         Instant now = time.now();
         MediaObject deleted = object.markedDeleted(now, now.plus(policy.retentionPeriod()));
@@ -956,7 +1146,8 @@ public final class MediaApplicationService {
      * @return {@code true} = 本次删除让该媒体进入回收期；{@code false} = 一个字节都没动
      */
     public boolean retireAfterContentDeletion(long tenantId, PublicId mediaId, PublicId deletedContentId) {
-        MediaObject object = require(mediaId);
+        MediaObject object = media.findByIdForUpdate(mediaId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));
         if (object.tenantId() != tenantId) {
             throw ErrorCode.TENANT_MISMATCH.of("媒体不属于当前租户: " + mediaId);
         }
@@ -974,13 +1165,32 @@ public final class MediaApplicationService {
         return true;
     }
 
+    /** IM 到期销毁已清空消息关联后调用；仍被其他业务引用的媒体不能回收。 */
+    public boolean retireAfterMessageDestruction(long tenantId, PublicId mediaId) {
+        return unitOfWork.inTransaction(() -> retireAfterMessageDestructionInTransaction(tenantId, mediaId));
+    }
+
+    private boolean retireAfterMessageDestructionInTransaction(long tenantId, PublicId mediaId) {
+        MediaObject object = media.findByIdForUpdate(mediaId).orElse(null);
+        if (object == null) return false;
+        if (object.tenantId() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("媒体不属于当前租户: " + mediaId);
+        }
+        if (object.deleted() || media.hasLiveReferences(mediaId, null)) {
+            return false;
+        }
+        Instant now = time.now();
+        if (!media.update(object.markedDeleted(now, now), object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 并发变更，请重读");
+        }
+        return true;
+    }
+
     /**
      * 回收任务：物理删除已过回收期的对象（行 + bytes）。
      *
-     * <p>顺序是<b>先 purge 后删字节</b>，以 purge 的 CAS 结果做并发闸：purge 返回 0 = 另一副本
-     * 已回收同一对象，此时绝不能再去删同一 key 的字节（多副本下同一对象只删一次）。purge 赢了
-     * 之后存储删除失败，行已不在、字节成孤儿——只能 WARN 留痕，靠桶侧生命周期策略兜底清捞；
-     * 单项失败只跳过自己，不中断整轮回收。
+     * <p>先认领持久租约，再删字节，最后用令牌删除媒体行。失败时 key 留在库里，
+     * 租约过期后可重试；存储删除必须支持重复调用。
      *
      * @return 本轮物理删除数量
      */
@@ -988,21 +1198,30 @@ public final class MediaApplicationService {
         Instant now = time.now();
         int reclaimed = 0;
         for (MediaObject candidate : media.findReclaimable(now, limit)) {
-            if (!candidate.reclaimableAt(now)) {
-                continue;
-            }
-            if (media.purge(candidate.id(), now) <= 0) {
-                continue;
-            }
             try {
-                storage.delete(candidate.objectKey());
-                reclaimed++;
+                reclaimed += reclaimOne(candidate, now);
             } catch (RuntimeException ex) {
-                log.warn("媒体回收：存储删除失败，行已删、字节成孤儿 key={} mediaId={}",
+                log.warn("媒体回收：存储删除失败，保留行供租约到期后重试 key={} mediaId={}",
                         candidate.objectKey(), candidate.id(), ex);
             }
         }
         return reclaimed;
+    }
+
+    /** 直接回收本次消息销毁的附件，避免全局候选积压延迟删除。失败交由调用方重试。 */
+    public int reclaimRetired(PublicId mediaId) {
+        Objects.requireNonNull(mediaId, "mediaId");
+        Instant now = time.now();
+        return media.findById(mediaId).map(candidate -> reclaimOne(candidate, now)).orElse(0);
+    }
+
+    private int reclaimOne(MediaObject candidate, Instant now) {
+        if (!candidate.reclaimableAt(now)) return 0;
+        PublicId token = PublicId.random();
+        if (!media.claimDeletion(candidate.id(), now, now.plus(DELETE_LEASE), null, token)) return 0;
+        if (!media.linkedCommentIds(candidate.id()).isEmpty()) return 0;
+        storage.delete(candidate.objectKey());
+        return media.completeDeletion(candidate.id(), token, now, null) ? 1 : 0;
     }
 
     /**
@@ -1012,9 +1231,7 @@ public final class MediaApplicationService {
      * 即"从未走完登记→确认生命周期、也没进回收站"的悬空行。TTL 取回收期同源常量
      * （复用 {@code reclaimableAt} 的保留期口径），给正常上传留足确认窗口。
      *
-     * <p>与 {@link #reclaimExpired} 同一删除机制（purge 行 + storage.delete 字节）：
-     * 行级 CAS 保证多副本不重复删同一行；字节删除失败只记 WARN（行已删，字节由
-     * 对象存储生命周期策略兜底）。
+     * <p>与 {@link #reclaimExpired} 共用持久删除租约，存储失败时保留 key 以便重试。
      *
      * @return 本轮物理删除的孤儿行数
      */
@@ -1023,14 +1240,15 @@ public final class MediaApplicationService {
         Instant ttlBefore = now.minus(ORPHAN_TTL);
         int swept = 0;
         for (MediaObject candidate : media.findOrphaned(ttlBefore, limit)) {
-            if (media.purge(candidate.id(), now) <= 0) {
+            PublicId token = PublicId.random();
+            if (!media.claimDeletion(candidate.id(), now, now.plus(DELETE_LEASE), ttlBefore, token)) {
                 continue;
             }
             try {
                 storage.delete(candidate.objectKey());
-                swept++;
+                if (media.completeDeletion(candidate.id(), token, now, ttlBefore)) swept++;
             } catch (RuntimeException ex) {
-                log.warn("孤儿清扫：存储删除失败，行已删、字节成孤儿 key={} mediaId={}",
+                log.warn("孤儿清扫：存储删除失败，保留行供租约到期后重试 key={} mediaId={}",
                         candidate.objectKey(), candidate.id(), ex);
             }
         }
@@ -1043,6 +1261,7 @@ public final class MediaApplicationService {
      * 的行已无任何存活路径会再 complete。
      */
     private static final java.time.Duration ORPHAN_TTL = java.time.Duration.ofHours(24);
+    private static final java.time.Duration DELETE_LEASE = java.time.Duration.ofMinutes(5);
 
     public MediaObject require(PublicId mediaId) {
         return media.findById(mediaId)
@@ -1098,7 +1317,7 @@ public final class MediaApplicationService {
         return prefix;
     }
 
-    /** 内容寻址 key：同内容同租户复用同一 key；跨租户不复用（配额与审计不串线）。 */
+    /** 内容去重逻辑键；新物理对象键再附媒体 ID，避免旧删除请求触及新上传。 */
     static String objectKeyOf(long tenantId, String sha256, MediaType type) {
         return "t" + tenantId + "/" + sha256.substring(0, 2) + "/" + sha256.substring(2, 4) + "/"
                 + sha256 + "." + type.canonicalExtension();
@@ -1145,7 +1364,11 @@ public final class MediaApplicationService {
     }
 
     public record MediaUploadPreparation(PublicId ownerId, String fileName, String mimeType, long sizeBytes,
-                                         String checksumSha256, boolean stripExif) {
+                                         String checksumSha256, boolean stripExif, String uploadPurpose) {
+        public MediaUploadPreparation(PublicId ownerId, String fileName, String mimeType, long sizeBytes,
+                                      String checksumSha256, boolean stripExif) {
+            this(ownerId, fileName, mimeType, sizeBytes, checksumSha256, stripExif, null);
+        }
 
         /** 向后兼容构造：未声明用途的调用方默认不剥离（证件类/测试夹具）。 */
         public MediaUploadPreparation(PublicId ownerId, String fileName, String mimeType, long sizeBytes,

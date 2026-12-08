@@ -84,6 +84,14 @@ describe('applyOverlayToNode · visibleWhen 语义', () => {
     expect(out).toBe(hidden)
   })
 
+  it('$item. 条件在 overlay 阶段不求值，交给循环条目作用域', () => {
+    const card = node({
+      id: 'card', props: {}, visibleWhen: { fieldPath: '$item.state', operator: 'eq', value: 'OPEN' },
+    })
+    const out = applyOverlayToNode(card, overlaysOf({ card: { state: 'CLOSED' } }))
+    expect(out).not.toBeNull()
+  })
+
   it('有 overlay 且条件不成立 ⇒ 剔除该节点连同子树', () => {
     const child = node({ id: 'child' })
     const card = node({

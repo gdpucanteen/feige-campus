@@ -48,8 +48,16 @@ describe('LowcodeSwitchRow', () => {
     const style = wrapper.attributes('style') ?? ''
     expect(style).toContain('background-color: rgb(16, 24, 32)')
     // rpx 不是 jsdom 可识别的 CSS 单位，border 简写会被丢弃；真机由 Taro 转换后生效，这里只钉颜色来源。
-    expect(style).toContain('border-radius: 16rpx')
+    expect(style).toContain('border-radius: calc(16 * var(--feige-rpx))')
     expect(style).toContain('color: rgb(0, 255, 0)')
     expect(wrapper.find('.lowcode-switch-row__track').attributes('style')).toContain('background-color: rgb(0, 0, 255)')
+  })
+
+  it('开启态滑块位移不超过轨道内宽，避免右缘越界导致整页横向溢出', () => {
+    const wrapper = mount(LowcodeSwitchRow, { props: { label: '展示收藏', value: true } })
+    const knob = wrapper.find('.lowcode-switch-row__knob')
+    // 轨道 76 - 滑块 36 - 左右各 4 = 32rpx；写成 36 时 768 宽实测溢出 2px。
+    expect(knob.attributes('style')).toContain('translateX(calc(32 * var(--feige-rpx)))')
+    expect(knob.attributes('style')).not.toContain('translateX(calc(36 * var(--feige-rpx)))')
   })
 })

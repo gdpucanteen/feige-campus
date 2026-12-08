@@ -12,6 +12,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed } from 'vue'
 
 /**
@@ -51,7 +52,7 @@ const rootStyle = computed(() => {
 /** 字号/颜色作用到每个块，覆盖 .lowcode-rich-text__* 的默认值。 */
 const blockStyle = computed(() => {
   const style: Record<string, string> = {}
-  if (props.fontSize !== undefined) style['font-size'] = `calc(${props.fontSize}rpx * var(--feige-font-scale, 1))`
+  if (props.fontSize !== undefined) style['font-size'] = `calc(${rpxLength(props.fontSize)} * var(--feige-font-scale, 1))`
   if (props.textColor) style.color = props.textColor
   return style
 })

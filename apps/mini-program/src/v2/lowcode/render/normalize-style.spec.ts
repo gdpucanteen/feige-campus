@@ -23,13 +23,13 @@ describe('normalizeLowcodeStyle', () => {
       { width: 200, height: '50%' } as unknown as LowcodeStyle,
       THEME,
     )
-    expect(style).toMatchObject({ width: '200rpx', height: '50%' })
+    expect(style).toMatchObject({ width: 'calc(200 * var(--feige-rpx))', height: '50%' })
     expect(issues).toEqual([])
   })
 
   it('left/top 出现即注入绝对定位', () => {
     const { style } = normalizeLowcodeStyle({ left: 12 } as unknown as LowcodeStyle, THEME)
-    expect(style).toMatchObject({ left: '12rpx', position: 'absolute' })
+    expect(style).toMatchObject({ left: 'calc(12 * var(--feige-rpx))', position: 'absolute' })
   })
 
   it('padding/margin 简写按 length 对象输出', () => {
@@ -37,8 +37,8 @@ describe('normalizeLowcodeStyle', () => {
       { padding: { value: 24, unit: 'rpx' }, margin: { value: 12, unit: 'rpx' } } as unknown as LowcodeStyle,
       THEME,
     )
-    expect(style.padding).toBe('24rpx')
-    expect(style.margin).toBe('12rpx')
+    expect(style.padding).toBe('calc(24 * var(--feige-rpx))')
+    expect(style.margin).toBe('calc(12 * var(--feige-rpx))')
   })
 
   it('token 解析：命中取主题值；未定义 token 丢弃属性并产 issue（失败可见）', () => {
@@ -53,7 +53,7 @@ describe('normalizeLowcodeStyle', () => {
 
   it('fontSize 双通道同源：calc(Nrpx * var(--feige-font-scale, 1))（与组件内算式一致）', () => {
     const { style } = normalizeLowcodeStyle({ fontSize: 28 } as unknown as LowcodeStyle, THEME)
-    expect(style['font-size']).toBe('calc(28rpx * var(--feige-font-scale, 1))')
+    expect(style['font-size']).toBe('calc(28 * var(--feige-rpx) * var(--feige-font-scale, 1))')
   })
 
   it('fontWeight/textAlign 直传；borderRadius 转 rpx', () => {
@@ -63,7 +63,7 @@ describe('normalizeLowcodeStyle', () => {
     )
     expect(style['font-weight']).toBe(700)
     expect(style['text-align']).toBe('center')
-    expect(style['border-radius']).toBe('12rpx')
+    expect(style['border-radius']).toBe('calc(12 * var(--feige-rpx))')
   })
 
   it('borderWidth+borderColor 组合为 border 简写；缺 borderColor 产 issue；只有 borderColor 走 border-color', () => {
@@ -71,7 +71,7 @@ describe('normalizeLowcodeStyle', () => {
       { borderWidth: 1, borderColor: 'token:primary' } as unknown as LowcodeStyle,
       THEME,
     )
-    expect(full.style.border).toBe('1rpx solid #1677ff')
+    expect(full.style.border).toBe('calc(1 * var(--feige-rpx)) solid #1677ff')
 
     const missingColor = normalizeLowcodeStyle({ borderWidth: 1 } as unknown as LowcodeStyle, THEME)
     expect(missingColor.style.border).toBeUndefined()
@@ -91,8 +91,8 @@ describe('normalizeLowcodeStyle', () => {
       borderTopWidth: 0,
     } as unknown as LowcodeStyle, THEME)
     expect(hairline.issues).toEqual([])
-    expect(hairline.style.border).toBe('1rpx solid #000000')
-    expect(hairline.style['border-bottom']).toBe('1rpx solid #1677ff')
+    expect(hairline.style.border).toBe('calc(1 * var(--feige-rpx)) solid #000000')
+    expect(hairline.style['border-bottom']).toBe('calc(1 * var(--feige-rpx)) solid #1677ff')
     expect(hairline.style['border-top-width']).toBe('0')
     expect(hairline.style['border-top-style']).toBe('none')
 
@@ -101,7 +101,7 @@ describe('normalizeLowcodeStyle', () => {
       borderColor: '#333333',
       borderStyle: 'dotted',
     } as unknown as LowcodeStyle, THEME)
-    expect(dotted.style.border).toBe('2rpx dotted #333333')
+    expect(dotted.style.border).toBe('calc(2 * var(--feige-rpx)) dotted #333333')
 
     const colorOnly = normalizeLowcodeStyle({
       borderRightColor: 'token:warning',
@@ -109,7 +109,7 @@ describe('normalizeLowcodeStyle', () => {
       borderColor: '#444444',
     } as unknown as LowcodeStyle, THEME)
     expect(colorOnly.issues).toEqual([])
-    expect(colorOnly.style['border-left']).toBe('3rpx solid #444444')
+    expect(colorOnly.style['border-left']).toBe('calc(3 * var(--feige-rpx)) solid #444444')
     expect(colorOnly.style['border-right-color']).toBe('#d48806')
   })
 
@@ -142,14 +142,14 @@ describe('normalizeLowcodeStyle', () => {
       paddingLeft: { value: 16, unit: 'rpx' },
     }, THEME)
     expect(issues).toEqual([])
-    expect(style['margin-top']).toBe('16rpx')
+    expect(style['margin-top']).toBe('calc(16 * var(--feige-rpx))')
     expect(style['margin-right']).toBe('8px')
-    expect(style['margin-bottom']).toBe('24rpx')
+    expect(style['margin-bottom']).toBe('calc(24 * var(--feige-rpx))')
     expect(style['margin-left']).toBe('50%')
-    expect(style['padding-top']).toBe('10rpx')
-    expect(style['padding-right']).toBe('12rpx')
-    expect(style['padding-bottom']).toBe('14rpx')
-    expect(style['padding-left']).toBe('16rpx')
+    expect(style['padding-top']).toBe('calc(10 * var(--feige-rpx))')
+    expect(style['padding-right']).toBe('calc(12 * var(--feige-rpx))')
+    expect(style['padding-bottom']).toBe('calc(14 * var(--feige-rpx))')
+    expect(style['padding-left']).toBe('calc(16 * var(--feige-rpx))')
   })
 
   it('简写与单向共存：单向后写、CSS 级联逐向覆盖简写', () => {
@@ -157,8 +157,8 @@ describe('normalizeLowcodeStyle', () => {
       margin: { value: 10, unit: 'rpx' },
       marginTop: { value: 40, unit: 'rpx' },
     }, THEME)
-    expect(style.margin).toBe('10rpx')
-    expect(style['margin-top']).toBe('40rpx')
+    expect(style.margin).toBe('calc(10 * var(--feige-rpx))')
+    expect(style['margin-top']).toBe('calc(40 * var(--feige-rpx))')
   })
 
   it('四角独立圆角：tl/tr/bl/br 各自转 rpx，与简写共存时逐角覆盖', () => {
@@ -170,11 +170,11 @@ describe('normalizeLowcodeStyle', () => {
       borderBottomRightRadius: 24,
     }, THEME)
     expect(issues).toEqual([])
-    expect(style['border-radius']).toBe('8rpx')
-    expect(style['border-top-left-radius']).toBe('20rpx')
-    expect(style['border-top-right-radius']).toBe('16rpx')
-    expect(style['border-bottom-left-radius']).toBe('12rpx')
-    expect(style['border-bottom-right-radius']).toBe('24rpx')
+    expect(style['border-radius']).toBe('calc(8 * var(--feige-rpx))')
+    expect(style['border-top-left-radius']).toBe('calc(20 * var(--feige-rpx))')
+    expect(style['border-top-right-radius']).toBe('calc(16 * var(--feige-rpx))')
+    expect(style['border-bottom-left-radius']).toBe('calc(12 * var(--feige-rpx))')
+    expect(style['border-bottom-right-radius']).toBe('calc(24 * var(--feige-rpx))')
   })
 
   it('字体三键：lineHeight 无单位倍数、letterSpacing rpx、fontFamily 直传', () => {
@@ -185,7 +185,25 @@ describe('normalizeLowcodeStyle', () => {
     }, THEME)
     expect(issues).toEqual([])
     expect(style['line-height']).toBe('1.5')
-    expect(style['letter-spacing']).toBe('2rpx')
+    expect(style['letter-spacing']).toBe('calc(2 * var(--feige-rpx))')
     expect(style['font-family']).toBe('PingFang SC')
+  })
+
+  it('weapp 端保留原生 rpx，H5 端用 --feige-rpx 变量（避免 style 属性整条失效）', () => {
+    const prev = process.env.TARO_ENV
+    try {
+      process.env.TARO_ENV = 'weapp'
+      const weapp = normalizeLowcodeStyle({ width: 120, fontSize: 28 } as unknown as LowcodeStyle, THEME)
+      expect(weapp.style.width).toBe('120rpx')
+      expect(weapp.style['font-size']).toBe('calc(28rpx * var(--feige-font-scale, 1))')
+
+      process.env.TARO_ENV = 'h5'
+      const h5 = normalizeLowcodeStyle({ width: 120, fontSize: 28 } as unknown as LowcodeStyle, THEME)
+      expect(h5.style.width).toBe('calc(120 * var(--feige-rpx))')
+      expect(h5.style['font-size']).toBe('calc(28 * var(--feige-rpx) * var(--feige-font-scale, 1))')
+    } finally {
+      if (prev === undefined) delete process.env.TARO_ENV
+      else process.env.TARO_ENV = prev
+    }
   })
 })

@@ -301,6 +301,12 @@ services:
     environment:
       MINIO_ROOT_USER: ${OSS_ACCESS_KEY:?启用 storage profile 必须配置 OSS_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${OSS_SECRET_KEY:?启用 storage profile 必须配置 OSS_SECRET_KEY}
+      # 让 Prometheus 免凭据抓 /minio/v2/metrics/cluster：运营概况的「图片存储总容量 /
+      # 多少天写满」靠这些聚合指标自动探测，运营无需手填 OSS_CAPACITY_BYTES。
+      # 该端点只暴露容量、对象数、请求计数等聚合值，不含对象内容与对象键。
+      # 9000 已映射到宿主机（预签名 PUT 需要），若宿主机不可信请改回默认 jwt 模式，
+      # 并把 OSS_CAPACITY_BYTES 显式配成套餐容量。
+      MINIO_PROMETHEUS_AUTH_TYPE: "public"
     volumes:
       - v2_minio_data:/data
     ports:
@@ -428,6 +434,10 @@ services:
       OSS_BUCKET: ${OSS_BUCKET:-feige-v2-media}
       OSS_ACCESS_KEY: ${OSS_ACCESS_KEY:-}
       OSS_SECRET_KEY: ${OSS_SECRET_KEY:-}
+      # 运营概况：存储容量分母 + 集群读数来源（留空 = 未接入，面板显示"未配置"而不是 0）
+      OSS_CAPACITY_BYTES: ${OSS_CAPACITY_BYTES:-0}
+      # compose 内 Prometheus 恒在同一张网里：默认直连，留空（显式空串）才是"未接入"
+      PROMETHEUS_URL: ${PROMETHEUS_URL-http://prometheus:9090}
       VIRUS_SCAN_ENABLED: ${VIRUS_SCAN_ENABLED:-false}
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
       CLAMAV_PORT: ${CLAMAV_PORT:-3310}
@@ -584,7 +594,12 @@ services:
   # 存在 → 放行 POST/PUT/PATCH/DELETE；不存在 → 返回 503 + 业务码 10007 WRITE_FROZEN。
   # 读请求（GET/HEAD）在任何闸门状态下都不受影响，切换窗口内仍可查账。
   nginx:
-    image: nginx:1.28-alpine
+    # 官方镜像不带 br；本目录 Dockerfile 从 nginx 1.28.3 源码编译 ngx_brotli 动态模块。
+    # 写死 tag 而不是 latest，避免源码版本与运行二进制不一致。
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    image: feige-v2-nginx-brotli:1.28
     container_name: feige-v2-nginx
     restart: unless-stopped
     depends_on:
@@ -602,6 +617,9 @@ services:
       # H5 产物：build:h5 后挂载进 H5 站点根（mini-h5.conf）。weapp/h5 共用 outputRoot=dist，
       # 部署脚本必须保证最后一次构建是 build:h5（CI 门禁断言 index.html 存在）。
       - ../apps/mini-program/dist:/usr/share/nginx/html/mini:ro
+      # 管理后台 staging 预览（conf.d/admin-preview.conf，Host=admin.localhost:8080）：
+      # 最后一次构建必须是 `pnpm --filter @feige/admin build`；生产不走这套静态挂载。
+      - ../apps/admin/dist:/usr/share/nginx/html/admin:ro
       # 闸门目录必须可写：停写/开写由 scripts/v2/blue-green-deploy.ps1 删除或创建文件完成
       - ./nginx/gate:/etc/nginx/gate
       - ./nginx/ssl:/etc/nginx/ssl:ro

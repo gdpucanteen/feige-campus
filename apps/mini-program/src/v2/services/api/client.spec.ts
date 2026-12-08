@@ -9,6 +9,7 @@ import {
   V2ApiError,
   createMemoryTokenStore,
   createTaroTokenStore,
+  currentIdentityGeneration,
   createV2Client,
   generateIdempotencyKey,
   normalizePage,
@@ -114,6 +115,26 @@ function header(request: TransportRequest, name: string): string | undefined {
 }
 
 describe('协议头与请求面', () => {
+  it.each(['临期', '401'])('绑定会话的写请求在%s刷新期间换号时停止，保留新登录态', async flow => {
+    const old = jwt('one'), next = jwt('two', 'b')
+    const tokens = createMemoryTokenStore({ access: old, refresh: 'old-refresh' })
+    tokens.saveTokens({ accessToken: old, refreshToken: 'old-refresh', expiresInSeconds: flow === '临期' ? 1 : 7200, tokenType: 'Bearer' })
+    let release!: (response: TransportResponse) => void
+    const transport = vi.fn((req: TransportRequest) => req.url.endsWith('/refresh')
+      ? new Promise<TransportResponse>(resolve => { release = resolve }) : Promise.resolve(json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', httpStatus: 401 }))))
+    const client = createV2Client({ baseUrl: 'http://api.test', clientVersion: '2.0.1', tokens, transport })
+    const request = client.post('/api/v2/media', {}, { assertCurrent: () => {
+      if (tokens.getAccessToken() !== old) throw new Error('session changed')
+    } })
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    tokens.saveTokens({ accessToken: next, refreshToken: 'new-refresh', expiresInSeconds: 7200, tokenType: 'Bearer' })
+    release(json(200, { accessToken: old, refreshToken: 'rotated-old', tokenType: 'Bearer', expiresInSeconds: 7200 }))
+    await expect(request).rejects.toThrow('session changed')
+    expect(tokens.getAccessToken()).toBe(next)
+    const writes = transport.mock.calls.map(([req]) => req).filter(req => req.url.endsWith('/media'))
+    expect(writes.map(req => req.headers.Authorization)).toEqual(flow === '临期' ? [] : [`Bearer ${old}`])
+  })
+
   it('V2 路径前缀、X-Client-Version 与 Bearer 头齐备', async () => {
     const state = harness(() => json(200, { accountId: 'w-1', currency: 'CNY', availableAmountMinor: 0, frozenAmountMinor: 0, state: 'ACTIVE', updatedAt: '2026-01-01T00:00:00Z' }))
     const { client } = makeClient(state)
@@ -142,6 +163,20 @@ describe('协议头与请求面', () => {
     await expect(client.get('/api/v2/feed', { school_id: 3 })).rejects.toThrow(/school_id/)
     await expect(client.post('/api/v2/contents', { body: 'draft', targetSchoolId: 3 }))
       .rejects.toThrow(/targetSchoolId/)
+    expect(state.requests).toHaveLength(0)
+  })
+
+  it('请求体或参数带契约禁用的页码分页字段（page/pageNum/pageSize/offset 变体）直接拒绝', async () => {
+    const state = harness(() => json(200, {}))
+    const { client } = makeClient(state)
+    // 查询参数侧：V2 只支持游标分页（cursor/limit）
+    await expect(client.get('/api/v2/feed', { pageNum: 2, limit: 20 })).rejects.toThrow(/pageNum/)
+    await expect(client.get('/api/v2/feed', { offset: 60 })).rejects.toThrow(/offset/)
+    // 请求体侧：嵌套对象/数组同样下钻拦截
+    await expect(client.post('/api/v2/contents', { body: 'draft', pageSize: 10 }))
+      .rejects.toThrow(/pageSize/)
+    await expect(client.post('/api/v2/contents', { items: [{ page: 3 }] }))
+      .rejects.toThrow(/page/)
     expect(state.requests).toHaveLength(0)
   })
 
@@ -291,6 +326,37 @@ describe('401 单飞刷新队列', () => {
     expect(tokens.getAccessToken()).toBeNull()
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
     expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
+  })
+
+  it.each([429, 500])('refresh 收到 HTTP %s 不清会话：保留令牌、不上报会话失效', async (status) => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => (request.url === REFRESH_URL
+      ? json(status, envelope({ code: status === 429 ? 'RATE_LIMITED' : 'INTERNAL_ERROR', httpStatus: status, retryable: true }))
+      : json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'still-valid-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.0.1', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ httpStatus: status })
+    expect(tokens.getAccessToken()).toBe(jwt('tenant-a'))
+    expect(tokens.getRefreshToken()).toBe('still-valid-refresh-token')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
+  })
+
+  it('refresh 返回非会话裁决的 401 不清会话', async () => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => (request.url === REFRESH_URL
+      ? json(401, envelope({ code: 'AUTH_MFA_INVALID', number: 20_007, httpStatus: 401, retryable: false }))
+      : json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'still-valid-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.0.1', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ code: 'AUTH_MFA_INVALID' })
+    expect(tokens.getAccessToken()).toBe(jwt('tenant-a'))
+    expect(tokens.getRefreshToken()).toBe('still-valid-refresh-token')
+    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('刷新请求传输层失败（弱网/超时）不清会话：NetworkError 上抛、令牌原样保留、不回调 onUnauthorized', async () => {
@@ -464,10 +530,21 @@ describe('426 强更', () => {
 })
 
 describe('缓存隔离与请求去重', () => {
+  it.each(['contents', 'feed', 'topics', 'boards', 'search/hot', 'users', 'users/u/profile', 'media/m/download-url'])(
+    '%s 的第二次读取在原会话仍须确认当前学校准入', async path => {
+      const state = harness((_request, nth) => nth === 1 ? json(200, { value: 'old' })
+        : json(403, envelope({ code: 'SCHOOL_ACTION_DENIED', number: 30007, httpStatus: 403, retryable: false })))
+      const { client } = makeClient(state)
+      const url = '/api/v2/' + path
+      expect(await client.get(url)).toEqual({ value: 'old' })
+      await expect(client.get(url)).rejects.toMatchObject({ code: 'SCHOOL_ACTION_DENIED' })
+      expect(state.requests).toHaveLength(2)
+    })
+
   it('并发相同 GET 合并为一次传输', async () => {
     const state = harness(() => json(200, page([{ id: 'c-1' }], null, false)))
     const { client } = makeClient(state)
-    const [first, second] = await Promise.all([client.get('/api/v2/contents'), client.get('/api/v2/contents')])
+    const [first, second] = await Promise.all([client.get('/api/v2/campuses'), client.get('/api/v2/campuses')])
     expect(state.requests).toHaveLength(1)
     expect(first).toBe(second)
   })
@@ -482,13 +559,13 @@ describe('缓存隔离与请求去重', () => {
       tokens: store,
       sleep: async () => undefined,
     })
-    await client.get('/api/v2/feed')
-    await client.get('/api/v2/feed')
+    await client.get('/api/v2/campuses')
+    await client.get('/api/v2/campuses')
     expect(state.requests).toHaveLength(1)
     store.saveTokens({ accessToken: jwt('tenant-b', 'b'), refreshToken: 'r2', tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-b' })
-    await client.get('/api/v2/feed')
+    await client.get('/api/v2/campuses')
     expect(state.requests).toHaveLength(2)
-    expect(state.requests[1].url).toContain('/api/v2/feed')
+    expect(state.requests[1].url).toContain('/api/v2/campuses')
   })
 
   it('实时端点不缓存：通知与评论每次回源', async () => {
@@ -496,6 +573,19 @@ describe('缓存隔离与请求去重', () => {
     const { client } = makeClient(state)
     await client.get('/api/v2/notifications')
     await client.get('/api/v2/notifications')
+    expect(state.requests).toHaveLength(2)
+  })
+
+  it('有效动作端点不缓存：同一会话下每次读取都能看到最新处分/策略判定', async () => {
+    let policyVersion = 1
+    const state = harness(() => json(200, { tenantId: 'school-a', policyVersion: policyVersion++, actions: [] }))
+    const { client } = makeClient(state)
+
+    const before = await client.get<{ policyVersion: number }>('/api/v2/auth/me/effective-actions')
+    const after = await client.get<{ policyVersion: number }>('/api/v2/auth/me/effective-actions')
+
+    expect(before.policyVersion).toBe(1)
+    expect(after.policyVersion).toBe(2)
     expect(state.requests).toHaveLength(2)
   })
 
@@ -568,11 +658,11 @@ describe('列表读缓存失效（P2-8）', () => {
       ? json(200, page([{ id: 'c-1' }], null, false))
       : json(201, { id: 'c-9' })))
     const { client } = makeClient(state)
-    await client.get('/api/v2/feed', { limit: 10 })
-    await client.get('/api/v2/feed', { limit: 10 })
+    await client.get('/api/v2/campuses', { limit: 10 })
+    await client.get('/api/v2/campuses', { limit: 10 })
     expect(state.requests).toHaveLength(1)
     await client.post('/api/v2/contents', { title: 'x' })
-    await client.get('/api/v2/feed', { limit: 10 })
+    await client.get('/api/v2/campuses', { limit: 10 })
     expect(state.requests.filter((request) => request.method === 'GET')).toHaveLength(2)
   })
 
@@ -580,11 +670,11 @@ describe('列表读缓存失效（P2-8）', () => {
     const state = harness(() => json(200, page([{ id: 'c-1' }], null, false)))
     const { client } = makeClient(state)
     // 默认：首页命中缓存，第二次新建翻页器不再打网络
-    await client.pager<{ id: string }>('/api/v2/feed', { limit: 10 }).next()
-    await client.pager<{ id: string }>('/api/v2/feed', { limit: 10 }).next()
+    await client.pager<{ id: string }>('/api/v2/campuses', { limit: 10 }).next()
+    await client.pager<{ id: string }>('/api/v2/campuses', { limit: 10 }).next()
     expect(state.requests).toHaveLength(1)
     // 显式 skipCache：首页强制回源（下拉刷新语义，此前被无条件覆盖而失效）
-    await client.pager<{ id: string }>('/api/v2/feed', { limit: 10 }, { skipCache: true }).next()
+    await client.pager<{ id: string }>('/api/v2/campuses', { limit: 10 }, { skipCache: true }).next()
     expect(state.requests).toHaveLength(2)
   })
 
@@ -664,8 +754,10 @@ describe('Taro 存储与传输适配', () => {
 describe('死会话原地恢复（登录优化批次）', () => {
   it('refresh 判死 → 无感重登成功 → 原地重放成功，不触发 unauthorizedHandler', async () => {
     const state = harness((request, nth) => {
-      // refresh 端点返回坏载荷 → doRefresh 判 dead（业务请求自身先 401 EXPIRED）
-      if (request.url.includes('/auth/refresh')) return json(200, { broken: true })
+      // 只有服务端明确裁决 refresh token 已死才触发恢复；坏载荷不等于会话已死。
+      if (request.url.includes('/auth/refresh')) {
+        return json(401, envelope({ code: 'AUTH_REFRESH_REPLAY', httpStatus: 401, retryable: false }))
+      }
       if (nth === 1) return json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', httpStatus: 401 }))
       return json(200, { ok: true })
     })
@@ -739,4 +831,56 @@ describe('死会话原地恢复（登录优化批次）', () => {
     expect(recovery).not.toHaveBeenCalled()
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
+})
+
+describe('HTML 解析期 API 预取消费', () => {
+  afterEach(() => {
+    delete (window as unknown as { __feigeApiPrefetch?: unknown }).__feigeApiPrefetch
+  })
+
+  function prefetch(path: string, value: unknown) {
+    const map = ((window as unknown as { __feigeApiPrefetch?: Record<string, Promise<unknown>> }).__feigeApiPrefetch ??= {})
+    map[path] = Promise.resolve(value)
+  }
+
+  it('命中预取时不再发网络请求，并保留同一 promise 供同页第二次读取', async () => {
+    const state = harness(() => json(200, { data: { stale: true } }))
+    const { client } = makeClient(state)
+    const payload = { data: { items: [{ key: 'home' }] } }
+    prefetch('/api/v2/nav-config', payload)
+    await expect(client.get('/api/v2/nav-config')).resolves.toEqual(payload)
+    await expect(client.get('/api/v2/nav-config')).resolves.toEqual(payload)
+    expect(state.requests).toHaveLength(0)
+  })
+
+  it('预取失败（null）时回退正常请求链路', async () => {
+    const state = harness(() => json(200, { data: { ok: true } }))
+    const { client } = makeClient(state)
+    prefetch('/api/v2/nav-config', null)
+    await expect(client.get('/api/v2/nav-config')).resolves.toEqual({ data: { ok: true } })
+    expect(state.requests).toHaveLength(1)
+  })
+
+  it('带 query 的预取按 path+query 精确命中，不串到无 query 请求', async () => {
+    const state = harness(() => json(200, { data: { fresh: true } }))
+    const { client } = makeClient(state)
+    prefetch('/api/v2/notifications?limit=1', { data: { unreadCount: 0 } })
+    await expect(client.get('/api/v2/notifications', { limit: 1 })).resolves.toEqual({ data: { unreadCount: 0 } })
+    await expect(client.get('/api/v2/notifications')).resolves.toEqual({ data: { fresh: true } })
+    expect(state.requests).toHaveLength(1)
+  })
+})
+
+
+it('登录与退出推进支付代次，令牌续期保留代次', () => {
+  const store = createTaroTokenStore()
+  const generation = currentIdentityGeneration()
+  const tokens = { accessToken: 'access', refreshToken: 'refresh', tokenType: 'Bearer' as const, expiresInSeconds: 60 }
+  store.saveTokens(tokens)
+  expect(currentIdentityGeneration()).toBe(generation + 1)
+  store.saveTokens({ ...tokens, accessToken: 'rotated' }, 'refresh')
+  expect(currentIdentityGeneration()).toBe(generation + 1)
+  store.clear()
+  store.saveTokens(tokens)
+  expect(currentIdentityGeneration()).toBe(generation + 3)
 })

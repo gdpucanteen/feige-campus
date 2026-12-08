@@ -43,6 +43,9 @@ export const SKIN_PAGES: SkinPageEntry[] = [
   { key: 'payments', label: '支付记录', group: '交易与履约', route: '/v2/pages-trade/payments/index' },
   { key: 'payments-detail', label: '支付退款详情', group: '交易与履约', route: '/v2/pages-trade/payments-detail/index' },
   { key: 'secondhand-order', label: '二手订单', group: '交易与履约', route: '/v2/pages-trade/secondhand-order/index' },
+  { key: 'secondhand-campaign', label: '二手专题', group: '交易与履约', route: '/v2/pages-trade/secondhand-campaign/index' },
+  { key: 'legacy-comments', label: '历史留言管理', group: '交易与履约', route: '/v2/pages-trade/legacy-comments/index' },
+  { key: 'legacy-forum-comments', label: '历史论坛评论管理', group: '交易与履约', route: '/v2/pages-trade/legacy-forum-comments/index' },
   { key: 'offers', label: '二手议价', group: '交易与履约', route: '/v2/pages-trade/offers/index' },
   { key: 'listing-publish', label: '发布闲置', group: '交易与履约', route: '/v2/pages-trade/listing-publish/index' },
   { key: 'errand-order', label: '跑腿订单', group: '交易与履约', route: '/v2/pages-trade/errand-order/index' },
@@ -66,6 +69,7 @@ export const SKIN_PAGES: SkinPageEntry[] = [
   { key: 'help', label: '帮助与客服', group: '校园服务', route: '/v2/pages/help/index' },
   { key: 'reports', label: '我的举报', group: '校园服务', route: '/v2/pages/reports/index' },
   { key: 'appeal', label: '账号申诉', group: '校园服务', route: '/v2/pages/appeal/index' },
+  { key: 'sanctions', label: '处罚与违规记录', group: '校园服务', route: '/v2/pages/sanctions/index' },
   { key: 'agreement', label: '协议与政策', group: '校园服务', route: '/v2/pages/agreement/index' },
 
   { key: 'profile', label: '我的（个人中心）', group: '账号与设置', route: '/v2/pages/profile/index' },

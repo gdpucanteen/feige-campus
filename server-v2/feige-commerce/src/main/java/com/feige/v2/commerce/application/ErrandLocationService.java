@@ -156,11 +156,34 @@ public class ErrandLocationService {
      * <p>与放弃接单的 {@link #discardForReleasedOrder} 不同：交接不是作废履约，新骑手继承订单的全部
      * 履约事实（同意、首末点、保留期），只是上报人变了。行不在（旧骑手从未登记同意）即无事发生。
      */
-    public void transferRider(long tenantId, PublicId orderId, PublicId newRiderId) {
+    public void transferRider(long tenantId, PublicId orderId, PublicId newRiderId,
+                              ErrandOrder.LocationConsent consent) {
         Objects.requireNonNull(newRiderId, "newRiderId");
-        locations.find(tenantId, orderId).ifPresent(track -> Invariant.check(
-                locations.transferRider(track.withRider(newRiderId, track.version() + 1), track.version()),
-                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "定位轨迹已被并发修改，请重试"));
+        Objects.requireNonNull(consent, "consent");
+        Instant retention = time.now().plusSeconds(Duration.ofDays(thresholds.retentionDays()).toSeconds());
+        Point firstPoint = validatePoint(consent.latitude(), consent.longitude(), consent.accuracyMeters(),
+                consent.capturedAt());
+        Optional<ErrandLocationTrack> existing = locations.find(tenantId, orderId);
+        if (existing.isEmpty()) {
+            Invariant.check(locations.insert(ErrandLocationTrack.begin(orderId, tenantId, newRiderId,
+                            consent.consentVersion(), consent.consentTextVersion(), consent.consentedAt(),
+                            firstPoint, retention)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "交接定位授权写入冲突，请重试");
+            return;
+        }
+        existing.ifPresent(track -> {
+            Invariant.check(consent.consentedAt().isAfter(track.consentedAt()),
+                    ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED, "承接骑手必须在本次交接中独立授权定位");
+            ErrandLocationTrack next = track.withHandoffConsent(newRiderId, consent.consentVersion(),
+                    consent.consentTextVersion(), consent.consentedAt(), firstPoint, track.version() + 1);
+            Invariant.check(locations.transferRider(next, track.version()),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "定位轨迹已被并发修改，请重试");
+        });
+    }
+
+    /** 当前骑手定位时段仅供交接服务在事务内封存到交接事实表。 */
+    public Optional<ErrandLocationTrack> currentTrackForHandoff(long tenantId, PublicId orderId) {
+        return locations.find(tenantId, orderId);
     }
 
     /**
@@ -240,7 +263,13 @@ public class ErrandLocationService {
                 || (order.riderId() != null && order.riderId().equals(viewer.actorId()));
         Invariant.check(participant || viewer.role().administrative(), ErrorCode.ACCESS_DENIED,
                 "只有订单参与方可以查看定位摘要");
+        return authorizedSummary(tenantId, orderId);
+    }
+
+    /** 管理端先核订单归属与定位读取权限，再读取订单同意事实。 */
+    public LocationSummary authorizedSummary(long tenantId, PublicId orderId) {
         return locations.find(tenantId, orderId)
+                .map(track -> time.now().isBefore(track.retentionExpiresAt()) ? track : track.anonymized(track.version()))
                 .map(track -> new LocationSummary(track.status().name(), track.anomalyReason(),
                         display(track.lastPoint()), displayLng(track.lastPoint()), track.lastReportAt(),
                         track.firstPoint() == null ? null : track.firstPoint().capturedAt(),

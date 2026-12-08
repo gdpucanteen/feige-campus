@@ -123,7 +123,7 @@ onMounted(() => { void load() })
 </script>
 
 <style lang="scss">
-.v2-wds { min-height: 100vh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
+.v2-wds { min-height: 100ah; min-height: 100dvh; background: var(--feige-bg); padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx); box-sizing: border-box; }
 /* 顶栏改走公共 FeigeTopbar */
 
 /* 记录卡与全站列表统一：surface 底 + 1PX border-strong 描边 + radius-md + card-pad。

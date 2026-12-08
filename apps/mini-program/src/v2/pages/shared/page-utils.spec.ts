@@ -3,7 +3,8 @@
  * `formatDateTime` 必须做时区换算：同一时刻的两种 RFC3339 写法（Z 与 +08:00）必须渲染一致。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, isResourceGone, parseYuanToMinor, relativeTimeCn, remedyLabelOf, uuidV7 } from './page-utils'
+import { describePageError, diagnosticOf, errorTextOf, formatCount, formatDateTime, formatMoney, isResourceGone, parseYuanToMinor, relativeTimeCn, remedyLabelOf, remedyUrlOf, uuidV7 } from './page-utils'
+import { t } from '../../i18n'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro } = vi.hoisted(() => ({
@@ -112,7 +113,44 @@ describe('isResourceGone（永久终态：404/410，不该给重试键）', () =
   })
 })
 
+describe('describePageError（404 文案：领域文案透出，路由兜底不吓用户）', () => {
+  function gone(message: string): V2ApiError {
+    return new V2ApiError({
+      code: 'RESOURCE_NOT_FOUND', number: 10_002, httpStatus: 404,
+      message, traceId: 't', retryable: false, details: {}, envelope: true,
+    })
+  }
+
+  it('“接口不存在”是网关兜底，不展示给用户', () => {
+    expect(describePageError(gone('接口不存在'))).toEqual({
+      text: t('mini.shared.goneDetail'), kind: 'gone',
+    })
+    expect(describePageError(gone('Not Found'))).toEqual({
+      text: t('mini.shared.goneDetail'), kind: 'gone',
+    })
+  })
+
+  it('领域文案仍然透出：用户不存在 / 会话不存在不能被吞成通用句', () => {
+    expect(describePageError(gone('用户不存在')).text).toBe('用户不存在')
+    expect(describePageError(gone('会话不存在')).text).toBe('会话不存在')
+  })
+})
+
 describe('remedyLabelOf（提交失败时的「下一步」：只给能一键抵达的出口）', () => {
+  it('学校同时限制两列时给学校帮助', () => {
+    const error = new V2ApiError({ code: 'SCHOOL_ACTION_DENIED', number: 30007, httpStatus: 403,
+      message: '当前学校准入规则限制了此操作', traceId: 't', retryable: false, envelope: true,
+      details: { recovery: 'SCHOOL_HELP' } })
+    expect(remedyLabelOf(error)).toBe('帮助与客服')
+  })
+  it('个人处分拒绝给本人回执与申诉入口，不显示内部案件事实', () => {
+    const error = new V2ApiError({ code: 'SCHOOL_ACTION_DENIED', number: 30007, httpStatus: 403,
+      message: '当前操作受校级个人处分限制', traceId: 't', retryable: false, envelope: true,
+      details: { reasonCode: 'USER_SANCTION', recovery: 'SCHOOL_SANCTIONS', recoveryPath: '/v2/pages/sanctions/index' } })
+    expect(remedyLabelOf(error)).toBe('查看处分回执')
+    expect(remedyUrlOf(error)).toBe('/v2/pages/sanctions/index')
+    expect(describePageError(error).kind).toBe('schoolSanctions')
+  })
   function apiError(overrides: { code: string; httpStatus: number }): V2ApiError {
     return new V2ApiError({
       code: overrides.code, number: 35_001, httpStatus: overrides.httpStatus,

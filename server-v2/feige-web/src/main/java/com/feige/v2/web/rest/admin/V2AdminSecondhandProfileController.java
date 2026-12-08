@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandUserProfileApplicationService;
-import com.feige.v2.commerce.application.SecondhandUserProfileApplicationService.CreditView;
 import com.feige.v2.commerce.port.SecondhandAdminProfileReadPort;
 import com.feige.v2.commerce.application.SecondhandUserProfileApplicationService.Profile;
 import com.feige.v2.commerce.application.SecondhandUserProfileApplicationService.RecentListing;
@@ -162,7 +161,7 @@ public class V2AdminSecondhandProfileController {
         }
     }
     public record ProfileView(String userId, IdentityView identity, String verification, ListingStatsView listingStats,
-                              OrderStatsView orderStats, CreditScoreView credit,
+                              OrderStatsView orderStats,
                               List<RecentListingView> recentListings,
                               List<ListingView> listings, List<OrderView> orders, List<ErrandView> errandOrders,
                               List<ConversationView> conversations, List<CreditEventView> creditEvents,
@@ -175,7 +174,6 @@ public class V2AdminSecondhandProfileController {
                             profile.verification().name(), profile.userId()),
                     ListingStatsView.of(profile.listingStats()),
                     OrderStatsView.of(profile.orderStats()),
-                    CreditScoreView.of(profile.credit()),
                     profile.recentListings().stream().map(RecentListingView::of).toList(),
                     profile.detail().listings().stream().map(ListingView::of).toList(),
                     profile.detail().orders().stream().map(OrderView::of).toList(),
@@ -201,14 +199,6 @@ public class V2AdminSecondhandProfileController {
         static OrderStatsView of(OrderStats stats) {
             return new OrderStatsView(stats.buyerTotal(), stats.buyerCompleted(), stats.sellerTotal(),
                     stats.sellerCompleted());
-        }
-    }
-
-    /** 契约 {@code SecondhandUserProfile.credit}。 */
-    public record CreditScoreView(int score, boolean sufficientData) {
-
-        static CreditScoreView of(CreditView credit) {
-            return new CreditScoreView(credit.score(), credit.sufficientData());
         }
     }
 

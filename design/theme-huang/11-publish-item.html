@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>发布闲置 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 0 12px; }
+  .nav__t { font-size: var(--t-h2); font-weight: 800; flex: 1; }
+  .nav__go { height: 32px; padding: 0 14px; border-radius: var(--r-pill); background: var(--brand); color: var(--ink); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; }
+
+  .block { padding: 12px; margin-bottom: 10px; }
+  .label { font-size: 11px; font-weight: 700; color: var(--ink-2); letter-spacing: .3px; margin-bottom: 9px; display: flex; align-items: center; gap: 6px; }
+  .label em { font-style: normal; font-size: 10px; color: var(--ink-3); font-weight: 400; }
+
+  .uploader { display: flex; gap: 8px; }
+  .up { width: 78px; height: 78px; border-radius: var(--r-md); overflow: hidden; position: relative; }
+  .up img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .up--add {
+    display: grid; place-items: center; background: var(--brand-mist);
+    border: 1px dashed #e3c98a; color: #8a6400;
+  }
+  .up--add .ic { width: 20px; height: 20px; }
+  .up__del { position: absolute; right: 4px; top: 4px; width: 16px; height: 16px; border-radius: 50%; background: rgba(26, 26, 26, .6); color: #fff; font-size: 10px; display: grid; place-items: center; }
+  .up__cover { position: absolute; left: 0; bottom: 0; right: 0; font-size: 9px; text-align: center; color: var(--ink); background: rgba(255, 212, 59, .92); padding: 2px 0; font-weight: 700; }
+
+  .input { height: 42px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-soft); padding: 0 12px; display: flex; align-items: center; font-size: 13.5px; color: var(--ink); }
+  .input--ph { color: var(--ink-4); }
+  .area { border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-soft); padding: 11px 12px; font-size: 13px; line-height: 1.6; color: var(--ink-4); min-height: 64px; }
+  .count { text-align: right; font-size: 10px; color: var(--ink-4); margin-top: 6px; }
+
+  .pricerow { display: flex; gap: 8px; }
+  .pricebox { flex: 1; height: 44px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-soft); display: flex; align-items: center; padding: 0 10px; gap: 4px; }
+  .pricebox b { color: var(--price); font-size: 15px; font-weight: 800; }
+  .pricebox span { font-size: 17px; font-weight: 800; color: var(--price); }
+  .pricebox i { font-style: normal; font-size: 11px; color: var(--ink-4); }
+  .knife { height: 44px; padding: 0 12px; border-radius: var(--r-md); background: var(--brand-mist); border: 1px solid #f0e2bb; color: #6b4b00; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; }
+
+  .chipsline { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip-s { height: 32px; padding: 0 12px; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--line-soft); font-size: 12px; color: var(--ink-2); display: inline-flex; align-items: center; }
+  .chip-s.on { background: var(--ink); border-color: var(--ink); color: var(--brand); font-weight: 700; }
+
+  .rowline { display: flex; align-items: center; gap: 10px; padding: 12px 0; }
+  .rowline + .rowline { border-top: 1px solid var(--line-soft); }
+  .rowline__t { font-size: 13px; font-weight: 600; }
+  .rowline__d { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; }
+  .radio { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); flex: 0 0 20px; }
+  .radio.on { border-color: var(--brand); background: radial-gradient(circle, var(--ink) 0 4px, var(--brand) 5px 100%); border-color: var(--brand); }
+
+  .actionbar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 84px; padding: 12px 16px 22px;
+    display: flex; align-items: center; gap: 10px; background: #fff;
+    border-top: 1px solid var(--line-soft); box-shadow: 0 -6px 20px rgba(176, 128, 0, .08);
+  }
+  .actionbar .btn { height: 46px; }
+  .hint { font-size: 10px; color: var(--ink-3); text-align: center; padding-top: 8px; }
+  .scroll { padding-bottom: 96px; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page scroll">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__t">发布闲置</div>
+      <span class="nav__go">发布</span>
+    </div>
+
+    <div class="card block">
+      <div class="label">实拍图 <em>最多 9 张，第一张为封面</em></div>
+      <div class="uploader">
+        <div class="up"><img src="img/cart.jpg" alt="" /><span class="up__cover">封面</span></div>
+        <div class="up"><img src="img/books.jpg" alt="" /><span class="up__del">×</span></div>
+        <div class="up up--add">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="card block">
+      <div class="label">标题 <em>建议 8–20 字</em></div>
+      <div class="input">宜家小推车，宿舍搬家出</div>
+      <div class="label" style="margin-top:14px">描述</div>
+      <div class="area">去年双十一买的，一直放阳台放杂物。轮子顺滑无磕碰，宿舍楼下自提，可帮忙搬到电梯口。</div>
+      <div class="count">38 / 500</div>
+    </div>
+
+    <div class="card block">
+      <div class="label">价格</div>
+      <div class="pricerow">
+        <div class="pricebox"><span>¥</span><b>45</b><i style="margin-left:auto">出售价</i></div>
+        <div class="pricebox"><span style="font-size:14px;color:var(--ink-3);font-weight:600">¥</span><b style="color:var(--ink-3);font-size:14px;font-weight:600">129</b><i style="margin-left:auto">原价</i></div>
+        <span class="knife">可小刀</span>
+      </div>
+
+      <div class="label" style="margin-top:14px">分类</div>
+      <div class="chipsline">
+        <span class="chip-s on">生活用品</span>
+        <span class="chip-s">数码</span>
+        <span class="chip-s">书籍</span>
+        <span class="chip-s">骑行</span>
+        <span class="chip-s">服饰</span>
+      </div>
+
+      <div class="label" style="margin-top:14px">成色</div>
+      <div class="chipsline">
+        <span class="chip-s">全新</span>
+        <span class="chip-s on">9 成新</span>
+        <span class="chip-s">8 成新</span>
+        <span class="chip-s">有瑕疵</span>
+      </div>
+
+      <div class="label" style="margin-top:14px">交易方式</div>
+      <div class="chipsline">
+        <span class="chip-s on">校区自提</span>
+        <span class="chip-s">跑腿配送</span>
+        <span class="chip-s">快递</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="btn btn--ghost grow">存草稿</div>
+    <div class="btn btn--primary grow">发布闲置</div>
+  </div>
+</div>
+</body>
+</html>

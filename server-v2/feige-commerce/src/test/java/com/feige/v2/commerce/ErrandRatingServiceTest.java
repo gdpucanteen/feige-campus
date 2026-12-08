@@ -71,6 +71,13 @@ class ErrandRatingServiceTest {
             }
 
             @Override
+            public List<ErrandRating> adminView(long tenantId, PublicId id, boolean includeComment) {
+                return findForOrder(tenantId, id).stream().map(row -> includeComment ? row : new ErrandRating(
+                        row.ratingId(), row.tenantId(), row.orderId(), row.raterAccountId(), row.rateeAccountId(),
+                        row.raterRole(), row.stars(), row.tags(), null, row.createdAt())).toList();
+            }
+
+            @Override
             public Optional<OrderFacts> findOrderFacts(long tenantId, PublicId orderId) {
                 return Optional.of(new OrderFacts(orderId, tenantId, POSTER, RIDER,
                         "COMPLETED_AUTO", T0));
@@ -91,6 +98,21 @@ class ErrandRatingServiceTest {
         com.feige.v2.commerce.port.SensitiveWordScanPort scan =
                 (tenantId, text) -> sensitiveHit ? Optional.of("违禁词") : Optional.empty();
         return new ErrandRatingService(repo, TimeProvider.mutable(now), UnitOfWork.passthrough(), scan);
+    }
+
+    @Test
+    void schoolDenialKeepsRatingStoreEmpty() {
+        var service = service(T0.plusSeconds(1));
+        service.setActionDecisions(request -> {
+            assertThat(request.action()).isEqualTo(com.feige.v2.contracts.access.BusinessAction.ERRAND_RATING_CREATE);
+            assertThat(request.objectId()).isEqualTo(ORDER);
+            assertThat(request.peerId()).isEqualTo(RIDER);
+            return new com.feige.v2.contracts.access.ActionDecision(request.action().key,
+                    com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED, request.action().unverified, 1);
+        });
+        assertThatThrownBy(() -> service.submit(actor(POSTER), ORDER, 5, List.of(), null))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(store).isEmpty();
     }
 
     @Test
@@ -115,6 +137,10 @@ class ErrandRatingServiceTest {
         // 窗口边缘：完结后 7 天整仍可评
         assertThat(service(T0.plus(Duration.ofDays(7))).submit(actor(POSTER), ORDER, 4, List.of(), null))
                 .isNotNull();
+        assertThatThrownBy(() -> service(T0.plus(Duration.ofDays(7)).plusNanos(1))
+                .submit(actor(POSTER), ORDER, 4, List.of(), null))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
     }
 
     @Test

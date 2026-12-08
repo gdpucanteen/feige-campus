@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
-import com.feige.v2.commerce.application.SecondhandCreditApplicationService;
 import com.feige.v2.commerce.application.SecondhandMembershipApplicationService;
 import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.domain.policy.PublishDecision;
@@ -38,10 +37,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 二手闲置的资格与会员交付面（契约 {@code GET /secondhand/publish-policy}、
- * {@code GET /secondhand/membership}、{@code POST /secondhand/membership/orders}、
- * {@code GET /secondhand/credit-score}）。
+ * {@code GET /secondhand/membership}、{@code POST /secondhand/membership/orders}）。
  *
- * <p>本类只做三件事：取服务端身份、调用策略/会员/信用分应用服务、把领域决策翻成契约形状。
+ * <p>本类只做三件事：取服务端身份、调用策略/会员应用服务、把领域决策翻成契约形状。
  * 额度、认证、会员权益的解释权全部在服务端（执行文档 §0：前端不得自行推导），
  * 前端拿到的 {@code SecondhandPublishPolicy} 就是渲染弹窗所需的全部事实。
  *
@@ -56,41 +54,59 @@ public class V2SecondhandPolicyController {
 
     private final SecondhandPolicyApplicationService policy;
     private final SecondhandMembershipApplicationService membership;
-    private final SecondhandCreditApplicationService credit;
     private final WalletApplicationService wallets;
     private final LedgerApplicationService ledger;
     private final PaymentApplicationService payments;
     private final com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport;
+    private final com.feige.v2.commerce.application.SecondhandListingApplicationService listings;
+    private final com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms;
+    private final com.feige.v2.web.rest.AgreementArchiveRendering agreementRendering;
 
     public V2SecondhandPolicyController(SecondhandPolicyApplicationService policy,
                                         SecondhandMembershipApplicationService membership,
-                                        SecondhandCreditApplicationService credit,
                                         WalletApplicationService wallets,
                                         LedgerApplicationService ledger,
                                         PaymentApplicationService payments,
-                                        com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport) {
+                                        com.feige.v2.web.rest.money.ChannelPaymentSupport channelSupport,
+                                        com.feige.v2.commerce.application.SecondhandListingApplicationService listings,
+                                        com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms,
+                                        com.feige.v2.web.rest.AgreementArchiveRendering agreementRendering) {
         this.policy = Objects.requireNonNull(policy, "policy");
         this.membership = Objects.requireNonNull(membership, "membership");
-        this.credit = Objects.requireNonNull(credit, "credit");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.payments = Objects.requireNonNull(payments, "payments");
         this.channelSupport = Objects.requireNonNull(channelSupport, "channelSupport");
+        this.listings = listings;
+        this.sellerTerms = sellerTerms;
+        this.agreementRendering = agreementRendering;
     }
 
     // ------------------------------------------------------------------ 发布资格
 
     @GetMapping("/publish-policy")
-    public PublishPolicyView publishPolicy(HttpServletRequest request) {
-        PublishDecision.Result decision = policy.publishPolicy(V2Requests.tenant(request));
-        return PublishPolicyView.of(decision);
+    public PublishPolicyView publishPolicy(HttpServletRequest request,
+            jakarta.servlet.http.HttpServletResponse response) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        response.setHeader("Cache-Control", "private, no-store");
+        PublishDecision.Result decision = policy.publishPolicy(actor);
+        // 2026-11-15 外显补齐：两枚开关（总开关/审核）随同一响应下发，前端据此前置禁用表单
+        // 与预提示审核，而不是提交后才吃 409/事后 toast。查询失败按 fail-closed 兜底在服务内裁决。
+        SecondhandPolicyApplicationService.PublishSwitches switches = policy.publishSwitches(actor.tenantId());
+        var current = listings == null ? null : listings.currentSellerTerms();
+        var terms = current == null ? null : new SellerTermsPolicyView(current.revision(), current.terms().stream()
+                .map(term -> SellerPublicationView.SellerTerm.of(term, sellerTerms.content(term), null, agreementRendering))
+                .toList());
+        return PublishPolicyView.of(decision, switches.publishEnabled(), switches.reviewRequired(), terms);
     }
 
     /** 契约 {@code SecondhandPublishPolicy}。 */
     public record PublishPolicyView(String certification, QuotaView quota, MembershipView membership,
-                                    boolean canPublish, String reasonCode) {
+                                    boolean canPublish, String reasonCode,
+                                    boolean publishEnabled, boolean reviewRequired, SellerTermsPolicyView sellerTerms) {
 
-        static PublishPolicyView of(PublishDecision.Result decision) {
+        static PublishPolicyView of(PublishDecision.Result decision, boolean publishEnabled,
+                                    boolean reviewRequired, SellerTermsPolicyView sellerTerms) {
             Entitlement active = decision.membership();
             return new PublishPolicyView(decision.certification().name(),
                     new QuotaView(decision.onlineCount(), decision.freeQuota(), decision.memberBonusQuota(),
@@ -99,9 +115,12 @@ public class V2SecondhandPolicyController {
                     active == null ? null
                             : new MembershipView(active.plan().planCode().name(), active.expiresAt()),
                     decision.canPublish(),
-                    "OK".equals(decision.reasonCode()) ? null : decision.reasonCode());
+                    "OK".equals(decision.reasonCode()) ? null : decision.reasonCode(),
+                    publishEnabled, reviewRequired, sellerTerms);
         }
     }
+
+    public record SellerTermsPolicyView(long policyRevision, java.util.List<SellerPublicationView.SellerTerm> terms) { }
 
     /** 契约 {@code SecondhandPublishPolicy.quota}。 */
     public record QuotaView(long onlineCount, int freeQuota, int memberBonusQuota, int effectiveQuota,
@@ -184,7 +203,7 @@ public class V2SecondhandPolicyController {
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
                         wallet.accountId(), vipLiability.accountId(), merchantId, channel, amount,
                         com.feige.v2.contracts.money.PaymentBizType.VIP.name(), pending.entitlementId(), key,
-                        TraceIdFilter.of(request), payerOpenid));
+                        TraceIdFilter.of(request), payerOpenid, actor));
         membership.attachPayment(actor, pending.entitlementId(), created.paymentOrderId());
         return V2PaymentController.viewOf(payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
     }
@@ -211,21 +230,6 @@ public class V2SecondhandPolicyController {
 
     /** 契约 {@code SecondhandExpiryPreview.affected[]}。 */
     public record AffectedView(String id, String title, String state, Instant createdAt) {
-    }
-
-    // ------------------------------------------------------------------ 信用分
-
-    @GetMapping("/credit-score")
-    public CreditScoreView creditScore(HttpServletRequest request) {
-        return CreditScoreView.of(credit.scoreOf(V2Requests.tenant(request)));
-    }
-
-    /** 契约 {@code SecondhandCreditScore}。 */
-    public record CreditScoreView(int score, boolean sufficientData, Instant updatedAt) {
-
-        static CreditScoreView of(SecondhandCreditApplicationService.CreditScoreView view) {
-            return new CreditScoreView(view.score(), view.sufficientData(), view.updatedAt());
-        }
     }
 
     // ------------------------------------------------------------------ 私有

@@ -12,6 +12,7 @@ import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService.FileArbitration;
 import com.feige.v2.commerce.application.TradeApplicationService.PaymentSucceededNotice;
 import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
+import com.feige.v2.commerce.application.TradeApplicationService.RefundReceipt;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.ScanQuery;
 import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
@@ -245,7 +246,112 @@ class SecondhandRefundNegotiationTest {
                 .isEqualTo(SecondhandListing.State.LOCKED);
     }
 
+    @Test
+    @DisplayName("部分退款后再次申请：协商窗口按本次申请重算，不再沿用首次申请的取消时刻被秒过")
+    void refundWindowRestartsOnReapplyAfterPartialRefund() {
+        SecondhandOrder paid = paidOrder();
+        PublicId firstTicket = PublicId.random();
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), firstTicket,
+                Money.ofCnyMinor(6_400L), "退一半", null, "t-partial-reapply"), buyer);
+        var submission = service.approveRefund(
+                new com.feige.v2.commerce.application.TradeApplicationService.ApproveRefund(TENANT,
+                        paid.orderId(), firstTicket, Money.ofCnyMinor(6_400L), "APPROVAL-PARTIAL",
+                        "同意一半", "t-partial-reapply"), seller);
+        assertThat(submission.outcome())
+                .isEqualTo(com.feige.v2.commerce.port.SettlementCommandPort.Outcome.ACCEPTED);
+        service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), firstTicket,
+                Money.ofCnyMinor(6_400L), "receipt-partial-1", "t-partial-reapply"));
+
+        time.advance(Duration.ofMinutes(20));
+        PublicId secondTicket = PublicId.random();
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), secondTicket,
+                Money.ofCnyMinor(6_400L), "再退另一半", null, "t-partial-reapply"), buyer);
+
+        // 修复点：再次申请必须把取消锚重置到本次申请时刻——旧实现沿用首次申请的 cancelledAt，
+        // 扫描窗口早已过期，卖家对第二笔退款没有任何响应窗口就被自动通过。
+        SecondhandOrder reapplied = service.findForActor(buyer, paid.orderId());
+        assertThat(reapplied.cancelledAt())
+                .as("再次申请的协商窗口从本次申请时刻起算")
+                .isEqualTo(T0.plus(Duration.ofMinutes(20)));
+        assertThat(reapplied.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(service.dueTimeouts(TradeApplicationService.TimeoutKind.REFUND_AUTO_APPROVAL,
+                new ScanQuery(null, 10)).items())
+                .extracting(TradeApplicationService.TimeoutTask::orderId)
+                .as("刚重新申请不应立即触发自动审批")
+                .doesNotContain(paid.orderId());
+        time.advance(Duration.ofMinutes(11));
+        assertThat(service.dueTimeouts(TradeApplicationService.TimeoutKind.REFUND_AUTO_APPROVAL,
+                new ScanQuery(null, 10)).items())
+                .extracting(TradeApplicationService.TimeoutTask::orderId)
+                .contains(paid.orderId());
+    }
+
+    @Test
+    @DisplayName("发货超时取消不越过取货线：骑手已取货的单不得被超时取消/全额退款")
+    void shipmentTimeoutCancelSkippedOnceRiderPickedUp() {
+        SecondhandOrder pickedUp = paidOrder();
+        service.setErrandPickup(pickupPort(true));
+        time.advance(Duration.ofDays(4));
+        var due = service.dueTimeouts(TradeApplicationService.TimeoutKind.SHIPMENT_OVERDUE,
+                new ScanQuery(null, 20));
+        assertThat(due.items()).extracting(TradeApplicationService.TimeoutTask::orderId)
+                .contains(pickedUp.orderId());
+        var applied = service.applyTimeout(due.items().stream()
+                .filter((task) -> task.orderId().equals(pickedUp.orderId())).findFirst().orElseThrow(), "t-picked-cancel");
+        assertThat(applied).as("骑手已取货：发货超时取消必须干净跳过，交给跑腿结案或仲裁处置").isEmpty();
+        assertThat(service.findForActor(buyer, pickedUp.orderId()).orderState())
+                .isEqualTo(TradeOrderState.PAID);
+
+        // 对照组：没叫过跑腿（端口缺省=未取货）的同类订单照常取消，证明守卫不是把整类任务一刀切。
+        service.setErrandPickup(pickupPort(false));
+        SecondhandOrder notPicked = paidOrder();
+        time.advance(Duration.ofDays(4));
+        var dueOthers = service.dueTimeouts(TradeApplicationService.TimeoutKind.SHIPMENT_OVERDUE,
+                new ScanQuery(null, 20));
+        var appliedOther = service.applyTimeout(dueOthers.items().stream()
+                .filter((task) -> task.orderId().equals(notPicked.orderId())).findFirst().orElseThrow(), "t-picked-cancel");
+        assertThat(appliedOther).as("未取货的订单超时取消照常执行").isPresent();
+        assertThat(service.findForActor(buyer, notPicked.orderId()).orderState())
+                .isEqualTo(TradeOrderState.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("退款超时自动审批不越过取货线：骑手已取货后不得自动放行取货前的全额退款主张")
+    void refundAutoApprovalSkippedOnceRiderPickedUp() {
+        SecondhandOrder paid = paidOrder();
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), PublicId.random(), PRICE,
+                "不想要了", null, "t-picked-auto"), buyer);
+        // 骑手在审批窗口内取了货（买家在取货前申请的全额退款主张还挂着）
+        service.setErrandPickup(pickupPort(true));
+        time.advance(Duration.ofMinutes(11));
+        var due = service.dueTimeouts(TradeApplicationService.TimeoutKind.REFUND_AUTO_APPROVAL,
+                new ScanQuery(null, 20));
+        var task = due.items().stream().filter((item) -> item.orderId().equals(paid.orderId()))
+                .findFirst().orElseThrow();
+        assertThat(service.applyTimeout(task, "t-picked-auto"))
+                .as("骑手已取货：超时自动审批必须跳过，与人工审批的 TRADE_ALREADY_SHIPPED 同源")
+                .isEmpty();
+        assertThat(service.findForActor(buyer, paid.orderId()).paymentState())
+                .as("退款主张保持挂起，交给跑腿结案或仲裁处置")
+                .isEqualTo(PaymentState.REFUND_REQUESTED);
+    }
+
     // ------------------------------------------------------------------ 装配
+
+    /** 全功能取货端口：notYetHandedOver = !handedOver，handedOverToRider 按测试开关给出真值。 */
+    private static com.feige.v2.commerce.port.SecondhandErrandPickupPort pickupPort(boolean handedOver) {
+        return new com.feige.v2.commerce.port.SecondhandErrandPickupPort() {
+            @Override
+            public boolean notYetHandedOver(long tenantId, PublicId secondhandOrderId) {
+                return !handedOver;
+            }
+
+            @Override
+            public boolean handedOverToRider(long tenantId, PublicId secondhandOrderId) {
+                return handedOver;
+            }
+        };
+    }
 
     private SecondhandOrder paidOrder() {
         PublicId newListingId = PublicId.random();

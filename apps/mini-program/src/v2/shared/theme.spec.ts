@@ -12,7 +12,7 @@ const { taro } = vi.hoisted(() => ({
 }))
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 
-import { useFontScale } from './theme'
+import { initFontScale, useFontScale } from './theme'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -31,6 +31,12 @@ describe('useFontScale', () => {
       if (prev === undefined) delete process.env.TARO_ENV
       else process.env.TARO_ENV = prev
     }
+  })
+
+  it('H5 初始化注入 --feige-rpx，动态内联样式不再使用裸 rpx', () => {
+    initFontScale()
+    expect(document.documentElement.style.getPropertyValue('--feige-font-scale')).toBe('1')
+    expect(document.documentElement.style.getPropertyValue('--feige-rpx')).toBe('calc(100vw / 750)')
   })
 
   it('非 weapp 端 pageMetaStyle 为空串（H5 写 documentElement，页面不重复注入）', () => {

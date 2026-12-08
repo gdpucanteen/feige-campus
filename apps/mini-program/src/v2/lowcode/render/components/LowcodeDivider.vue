@@ -3,6 +3,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 import { computed } from 'vue'
 
 /**
@@ -27,18 +28,18 @@ const dividerStyle = computed(() => {
   if (hasVisual) {
     const color = props.color || 'var(--feige-border)'
     const thickness = props.thickness ?? 1
-    const line = `${thickness}rpx ${props.dashed ? 'dashed' : 'solid'} ${color}`
+    const line = `${rpxLength(thickness)} ${props.dashed ? 'dashed' : 'solid'} ${color}`
     if (props.orientation === 'vertical') {
-      style.width = `${thickness}rpx`
+      style.width = `${rpxLength(thickness)}`
       style.borderLeft = line
     } else {
-      style.height = `${thickness}rpx`
+      style.height = `${rpxLength(thickness)}`
       style.borderTop = line
     }
   }
   if (props.margin) style.margin = props.margin
   if (props.inset) {
-    style.margin = props.orientation === 'vertical' ? '48rpx 0' : '0 48rpx'
+    style.margin = props.orientation === 'vertical' ? `${rpxLength(48)} 0` : `0 ${rpxLength(48)}`
   }
   return style
 })

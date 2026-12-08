@@ -11,7 +11,6 @@ import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandLocationService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.application.RiderApplicationService;
-import com.feige.v2.commerce.application.SecondhandCreditApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.SecondhandMembershipApplicationService;
 import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
@@ -27,7 +26,6 @@ import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
-import com.feige.v2.commerce.port.SecondhandCreditRepository;
 import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
@@ -144,16 +142,14 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.membershipEntitlements(), ports.feeSnapshots(), ports.secondhandListings());
         // 退款申请结果埋点（与 errands/riders 同一后置注入口径：构造器签名不动，单测零感知）。
         trades.setMetrics(metrics);
+        trades.setOrderConversationLinks(ports.orderConversationLinks());
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
                 ports.secondhandListings(), ports.secondhandOrders(), ports.reservations(), ports.idempotency(),
                 ports.identifiers(), ports.time(), policy, metrics, unitOfWork);
+        listings.setMediaPort(ports.secondhandListingMedia());
         SecondhandMembershipApplicationService membership = new SecondhandMembershipApplicationService(
                 policy, ports.secondhandSettings(), ports.membershipEntitlements(), ports.idempotency(),
                 ports.identifiers(), ports.time(), unitOfWork);
-        SecondhandCreditApplicationService credit = new SecondhandCreditApplicationService(ports.creditStore(),
-                ports.time());
-        // P1-S8：仲裁裁决同事务落败诉扣分；credit 晚于 trades 构造，setter 补线。
-        trades.setCreditService(credit);
         // V155：二手全额退款 ⇒ 收口"还没开始跑"的跑腿单（同一笔钱不再驱动两次履约）。
         trades.setErrandInvalidation(errands::invalidateSource);
         // V172 卖家包邮：平台垫付的那一趟，二手结算放款时从卖家净额扣回。
@@ -174,9 +170,10 @@ public record CommerceConfiguration(CommercePolicy policy) {
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
                 ports.riderEligibility(), ports.errandOrders(), ports.errandEvidenceMedia(), ports.events(),
                 ports.identifiers(), ports.time(), riderTermsVersion);
+        riders.setUnitOfWork(unitOfWork);
         riders.setMetrics(metrics);
         return new CommerceServices(trades, errands, evidenceService, locationService, receiptCodes,
-                listings, riders, policy, membership, credit, payoutHolds, sellerDebts);
+                listings, riders, policy, membership, payoutHolds, sellerDebts);
     }
 
     /** 端口清单：由基础设施层（feige-infrastructure/db/commerce）提供实现。 */
@@ -206,11 +203,12 @@ public record CommerceConfiguration(CommercePolicy policy) {
                              SecondhandGlobalSettingRepository secondhandSettings,
                              SecondhandMembershipEntitlementRepository membershipEntitlements,
                              StudentVerificationSnapshotPort studentVerifications,
-                             SecondhandCreditRepository creditStore,
                              SecondhandFeeSnapshotRepository feeSnapshots,
                              com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository payoutHoldSettings,
                              com.feige.v2.commerce.port.SecondhandPayoutHoldRepository payoutHolds,
-                             com.feige.v2.commerce.port.SecondhandSellerDebtRepository sellerDebts) {
+                             com.feige.v2.commerce.port.SecondhandSellerDebtRepository sellerDebts,
+                             com.feige.v2.commerce.port.SecondhandOrderConversationLinkPort orderConversationLinks,
+                             com.feige.v2.commerce.port.SecondhandListingMediaPort secondhandListingMedia) {
 
         /** 收货码展示密文端口的应用侧别名（实现由基础设施用 AesGcmCipher 提供）。 */
         public interface ErrandReceiptServiceCipher extends
@@ -244,11 +242,12 @@ public record CommerceConfiguration(CommercePolicy policy) {
             Objects.requireNonNull(secondhandSettings, "secondhandSettings");
             Objects.requireNonNull(membershipEntitlements, "membershipEntitlements");
             Objects.requireNonNull(studentVerifications, "studentVerifications");
-            Objects.requireNonNull(creditStore, "creditStore");
             Objects.requireNonNull(feeSnapshots, "feeSnapshots");
             Objects.requireNonNull(payoutHoldSettings, "payoutHoldSettings");
             Objects.requireNonNull(payoutHolds, "payoutHolds");
             Objects.requireNonNull(sellerDebts, "sellerDebts");
+            Objects.requireNonNull(orderConversationLinks, "orderConversationLinks");
+            Objects.requireNonNull(secondhandListingMedia, "secondhandListingMedia");
         }
     }
 
@@ -262,7 +261,6 @@ public record CommerceConfiguration(CommercePolicy policy) {
                                    RiderApplicationService riders,
                                    SecondhandPolicyApplicationService policy,
                                    SecondhandMembershipApplicationService membership,
-                                   SecondhandCreditApplicationService credit,
                                    SecondhandPayoutHoldService payoutHolds,
                                    SecondhandSellerDebtService sellerDebts) {
 
@@ -276,7 +274,6 @@ public record CommerceConfiguration(CommercePolicy policy) {
             Objects.requireNonNull(riders, "riders");
             Objects.requireNonNull(policy, "policy");
             Objects.requireNonNull(membership, "membership");
-            Objects.requireNonNull(credit, "credit");
             Objects.requireNonNull(payoutHolds, "payoutHolds");
             Objects.requireNonNull(sellerDebts, "sellerDebts");
         }

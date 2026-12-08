@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>列表</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .back, .round {
+    display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--r-pill);
+    background: var(--surface); box-shadow: var(--sh-1); color: var(--ink);
+  }
+  .filters { display: flex; gap: 8px; padding: 2px 0 12px; }
+  .filters .pill { height: 32px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 106px; }
+  .g { overflow: hidden; }
+  .g .ph { height: 132px; }
+  .g__b { padding: 10px 12px 12px; }
+  .g__t { font-size: 13.5px; line-height: 1.45; height: 39px; }
+  .g__p { margin-top: 8px; display: flex; align-items: baseline; gap: 4px; }
+  .g__p b { font-size: 17px; }
+  .g__p s { font-size: 11px; color: var(--ink-4); }
+  .g__m { margin-top: 6px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-3); }
+  .g__m .avatar { width: 16px; height: 16px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-deep); font-size: 9px; display: grid; place-items: center; font-weight: 700; }
+  .newbadge { position: absolute; left: 10px; top: 10px; height: 20px; padding: 0 8px; border-radius: var(--r-pill); background: rgba(18,23,26,.72); color: #fff; font-size: 10px; display: inline-flex; align-items: center; }
+  .endtip { text-align: center; font-size: 11px; color: var(--ink-4); padding: 10px 0 0; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="topbar">
+      <div class="back">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="searchpill">跳蚤市场</div>
+      <div class="round">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+      </div>
+    </div>
+
+    <div class="filters">
+      <span class="pill pill--on">综合</span>
+      <span class="pill">最新</span>
+      <span class="pill">离我最近</span>
+      <span class="pill">价格 ↓</span>
+    </div>
+
+    <div class="grid">
+      <div class="card g">
+        <div class="ph" style="position:relative"><span class="newbadge">今天上新</span></div>
+        <div class="g__b">
+          <div class="g__t clamp2">宜家小推车，宿舍搬家出，九成新</div>
+          <div class="g__p"><b class="price">¥45</b><s>¥129</s></div>
+          <div class="g__m"><span class="avatar">林</span><span>林同学</span><span>·</span><span>1.2km</span></div>
+        </div>
+      </div>
+
+      <div class="card g">
+        <div class="ph ph--warm"></div>
+        <div class="g__b">
+          <div class="g__t clamp2">考研英语真题全套，笔记很全</div>
+          <div class="g__p"><b class="price">¥32</b><s>¥88</s></div>
+          <div class="g__m"><span class="avatar">周</span><span>周同学</span><span>·</span><span>0.6km</span></div>
+        </div>
+      </div>
+
+      <div class="card g">
+        <div class="ph ph--cool"></div>
+        <div class="g__b">
+          <div class="g__t clamp2">宿舍小冰箱，制冷正常，自提</div>
+          <div class="g__p"><b class="price">¥180</b><s>¥399</s></div>
+          <div class="g__m"><span class="avatar">陈</span><span>陈同学</span><span>·</span><span>2.4km</span></div>
+        </div>
+      </div>
+
+      <div class="card g">
+        <div class="ph"></div>
+        <div class="g__b">
+          <div class="g__t clamp2">机械键盘 87 键，青轴，送键帽</div>
+          <div class="g__p"><b class="price">¥99</b><s>¥259</s></div>
+          <div class="g__m"><span class="avatar">许</span><span>许同学</span><span>·</span><span>0.9km</span></div>
+        </div>
+      </div>
+
+      <div class="card g">
+        <div class="ph ph--warm"></div>
+        <div class="g__b">
+          <div class="g__t clamp2">护眼台灯，三档调光，宿舍用</div>
+          <div class="g__p"><b class="price">¥25</b><s>¥79</s></div>
+          <div class="g__m"><span class="avatar">吴</span><span>吴同学</span><span>·</span><span>0.4km</span></div>
+        </div>
+      </div>
+
+      <div class="card g">
+        <div class="ph"></div>
+        <div class="g__b">
+          <div class="g__t clamp2">26 寸自行车，刹车刚换新</div>
+          <div class="g__p"><b class="price">¥160</b><s>¥520</s></div>
+          <div class="g__m"><span class="avatar">郑</span><span>郑同学</span><span>·</span><span>1.8km</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="endtip">上滑加载更多 · 共 128 件</div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.9-5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+      <span>消息</span>
+    </div>
+    <div class="tab tab--create">
+      <div class="create">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span>通知</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

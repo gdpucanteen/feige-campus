@@ -34,6 +34,35 @@ class JooqCommerceNotifierTest {
     private final JooqCommerceNotifier notifier = new JooqCommerceNotifier(db.dsl(), cipher);
 
     @Test
+    @DisplayName("交接通知去重由交接记录区分且内部区分符不进入正文")
+    void handoffDiscriminatorScopesDedupeWithoutEnteringRenderedCopy() {
+        PublicId orderId = PublicId.random();
+        PublicId recipient = PublicId.random();
+        var firstNotice = new NotificationPort.Notice(1001L, recipient, "errand.handoff.offered",
+                orderId, Map.of("orderNo", "ER-1", "_dedupeDiscriminator", "handoff-a"), T0);
+        var replayNotice = new NotificationPort.Notice(1001L, recipient, "errand.handoff.offered",
+                orderId, Map.of("orderNo", "ER-1", "_dedupeDiscriminator", "handoff-a"), T0);
+        var nextNotice = new NotificationPort.Notice(1001L, recipient, "errand.handoff.offered",
+                orderId, Map.of("orderNo", "ER-1", "_dedupeDiscriminator", "handoff-b"), T0);
+
+        notifier.notify(firstNotice);
+        Object[] first = db.lastBindings();
+        notifier.notify(replayNotice);
+        Object[] replay = db.lastBindings();
+        notifier.notify(nextNotice);
+        Object[] next = db.lastBindings();
+
+        assertThat(first[3]).isEqualTo(replay[3]);
+        assertThat((String) first[3]).contains("handoff-a");
+        assertThat(next[3]).isNotEqualTo(first[3]);
+        String notificationId = UuidBytes.toString((byte[]) first[0]);
+        assertThat(new String(cipher.decrypt((byte[]) first[5], JooqCommerceNotifier.aad(notificationId, "title")),
+                StandardCharsets.UTF_8)).doesNotContain("handoff-a");
+        assertThat(new String(cipher.decrypt((byte[]) first[6], JooqCommerceNotifier.aad(notificationId, "body")),
+                StandardCharsets.UTF_8)).doesNotContain("handoff-a");
+    }
+
+    @Test
     @DisplayName("notify 写 notification 行：kind=模板键、dedupe=模板键:订单号、target 回链订单，标题/正文渲染后加密")
     void noticeRowBindsTemplateKeyAndEncryptedParams() {
         PublicId orderId = PublicId.random();
@@ -86,6 +115,150 @@ class JooqCommerceNotifierTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("面交建议撤回与过期通知具有可读文案")
+    void meetingNegotiationLifecycleCopiesExist() {
+        PublicId orderId = PublicId.random();
+        for (String templateKey : java.util.List.of("secondhand.meeting.withdrawn", "secondhand.meeting.expired")) {
+            notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(), templateKey, orderId,
+                    Map.of("orderNo", "SH-11"), T0));
+            Object[] bindings = db.lastBindings();
+            String notificationId = UuidBytes.toString((byte[]) bindings[0]);
+            String title = new String(cipher.decrypt((byte[]) bindings[5],
+                    JooqCommerceNotifier.aad(notificationId, "title")), StandardCharsets.UTF_8);
+            String body = new String(cipher.decrypt((byte[]) bindings[6],
+                    JooqCommerceNotifier.aad(notificationId, "body")), StandardCharsets.UTF_8);
+
+            assertThat(title).doesNotContain(templateKey).isNotBlank();
+            assertThat(body).contains("SH-11").contains("当前预约未变");
+        }
+    }
+
+    @Test
+    @DisplayName("跑腿已取货真实模板键 errand.order.picked-up 使用已取货文案")
+    void errandPickedUpTemplateUsesReadableCopy() {
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "errand.order.picked-up", PublicId.random(), Map.of("orderNo", "ER-9"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("骑手已取货");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 ER-9 骑手已取货");
+    }
+
+    @Test
+    @DisplayName("跑腿管理员取消通知使用说明性文案")
+    void errandAdminCancellationTemplateUsesReadableCopy() {
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "errand.order.admin-cancelled", PublicId.random(), Map.of("orderNo", "ER-15"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("跑腿订单已由平台取消");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 ER-15 已由平台取消，请查看订单详情了解后续处理");
+    }
+
+    @Test
+    @DisplayName("跑腿退款拒绝回执真实模板键说明仍在处理中而非退款终态")
+    void errandRefundRejectedTemplateUsesPendingCopy() {
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "errand.refund.failed", PublicId.random(), Map.of("orderNo", "ER-14"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("退款仍在处理中");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 ER-14 的退款暂未完成，平台将继续重试或人工处理");
+    }
+
+    @Test
+    @DisplayName("跑腿结算失败真实模板键 errand.settlement.failed 使用可读重试文案")
+    void errandSettlementFailedTemplateUsesReadableCopy() {
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "errand.settlement.failed", PublicId.random(), Map.of("orderNo", "ER-10"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("跑腿结算失败");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 ER-10 的结算失败，平台将自动重试");
+    }
+
+    @Test
+    @DisplayName("跑腿催单真实模板键 errand.order.urged 向骑手说明催单次数")
+    void errandUrgedTemplateUsesReadableCopy() {
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "errand.order.urged", PublicId.random(), Map.of("urgeCount", "3"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("用户正在等待你的跑腿服务");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("发单人已催单（第 3 次），请尽快更新履约进度");
+    }
+
+    @Test
+    @DisplayName("跑腿售后争议模板键使用独立可读文案")
+    void errandPostSaleDisputeTemplateUsesReadableCopy() {
+        notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(),
+                "errand.dispute.post-sale.opened", PublicId.random(), Map.of("orderNo", "ER-11"), T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("跑腿订单进入售后争议");
+        assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                StandardCharsets.UTF_8)).isEqualTo("订单 ER-11 已发起售后争议，请配合处理");
+    }
+
+    @Test
+    @DisplayName("跑腿普通/售后裁决模板均有可读结果通知文案")
+    void errandDisputeRulingTemplatesUseReadableCopy() {
+        Map<String, String[]> expected = Map.of(
+                "errand.dispute.resolved", new String[]{"跑腿争议已有裁决", "订单 ER-12 的争议已处理，请查看订单详情"},
+                "errand.dispute.postsale.resolved",
+                new String[]{"跑腿售后争议已有裁决", "订单 ER-13 的售后争议已处理，请查看订单详情"});
+        expected.forEach((templateKey, copy) -> {
+            notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(), templateKey,
+                    PublicId.random(), Map.of("orderNo", templateKey.endsWith("postsale.resolved")
+                            ? "ER-13" : "ER-12"), T0));
+            Object[] bindings = db.lastBindings();
+            String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+            assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                    StandardCharsets.UTF_8)).isEqualTo(copy[0]);
+            assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                    StandardCharsets.UTF_8)).isEqualTo(copy[1]);
+        });
+    }
+
+    @Test
+    @DisplayName("骑手交接要约、确认、撤回均使用独立可读文案且不暴露内部区分符")
+    void errandHandoffTemplatesUseReadableCopy() {
+        Map<String, String[]> expected = Map.of(
+                "errand.handoff.offered", new String[]{"有骑手邀请你承接订单", "订单 ER-16 有新的骑手交接邀请，请及时确认"},
+                "errand.handoff.confirmed", new String[]{"骑手交接已完成", "订单 ER-16 已由新的骑手继续履约"},
+                "errand.handoff.withdrawn", new String[]{"骑手交接邀请已撤回", "订单 ER-16 的交接邀请已由发起骑手撤回"});
+        expected.forEach((templateKey, copy) -> {
+            notifier.notify(new NotificationPort.Notice(1001L, PublicId.random(), templateKey,
+                    PublicId.random(), Map.of("orderNo", "ER-16", "_dedupeDiscriminator", "handoff-secret"), T0));
+            Object[] bindings = db.lastBindings();
+            String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+            String title = new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                    StandardCharsets.UTF_8);
+            String body = new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
+                    StandardCharsets.UTF_8);
+            assertThat(title).isEqualTo(copy[0]).doesNotContain("handoff-secret");
+            assertThat(body).isEqualTo(copy[1]).doesNotContain("handoff-secret");
+        });
+    }
+
+    @Test
     @DisplayName("唯一键冲突 = 重复通知被抑制（尽力而为旁路的重放语义）；其余失败照抛")
     void duplicatesAreSuppressedButRealFailuresRethrown() {
         db.enqueueDuplicateKey("uk_notification_dedupe");
@@ -134,6 +307,60 @@ class JooqCommerceNotifierTest {
                 StandardCharsets.UTF_8)).isEqualTo("你想要的商品降价了");
         assertThat(new String(cipher.decrypt((byte[]) bindings[6], JooqCommerceNotifier.aad(noticeId, "body")),
                 StandardCharsets.UTF_8)).isEqualTo("《考研真题》现在售价 ¥99.0，快来看看");
+    }
+
+    @Test
+    @DisplayName("历史匿名留言通知落到私有管理目标并使用稳定的 32 位十六进制幂等键")
+    void legacyCommentNoticeWritesPrivateManagementTarget() {
+        PublicId commentId = PublicId.random();
+        notifier.notify(NotificationPort.Notice.legacyComment(1001L, PublicId.random(), commentId, T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(bindings[3]).isEqualTo("secondhand.legacy.comment:legacy_comment:"
+                + java.util.HexFormat.of().withUpperCase().formatHex(UuidBytes.toBytes(commentId.uuid()))
+                + ":reminder:1");
+        assertThat(bindings[4]).isEqualTo("secondhand.legacy.comment");
+        assertThat(bindings[8]).isEqualTo("legacy_comment");
+        assertThat((byte[]) bindings[9]).isEqualTo(UuidBytes.toBytes(commentId.uuid()));
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("历史匿名留言待处理");
+    }
+
+    @Test
+    @DisplayName("历史匿名商品通知使用稳定去重键并指向商品管理入口")
+    void legacyListingNoticeWritesPrivateManagementTarget() {
+        PublicId listingId = PublicId.random();
+        notifier.notify(NotificationPort.Notice.legacyListing(1001L, PublicId.random(), listingId, T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(bindings[3]).isEqualTo("secondhand.legacy.listing:legacy_listing:"
+                + java.util.HexFormat.of().withUpperCase().formatHex(UuidBytes.toBytes(listingId.uuid()))
+                + ":reminder:1");
+        assertThat(bindings[4]).isEqualTo("secondhand.legacy.listing");
+        assertThat(bindings[8]).isEqualTo("legacy_listing");
+        assertThat((byte[]) bindings[9]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("历史匿名商品待处理");
+    }
+
+    @Test
+    @DisplayName("论坛历史匿名评论通知使用稳定去重键并指向本人私有处置页")
+    void legacyForumCommentNoticeWritesPrivateManagementTarget() {
+        PublicId commentId = PublicId.random();
+        notifier.notify(NotificationPort.Notice.legacyForumComment(1001L, PublicId.random(), commentId, T0));
+
+        Object[] bindings = db.lastBindings();
+        String noticeId = UuidBytes.toString((byte[]) bindings[0]);
+        assertThat(bindings[3]).isEqualTo("forum.legacy.comment:legacy_forum_comment:"
+                + java.util.HexFormat.of().withUpperCase().formatHex(UuidBytes.toBytes(commentId.uuid()))
+                + ":reminder:1");
+        assertThat(bindings[4]).isEqualTo("forum.legacy.comment");
+        assertThat(bindings[8]).isEqualTo("legacy_forum_comment");
+        assertThat((byte[]) bindings[9]).isEqualTo(UuidBytes.toBytes(commentId.uuid()));
+        assertThat(new String(cipher.decrypt((byte[]) bindings[5], JooqCommerceNotifier.aad(noticeId, "title")),
+                StandardCharsets.UTF_8)).isEqualTo("历史匿名评论待处理");
     }
 
     private NotificationPort.Notice notice() {

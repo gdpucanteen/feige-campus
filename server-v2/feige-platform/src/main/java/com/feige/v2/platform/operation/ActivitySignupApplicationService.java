@@ -54,6 +54,11 @@ public class ActivitySignupApplicationService {
     private final OperationAuditGateway audit;
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public ActivitySignupApplicationService(ActivityRepository activities, ActivitySignupRepository signups,
                                             OperationAuditGateway audit, UnitOfWork unitOfWork, TimeProvider time) {
@@ -111,6 +116,8 @@ public class ActivitySignupApplicationService {
         Instant now = time.now();
         return unitOfWork.inTransaction(() -> {
             Activity activity = requireVisibleActivity(tenant, activityId);
+            if (actionDecisions != null) actionDecisions.require(tenant, activityId, null,
+                    com.feige.v2.contracts.access.BusinessAction.CAMPUS_ACTIVITY_SIGNUP);
             // 预读只为消息：真裁决在 claimSeat 的 SQL 谓词上
             require(activity.signupOpenAt(now), ErrorCode.CONFLICT,
                     "活动当前不可报名（state=" + activity.state() + "，报名截止 " + activity.signupClosesAt()
@@ -448,6 +455,11 @@ public class ActivitySignupApplicationService {
             if (ActivitySignup.EXPIRED.equals(row.state())) {
                 throw ErrorCode.CONFLICT.of("该报名锁座已失效（超时未支付），不能签到");
             }
+            // 校方管理员发起核销，但学校动作按签名报名主体判定。主体 ID 和活动 ID
+            // 只取已核验的报名行，客户端不能替换报名人或活动。
+            if (actionDecisions != null) actionDecisions.require(
+                    ActiveTenant.of(row.tenantId(), row.accountId()), activity.id(), null,
+                    com.feige.v2.contracts.access.BusinessAction.CAMPUS_ACTIVITY_CHECKIN);
             ActivitySignup checkedIn = row.checkedIn(now);
             require(signups.updateState(checkedIn, row.version()), ErrorCode.CONFLICT,
                     "报名状态已被并发修改，请重新扫码");

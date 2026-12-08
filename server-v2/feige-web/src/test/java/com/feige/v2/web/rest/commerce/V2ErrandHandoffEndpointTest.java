@@ -61,7 +61,7 @@ class V2ErrandHandoffEndpointTest {
     @DisplayName("POST /{id}/handoff：201 返回 OFFERED 行（词表闸过 status/stage），发起人是 token 本人")
     void offerReturnsCreatedRow() throws Exception {
         HandoffRow row = offered();
-        when(handoffs.offer(anyLong(), any(), any(), any(), any(), any())).thenReturn(row);
+        when(handoffs.offer(any(), any(), any(), any(), any())).thenReturn(row);
 
         mvc.perform(post("/api/v2/errand/orders/{id}/handoff", ORDER.value())
                         .header("Authorization", "Bearer student-token")
@@ -78,8 +78,8 @@ class V2ErrandHandoffEndpointTest {
                 .andExpect(jsonPath("$.evidenceMediaId").doesNotExist())
                 .andExpect(jsonPath("$.toConfirmedAt").doesNotExist());
 
-        verify(handoffs).offer(eq(V2CommerceEndpointHarness.TENANT_A), eq(ORDER),
-                eq(V2CommerceEndpointHarness.STUDENT), eq(NEW_RIDER), isNull(), any());
+        verify(handoffs).offer(eq(V2CommerceEndpointHarness.student(V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.TENANT_A)), eq(ORDER), eq(NEW_RIDER), isNull(), any());
     }
 
     @Test
@@ -97,7 +97,12 @@ class V2ErrandHandoffEndpointTest {
     @Test
     @DisplayName("POST /{id}/handoff/confirm：200 回执带换人后订单事实；服务拒绝（非承接人 403）原样透出")
     void confirmReturnsTransferFacts() throws Exception {
-        when(handoffs.confirm(anyLong(), any(), any(), any())).thenReturn(new ErrandHandoffService.Confirmation(
+        var locationConsent = new com.feige.v2.commerce.domain.errand.ErrandOrder.LocationConsent(
+                1, "rider-location-consent-v1", T0, 30.6586D, 104.0634D, 20, T0);
+        when(handoffs.buildLocationConsent(anyLong(), any(), any(Integer.class), any(String.class),
+                any(Double.class), any(Double.class), any(Integer.class), any(Instant.class)))
+                .thenReturn(locationConsent);
+        when(handoffs.confirm(any(), any(), any(), any())).thenReturn(new ErrandHandoffService.Confirmation(
                 confirmed(),
                 V2CommerceEndpointHarness.errandOrder(
                         com.feige.v2.commerce.domain.errand.ErrandOrderState.ACCEPTED,
@@ -105,7 +110,11 @@ class V2ErrandHandoffEndpointTest {
 
         mvc.perform(post("/api/v2/errand/orders/{id}/handoff/confirm", ORDER.value())
                         .header("Authorization", "Bearer other-token")
-                        .header("Idempotency-Key", "confirm-1"))
+                        .header("Idempotency-Key", "confirm-1")
+                        .contentType("application/json")
+                        .content("{\"consentVersion\":1,\"consentTextVersion\":\"rider-location-consent-v1\","
+                                + "\"latitude\":30.6586,\"longitude\":104.0634,\"accuracyMeters\":20,"
+                                + "\"capturedAt\":\"2026-03-01T00:00:00Z\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.toConfirmedAt").value("2026-03-01T00:00:00Z"))
@@ -113,10 +122,14 @@ class V2ErrandHandoffEndpointTest {
 
         // 非承接人确认：服务层 403，交付层不放大也不吞
         doThrow(ErrorCode.ACCESS_DENIED.of("只有被指定的承接骑手可以确认交接"))
-                .when(handoffs).confirm(anyLong(), any(), any(), any());
+                .when(handoffs).confirm(any(), any(), any(), any());
         mvc.perform(post("/api/v2/errand/orders/{id}/handoff/confirm", ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "confirm-2"))
+                        .header("Idempotency-Key", "confirm-2")
+                        .contentType("application/json")
+                        .content("{\"consentVersion\":1,\"consentTextVersion\":\"rider-location-consent-v1\","
+                                + "\"latitude\":30.6586,\"longitude\":104.0634,\"accuracyMeters\":20,"
+                                + "\"capturedAt\":\"2026-03-01T00:00:00Z\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }

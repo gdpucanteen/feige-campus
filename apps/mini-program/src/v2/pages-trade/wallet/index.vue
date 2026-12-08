@@ -56,11 +56,15 @@
     <!-- 充值：渠道未开通（503）时如实提示——绝不假装成功；大胶囊 CTA -->
     <view class="v2-wallet__topup">
       <view class="v2-wallet__topup-field">
-        <input v-model="topupYuan" class="v2-wallet__topup-input" type="digit" :placeholder="t('mini.wallet.topupPlaceholder')" />
+        <input v-model="topupYuan" placeholder-class="feige-ph" cursor-spacing="20" class="v2-wallet__topup-input" type="digit" :placeholder="t('mini.wallet.topupPlaceholder')" />
       </view>
       <button class="v2-wallet__topup-btn feige-press" :disabled="!topupYuan || topupBusy" @tap="submitTopUp">{{ t('mini.wallet.topupCta') }}</button>
     </view>
     <text v-if="topupHint" class="v2-wallet__topup-hint" :class="{ 'v2-wallet__topup-hint--error': topupHintError }">{{ topupHint }}</text>
+    <view v-for="row in recoveryRows" :key="row.bizKey">
+      <button v-if="row.paymentId" class="feige-btn feige-btn--ghost" @tap="openPayment(row.paymentId)">{{ t('mini.wallet.paymentsCta') }} · {{ row.paymentId }}</button>
+      <button v-else class="feige-btn feige-btn--ghost" @tap="selectUnresolved(row.bizKey)">{{ t('mini.common.retry') }} · {{ row.bizKey.split(':')[1] }}</button>
+    </view>
     <!-- ═══════════════════════════════════════════════════════════
          底部壳 end
          ═══════════════════════════════════════════════════════════ -->
@@ -130,12 +134,13 @@ import { useFontScale } from '../../shared/theme'
  * 充值调 topUp——渠道未配置（503 CAPABILITY_NOT_CONFIGURED）时如实提示
  * "支付渠道未开通"（对应 Runbook：填入商户凭据后此入口即通）；成功后刷新余额与账单。
  */
-import { computed, onMounted, ref } from 'vue'
+import { onUnmounted, computed, onMounted, ref } from 'vue'
 import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { getWallet, getWithdrawalCapability, ledgerPager, topUp, type LedgerEntry, type WalletAccount } from '../../services/api/money'
-import { runPaymentFlow } from '../../payments/payment-flow'
-import { errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import { onTokensLifecycle, currentIdentityGeneration } from '../../services/api/client'
+import { recoverLatestPayment, paymentOutcomeText, runPaymentFlow } from '../../payments/payment-flow'
+import { describePageError, errorTextOf, formatDateTime, formatMoney, parseYuanToMinor, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
 import FeigeLoading from '../../pages/shared/FeigeLoading.vue'
@@ -157,6 +162,12 @@ const topupYuan = ref('')
 const withdrawState = ref<'loading' | 'enabled' | 'disabled'>('loading')
 const withdrawNotice = ref('')
 const topupBusy = ref(false)
+const recoveryRows = ref<Array<{ bizKey: string; paymentId?: string }>>([])
+function selectUnresolved(bizKey: string): void { topupYuan.value = (Number(bizKey.split(':')[1]) / 100).toFixed(2) }
+function openPayment(paymentId: string): void {
+  void Taro.navigateTo({ url: '/v2/pages-trade/payments-detail/index?id=' + encodeURIComponent(paymentId) })
+}
+
 const topupHint = ref('')
 const topupHintError = ref(false)
 
@@ -168,15 +179,20 @@ const loadingMore = ref(false)
 const moreError = ref('')
 const exhausted = ref(false)
 let pager: ReturnType<typeof ledgerPager> | null = null
+// 流水装载代次：切分类/reload 并发时，旧筛选条件的慢回包不得覆盖新结果；loadMore 另按 pager 实例比对。
+let ledgerSeq = 0
 
-// 账单筛选：分类只暴露服务端可下推的类别（其余在分录上落 SETTLEMENT/REVERSAL，服务端刻意 503）
-const categoryFilter = ref<'' | 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'ADJUSTMENT'>('')
+// 账单筛选：分类只暴露服务端可下推的类别（其余在分录上落 SETTLEMENT/REVERSAL，服务端刻意 503）。
+// 服务端 sourceTypesOf 支持且仅支持 TOP_UP / PAYMENT / REFUND / SETTLEMENT / ADJUSTMENT 五类；
+// 少了 SETTLEMENT 会让"结算"行（担保释放、跑腿结算）在账单里看得见却筛不出来。
+const categoryFilter = ref<'' | 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'SETTLEMENT' | 'ADJUSTMENT'>('')
 const rangeFilter = ref<'' | '7d' | '30d'>('')
 const categoryOptions = computed(() => [
   { value: '' as const, label: t('mini.wallet.filter.all') },
   { value: 'TOP_UP' as const, label: t('mini.wallet.category.TOP_UP') },
   { value: 'PAYMENT' as const, label: t('mini.wallet.category.PAYMENT') },
   { value: 'REFUND' as const, label: t('mini.wallet.category.REFUND') },
+  { value: 'SETTLEMENT' as const, label: t('mini.wallet.category.SETTLEMENT') },
   { value: 'ADJUSTMENT' as const, label: t('mini.wallet.category.ADJUSTMENT') },
 ])
 const rangeOptions = computed(() => [
@@ -214,35 +230,60 @@ function categoryLabel(category: string): string {
   return key ? t(key) : category
 }
 
+let pageGeneration = currentIdentityGeneration()
+onUnmounted(onTokensLifecycle(() => {
+  const current = currentIdentityGeneration()
+  if (current !== pageGeneration) {
+    pageGeneration = current
+    recoveryRows.value = []
+    ledgerSeq++
+    pager = null
+    wallet.value = null
+    ledger.value = []
+    topupBusy.value = loadingMore.value = false
+    topupYuan.value = topupHint.value = moreError.value = ''
+    void loadWallet()
+    void loadLedger()
+    void loadWithdrawCapability()
+  }
+}))
+
 async function loadWallet(): Promise<void> {
+  const generation = currentIdentityGeneration()
   walletLoading.value = true
   walletError.value = ''
   try {
-    wallet.value = await getWallet()
+    const account = await getWallet()
+    if (generation !== currentIdentityGeneration()) return
+    wallet.value = account
   } catch (cause) {
+    if (generation !== currentIdentityGeneration()) return
     // 404 = 未开户（合法状态，展示引导文案）；其余错误如实展示
     wallet.value = null
     const httpStatus = (cause as { httpStatus?: number })?.httpStatus
     walletError.value = httpStatus === 404 ? '' : errorTextOf(cause)
   } finally {
-    walletLoading.value = false
+    if (generation === currentIdentityGeneration()) walletLoading.value = false
   }
 }
 
 async function loadLedger(): Promise<void> {
   state.value = 'loading'; moreError.value = ''; exhausted.value = false
+  const seq = ++ledgerSeq
   pager = ledgerPager({ limit: 20, ...(categoryFilter.value ? { category: categoryFilter.value } : {}) })
   try {
     const page = await pager.next()
+    if (seq !== ledgerSeq) return
     ledger.value = page?.items ?? []
     exhausted.value = !page?.hasMore
     state.value = ledger.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
+    if (seq !== ledgerSeq) return
     errorText.value = errorTextOf(cause); errorKind.value = describeKind(cause); state.value = 'error'
   }
 }
 
-function onCategoryChange(value: '' | 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'ADJUSTMENT'): void {
+function onCategoryChange(value: '' | 'TOP_UP' | 'PAYMENT' | 'REFUND' | 'SETTLEMENT' | 'ADJUSTMENT'): void {
   if (categoryFilter.value === value) return
   categoryFilter.value = value
   void loadLedger()
@@ -253,8 +294,10 @@ function onRangeChange(value: '' | '7d' | '30d'): void {
 }
 
 async function loadWithdrawCapability(): Promise<void> {
+  const generation = currentIdentityGeneration()
   try {
     const capability = await getWithdrawalCapability({ skipCache: true })
+    if (generation !== currentIdentityGeneration()) return
     if (capability.enabled) {
       withdrawState.value = 'enabled'
       withdrawNotice.value = ''
@@ -263,6 +306,7 @@ async function loadWithdrawCapability(): Promise<void> {
       withdrawNotice.value = t('mini.withdraw.error.channelNotOpen')
     }
   } catch {
+    if (generation !== currentIdentityGeneration()) return
     // 能力探测失败也按未开通处理：宁可前置禁用，不让用户填完才 503。
     withdrawState.value = 'disabled'
     withdrawNotice.value = t('mini.withdraw.error.channelNotOpen')
@@ -283,23 +327,44 @@ function goPayments(): void {
 }
 
 function describeKind(cause: unknown): PageErrorKind {
-  const message = errorTextOf(cause)
-  if (message.includes(t('mini.tpl.verification')) || message.includes(t('mini.common.signIn'))) return 'auth'
-  return 'error'
+  // 错误相位分支（登录引导 / 终态 / 重试）按契约 code/httpStatus 同源判定，不按本地化文案 includes 匹配
+  return describePageError(cause).kind
 }
 
 async function loadMore(): Promise<void> {
   if (!pager || loadingMore.value || exhausted.value || state.value !== 'success') return
+  const pagerAtStart = pager
   loadingMore.value = true; moreError.value = ''
   try {
-    const page = await pager.next()
-    if (!page) return
+    const page = await pagerAtStart.next()
+    // reload/切分类已重建翻页器：旧游标页不得追加到新流水上
+    if (pagerAtStart !== pager || !page) return
     ledger.value = [...ledger.value, ...page.items]
     exhausted.value = !page.hasMore
   } catch (cause) {
+    if (pagerAtStart !== pager) return
     moreError.value = errorTextOf(cause, t('mini.wallet.error.loadMoreFailed'))
   } finally {
-    loadingMore.value = false
+    if (pagerAtStart === pager) loadingMore.value = false
+  }
+}
+
+async function recoverPayment(): Promise<void> {
+  const generation = currentIdentityGeneration()
+  try {
+    const attempt = await recoverLatestPayment('wallet-top-up')
+    if (!attempt || generation !== currentIdentityGeneration()) return
+    recoveryRows.value = attempt.pendingAttempts
+    const message = paymentOutcomeText(attempt.outcome, t)
+    if (attempt.outcome === 'pending' && !topupYuan.value) {
+      const amount = Number(attempt.bizKey.slice('wallet-top-up:'.length))
+      if (Number.isSafeInteger(amount) && amount > 0) topupYuan.value = (amount / 100).toFixed(2)
+    }
+    topupHint.value = message
+    await Promise.all([loadWallet(), loadLedger()])
+  } catch {
+    if (generation !== currentIdentityGeneration()) return
+    topupHint.value = t('mini.payments.status.paying')
   }
 }
 
@@ -312,22 +377,24 @@ async function submitTopUp(): Promise<void> {
     topupHintError.value = true
     return
   }
+  const generation = currentIdentityGeneration()
   topupBusy.value = true; topupHint.value = ''; topupHintError.value = false
   try {
     const flow = await runPaymentFlow({
       // 同一金额复用同一张支付单：重复点击不再新建意图，避免钱包侧多张并存的支付单。
       bizKey: `wallet-top-up:${amountMinor}`,
       h5: isH5,
-      createIntent: async () => {
-        const result = await topUp({
-          amountMinor,
-          currency: 'CNY',
-          channel: 'WECHAT',
-        }, { skipRetry: true })
+      body: { amountMinor, currency: 'CNY', channel: 'WECHAT' } as const,
+      repeatPurchase: true,
+      createIntent: async (idempotencyKey, body) => {
+        const result = await topUp(body, { idempotencyKey, skipRetry: true })
         return { paymentId: result.paymentId, status: result.state, gatewayParams: result.gatewayParams }
       },
     })
-    if (flow.outcome === 'paid') {
+    if (generation !== currentIdentityGeneration()) return
+    if (flow.outcome === 'refunded' || flow.outcome === 'partial-refunded' || flow.outcome === 'closed') {
+      topupHint.value = paymentOutcomeText(flow.outcome, t)
+    } else if (flow.outcome === 'paid') {
       topupHint.value = t('mini.wallet.hint.topupSuccess', { amount: formatMoney(amountMinor, 'CNY') })
       topupYuan.value = ''
     } else if (flow.outcome === 'cancelled') {
@@ -344,19 +411,22 @@ async function submitTopUp(): Promise<void> {
     }
     await Promise.all([loadWallet(), loadLedger()])
   } catch (cause) {
+    if (generation !== currentIdentityGeneration()) return
     const message = errorTextOf(cause, t('mini.wallet.error.topupFailed'))
     topupHint.value = message.includes('tenant-merchants') || message.includes(t('mini.tpl.merchant-no'))
       ? t('mini.wallet.hint.channelNotOpen')
       : message
     topupHintError.value = true
   } finally {
-    topupBusy.value = false
+    if (generation === currentIdentityGeneration()) topupBusy.value = false
   }
 }
 
 useReachBottom(() => { void loadMore() })
 
+Taro.useDidShow?.(() => { void recoverPayment() })
 onMounted(() => {
+  void recoverPayment()
   void loadWallet()
   void loadLedger()
   void loadWithdrawCapability()
@@ -367,6 +437,7 @@ onMounted(() => {
 /* Threads 白：左右边距 28rpx，底部留安全区 */
 .v2-wallet {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   padding: 0 28rpx calc(env(safe-area-inset-bottom) + 60rpx);
   box-sizing: border-box;
@@ -396,6 +467,13 @@ onMounted(() => {
 .v2-wallet__amount { display: flex; flex-direction: column; gap: 4rpx; }
 .v2-wallet__amount-value { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text-secondary); }
 .v2-wallet__amount-label { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+/* 售后冻结说明（afterSaleHoldMinor > 0 才出现）。此前这枚类没有规则，text 退回用户代理默认字号与纯黑，
+   深色主题下黑字压在余额卡上等于看不见（2026-11-20 全仓扫描发现）。 */
+.v2-wallet__balance-note {
+  display: block; margin-top: 8rpx;
+  font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+  line-height: 1.5; word-break: break-word;
+}
 .v2-wallet__balance-error, .v2-wallet__balance-empty { color: var(--feige-text-secondary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
 
 /* 充值行：输入框柔底圆角，按钮 CTA 蓝大胶囊 */
@@ -429,7 +507,16 @@ onMounted(() => {
 .v2-wallet__action-note { display: block; margin-top: 12rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 
 /* 账单分类标签：横向滚动胶囊 */
-.v2-wallet__filters { margin-top: 18rpx; white-space: nowrap; }
+.v2-wallet__filters {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  margin-top: 18rpx;
+  white-space: nowrap;
+}
 .v2-wallet__filter-row { display: inline-flex; gap: 12rpx; padding: 4rpx 0; }
 .v2-wallet__filter {
   padding: 8rpx 24rpx; border-radius: var(--feige-radius-full);
@@ -443,7 +530,7 @@ onMounted(() => {
   background: transparent; color: var(--feige-text-tertiary);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
 }
-.v2-wallet__range--active { color: var(--feige-cta); font-weight: 600; }
+.v2-wallet__range--active { color: var(--feige-primary); font-weight: 600; }
 
 /* 账单：通栏列表，发丝线分隔，无卡片容器无阴影 */
 .v2-wallet__ledger { margin-top: 28rpx; }

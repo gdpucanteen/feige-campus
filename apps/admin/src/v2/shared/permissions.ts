@@ -30,6 +30,21 @@ function persist(): void {
   }
 }
 
+// 模块初始化即恢复会话内缓存：同一页签刷新（F5）后 SPA 重新引导，模块回到未加载态——
+// 若不同步恢复，刷新后到 reloadPermissions 完成前守卫按 fail-open 放行、菜单先全量闪现
+// 再收敛；恢复后 reloadPermissions(force=false) 在 loaded=true 下保持 no-op（不再打网络）。
+// 登出路径 resetPermissions 会连 sessionStorage 一起清，缓存不会跨账号泄漏到下一个登录。
+try {
+  const raw = sessionStorage.getItem(STORAGE_KEY)
+  const parsed: unknown = raw === null ? null : JSON.parse(raw)
+  if (Array.isArray(parsed) && parsed.length > 0) {
+    keys.value = new Set(parsed.filter((entry): entry is string => typeof entry === 'string'))
+    loaded.value = true
+  }
+} catch {
+  // 损坏的缓存视同没有：保持未加载（fail-open），由 reloadPermissions 兜底。
+}
+
 /** 拉取/强刷有效权限；并发调用合并为一次请求。**承诺永不 reject、永不同步抛**——
  * 调用方（路由守卫/页面挂载）不需要为此写防御，失败统一走"未加载 → fail-open"。 */
 export function reloadPermissions(force = false): Promise<void> {

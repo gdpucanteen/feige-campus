@@ -94,6 +94,10 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-core</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
         <!-- 只在测试里用：让真的 Prometheus 导出器判定"注册名 → 暴露名"，
              而不是门禁脚本自己猜点号怎么转下划线、_total 是谁加的后缀。 -->
         <dependency>

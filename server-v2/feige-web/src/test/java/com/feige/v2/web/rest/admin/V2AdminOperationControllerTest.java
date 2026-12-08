@@ -77,6 +77,36 @@ class V2AdminOperationControllerTest {
     private com.feige.v2.web.rest.campus.ActivityTicketPaymentSupport tickets;
     private ActivityCancellationNotifier cancellationNotifier;
 
+    @Test
+    void agreementReferencesAreRestrictedToPlatformOperators() throws Exception {
+        mvc.perform(get("/api/v2/admin/pages/agreement-references")
+                        .param("docKey", "TRADING_RULES")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(pages);
+    }
+
+    @Test
+    void agreementReferencesUseTheTrustedTenantAndEmitOnlyPositionMetadata() throws Exception {
+        when(pages.agreementReferences(any(), eq("TRADING_RULES"), eq("after-page")))
+                .thenReturn(CursorPage.of(List.of(new PagePublisher.AgreementReference(TEMPLATE_ID.value(),
+                        "trade-main", "secondhand", "交易首页", 3, List.of("open-rule"))), "trade-main"));
+
+        mvc.perform(get("/api/v2/admin/pages/agreement-references")
+                        .header("Authorization", "Bearer platform-token")
+                        .param("docKey", "TRADING_RULES").param("cursor", "after-page").param("schoolId", "12345"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].pageId").value(TEMPLATE_ID.value()))
+                .andExpect(jsonPath("$.items[0].name").value("交易首页"))
+                .andExpect(jsonPath("$.items[0].actionIds[0]").value("open-rule"))
+                .andExpect(jsonPath("$.items[0].schema").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").value("trade-main"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        ArgumentCaptor<ActiveTenant> active = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(pages).agreementReferences(active.capture(), eq("TRADING_RULES"), eq("after-page"));
+        assertThat(active.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
     @BeforeEach
     void setUp() {
         operations = mock(OperationApplicationService.class);
@@ -262,6 +292,7 @@ class V2AdminOperationControllerTest {
 
         mvc.perform(post("/api/v2/admin/pages")
                         .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "page-publish-0001")
                         .contentType("application/json")
                         .content("{\"pageId\":\"" + TEMPLATE_ID.value()
                                 + "\",\"action\":\"PUBLISH\",\"targetVersion\":3,\"expectedVersion\":5}"))
@@ -269,6 +300,46 @@ class V2AdminOperationControllerTest {
                 .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
                 .andExpect(jsonPath("$.revision").value(3))
                 .andExpect(jsonPath("$.state").value("PENDING"));
+    }
+
+    @Test
+    @DisplayName("POST /pages：缺 Idempotency-Key → 400 不进领域；同键同体重放返回首次回执、不再发布第二次")
+    void releasePageRequiresAndReplaysIdempotencyKey() throws Exception {
+        String bodyJson = "{\"pageId\":\"" + TEMPLATE_ID.value()
+                + "\",\"action\":\"PUBLISH\",\"targetVersion\":3,\"expectedVersion\":5}";
+
+        mvc.perform(post("/api/v2/admin/pages")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(bodyJson))
+                .andExpect(status().isBadRequest());
+        verify(pages, org.mockito.Mockito.never())
+                .publish(any(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong());
+
+        com.feige.v2.platform.operation.PageModel.Release release =
+                com.feige.v2.platform.operation.PageModel.Release.pending(PublicId.random(),
+                        V2AdminEndpointHarness.TENANT_A, TEMPLATE_ID, 3, V2AdminEndpointHarness.ADMIN);
+        when(pages.publish(any(), any(), org.mockito.ArgumentMatchers.eq(3),
+                org.mockito.ArgumentMatchers.eq(5L))).thenReturn(release);
+        when(pages.history(any(PublicId.class), org.mockito.ArgumentMatchers.eq(50))).thenReturn(List.of(release));
+
+        mvc.perform(post("/api/v2/admin/pages")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "page-release-replay-0001")
+                        .contentType("application/json")
+                        .content(bodyJson))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.revision").value(3));
+
+        mvc.perform(post("/api/v2/admin/pages")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "page-release-replay-0001")
+                        .contentType("application/json")
+                        .content(bodyJson))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.id").value(release.id().value()));
+        verify(pages, times(1)).publish(any(), any(), org.mockito.ArgumentMatchers.eq(3),
+                org.mockito.ArgumentMatchers.eq(5L));
     }
 
     @Test
@@ -804,6 +875,7 @@ class V2AdminOperationControllerTest {
 
         mvc.perform(post("/api/v2/admin/pages")
                         .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "page-offline-0001")
                         .contentType("application/json")
                         .content("{\"pageId\":\"" + TEMPLATE_ID.value()
                                 + "\",\"action\":\"OFFLINE\",\"expectedVersion\":5,\"reason\":\"学期结束下线\"}"))
@@ -824,16 +896,19 @@ class V2AdminOperationControllerTest {
     void offlinePageRefusesBadRequests() throws Exception {
         mvc.perform(post("/api/v2/admin/pages")
                         .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "page-offline-bad-01")
                         .contentType("application/json")
                         .content("{\"pageId\":\"" + TEMPLATE_ID.value() + "\",\"action\":\"OFFLINE\"}"))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/v2/admin/pages")
                         .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "page-offline-bad-02")
                         .contentType("application/json")
                         .content("{\"pageId\":\"" + TEMPLATE_ID.value()
                                 + "\",\"action\":\"OFFLINE\",\"expectedVersion\":5}"))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/v2/admin/pages")
+                        .header("Idempotency-Key", "page-offline-bad-03")
                         .contentType("application/json")
                         .content("{\"pageId\":\"" + TEMPLATE_ID.value()
                                 + "\",\"action\":\"OFFLINE\",\"expectedVersion\":5}"))
@@ -936,6 +1011,44 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /pages/{id}/releases：发布历史含失败原因与被回滚单，租户范围由领域校验")
+    void listsPageReleases() throws Exception {
+        com.feige.v2.platform.operation.PageModel.Release failed =
+                new com.feige.v2.platform.operation.PageModel.Release(PublicId.random(),
+                        V2AdminEndpointHarness.TENANT_A, TEMPLATE_ID, 4, "FAILED",
+                        V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0, "渲染超时", null);
+        when(pages.history(any(), eq(TEMPLATE_ID), eq(20))).thenReturn(List.of(failed));
+
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/releases?limit=20", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].revision").value(4))
+                .andExpect(jsonPath("$[0].state").value("FAILED"))
+                .andExpect(jsonPath("$[0].failureReason").value("渲染超时"));
+
+        verify(pages).history(any(), eq(TEMPLATE_ID), eq(20));
+    }
+
+    @Test
+    @DisplayName("GET /pages/releases：本租户发布看板，最近 N 条按时间倒序")
+    void listsRecentPageReleases() throws Exception {
+        com.feige.v2.platform.operation.PageModel.Release published =
+                new com.feige.v2.platform.operation.PageModel.Release(PublicId.random(),
+                        V2AdminEndpointHarness.TENANT_A, TEMPLATE_ID, 5, "PUBLISHED",
+                        V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0, null, null);
+        when(pages.history(any(com.feige.v2.contracts.tenant.ActiveTenant.class), eq(20)))
+                .thenReturn(List.of(published));
+
+        mvc.perform(get("/api/v2/admin/pages/releases?limit=20")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].revision").value(5))
+                .andExpect(jsonPath("$[0].state").value("PUBLISHED"));
+
+        verify(pages).history(any(com.feige.v2.contracts.tenant.ActiveTenant.class), eq(20));
+    }
+
+    @Test
     @DisplayName("GET /pages/{id}/revisions/{revision}：读取指定修订，携带当前模板头乐观锁版本")
     void readsPageRevision() throws Exception {
         when(pages.headDraft(any(), eq(TEMPLATE_ID))).thenReturn(draftSnapshot(3));
@@ -1003,6 +1116,43 @@ class V2AdminOperationControllerTest {
                 .andExpect(jsonPath("$.expiresAt").exists());
 
         verify(mediaLibrary).issueAdminPreviewUrl(any(), eq(mediaId));
+    }
+
+    @Test
+    @DisplayName("POST /media/download-urls：批量签发按入参顺序回 urls，失败条目进 rejected 带失败码")
+    void batchSignsAdminMediaPreviewUrls() throws Exception {
+        PublicId good = PublicId.random();
+        PublicId bad = PublicId.random();
+        Instant expires = V2AdminEndpointHarness.T0.plusSeconds(600);
+        when(mediaLibrary.issueAdminPreviewUrls(any(), any()))
+                .thenReturn(new MediaApplicationService.BatchDownloadUrls(
+                        List.of(new MediaApplicationService.IssuedUrl(good,
+                                new com.feige.v2.platform.port.BlobStorageGateway.SignedUrl(
+                                        "https://minio.test/signed.png", expires, "acl-v1", "sig"))),
+                        List.of(new MediaApplicationService.RejectedMedia(bad, ErrorCode.CONTENT_REVIEW_REQUIRED))));
+
+        mvc.perform(post("/api/v2/admin/media/download-urls")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[\"" + good.value() + "\",\"" + bad.value() + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.urls['" + good.value() + "'].url").value("https://minio.test/signed.png"))
+                .andExpect(jsonPath("$.urls['" + good.value() + "'].expiresAt").exists())
+                .andExpect(jsonPath("$.rejected[0].mediaId").value(bad.value()))
+                .andExpect(jsonPath("$.rejected[0].errorCode").value("CONTENT_REVIEW_REQUIRED"));
+
+        verify(mediaLibrary).issueAdminPreviewUrls(any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /media/download-urls：空清单 400 不进服务")
+    void batchMediaUrlsRejectsEmptyList() throws Exception {
+        mvc.perform(post("/api/v2/admin/media/download-urls")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"mediaIds\":[]}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(mediaLibrary);
     }
 
     @Test
@@ -1141,9 +1291,9 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
-    @DisplayName("POST/PUT drafts：schema 超过 256KB 在交付层 400，不进领域")
+    @DisplayName("POST/PUT drafts：schema 超过 512KB 在交付层 400，不进领域")
     void oversizeSchemaIsRejected() throws Exception {
-        String oversize = "\"" + "x".repeat(256 * 1024 + 1) + "\"";
+        String oversize = "\"" + "x".repeat(512 * 1024 + 1) + "\"";
         mvc.perform(post("/api/v2/admin/pages/drafts")
                         .header("Authorization", "Bearer admin-token")
                         .header("Idempotency-Key", "draft-20260301-a1b2c3d4")

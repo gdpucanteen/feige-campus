@@ -162,6 +162,17 @@ class JooqNotificationRepositoryTest {
     }
 
     @Test
+    @DisplayName("unreadDirectMessageTargets：只聚合本校收件人的未读会话通知并联查参与者范围")
+    void unreadDirectMessageTargetsAreGroupedByConversationAndPeer() {
+        db.enqueueEmptySelect();
+        assertThat(repository.unreadDirectMessageTargets(PublicId.random(), TENANT)).isEmpty();
+        String sql = db.last().normalised();
+        assertThat(sql).contains("left outer join `conversation`").contains("`conversation`.`participant_a`")
+                .contains("`conversation`.`participant_b`").contains("`conversation`.`listing_id`")
+                .contains("group by").contains("`target_type` = ?").contains("`read_at` is null");
+    }
+
+    @Test
     @DisplayName("markRead：CAS（read_at IS NULL），已读重复标记是幂等空操作，行不存在才报错")
     void markReadIsIdempotentCas() {
         Notification notification = notification();

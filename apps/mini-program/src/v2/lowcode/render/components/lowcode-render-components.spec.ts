@@ -35,6 +35,9 @@ describe('低代码渲染组件 · 业务展示族', () => {
     expect(wrapper.text()).toContain('已付款')
     expect(wrapper.text()).toContain('二手吉他')
     expect(wrapper.text()).toContain('¥199')
+    // 状态文字走 info-text、价格走 danger-text 档（非文字档 --feige-info/--feige-danger 对比度不达）
+    expect(wrapper.find('.lowcode-order-card__status').attributes('style')).toContain('--feige-info-text')
+    expect(wrapper.find('.lowcode-order-card__price').attributes('style')).toContain('--feige-danger-text')
     await wrapper.find('.lowcode-order-card').trigger('tap')
     expect(wrapper.emitted('tap')).toHaveLength(1)
     wrapper.unmount()
@@ -64,7 +67,7 @@ describe('低代码渲染组件 · 业务展示族', () => {
       props: { title: '保温杯', titleSize: 40, titleColor: '#ff4d4f' },
     })
     const title = wrapper.find('.lowcode-product-info__title')
-    expect(title.attributes('style')).toContain('40rpx')
+    expect(title.attributes('style')).toContain('calc(40 * var(--feige-rpx))')
     expect(title.attributes('style')).toContain('rgb(255, 77, 79)')
     wrapper.unmount()
   })
@@ -78,6 +81,9 @@ describe('低代码渲染组件 · 业务展示族', () => {
     expect(wrapper.text()).toContain('199')
     expect(wrapper.text()).toContain('件')
     expect(wrapper.text()).toContain('¥')
+    // 现价与符号走 danger-text 档（--feige-danger 非文字档白/浅底对比度不达）
+    expect(wrapper.find('.lowcode-price-tag__price').attributes('style')).toContain('--feige-danger-text')
+    expect(wrapper.find('.lowcode-price-tag__symbol').attributes('style')).toContain('--feige-danger-text')
     wrapper.unmount()
   })
 
@@ -85,7 +91,17 @@ describe('低代码渲染组件 · 业务展示族', () => {
     const ok = mount(LowcodeStatusPill, { global, props: { text: '已完成', tone: 'success' } })
     expect(ok.text()).toContain('已完成')
     expect(ok.classes()).toContain('lowcode-status-pill--success')
+    // 文字一律走 -text 档；success/danger/info 非文字档对比度不达标签正文
+    expect(ok.attributes('style')).toContain('--feige-success-text')
     ok.unmount()
+
+    const danger = mount(LowcodeStatusPill, { global, props: { text: '已取消', tone: 'danger' } })
+    expect(danger.attributes('style')).toContain('--feige-danger-text')
+    danger.unmount()
+
+    const info = mount(LowcodeStatusPill, { global, props: { text: '处理中', tone: 'info' } })
+    expect(info.attributes('style')).toContain('--feige-info-text')
+    info.unmount()
 
     const fallback = mount(LowcodeStatusPill, { global, props: { text: '未知', tone: 'bogus-tone' } })
     expect(fallback.classes()).toContain('lowcode-status-pill--neutral')
@@ -107,11 +123,11 @@ describe('低代码渲染组件 · 业务展示族', () => {
       props: { name: '热门', count: 128, fontSize: 32, textColor: '#ff4d4f' },
     })
     const name = wrapper.find('.lowcode-topic-chip__name')
-    expect(name.attributes('style')).toContain('32rpx')
+    expect(name.attributes('style')).toContain('calc(32 * var(--feige-rpx)')
     const chip = wrapper.find('.lowcode-topic-chip')
     expect(chip.attributes('style')).toContain('rgb(255, 77, 79)')
     const count = wrapper.find('.lowcode-topic-chip__count')
-    expect(count.attributes('style')).toContain('rpx')
+    expect(count.attributes('style')).toContain('var(--feige-rpx)')
     wrapper.unmount()
   })
 
@@ -123,7 +139,7 @@ describe('低代码渲染组件 · 业务展示族', () => {
     return wrapper.vm.$nextTick().then(() => {
       const img = wrapper.find('image')
       expect(img.exists()).toBe(true)
-      expect(img.attributes('style')).toContain('24rpx')
+      expect(img.attributes('style')).toContain('calc(24 * var(--feige-rpx))')
       expect(img.attributes('style')).toContain('hidden')
       wrapper.unmount()
     })
@@ -221,11 +237,11 @@ describe('低代码渲染组件 · 业务展示族', () => {
     expect(wrapper.text()).toContain('良好')
     const price = wrapper.find('.lowcode-data-list__price')
     expect(price.exists()).toBe(true)
-    expect(price.attributes('style')).toContain('36rpx')
+    expect(price.attributes('style')).toContain('calc(36 * var(--feige-rpx)')
     expect(price.attributes('style')).toContain('rgb(255, 77, 79)')
     expect(price.attributes('style')).toContain('700')
     const card = wrapper.find('.lowcode-data-list__item--card')
-    expect(card.attributes('style')).toContain('16rpx')
+    expect(card.attributes('style')).toContain('calc(16 * var(--feige-rpx))')
     expect(card.attributes('style')).toContain('rgb(255, 255, 255)')
     wrapper.unmount()
   })
@@ -248,12 +264,16 @@ describe('低代码渲染组件 · 页面壳族 / 运营位', () => {
       props: { text: '系统维护通知', icon: '🔔', scrollable: true },
     })
     expect(scroll.text()).toContain('系统维护通知')
+    // 物料传入自定义图标字符时原样保留（text 分支）
+    expect(scroll.find('.lowcode-notice-bar__icon').text()).toContain('🔔')
     expect(scroll.find('.lowcode-notice-bar__text--scroll').exists()).toBe(true)
     await scroll.find('.lowcode-notice-bar').trigger('tap')
     expect(scroll.emitted('tap')).toHaveLength(1)
     scroll.unmount()
 
     const plain = mount(LowcodeNoticeBar, { global, props: { text: '普通公告', scrollable: false } })
+    // 缺省喇叭走线性 feige-i 图标族（不再用 emoji）
+    expect(plain.find('.feige-i-notice-gray').exists()).toBe(true)
     expect(plain.find('.lowcode-notice-bar__text--scroll').exists()).toBe(false)
     plain.unmount()
   })
@@ -299,6 +319,34 @@ describe('低代码渲染组件 · 页面壳族 / 运营位', () => {
     expect(wrapper.findAll('.lowcode-quick-grid__item')).toHaveLength(2)
     expect(wrapper.text()).toContain('首页')
     await wrapper.find('.lowcode-quick-grid__item').trigger('tap')
+    expect(wrapper.emitted('tap')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('LowcodeQuickEntryGrid：每格合法 link 独立上抛 entry-tap，不再触发整块 tap', async () => {
+    const wrapper = mount(LowcodeQuickEntryGrid, {
+      global,
+      props: { entries: [
+        { icon: '🏠', label: '首页', link: '/v2/pages/feed/index' },
+        { icon: '📚', label: '图书馆' },
+      ] },
+    })
+    const items = wrapper.findAll('.lowcode-quick-grid__item')
+    await items[0]!.trigger('tap')
+    expect(wrapper.emitted('entry-tap')?.[0]).toEqual([{ icon: '🏠', label: '首页', link: '/v2/pages/feed/index' }])
+    expect(wrapper.emitted('tap')).toBeUndefined()
+    await items[1]!.trigger('tap')
+    expect(wrapper.emitted('tap')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('LowcodeQuickEntryGrid：外链 link 被收窄，回落整块 tap 动作', async () => {
+    const wrapper = mount(LowcodeQuickEntryGrid, {
+      global,
+      props: { entries: [{ icon: '🌐', label: '外链', link: 'https://evil.example/x' }] },
+    })
+    await wrapper.find('.lowcode-quick-grid__item').trigger('tap')
+    expect(wrapper.emitted('entry-tap')).toBeUndefined()
     expect(wrapper.emitted('tap')).toHaveLength(1)
     wrapper.unmount()
   })

@@ -11,6 +11,7 @@ import java.util.Optional;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.PaymentQueryPort.SettlementPurpose;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
@@ -45,6 +46,7 @@ class TradePaymentEventHandlerTest {
     private List<com.feige.v2.commerce.application.SecondhandMembershipApplicationService.RefundSucceededNotice>
             membershipRefundNotices;
     private com.feige.v2.money.application.RefundApplicationService refunds;
+    private SecondhandOrder nextSecondhandOrder;
     private TradePaymentEventHandler handler;
 
     @BeforeEach
@@ -58,7 +60,7 @@ class TradePaymentEventHandlerTest {
         handler = new TradePaymentEventHandler(payments,
                 notice -> {
                     secondhandNotices.add(notice);
-                    return null;
+                    return nextSecondhandOrder;
                 },
                 notice -> {
                     errandNotices.add(notice);
@@ -100,6 +102,32 @@ class TradePaymentEventHandlerTest {
         assertThat(notice.paidAmount()).isEqualTo(amount);
         assertThat(notice.messageId()).isEqualTo(EVENT_ID);
         assertThat(errandNotices).isEmpty();
+    }
+
+    @Test
+    @DisplayName("SECONDHAND 孤儿到账：消费终态订单后同事务登记可追踪原路退款，不只留审计")
+    void refundsOrphanedSecondhandPaymentAfterTerminalOrder() {
+        PublicId paymentOrderId = PublicId.random();
+        PublicId tradeOrderId = PublicId.random();
+        Money amount = Money.ofCnyMinor(19_900L);
+        payments.record(paymentOrderId, tradeOrderId, TENANT, amount, PaymentBizType.SECONDHAND);
+        nextSecondhandOrder = org.mockito.Mockito.mock(SecondhandOrder.class);
+        org.mockito.Mockito.when(nextSecondhandOrder.terminal()).thenReturn(true);
+        org.mockito.Mockito.when(nextSecondhandOrder.paymentState())
+                .thenReturn(com.feige.v2.commerce.domain.support.PaymentState.UNPAID);
+
+        handler.onPaymentSucceeded(envelope(Map.of("paymentOrderId", paymentOrderId.value())));
+
+        org.mockito.ArgumentCaptor<com.feige.v2.money.application.RefundApplicationService.InitiateRefundCommand>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.feige.v2.money.application.RefundApplicationService.InitiateRefundCommand.class);
+        org.mockito.Mockito.verify(refunds).initiateRefundInTx(captor.capture());
+        assertThat(captor.getValue().paymentOrderId()).isEqualTo(paymentOrderId);
+        assertThat(captor.getValue().amount()).isEqualTo(amount);
+        assertThat(captor.getValue().fundingAccountId()).isEqualTo(payments.findPayment(paymentOrderId)
+                .orElseThrow().holdingAccountId());
+        assertThat(captor.getValue().idempotencyKey().value())
+                .isEqualTo("secondhand-orphan-refund-" + paymentOrderId.value());
     }
 
     @Test
@@ -191,7 +219,7 @@ class TradePaymentEventHandlerTest {
                 .InitiateRefundCommand> captor =
                 org.mockito.ArgumentCaptor.forClass(com.feige.v2.money.application.RefundApplicationService
                         .InitiateRefundCommand.class);
-        org.mockito.Mockito.verify(refunds).initiateRefund(captor.capture());
+        org.mockito.Mockito.verify(refunds).initiateRefundInTx(captor.capture());
         assertThat(captor.getValue().paymentOrderId()).isEqualTo(paymentOrderId);
         assertThat(captor.getValue().requestedBy()).isEqualTo(payer);
         assertThat(captor.getValue().amount()).isEqualTo(amount);
@@ -293,6 +321,11 @@ class TradePaymentEventHandlerTest {
         @Override
         public Optional<PaymentFacts> findPayment(PublicId paymentId) {
             return Optional.ofNullable(facts.get(paymentId));
+        }
+
+        @Override
+        public boolean hasLiveSecondhandPayment(long tenantId, PublicId orderId) {
+            throw new UnsupportedOperationException("支付事件路由不查询支付意图");
         }
 
         @Override

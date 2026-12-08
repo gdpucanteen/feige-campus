@@ -1,10 +1,12 @@
 package com.feige.v2.commerce.port;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.errand.ErrandLocationTrack.Point;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -53,6 +55,42 @@ public interface ErrandHandoffRepository {
      * 游标是本页最后一条的 {@code <fromEpochMillis>|<id>}。
      */
     CursorPage<HandoffRow> page(long tenantId, HandoffStatus status, String cursor, int limit);
+
+    /** append-only 同意/轨迹时段边界；精确坐标由定位保留期清理器七天后擦除。 */
+    default boolean insertLocationFact(HandoffLocationFact fact) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("交接定位事实存储未接入");
+    }
+
+    /** 按租户和订单读取交接授权/定位时段事实，结果按交接时刻升序。 */
+    default List<HandoffLocationFact> findLocationFacts(long tenantId, PublicId orderId) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("交接定位事实读取未接入");
+    }
+
+    /** 擦除到期事实的精确坐标，保留授权版本、人员和时段边界。 */
+    default int eraseExpiredLocationCoordinates(Instant now, int limit) {
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("交接定位事实保留清理未接入");
+    }
+
+    record HandoffLocationFact(long tenantId, PublicId handoffId, PublicId orderId, String stage,
+                               PublicId fromRider, PublicId toRider, Instant handoffAt,
+                               Integer fromConsentVersion, String fromConsentTextVersion, Instant fromConsentedAt,
+                               Point fromFirstPoint, Point fromLastPoint,
+                               int toConsentVersion, String toConsentTextVersion, Instant toConsentedAt,
+                               Point toFirstPoint, Instant coordinatesExpiresAt) {
+        public HandoffLocationFact {
+            Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "交接定位事实缺少租户归属");
+            handoffId = Objects.requireNonNull(handoffId, "handoffId");
+            orderId = Objects.requireNonNull(orderId, "orderId");
+            stage = Invariant.requireText(stage, ErrorCode.VALIDATION_FAILED, "交接定位事实缺少阶段");
+            fromRider = Objects.requireNonNull(fromRider, "fromRider");
+            toRider = Objects.requireNonNull(toRider, "toRider");
+            handoffAt = Objects.requireNonNull(handoffAt, "handoffAt");
+            toConsentTextVersion = Invariant.requireText(toConsentTextVersion,
+                    ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED, "承接骑手缺少定位同意版本");
+            toConsentedAt = Objects.requireNonNull(toConsentedAt, "toConsentedAt");
+            coordinatesExpiresAt = Objects.requireNonNull(coordinatesExpiresAt, "coordinatesExpiresAt");
+        }
+    }
 
     /** 交接行（与表列一一对应）。 */
     record HandoffRow(PublicId id, long tenantId, PublicId orderId, PublicId fromRider, PublicId toRider,

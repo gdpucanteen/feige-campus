@@ -57,19 +57,27 @@ public final class JooqSecondhandPayoutHoldRepository implements SecondhandPayou
     @Override
     public void record(HoldRecord record) {
         Objects.requireNonNull(record, "record");
+        byte[] orderId = UuidBytes.toBytes(record.orderId().uuid());
+        var locked = dsl.select(field(name("secondhand_order", "id"), byte[].class))
+                .from(table(name("secondhand_order")))
+                .where(field(name("secondhand_order", "tenant_id"), Long.class).eq(record.tenantId()))
+                .and(field(name("secondhand_order", "id"), byte[].class).eq(orderId))
+                .forUpdate()
+                .fetchOne();
+        if (locked == null) throw new IllegalStateException("payout hold order missing in tenant");
         LocalDateTime stamp = utcOf(record.createdAt());
         LocalDateTime until = utcOf(record.holdUntil());
         int updated = dsl.update(TERMS)
                 .set(T_AMOUNT, record.amount().minor())
                 .set(T_UNTIL, until)
                 .set(T_CREATED, stamp)
-                .where(T_TENANT.eq(record.tenantId()).and(T_ORDER.eq(UuidBytes.toBytes(record.orderId().uuid())))
+                .where(T_TENANT.eq(record.tenantId()).and(T_ORDER.eq(orderId))
                         .and(T_RELEASED.isNull()))
                 .execute();
         if (updated == 0) {
             dsl.insertInto(TERMS)
                     .set(T_TENANT, record.tenantId())
-                    .set(T_ORDER, UuidBytes.toBytes(record.orderId().uuid()))
+                    .set(T_ORDER, orderId)
                     .set(T_SELLER, UuidBytes.toBytes(record.sellerId().uuid()))
                     .set(T_WALLET, UuidBytes.toBytes(record.walletAccountId().uuid()))
                     .set(T_AMOUNT, record.amount().minor())

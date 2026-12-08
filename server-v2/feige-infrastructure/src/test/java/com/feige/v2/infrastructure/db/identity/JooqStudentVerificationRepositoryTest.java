@@ -68,7 +68,9 @@ class JooqStudentVerificationRepositoryTest {
             field(name("version"), Long.class),
             field(name("review_deadline_at"), LocalDateTime.class),
             field(name("revoked_by"), byte[].class),
-            field(name("revoke_reason"), String.class)};
+            field(name("revoke_reason"), String.class),
+            field(name("evidence_progress"), String.class), field(name("latest_evidence_version"), Long.class),
+            field(name("current_evidence_version"), Long.class), field(name("reviewed_evidence_version"), Long.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -113,7 +115,7 @@ class JooqStudentVerificationRepositoryTest {
         return new Object[] {UuidBytes.toBytes(verificationId.uuid()), SCHOOL_ID,
                 UuidBytes.toBytes(accountId.uuid()), status, "STUDENT_CARD", "MANUAL_REVIEW",
                 sealedDigest(verificationId), HMAC, EVIDENCE_KEY, UTC_T0, verifiedAt, expiresAt, revokedAt,
-                reviewerId, reviewedAt, reviewReason, 3L, 1L, reviewDeadlineAt, revokedBy, revokeReason};
+                reviewerId, reviewedAt, reviewReason, 3L, 1L, reviewDeadlineAt, revokedBy, revokeReason, "LEGACY_UNCONFIRMED", 0L, null, null};
     }
 
     private Object[] pendingRow(PublicId verificationId, PublicId accountId) {
@@ -384,31 +386,35 @@ class JooqStudentVerificationRepositoryTest {
                 .doesNotContainIgnoringCase("ignore");
 
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(21);
+        assertThat(bindings).hasSize(25);
+        assertThat(bindings[4]).isEqualTo("MISSING");
+        assertThat(bindings[5]).isEqualTo(1L);
+        assertThat(bindings[6]).isNull();
+        assertThat(bindings[7]).isNull();
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(verificationId.uuid()));
         assertThat(bindings[1]).isEqualTo(SCHOOL_ID);
         assertThat((byte[]) bindings[2]).isEqualTo(UuidBytes.toBytes(accountId.uuid()));
         assertThat(bindings[3]).isEqualTo("PENDING");
-        assertThat(bindings[4]).isEqualTo("STUDENT_CARD");
-        assertThat(bindings[5]).isEqualTo("MANUAL_REVIEW");
-        assertThat(cipher.decryptToText((byte[]) bindings[6],
+        assertThat(bindings[8]).isEqualTo("STUDENT_CARD");
+        assertThat(bindings[9]).isEqualTo("MANUAL_REVIEW");
+        assertThat(cipher.decryptToText((byte[]) bindings[10],
                 JooqStudentVerificationRepository.fingerprintAad(verificationId)))
                 .as("摘要列里是 digest+换行+掩码 的指纹容器，AAD 绑定本行")
                 .isEqualTo(DIGEST + FINGERPRINT_SEPARATOR + MASKED);
-        assertThat(bindings[7]).isEqualTo(HMAC);
-        assertThat(bindings[8]).isEqualTo(EVIDENCE_KEY);
-        assertThat(bindings[9]).isEqualTo(UTC_T0);
-        assertThat(bindings[10]).isNull();
-        assertThat(bindings[11]).isNull();
-        assertThat(bindings[12]).isNull();
-        assertThat(bindings[13]).isNull();
+        assertThat(bindings[11]).isEqualTo(HMAC);
+        assertThat(bindings[12]).isEqualTo(EVIDENCE_KEY);
+        assertThat(bindings[13]).isEqualTo(UTC_T0);
         assertThat(bindings[14]).isNull();
         assertThat(bindings[15]).isNull();
-        assertThat(bindings[16]).isEqualTo(3L);
-        assertThat(bindings[17]).as("新增只允许 version 1").isEqualTo(1L);
-        assertThat(bindings[18]).isEqualTo(UTC_T0.plusDays(REVIEW_WINDOW_DAYS));
+        assertThat(bindings[16]).isNull();
+        assertThat(bindings[17]).isNull();
+        assertThat(bindings[18]).isNull();
         assertThat(bindings[19]).isNull();
-        assertThat(bindings[20]).isNull();
+        assertThat(bindings[20]).isEqualTo(3L);
+        assertThat(bindings[21]).as("新增只允许 version 1").isEqualTo(1L);
+        assertThat(bindings[22]).isEqualTo(UTC_T0.plusDays(REVIEW_WINDOW_DAYS));
+        assertThat(bindings[23]).isNull();
+        assertThat(bindings[24]).isNull();
     }
 
     @Test
@@ -424,7 +430,7 @@ class JooqStudentVerificationRepositoryTest {
 
         repository.insert(rejected);
 
-        assertThat((String) db.lastBindings()[15]).hasSize(512).isEqualTo(reason.substring(0, 512));
+        assertThat((String) db.lastBindings()[19]).hasSize(512).isEqualTo(reason.substring(0, 512));
     }
 
     @Test

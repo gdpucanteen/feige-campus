@@ -139,6 +139,16 @@ public final class MicrometerV2Metrics implements V2Metrics {
         registry.counter("feige_v2_reaction_total", "kind", normalize(kind), "result", normalize(result)).increment();
     }
 
+    @Override public void reactionDisplayAdjustment(String targetType, String outcome) {
+        registry.counter("feige_v2_reaction_display_adjustment_total", "target_type", normalize(targetType),
+                "outcome", normalize(outcome)).increment();
+    }
+
+    @Override public void commentPin(String source, String action, String outcome) {
+        registry.counter("feige_v2_comment_pin_total", "source", normalize(source), "action", normalize(action),
+                "outcome", normalize(outcome)).increment();
+    }
+
     @Override public void refundRequest(String result) {
         registry.counter("feige_v2_refund_request_total", "result", normalize(result)).increment();
     }

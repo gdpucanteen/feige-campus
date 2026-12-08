@@ -25,6 +25,33 @@ import {
   type TransportResponse,
 } from './client'
 
+import { createSessionTokenStore, V2_ACCESS_STORAGE_KEY } from './session'
+
+it('标签仅共享同一登录会话的刷新轮换，独立登录不能读取或清除其他标签凭据', () => {
+  const storage = () => {
+    const values = new Map<string, string>()
+    return { getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key) } as unknown as Storage
+  }
+  const shared = storage()
+  const firstTab = storage()
+  const secondTab = storage()
+  const first = createSessionTokenStore(firstTab, shared)
+  const second = createSessionTokenStore(secondTab, shared)
+  const token = (who: string, seq: number) => 'test.' + btoa(JSON.stringify({ sub: who, sid: who, seq })) + '.sig'
+  const save = (store: typeof first, who: string, seq: number) => store.saveTokens({
+    accessToken: token(who,seq), refreshToken: who + seq, tokenType: 'Bearer', expiresInSeconds: 900 })
+  save(first,'A',1)
+  secondTab.setItem(V2_ACCESS_STORAGE_KEY,token('A',1))
+  save(second,'A',2)
+  expect(first.getRefreshToken()).toBe('A2')
+  save(second,'B',1)
+  expect(() => first.getRefreshToken()).toThrow()
+  first.clear()
+  expect(second.getRefreshToken()).toBe('B1')
+})
+
 const REFRESH_PATH = '/api/v2/auth/refresh'
 
 function json(status: number, body: unknown): TransportResponse {
@@ -60,7 +87,7 @@ function fakeJwt(tenantId: string, secret = 'a'): string {
     for (let index = 0; index < binary.length; index += 1) raw += String.fromCharCode(binary.charCodeAt(index) & 0xff)
     return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   }
-  return `${encode({ alg: 'RS256' })}.${encode({ sub: `user-${secret}`, tenantId, tenantVersion: 1 })}.sig-${secret}`
+  return `${encode({ alg: 'RS256' })}.${encode({ sub: `user-${tenantId}`, tenantId, tenantVersion: 1 })}.sig-${secret}`
 }
 
 interface Harness {
@@ -164,6 +191,19 @@ describe('请求面与协议头', () => {
     await expect(client.post('/api/v2/contents', { nested: { SCHOOLID: 1 } })).rejects.toThrow(/schoolId/i)
     await expect(client.get('/api/v2/feed', { schoolId: 7 })).rejects.toThrow(/schoolId/)
     expect(state.requests).toHaveLength(0)
+  })
+
+  it('查询参数或请求体出现契约禁用的页码分页字段一律拒绝（V2 只支持游标分页）', async () => {
+    const state = harness(() => json(200, {}))
+    const client = clientWith(state)
+    await expect(client.get('/api/v2/contents', { page: 1 })).rejects.toThrow(/分页字段（page）/)
+    await expect(client.get('/api/v2/contents', { pageSize: 10 })).rejects.toThrow(/pageSize/)
+    await expect(client.post('/api/v2/contents', { page: 1 })).rejects.toThrow(/分页字段（body\.page）/)
+    await expect(client.post('/api/v2/contents', { nested: { size: 3 } })).rejects.toThrow(/nested\.size/)
+    await expect(client.post('/api/v2/contents', { kind: 'POST', body: 'x', offset: 5 })).rejects.toThrow(/offset/)
+    // cursor/limit 是 V2 契约内的分页参数，不在禁用之列
+    await expect(client.get('/api/v2/contents', { cursor: 'c', limit: 10 })).resolves.toBeDefined()
+    expect(state.requests.filter((request) => request.url.includes('cursor') || request.url.includes('page=') || request.url.includes('pageSize'))).toHaveLength(1)
   })
 })
 
@@ -347,6 +387,36 @@ describe('401 单飞刷新队列', () => {
     }
   })
 
+  it('TENANT_CONTEXT_MISSING（新标签页未带令牌）：走刷新自愈重放，而不是把错误甩给用户', async () => {
+    let refreshed = false
+    const state = harness((request) => {
+      if (request.url.endsWith(REFRESH_PATH)) {
+        refreshed = true
+        return json(200, { accessToken: fakeJwt('tenant-b', 'b'), refreshToken: MOCK_REFRESH_B, tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-b' })
+      }
+      // 新标签页的形态：access 令牌缺席 → 请求裸奔 → 服务端回"缺少访问令牌"。
+      if (!refreshed) return json(401, errorEnvelope({ code: 'TENANT_CONTEXT_MISSING', number: 30_004, httpStatus: 401, retryable: false, message: '缺少访问令牌' }))
+      return json(200, { ok: true })
+    })
+    // 复刻新标签页：refreshToken 在（localStorage 共享），access 为空（sessionStorage 按 tab 隔离）。
+    const tokens = createMemoryTokenStore({ access: null, refresh: 'shared-refresh-token-value' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens,
+      sleep: async () => { await Promise.resolve() },
+    })
+    const result = await client.get<{ ok: boolean }>('/api/v2/admin/overview/summary', undefined, { skipCache: true })
+    expect(result.ok).toBe(true)
+    const refreshCalls = state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))
+    expect(refreshCalls).toHaveLength(1)
+    // 首次裸奔 + 携新令牌重放 = 2 次
+    const target = state.requests.filter((request) => request.url.includes('/admin/overview/summary'))
+    expect(target).toHaveLength(2)
+    expect(target[1].headers.Authorization).toContain('sig-b')
+  })
+
   it('刷新失败：清 token 并回调 onUnauthorized，不无限重放', async () => {
     const onUnauthorized = vi.fn()
     const state = harness((request) => (request.url.endsWith(REFRESH_PATH)
@@ -365,6 +435,53 @@ describe('401 单飞刷新队列', () => {
     expect(tokens.getAccessToken()).toBeNull()
     expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(1)
     expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
+  })
+
+  it.each([429, 500])('refresh 收到 HTTP %s 不清会话：保留令牌、不上报会话失效', async (status) => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => (request.url.endsWith(REFRESH_PATH)
+      ? json(status, errorEnvelope({ code: status === 429 ? 'RATE_LIMITED' : 'INTERNAL_ERROR', httpStatus: status, retryable: true }))
+      : json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))))
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: MOCK_REFRESH_A })
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ httpStatus: status })
+    expect(tokens.getAccessToken()).toContain('sig-a')
+    expect(tokens.getRefreshToken()).toBe(MOCK_REFRESH_A)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
+  })
+
+  it('refresh 网络失败不清会话：保留令牌、不上报会话失效', async () => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => {
+      if (request.url.endsWith(REFRESH_PATH)) throw new NetworkError('timeout')
+      return json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))
+    })
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: MOCK_REFRESH_A })
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toBeInstanceOf(NetworkError)
+    expect(tokens.getAccessToken()).toContain('sig-a')
+    expect(tokens.getRefreshToken()).toBe(MOCK_REFRESH_A)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('refresh 返回非会话裁决的 401 不清会话', async () => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => (request.url.endsWith(REFRESH_PATH)
+      ? json(401, errorEnvelope({ code: 'AUTH_MFA_INVALID', number: 20_007, httpStatus: 401, retryable: false }))
+      : json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))))
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: MOCK_REFRESH_A })
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ code: 'AUTH_MFA_INVALID' })
+    expect(tokens.getAccessToken()).toContain('sig-a')
+    expect(tokens.getRefreshToken()).toBe(MOCK_REFRESH_A)
+    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('refresh 端点自身的 401 不再触发刷新（无递归）', async () => {
@@ -447,6 +564,23 @@ describe('401 单飞刷新队列', () => {
     expect(refreshed).toBe(true)
     expect(page.items[0].id).toBe('c-9')
   })
+
+  it('匿名请求吃裸 401（网关抖动）只让这一次调用失败：不清本地会话、不触发 onUnauthorized', async () => {
+    const onUnauthorized = vi.fn()
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: MOCK_REFRESH_A })
+    const state = harness(() => ({ status: 401, body: '<html>gateway</html>', headers: { 'content-type': 'text/html' } }))
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.post('/api/v2/auth/login', { account: 'admin', password: 'x' }, { anonymous: true, skipRetry: true }))
+      .rejects.toMatchObject({ httpStatus: 401, envelope: false })
+    // 关键回归点：别的标签页还在用的会话不得被一次匿名请求的裸 401 抹掉
+    expect(tokens.getAccessToken()).toContain('sig-a')
+    expect(tokens.getRefreshToken()).toBe(MOCK_REFRESH_A)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(0)
+    expect(state.requests.filter((request) => request.url.endsWith('/api/v2/auth/login'))).toHaveLength(1)
+  })
 })
 
 describe('缓存隔离与请求去重', () => {
@@ -504,6 +638,73 @@ describe('缓存隔离与请求去重', () => {
     await client.get('/api/v2/notifications')
     await client.get('/api/v2/notifications')
     expect(state.requests).toHaveLength(2)
+  })
+
+  it.each([false, true])('刷新响应迟到时新账号令牌保持有效（旧刷新被拒=%s）', async (dead) => {
+    const store = createMemoryTokenStore({ access: fakeJwt('school-a'), refresh: 'refresh-a' })
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    let refreshing = false
+    const state = harness(async request => {
+      if (!request.url.endsWith(REFRESH_PATH)) return json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20002, httpStatus: 401, retryable: true, message: 'expired' }))
+      refreshing = true
+      await pending
+      return dead ? json(401, errorEnvelope({ code: 'AUTH_REFRESH_REPLAY', number: 20003, httpStatus: 401, retryable: false, message: 'expired' }))
+        : json(200, { accessToken: fakeJwt('school-a','rotated'), refreshToken: 'refresh-a2', tokenType: 'Bearer', expiresInSeconds: 900 })
+    })
+    const result = clientWith(state,store).get('/api/v2/wallet')
+    const failed = expect(result).rejects.toThrow()
+    await vi.waitFor(() => expect(refreshing).toBe(true))
+    store.saveTokens({ accessToken: fakeJwt('school-b'), refreshToken: 'refresh-b', tokenType:'Bearer', expiresInSeconds:900 })
+    release()
+    await failed
+    expect(store.getRefreshToken()).toBe('refresh-b')
+    expect(state.requests.filter(request => !request.url.endsWith(REFRESH_PATH))).toHaveLength(1)
+  })
+
+  it('写请求经历 401 刷新后，新指纹作用域下的 GET 缓存同样被失效', async () => {
+    let refreshed = false
+    let writeCalls = 0
+    let releaseReplay: (() => void) | null = null
+    const gate = new Promise<void>((resolve) => { releaseReplay = resolve })
+    const requests: TransportRequest[] = []
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a', 'a'), refresh: MOCK_REFRESH_A })
+    const state: Harness = {
+      requests,
+      calls: new Map(),
+      sleeps: [],
+      transport: async (request) => {
+        requests.push(request)
+        if (request.url.endsWith(REFRESH_PATH)) {
+          refreshed = true
+          return json(200, { accessToken: fakeJwt('tenant-a', 'b'), refreshToken: MOCK_REFRESH_B, tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-a' })
+        }
+        if (request.method === 'GET') return json(200, pageBody([{ id: 'during' }], null, false))
+        writeCalls += 1
+        if (writeCalls === 1) return json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true, message: '登录状态已过期' }))
+        // 重放挂住：让"新 token 下的 GET 写缓存"落在写成功失效之前
+        await gate
+        return empty(204)
+      },
+    }
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens,
+      maxRetries: 2, baseBackoffMs: 1, sleep: async () => { await Promise.resolve() },
+    })
+    const write = client.del('/api/v2/contents/c-1')
+    // 401 → 刷新（token A → B）→ 重放开始并被挂住
+    await vi.waitFor(() => expect(refreshed).toBe(true))
+    await vi.waitFor(() => expect(requests.filter((request) => request.method === 'DELETE')).toHaveLength(2))
+    // 刷新窗口内并发的 GET：在新 token 指纹作用域下写缓存
+    const during = await client.get('/api/v2/contents')
+    expect(during.items[0].id).toBe('during')
+    // 放行写重放：失效发生在 token B 作用域下
+    releaseReplay?.()
+    await write
+    expect(tokens.getAccessToken()).toContain('sig-b')
+    // 修复点：上面的缓存必须已被写失效清掉（旧实现只清捕获时的 token A 作用域，这里会命中缓存）
+    await client.get('/api/v2/contents')
+    expect(requests.filter((request) => request.method === 'GET')).toHaveLength(2)
   })
 
   it('fingerprint/tenantScope 稳定且不抛异常（非 JWT / 空 token）', () => {
@@ -600,6 +801,25 @@ describe('V2 的源与 V1 分离', () => {
     expect(resolveV2BaseUrl({ VITE_V2_API_BASE: 'http://v2.test' })).toBe('http://v2.test')
   })
 
+  it('配置尾部斜杠被剥掉：`https://host/` + `/api/v2/...` 不拼出双斜杠', () => {
+    expect(resolveV2BaseUrl({ VITE_V2_API_BASE: 'https://host.example/' })).toBe('https://host.example')
+    expect(resolveV2BaseUrl({ VITE_V2_API_BASE: 'https://host.example///' })).toBe('https://host.example')
+    expect(resolveV2BaseUrl({ VITE_V2_API_BASE: '' })).toBe('')
+  })
+
+  it('调用点：带尾斜杠 baseUrl 的客户端发出的 URL 不含双斜杠', async () => {
+    const state = harness(() => json(200, { items: [], nextCursor: null, hasMore: false }))
+    const client = createV2Client({
+      baseUrl: 'http://api.test/',
+      transport: state.transport,
+      tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+      maxRetries: 0,
+      sleep: async () => { await Promise.resolve() },
+    })
+    await client.get('/api/v2/contents')
+    expect(state.requests[0].url).toBe('http://api.test/api/v2/contents')
+  })
+
   it('调用点：不传 baseUrl 的客户端发出的是相对 /api/v2 路径', async () => {
     const state = harness(() => json(200, { items: [], nextCursor: null, hasMore: false }))
     const client = createV2Client({
@@ -627,6 +847,29 @@ describe('跨 tab 刷新互斥（共享 token store 模拟同源两个标签页�
       },
     })
   }
+
+  it('等待 Web Lock 期间切换会话时不发旧操作的刷新请求', async () => {
+    let release!: () => void
+    let waiting = false
+    const gate = new Promise<void>(resolve => { release = resolve })
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      async request<R>(_name: string, run: () => Promise<R>) {
+        waiting = true
+        await gate
+        return run()
+      },
+    } })
+    const store = createMemoryTokenStore({ access: fakeJwt('school-a'), refresh: 'a' })
+    const state = harness(() => json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20002, httpStatus: 401, retryable: true, message: 'expired' })))
+    const read = clientWith(state, store).get('/api/v2/wallet')
+    const failed = expect(read).rejects.toThrow()
+    await vi.waitFor(() => expect(waiting).toBe(true))
+    store.saveTokens({ accessToken: fakeJwt('school-b'), refreshToken: 'b', expiresInSeconds: 900, tokenType: 'Bearer' })
+    release()
+    await failed
+    expect(state.requests.filter(r => r.url.endsWith(REFRESH_PATH))).toHaveLength(0)
+    expect(store.getRefreshToken()).toBe('b')
+  })
 
   it('后到 tab 必须携带前一 tab 轮换出的新 refreshToken，而不是重放旧值导致整族被撤', async () => {
     installFakeWebLocks()
@@ -677,5 +920,66 @@ describe('跨 tab 刷新互斥（共享 token store 模拟同源两个标签页�
     await Promise.all([walletA, walletB])
     expect(refreshBodies).toEqual(['rt-v2', 'rt-v3'])
     expect(store.getRefreshToken()).toBe('rt-v4')
+  })
+})
+
+describe('外部中止信号（RequestOptions.signal 透传到 fetch 传输）', () => {
+  /** 挂住的 fetch 替身：永不 resolve，但 signal 一中止就 reject（模拟真 fetch 行为）。 */
+  let restoreFetch: (() => void) | null = null
+
+  function installHangingFetch(): ReturnType<typeof vi.fn> {
+    const fetchMock = vi.fn((_url: string, init: { signal?: AbortSignal }) => {
+      if (init.signal?.aborted) return Promise.reject(new DOMException('The operation was aborted', 'AbortError'))
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted', 'AbortError')))
+      })
+    })
+    const previous = globalThis.fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    restoreFetch = () => { globalThis.fetch = previous }
+    return fetchMock
+  }
+
+  it('外部 signal 中止在途请求：立刻 reject 且不进退避重试', async () => {
+    const fetchMock = installHangingFetch()
+    try {
+      const controller = new AbortController()
+      const client = createV2Client({
+        baseUrl: 'http://api.test',
+        tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+        timeoutMs: 5_000,
+        maxRetries: 2,
+        baseBackoffMs: 1,
+        sleep: async () => { await Promise.resolve() },
+      })
+      const pending = client.get('/api/v2/wallet', undefined, { signal: controller.signal })
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      const mergedSignal = (fetchMock.mock.calls[0]?.[1] as { signal?: AbortSignal }).signal
+      // 合并后的 signal 不是外部 signal 原样（AbortSignal.any 把超时与外部中止合到一起）
+      expect(mergedSignal).toBeDefined()
+      expect(mergedSignal).not.toBe(controller.signal)
+      controller.abort()
+      await expect(pending).rejects.toBeInstanceOf(NetworkError)
+      // signal 已中止：重试只会立刻再失败并白耗退避等待，必须只发一次传输
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      restoreFetch?.()
+    }
+  })
+
+  it('不传外部 signal 时超时中止照常生效（timeoutMs 可注入以缩短测试）', async () => {
+    const fetchMock = installHangingFetch()
+    try {
+      const client = createV2Client({
+        baseUrl: 'http://api.test',
+        tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+        timeoutMs: 20,
+        maxRetries: 0,
+      })
+      await expect(client.get('/api/v2/wallet')).rejects.toBeInstanceOf(NetworkError)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      restoreFetch?.()
+    }
   })
 })

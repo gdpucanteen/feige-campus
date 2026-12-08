@@ -24,7 +24,7 @@ import com.feige.v2.kernel.money.Money;
 public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
                               PublicId sellerId, Money amount, String message, State state, Instant createdAt,
                               Instant updatedAt, Instant expiresAt, Instant respondedAt, PublicId orderId,
-                              long version) {
+                              long version, boolean exclusiveReservation) {
 
     public static final Duration TTL = Duration.ofHours(24);
     public static final Duration ACCEPTED_TTL = Duration.ofHours(2);
@@ -53,6 +53,13 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
         if (message != null && message.length() > MAX_MESSAGE_LENGTH) {
             throw ErrorCode.VALIDATION_FAILED.of("还价留言最长 " + MAX_MESSAGE_LENGTH + " 字");
         }
+    }
+
+    public SecondhandOffer(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
+                           PublicId sellerId, Money amount, String message, State state, Instant createdAt,
+                           Instant updatedAt, Instant expiresAt, Instant respondedAt, PublicId orderId, long version) {
+        this(id, tenantId, listingId, buyerId, sellerId, amount, message, state, createdAt, updatedAt,
+                expiresAt, respondedAt, orderId, version, false);
     }
 
     public static SecondhandOffer request(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
@@ -92,9 +99,14 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
      * 商品回到可买；同 {@link #request}，接受时刻算死，改配置不回改。
      */
     public SecondhandOffer accept(PublicId actorId, Instant now, Duration acceptedTtl) {
+        return accept(actorId, now, acceptedTtl, false);
+    }
+
+    public SecondhandOffer accept(PublicId actorId, Instant now, Duration acceptedTtl, boolean exclusive) {
         Objects.requireNonNull(acceptedTtl, "acceptedTtl");
         requirePending(actorId, now);
-        return with(State.ACCEPTED, now, now.plus(acceptedTtl), orderId, version + 1, now);
+        return new SecondhandOffer(id, tenantId, listingId, buyerId, sellerId, amount, message, State.ACCEPTED,
+                createdAt, now, now.plus(acceptedTtl), now, null, version + 1, exclusive);
     }
 
     public SecondhandOffer reject(PublicId actorId, Instant now) {
@@ -102,7 +114,7 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
         return with(State.REJECTED, now, expiresAt, orderId, version + 1, now);
     }
 
-    /** 买家撤销：只在 PENDING 可撤；已接受后请直接下单或等待过期。 */
+    /** 买家撤销待处理报价，或主动释放已接受的独占窗口。 */
     public SecondhandOffer cancel(PublicId actorId, Instant now) {
         Objects.requireNonNull(now, "now");
         if (!buyerId.equals(actorId)) {
@@ -111,7 +123,7 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
         if (expired(now)) {
             throw ErrorCode.CONFLICT.of("还价已过期");
         }
-        if (state != State.PENDING) {
+        if (state != State.PENDING && !(state == State.ACCEPTED && exclusiveReservation)) {
             throw ErrorCode.CONFLICT.of("当前还价状态为 " + state + "，不可撤销");
         }
         return with(State.CANCELLED, now, expiresAt, orderId, version + 1, now);
@@ -158,7 +170,7 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
     private SecondhandOffer with(State nextState, Instant now, Instant nextExpiresAt, PublicId nextOrderId,
                                  long nextVersion, Instant nextRespondedAt) {
         return new SecondhandOffer(id, tenantId, listingId, buyerId, sellerId, amount, message, nextState,
-                createdAt, now, nextExpiresAt, nextRespondedAt, nextOrderId, nextVersion);
+                createdAt, now, nextExpiresAt, nextRespondedAt, nextOrderId, nextVersion, exclusiveReservation);
     }
 
 

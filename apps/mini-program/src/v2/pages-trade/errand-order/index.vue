@@ -43,6 +43,22 @@
           @tap="switchTab(tab.key)"
         >{{ tab.label }}</text>
       </view>
+      <scroll-view
+        v-if="view === 'list' && activeTab !== 'OPEN'"
+        class="v2-errand__state-filters"
+        scroll-x
+        :show-scrollbar="false"
+      >
+        <view class="v2-errand__state-filter-track">
+          <text
+            v-for="tab in ORDER_STATE_FILTERS"
+            :key="tab.value || 'ALL'"
+            class="v2-errand__state-filter"
+            :class="{ 'v2-errand__state-filter--active': orderStateFilter === tab.value }"
+            @tap="setOrderStateFilter(tab.value)"
+          >{{ tab.label }}</text>
+        </view>
+      </scroll-view>
       <!-- ═══════════════════════════════════════════════════════════
            顶部壳 end（顶栏 + 筛选 Tab）
            ═══════════════════════════════════════════════════════════ -->
@@ -89,6 +105,9 @@
 
           <!-- 自动完结倒计时：只按服务端 autoCompleteDeadlineAt - serverNow 推导，不用本机时钟 -->
           <text v-if="autoCompletionCountdown(item)" class="v2-errand__countdown">{{ autoCompletionCountdown(item) }}</text>
+
+          <!-- 裁决终态只展示参与方需要知道的稳定结果；管理员理由、内部工单和资金细节不进入订单视图。 -->
+          <text v-if="disputeResultText(item)" class="v2-errand__dispute-result">{{ disputeResultText(item) }}</text>
 
           <text class="v2-errand__meta">{{ t('mini.tpl.created') }}{{ formatDateTime(item.createdAt) }}</text>
 
@@ -156,7 +175,7 @@
 
           <!-- 骑手：PAID 才是可接单态（接单广场 / 我接的都一样；并发抢单由服务端 CAS 裁决） -->
           <button
-            v-if="(roleFor() === 'RIDER' || activeTab === 'OPEN') && item.state === 'PAID'"
+            v-if="activeTab === 'OPEN' && item.state === 'PAID'"
             class="v2-errand__primary"
             :disabled="pendingOrderId !== ''"
             @tap="handleAccept(item)"
@@ -168,10 +187,10 @@
               <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">{{ t('mini.tpl.selected-proof') }}{{ path.split('/').pop() }}</text>
               <text class="v2-errand__meta">{{ t('mini.tpl.upload-pickup-proof-as-required-by-the-order-pol') }}</text>
             </view>
-            <button class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
+            <button v-if="proofUploadAllowed(item, 'pickup')" class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
               {{ proofUploadingOrderId === item.id ? t('mini.common.uploading') : t('mini.tpl.take-select-pickup-proof') }}
             </button>
-            <button class="v2-errand__primary" :disabled="pendingOrderId !== ''" @tap="handlePickup(item)">
+            <button class="v2-errand__primary" :disabled="pendingOrderId !== '' || !proofRequirementSatisfied(item, 'pickup') || proofUploadingOrderId === item.id" @tap="handlePickup(item)">
               {{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.confirm-pickup') }}
             </button>
             <!-- 误接出口：退回广场、不动资金（取件后本块消失，服务端 409 兜底） -->
@@ -184,14 +203,14 @@
           <view v-if="roleFor() === 'RIDER' && item.state === 'PICKED_UP'" class="v2-errand__actions">
             <view class="v2-errand__proofs">
               <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">{{ t('mini.tpl.selected-proof') }}{{ path.split('/').pop() }}</text>
-              <text v-if="(proofIdsByOrder[item.id] ?? []).length === 0" class="v2-errand__meta">{{ t('mini.tpl.upload-at-least-one-delivery-proof') }}</text>
+              <text v-if="proofMissingCount(item, 'delivery') > 0" class="v2-errand__meta">{{ t('mini.tpl.upload-at-least-one-delivery-proof') }}</text>
             </view>
-            <button class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
+            <button v-if="proofUploadAllowed(item, 'delivery')" class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
               {{ proofUploadingOrderId === item.id ? t('mini.common.uploading') : t('mini.tpl.take-select-delivery-proof') }}
             </button>
             <button
               class="v2-errand__primary"
-              :disabled="pendingOrderId !== '' || (proofIdsByOrder[item.id] ?? []).length === 0"
+              :disabled="pendingOrderId !== '' || !proofRequirementSatisfied(item, 'delivery') || proofUploadingOrderId === item.id"
               @tap="handleDeliver(item)"
             >{{ pendingOrderId === item.id ? t('mini.common.processing') : t('mini.tpl.confirm-delivery') }}</button>
           </view>
@@ -213,7 +232,7 @@
                 </button>
               </template>
               <template v-else>
-                <input v-model="handoffTargets[item.id]" class="v2-errand__input"
+                <input v-model="handoffTargets[item.id]" placeholder-class="feige-ph" cursor-spacing="20" class="v2-errand__input"
                        :placeholder="t('mini.errandOrder.handoffTargetPlaceholder')" />
                 <button class="v2-errand__primary" :disabled="handoffBusyId !== ''" @tap="offerHandoff(item)">
                   {{ handoffBusyId === item.id ? t('mini.common.processing') : t('mini.errandOrder.handoffOffer') }}
@@ -225,8 +244,8 @@
           <!-- 骑手：待确认 → 提交四位收货码完成（码值只在服务端裁决，无任何本地绕过入口） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'DELIVERED_AWAITING_CONFIRMATION'" class="v2-errand__actions">
             <text class="v2-errand__meta">{{ t('mini.tpl.ask-the-poster-for-the-4-digit-receipt-code-the-') }}</text>
-            <input
-              v-model="receiptFormOf(item.id).code"
+            <input v-model="receiptFormOf(item.id).code" placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-errand__input"
               type="number"
               :maxlength="4"
@@ -252,8 +271,8 @@
           <!-- 发布者：待确认期异议 / 完成态售后申请（disputeStatus=OPEN 时幂等禁用） -->
           <view v-if="roleFor() === 'PUBLISHER' && publisherCanDispute(item)" class="v2-errand__actions">
             <text class="v2-errand__meta">{{ afterSaleMode(item) ? t('mini.tpl.issue-with-this-service-request-after-sales-supp') : t('mini.tpl.submitting-an-issue-pauses-auto-completion-until') }}</text>
-            <input v-model="disputeFormOf(item.id).category" class="v2-errand__input" :placeholder="t('mini.tpl.issue-category-e-g-missing-damaged-late')" />
-            <input v-model="disputeFormOf(item.id).description" class="v2-errand__input" :placeholder="t('mini.tpl.issue-description-state-what-happened')" />
+            <input v-model="disputeFormOf(item.id).category" placeholder-class="feige-ph" cursor-spacing="20" class="v2-errand__input" :placeholder="t('mini.tpl.issue-category-e-g-missing-damaged-late')" />
+            <input v-model="disputeFormOf(item.id).description" placeholder-class="feige-ph" cursor-spacing="20" class="v2-errand__input" :placeholder="t('mini.tpl.issue-description-state-what-happened')" />
             <button
               class="v2-errand__ghost"
               :disabled="pendingOrderId !== '' || disputeBlocked(item)"
@@ -266,6 +285,12 @@
             <text class="v2-errand__meta">{{ t('mini.errandUrge.hint') }}</text>
             <button class="v2-errand__ghost" :disabled="urgePendingId === item.id"
               @tap="urgeOrder(item)">{{ t('mini.errandUrge.button') }}</button>
+          </view>
+
+          <view v-if="activeTab !== 'OPEN'" class="v2-errand__actions">
+            <button class="v2-errand__option-btn" @tap="askOrderHelp(item)">
+              {{ t('mini.errandOrder.askOrderHelp') }}
+            </button>
           </view>
 
           <!-- 双向评价（P0-1）：完结态可评，一人一单一次；互不可见在服务端裁决 -->
@@ -285,7 +310,7 @@
                   :class="{ 'v2-errand__rating-tag--on': ratingFormOf(item.id).tags.includes(tag) }"
                   @tap="toggleRatingTag(item.id, tag)">{{ tag }}</text>
               </view>
-              <input v-model="ratingFormOf(item.id).comment" class="v2-errand__input"
+              <input v-model="ratingFormOf(item.id).comment" placeholder-class="feige-ph" cursor-spacing="20" class="v2-errand__input"
                 :placeholder="t('mini.errandRating.commentPlaceholder')" />
               <button class="v2-errand__ghost" :disabled="ratingFormOf(item.id).pending"
                 @tap="submitRating(item)">{{ t('mini.errandRating.submit') }}</button>
@@ -331,6 +356,8 @@
     </view>
   </view>
   </LowcodeShell>
+  <!-- 底部第二运营位：整页壳之外，独立发布，未发布为空 -->
+  <LowcodeShell page-key="errand-order-bottom-slot" />
 </template>
 
 <script setup lang="ts">
@@ -371,7 +398,7 @@ import LowcodeShell from '../../lowcode/render/LowcodeShell.vue'
 import Taro, { useDidHide, useDidShow, usePullDownRefresh, useUnload, useShareAppMessage } from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
 import { copyFailureHint, copyText } from '../../shared/clipboard'
-import { V2ApiError } from '../../services/api/client'
+import { currentIdentityGeneration, V2ApiError } from '../../services/api/client'
 import {
   ERRAND_ORDER_STATE_KEYS,
   ERRAND_ORDER_SERVICE_KEYS,
@@ -422,7 +449,9 @@ import type {
   ErrandRatingSummary,
   RiderEligibility,
 } from '../../services/api/trade'
-import { runPaymentFlow } from '../../payments/payment-flow'
+import { me as getCurrentUser } from '../../services/api/identity'
+import { errandUrgeScope } from './urge-recovery'
+import { recoverLatestPayment, paymentOutcomeText, runPaymentFlow } from '../../payments/payment-flow'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
 import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
 import FeigeEmpty from '../../pages/shared/FeigeEmpty.vue'
@@ -448,6 +477,7 @@ const RECEIPT_CODE_PATTERN = /^\d{4}$/
 /** V4 定位采集同意事实：版本号随租户配置走，客户端按当前约定版本上送（服务端校验）。 */
 const RIDER_LOCATION_CONSENT_VERSION = 1
 const RIDER_LOCATION_CONSENT_TEXT_VERSION = 'rider-location-consent-v1'
+let pageVisible = true
 
 const TABS = [
   { key: 'PUBLISHER', get label() { return t('mini.enums.data.published') } },
@@ -458,6 +488,14 @@ type TabKey = (typeof TABS)[number]['key']
 
 /** ErrandOrderState V4 词表（11 值），原生页与低代码卡片共用 `shared/errand-order.ts`。 */
 const errandStateLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_STATE_KEYS, code, t)
+type ErrandStateFilter = '' | components['schemas']['ErrandOrderState']
+const ORDER_STATE_FILTERS: { value: ErrandStateFilter; readonly label: string }[] = [
+  { value: '', get label() { return t('mini.common.all') } },
+  ...Object.keys(ERRAND_ORDER_STATE_KEYS).map((value) => ({
+    value: value as ErrandStateFilter,
+    get label() { return errandStateLabel(value) },
+  })),
+]
 const errandServiceLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_SERVICE_KEYS, code, t)
 const errandItemLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_ITEM_KEYS, code, t)
 const errandSourceLabel = (code: string): string => errandLabelOf(ERRAND_ORDER_SOURCE_KEYS, code, t)
@@ -492,6 +530,7 @@ const pendingOrderId = ref('')
 
 const view = ref<'list' | 'detail'>('list')
 const activeTab = ref<TabKey>('PUBLISHER')
+const orderStateFilter = ref<ErrandStateFilter>('')
 const role = ref<'PUBLISHER' | 'RIDER'>('PUBLISHER')
 
 const publisherOrders = ref<ErrandOrder[]>([])
@@ -566,10 +605,13 @@ function shortId(value?: string | null): string {
   return (value ?? '').slice(-6)
 }
 
-/** 拉"给我的交接要约"：失败静默保留旧值，不影响订单主流程。 */
+/** 拉"给我的交接要约"：失败静默保留旧值，不影响订单主流程。
+ *  另外把"响应形状不合契约"也挡在门外：这是旁路收件箱，一旦拿到 `{items: undefined}`
+ *  这类畸形响应，赋值后模板 `incomingHandoffs.length` 会抛 Type，整页直接翻成错误态
+ *  （2026-11-20 走查实测）。收件箱再坏也不该拖垮订单列表。 */
 async function loadIncomingHandoffs(): Promise<void> {
   try {
-    incomingHandoffs.value = await listIncomingErrandHandoffs({ skipCache: true })
+    incomingHandoffs.value = (await listIncomingErrandHandoffs({ skipCache: true })) ?? []
   } catch {
     // 静默：收件箱是旁路，不阻塞列表
   }
@@ -631,9 +673,26 @@ async function withdrawHandoff(target: ErrandOrder): Promise<void> {
 /** 承接人确认：成功后该订单换到我名下，从收件箱移除并静默刷新当前列表。 */
 async function confirmIncomingHandoff(handoff: ErrandHandoff): Promise<void> {
   if (handoffBusyId.value !== '') return
+  const consented = await Taro.showModal({
+    title: t('mini.errandOrder.handoffLocationTitle'),
+    content: t('mini.errandOrder.handoffLocationConsent'),
+    confirmText: t('mini.errandOrder.handoffConfirm'),
+  })
+  if (!consented.confirm) return
   handoffBusyId.value = handoff.id
   try {
-    await confirmErrandHandoff(handoff.orderId)
+    const fix = await Taro.getLocation({ type: 'gcj02' })
+    if (typeof fix.latitude !== 'number' || typeof fix.longitude !== 'number') {
+      throw new Error(t('mini.enums.data.accepting-requires-valid-location-enable-locatio'))
+    }
+    await confirmErrandHandoff(handoff.orderId, {
+      consentVersion: RIDER_LOCATION_CONSENT_VERSION,
+      consentTextVersion: RIDER_LOCATION_CONSENT_TEXT_VERSION,
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      accuracyMeters: typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy) ? fix.accuracy : 0,
+      capturedAt: new Date().toISOString(),
+    })
     incomingHandoffs.value = incomingHandoffs.value.filter((row) => row.id !== handoff.id)
     feigeToast(t('mini.errandOrder.handoffConfirmed'))
     await silentRefreshCurrent()
@@ -664,27 +723,45 @@ function ratingFormOf(orderId: string): {
 function isCompletedState(item: { state: string }): boolean {
   return String(item.state || '').startsWith('COMPLETED')
 }
-/** 催单（P1）：发单人 + 履约中（ACCEPTED/PICKED_UP）才显示入口；冷却由服务端裁决（429 专属文案）。 */
+/** 催单（P1）：发单人 + 履约中可用；未知结果保留同一键，服务端回放原回执。 */
 const urgePendingId = ref('')
 function canUrge(item: { state: string }): boolean {
   return roleFor() === 'PUBLISHER'
     && (item.state === 'ACCEPTED' || item.state === 'PICKED_UP')
 }
+/** 订单专属帮助入口：在现有反馈页预填订单号，提交后可在同页查看管理员回复。 */
+function askOrderHelp(item: ErrandOrder): void {
+  const body = `${t('mini.errandOrder.orderHelpPrefix')}${item.id}`
+  void Taro.navigateTo({
+    url: `/v2/pages/feedback/index?category=OTHER&body=${encodeURIComponent(body)}`,
+  })
+}
 async function urgeOrder(item: ErrandOrder): Promise<void> {
   if (urgePendingId.value === item.id) return
   urgePendingId.value = item.id
+  let scope: Awaited<ReturnType<typeof errandUrgeScope>> | undefined
+  let key: string | undefined
   try {
-    const view = await urgeErrandOrder(item.id)
+    scope = await errandUrgeScope(item.id)
+    key = scope.prepare()
+    const view = await urgeErrandOrder(item.id, { idempotencyKey: key, skipRetry: true })
+    scope.clear(key)
     setCardFeedback(item.id, true,
       t('mini.errandUrge.urged', { count: view.urgeCount }))
   } catch (cause) {
     const code = cause instanceof V2ApiError ? String(cause.code) : ''
+    // 这些响应明确表示命令未成功；超时、断网和 5xx 可能是提交后的未知结果，必须保留原键。
+    if (scope && key && cause instanceof V2ApiError
+      && [400, 401, 403, 404, 409, 422].includes(cause.httpStatus)) {
+      try { scope.clear(key) } catch { /* 保留旧键也安全：服务端会按同键恢复原结果 */ }
+    }
     const texts: Record<string, string> = {
       get RATE_LIMITED() { return t('mini.errandUrge.tooFrequent') },
       get CONFLICT() { return t('mini.errandUrge.notFulfilling') },
     }
     setCardFeedback(item.id, false, texts[code] ?? t('mini.errandUrge.failed'))
   } finally {
+    scope?.close()
     urgePendingId.value = ''
   }
 }
@@ -724,11 +801,36 @@ const proofIdsByOrder = ref<Record<string, string[]>>({})
 const proofPreviewsByOrder = ref<Record<string, string[]>>({})
 const proofUploadingOrderId = ref('')
 
+type EvidenceStage = 'pickup' | 'delivery'
+type EvidenceStagePolicy = components['schemas']['ErrandEvidenceStagePolicy']
+
+function evidencePolicyOf(target: ErrandOrder, stage: EvidenceStage): EvidenceStagePolicy {
+  const policy = target.evidencePolicy?.[stage]
+  return policy ?? { requirement: 'REQUIRED', minCount: 1, maxCount: PROOF_MAX_COUNT }
+}
+
+function proofCountOf(target: ErrandOrder): number {
+  return proofIdsByOrder.value[target.id]?.length ?? 0
+}
+
+function proofMissingCount(target: ErrandOrder, stage: EvidenceStage): number {
+  const policy = evidencePolicyOf(target, stage)
+  return policy.requirement === 'REQUIRED' ? Math.max(0, policy.minCount - proofCountOf(target)) : 0
+}
+
+function proofRequirementSatisfied(target: ErrandOrder, stage: EvidenceStage): boolean {
+  return proofMissingCount(target, stage) === 0 && proofUploadingOrderId.value !== target.id
+}
+
+function proofUploadAllowed(target: ErrandOrder, stage: EvidenceStage): boolean {
+  const policy = evidencePolicyOf(target, stage)
+  return policy.requirement !== 'DISABLED' && proofCountOf(target) < policy.maxCount
+}
+
 const routerParams = (): Record<string, string | undefined> =>
   (Taro.getCurrentInstance?.().router?.params ?? {}) as Record<string, string | undefined>
 
 const orderIdParam = computed(() => routerParams().id ?? '')
-const roleParam = computed(() => (routerParams().role === 'RIDER' ? 'RIDER' : 'PUBLISHER'))
 const tabParam = (): TabKey => {
   const tab = routerParams().tab
   return tab === 'RIDER' || tab === 'OPEN' ? tab : 'PUBLISHER'
@@ -736,14 +838,14 @@ const tabParam = (): TabKey => {
 
 const visibleOrders = computed<ErrandOrder[]>(() => {
   if (view.value === 'detail') return order.value ? [order.value] : []
-  if (activeTab.value === 'RIDER') return riderGate.value === 'ok' ? riderOrders.value : []
+  if (activeTab.value === 'RIDER') return riderOrders.value
   if (activeTab.value === 'OPEN') return riderGate.value === 'ok' ? openOrders.value : []
   return publisherOrders.value
 })
 
 /** 骑手 tab 闸门卡片：未入驻/资格未通过时取代订单列表（接单广场同样受闸门约束）。 */
 const showGate = computed(() =>
-  view.value === 'list' && (activeTab.value === 'RIDER' || activeTab.value === 'OPEN') && riderGate.value !== 'ok')
+  view.value === 'list' && activeTab.value === 'OPEN' && riderGate.value !== 'ok')
 
 /** 当前是否处于接单广场 tab（接单动作成功后要从广场移除该单）。 */
 const squareMode = computed(() => view.value === 'list' && activeTab.value === 'OPEN')
@@ -757,13 +859,14 @@ const showCards = computed(() => {
   if (showGate.value) return false
   if (view.value === 'detail') return true
   if (activeTab.value === 'PUBLISHER') return true
-  return riderGate.value === 'ok'
+  return activeTab.value === 'RIDER' || riderGate.value === 'ok'
 })
 
 const showEmpty = computed(() => state.value !== 'loading' && state.value !== 'error' && !showGate.value && visibleOrders.value.length === 0)
 
 const emptyText = computed(() => {
   if (view.value === 'detail') return t('mini.tpl.order-does-not-exist-or-is-not-in-your-order-lis')
+  if (orderStateFilter.value) return t('mini.tpl.no-orders-in-this-status')
   if (activeTab.value === 'PUBLISHER') return t('mini.errandOrder.emptyPublisher')
   if (activeTab.value === 'RIDER') return t('mini.errandOrder.emptyRider')
   return t('mini.tpl.no-available-orders-on-the-board')
@@ -800,6 +903,8 @@ function publisherCanCancel(target: ErrandOrder): boolean {
 /** 异议入口：待确认期（阻断自动完结）与完成态（售后期争议）。 */
 function publisherCanDispute(target: ErrandOrder): boolean {
   return DISPUTE_ELIGIBLE_STATES.includes(target.state)
+    && target.disputeStatus !== 'RESOLVED'
+    && target.disputeStatus !== 'REJECTED'
 }
 
 /** 已有打开的异议时按钮幂等禁用（重复提交由服务端 409 兜底）。 */
@@ -814,6 +919,26 @@ function disputeButtonLabel(target: ErrandOrder): string {
 
 function afterSaleMode(target: ErrandOrder): boolean {
   return AFTER_SALE_STATES.includes(target.state)
+}
+
+/**
+ * 参与方裁决结果。领域已将 upholdUser 固化为 RESOLVED、维持原判固化为 REJECTED；
+ * 订单接口不携带 resolution 文本，因此这里不可能泄露管理员内部处理理由。
+ */
+function disputeResultText(target: ErrandOrder): string {
+  const afterSale = typeof target.completedAt === 'string' || isCompletedState(target)
+  const prefix = afterSale
+    ? t('mini.errandOrder.postSaleResultPrefix')
+    : t('mini.errandOrder.disputeResultPrefix')
+  if (target.disputeStatus === 'RESOLVED') {
+    return `${prefix}${roleFor() === 'PUBLISHER'
+      ? t('mini.errandOrder.disputeResolvedPublisher')
+      : t('mini.errandOrder.disputeResolvedParticipant')}`
+  }
+  if (target.disputeStatus === 'REJECTED') {
+    return `${prefix}${t('mini.errandOrder.disputeRejected')}`
+  }
+  return ''
 }
 
 /**
@@ -1000,6 +1125,8 @@ async function callContactPhone(target: ErrandOrder): Promise<void> {
   try {
     await Taro.makePhoneCall({ phoneNumber: phone })
   } catch {
+    // 无拨号能力/系统拒绝：与低代码拨号动作同口径给一次轻提示，不再静默（AN-02）；取消与失败的 errMsg 分流待真机确认。
+    feigeToast(t('mini.misc.dialFailed'))
     return
   }
   try {
@@ -1089,6 +1216,8 @@ function previewEvidence(url: string | undefined): void {
 /** 当前收货码按订单缓存：只读明文展示，来源只有服务端 GET 响应，本地不伪造任何"当前码"。 */
 const receiptCodeByOrder = ref<Record<string, string>>({})
 const receiptCodeRequested = ref<Record<string, boolean>>({})
+const receiptCodeRequestTokens = new Map<string, number>()
+let receiptCodeRequestSequence = 0
 
 function receiptCodeOf(target: ErrandOrder): string {
   return receiptCodeByOrder.value[target.id] ?? ''
@@ -1102,14 +1231,23 @@ async function ensureReceiptCodeFor(target: ErrandOrder): Promise<void> {
   if (roleFor() !== 'PUBLISHER') return
   if (target.state !== 'DELIVERED_AWAITING_CONFIRMATION') return
   if (receiptCodeRequested.value[target.id]) return
+  const requestToken = ++receiptCodeRequestSequence
+  receiptCodeRequestTokens.set(target.id, requestToken)
   receiptCodeRequested.value = { ...receiptCodeRequested.value, [target.id]: true }
   try {
     const issued = await getErrandReceiptCode(target.id)
+    if (receiptCodeRequestTokens.get(target.id) !== requestToken) return
     const code = typeof issued?.code === 'string' ? issued.code.trim() : ''
     if (RECEIPT_CODE_PATTERN.test(code)) {
       receiptCodeByOrder.value = { ...receiptCodeByOrder.value, [target.id]: code }
     }
   } catch {
+    if (receiptCodeRequestTokens.get(target.id) === requestToken) {
+      receiptCodeRequestTokens.delete(target.id)
+      const requested = { ...receiptCodeRequested.value }
+      delete requested[target.id]
+      receiptCodeRequested.value = requested
+    }
     // 拉取失败不打断列表：卡片显示兜底文案，可点换一个码
   }
 }
@@ -1206,6 +1344,8 @@ function goRiderOnboarding(): void {
 // 页面级代际守卫：PUBLISHER/RIDER/OPEN 共用同一根游标与 state，快速切 Tab 时
 // 迟到的旧响应不得写入（否则会把 RIDER 的游标喂给 PUBLISHER 列表，翻页错乱）。
 let listGeneration = 0
+// 详情静默回读也按请求代次对齐：连续 didShow 时，旧状态不得覆盖更新的服务端快照。
+let detailRefreshGeneration = 0
 
 async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string): Promise<void> {
   // 首屏加载才翻整页 loading；游标加载只挂 loadingMore，避免"加载更多"整页闪烁、丢滚动位置
@@ -1216,7 +1356,12 @@ async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string
   }
   moreError.value = ''
   try {
-    const page = await listErrandOrders({ role: roleFilter, limit: PAGE_LIMIT, ...(nextCursor ? { cursor: nextCursor } : {}) })
+    const page = await listErrandOrders({
+      role: roleFilter,
+      limit: PAGE_LIMIT,
+      ...(nextCursor ? { cursor: nextCursor } : {}),
+      ...(orderStateFilter.value ? { state: orderStateFilter.value } : {}),
+    })
     if (generation !== listGeneration) return
     const target = roleFilter === 'RIDER' ? riderOrders : publisherOrders
     target.value = nextCursor ? [...target.value, ...page.items] : page.items
@@ -1314,16 +1459,39 @@ async function loadExisting(): Promise<void> {
   }
   state.value = 'loading'
   errorText.value = ''
-  role.value = roleParam.value
   view.value = 'detail'
+  const requestGeneration = ++detailRefreshGeneration
+  const identityGeneration = currentIdentityGeneration()
+  receiptCodeByOrder.value = {}
+  receiptCodeRequestTokens.clear()
+  receiptCodeRequested.value = {}
   try {
-    order.value = await getErrandOrder(orderIdParam.value)
+    const [currentOrder, currentUser] = await Promise.all([
+      getErrandOrder(orderIdParam.value),
+      getCurrentUser(),
+    ])
+    if (requestGeneration !== detailRefreshGeneration || !pageVisible) return
+    if (identityGeneration !== currentIdentityGeneration()) {
+      order.value = null
+      state.value = 'empty'
+      return
+    }
+    const isPublisher = currentOrder.publisher?.authorId === currentUser.userId
+    const isRider = currentOrder.rider?.authorId === currentUser.userId
+    if (isPublisher === isRider) {
+      order.value = null
+      state.value = 'empty'
+      return
+    }
+    role.value = isRider ? 'RIDER' : 'PUBLISHER'
+    order.value = currentOrder
     state.value = 'success'
     void loadRatingInfo()
     syncFulfillmentPanels([order.value])
     // P2-12：从列表重进详情页也要按最新状态恢复骑手自己进行中订单的定位上报
     syncHeartbeatsWithVisibleOrders()
   } catch (cause) {
+    if (requestGeneration !== detailRefreshGeneration || !pageVisible) return
     if (cause instanceof V2ApiError && cause.httpStatus === 404) {
       order.value = null
       state.value = 'empty'
@@ -1351,17 +1519,30 @@ function stateTagClass(stateName: string): string {
 }
 
 function switchTab(tab: TabKey): Promise<void> {
+  if (activeTab.value !== tab) orderStateFilter.value = ''
   activeTab.value = tab
   view.value = 'list'
   if (tab === 'PUBLISHER') return loadOrders('PUBLISHER')
-  // 骑手 tab 与接单广场共用同一道资格闸门：未入驻/未通过时停在闸门卡片，不去拉列表
+  // 骑手任务列表可恢复本人已承接订单；资格闸只拦新的接单广场。
   return ensureRiderEligibility().then(() => {
-    if (riderGate.value !== 'ok') return Promise.resolve()
+    if (tab === 'OPEN' && riderGate.value !== 'ok') {
+      // 资格失效时取消旧广场请求并结束 loading，否则迟到/悬挂响应会遮住资格闸卡。
+      listGeneration += 1
+      state.value = 'success'
+      loadingMore.value = false
+      return Promise.resolve()
+    }
     return tab === 'OPEN' ? loadOpenOrders() : loadOrders('RIDER')
   })
 }
 
-async function load(): Promise<void> {
+function setOrderStateFilter(filter: ErrandStateFilter): Promise<void> {
+  if (activeTab.value === 'OPEN') return Promise.resolve()
+  orderStateFilter.value = filter
+  return loadOrders(activeTab.value)
+}
+
+async function load(preserveCurrentTab = false): Promise<void> {
   feedback.value = ''
   feedbackOrderId.value = ''
   pendingOrderId.value = ''
@@ -1378,7 +1559,7 @@ async function load(): Promise<void> {
     return
   }
   view.value = 'list'
-  activeTab.value = tabParam()
+  if (!preserveCurrentTab) activeTab.value = tabParam()
   if (activeTab.value === 'RIDER' || activeTab.value === 'OPEN') {
     await switchTab(activeTab.value)
     return
@@ -1502,6 +1683,10 @@ async function handleAccept(target: ErrandOrder): Promise<void> {
 
 /** 取件：阶段证据随动作提交（无凭证也可提交，必交与否由服务端策略裁决）。 */
 function handlePickup(target: ErrandOrder): Promise<void> {
+  if (proofMissingCount(target, 'pickup') > 0 || proofUploadingOrderId.value === target.id) {
+    setCardFeedback(target.id, false, t('mini.tpl.upload-pickup-proof-first'))
+    return Promise.resolve()
+  }
   return runAction(
     target,
     async () => {
@@ -1535,10 +1720,10 @@ async function handleRelease(target: ErrandOrder): Promise<void> {
   ).then(() => undefined)
 }
 
-/** 送达：送达照片按 REQUIRED 策略必填，缺照片先本地拦截，服务端 422 同口径兜底。 */
+/** 送达：门槛来自订单创建时冻结的策略；缺图先本地拦截，服务端继续兜底。 */
 function handleDeliver(target: ErrandOrder): Promise<void> {
   const proofMediaIds = proofIdsByOrder.value[target.id] ?? []
-  if (proofMediaIds.length === 0) {
+  if (proofMissingCount(target, 'delivery') > 0 || proofUploadingOrderId.value === target.id) {
     setCardFeedback(target.id, false, t('mini.tpl.upload-delivery-proof-first'))
     return Promise.resolve()
   }
@@ -1638,15 +1823,30 @@ async function handleCancel(target: ErrandOrder): Promise<void> {
  * "托管支付接入后开放"，绝不伪装支付成功。成功（真实渠道场景）后刷新订单状态。
  */
 
+async function recoverPayment(): Promise<void> {
+  const generation = currentIdentityGeneration()
+  try {
+    const attempt = await recoverLatestPayment('errand')
+    if (!attempt || generation !== currentIdentityGeneration()) return
+    const message = paymentOutcomeText(attempt.outcome, t)
+    setCardFeedback(attempt.bizKey.slice('errand:'.length), true, message)
+
+  } catch {
+    if (generation !== currentIdentityGeneration()) return
+    // 订单页保留原单操作入口，可再次主动查询。
+  }
+}
+
 async function handlePay(target: ErrandOrder): Promise<void> {
   if (pendingOrderId.value) return
+  const generation = currentIdentityGeneration()
   pendingOrderId.value = target.id
   try {
     const flow = await runPaymentFlow({
       bizKey: `errand:${target.id}`,
       h5: process.env.TARO_ENV === 'h5',
-      createIntent: async () => {
-        const intent = await payErrandOrder(target.id)
+      createIntent: async (idempotencyKey) => {
+        const intent = await payErrandOrder(target.id, { idempotencyKey, skipRetry: true })
         return {
           paymentId: intent.id,
           status: intent.status,
@@ -1655,8 +1855,17 @@ async function handlePay(target: ErrandOrder): Promise<void> {
         }
       },
     })
-    if (flow.outcome === 'paid') {
+    if (generation !== currentIdentityGeneration()) return
+    if (flow.outcome === 'refunded' || flow.outcome === 'partial-refunded' || flow.outcome === 'closed') {
+      setCardFeedback(target.id, true, paymentOutcomeText(flow.outcome, t))
+    } else if (flow.outcome === 'paid') {
       const refreshed = await getErrandOrder(target.id)
+      if (generation !== currentIdentityGeneration()) return
+      replaceOrder(refreshed)
+      setCardFeedback(target.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
+    } else if (flow.outcome === 'pending') {
+      const refreshed = await getErrandOrder(target.id)
+      if (generation !== currentIdentityGeneration()) return
       replaceOrder(refreshed)
       setCardFeedback(target.id, true, t('mini.tpl.payment-invoked-check-the-server-order-status-fo'))
     } else if (flow.outcome === 'cancelled') {
@@ -1667,10 +1876,12 @@ async function handlePay(target: ErrandOrder): Promise<void> {
       }))
     } else {
       const refreshed = await getErrandOrder(target.id)
+      if (generation !== currentIdentityGeneration()) return
       replaceOrder(refreshed)
       setCardFeedback(target.id, true, t('mini.tpl.payment-order-created-complete-the-payment'))
     }
   } catch (cause) {
+    if (generation !== currentIdentityGeneration()) return
     if (cause instanceof V2ApiError && cause.httpStatus === 503) {
       setCardFeedback(target.id, false, t('mini.tpl.escrow-payment-channel-not-available-yet'))
     } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
@@ -1685,11 +1896,13 @@ async function handlePay(target: ErrandOrder): Promise<void> {
 
 // ---------- 送达凭证（真实上传） ----------
 
-/** 选图后立即走 /media 三步直传，拿真实 mediaId；失败如实反馈，绝不进入手填兜底。 */
+/** 选图后立即走 /media 三步直传，拿真实 mediaId；每张图独立上传，失败重试会申请新签名地址。 */
 function handleChooseProof(target: ErrandOrder): void {
   const existing = proofIdsByOrder.value[target.id] ?? []
+  const stage: EvidenceStage = target.state === 'PICKED_UP' ? 'delivery' : 'pickup'
+  if (!proofUploadAllowed(target, stage)) return
   Taro.chooseMedia({
-    count: Math.max(1, PROOF_MAX_COUNT - existing.length),
+    count: Math.max(1, evidencePolicyOf(target, stage).maxCount - existing.length),
     mediaType: ['image'],
     sizeType: ['compressed'],
     success: (result) => {
@@ -1701,26 +1914,49 @@ function handleChooseProof(target: ErrandOrder): void {
 
 async function uploadProofs(target: ErrandOrder, filePaths: string[]): Promise<void> {
   if (filePaths.length === 0 || proofUploadingOrderId.value !== '') return
+  const stage: EvidenceStage = target.state === 'PICKED_UP' ? 'delivery' : 'pickup'
+  if (!proofUploadAllowed(target, stage)) return
+  const identityGeneration = currentIdentityGeneration()
+  const targetState = target.state
+  const contextIsCurrent = (): boolean => {
+    if (identityGeneration !== currentIdentityGeneration()) return false
+    if (view.value === 'detail') return order.value?.id === target.id && order.value.state === targetState
+    return visibleOrders.value.some((candidate) => candidate.id === target.id && candidate.state === targetState)
+  }
   proofUploadingOrderId.value = target.id
   try {
     const uploaded: string[] = []
     const previews: string[] = []
-    for (const filePath of filePaths) {
-      const media = await uploadMediaFile({ filePath, purpose: 'ERRAND_PROOF' })
-      uploaded.push(media.id)
-      previews.push(filePath)
+    let failed = false
+    const remaining = evidencePolicyOf(target, stage).maxCount - (proofIdsByOrder.value[target.id]?.length ?? 0)
+    for (const filePath of filePaths.slice(0, remaining)) {
+      if (!contextIsCurrent()) return
+      try {
+        const media = await uploadMediaFile({ filePath, purpose: 'ERRAND_PROOF' })
+        // 换号、离开订单或订单已换阶段时，迟到媒体不能进入当前页面的提交集合。
+        if (!contextIsCurrent()) return
+        uploaded.push(media.id)
+        previews.push(filePath)
+      } catch {
+        if (!contextIsCurrent()) return
+        failed = true
+      }
     }
-    proofIdsByOrder.value = {
-      ...proofIdsByOrder.value,
-      [target.id]: [...(proofIdsByOrder.value[target.id] ?? []), ...uploaded],
+    if (uploaded.length > 0) {
+      proofIdsByOrder.value = {
+        ...proofIdsByOrder.value,
+        [target.id]: [...(proofIdsByOrder.value[target.id] ?? []), ...uploaded],
+      }
+      proofPreviewsByOrder.value = {
+        ...proofPreviewsByOrder.value,
+        [target.id]: [...(proofPreviewsByOrder.value[target.id] ?? []), ...previews],
+      }
     }
-    proofPreviewsByOrder.value = {
-      ...proofPreviewsByOrder.value,
-      [target.id]: [...(proofPreviewsByOrder.value[target.id] ?? []), ...previews],
+    if (failed) {
+      setCardFeedback(target.id, false, t('mini.tpl.failed-to-upload-proof-retry'))
+    } else if (uploaded.length > 0) {
+      setCardFeedback(target.id, true, t('mini.tpl.proof-uploaded'))
     }
-    setCardFeedback(target.id, true, t('mini.tpl.proof-uploaded'))
-  } catch (cause) {
-    setCardFeedback(target.id, false, errorTextOf(cause, t('mini.tpl.failed-to-upload-proof-retry')))
   } finally {
     proofUploadingOrderId.value = ''
   }
@@ -1771,7 +2007,10 @@ async function loadRiderLocation(target: ErrandOrder): Promise<void> {
     const view = await getErrandLocation(target.id, { skipCache: true })
     riderLocationByOrder.value = { ...riderLocationByOrder.value, [target.id]: view }
   } catch {
-    // 位置摘要失败不打断主流程：发布者仍能看到订单状态与联系方式
+    // 位置摘要失败不打断主流程；清除请求闸，下次订单刷新可重试同一只读读取。
+    const requested = { ...riderLocationRequested.value }
+    delete requested[target.id]
+    riderLocationRequested.value = requested
   }
 }
 
@@ -1786,6 +2025,7 @@ function formatRelativeTime(iso: string): string {
 }
 
 function startLocationHeartbeat(target: ErrandOrder): void {
+  if (!pageVisible) return
   stopLocationHeartbeat(target.id)
   heartbeatFailures.value = { ...heartbeatFailures.value, [target.id]: 0 }
   heartbeatTimers.set(target.id, setInterval(() => {
@@ -1816,6 +2056,10 @@ function heartbeatEligible(target: ErrandOrder): boolean {
  * （P2-12：原先只"停不启"，于是"从列表重进详情页""从后台返回"都不会恢复上报）。
  */
 function syncHeartbeatWithState(target: ErrandOrder): void {
+  if (!pageVisible) {
+    stopLocationHeartbeat(target.id)
+    return
+  }
   if (!heartbeatEligible(target)) {
     stopLocationHeartbeat(target.id)
     return
@@ -1843,10 +2087,19 @@ async function reportHeartbeatOnce(target: ErrandOrder): Promise<void> {
   try {
     const fix = await Taro.getLocation({ type: 'gcj02' })
     if (!heartbeatTimers.has(target.id)) return
+    // 与接单本地拒收同口径：经纬度非有限数时不把 0,0（null island）当有效坐标上送，
+    // 跳过本 tick 并计入失败计数，下次 tick 再试；坏点由服务端 422 兜底但本地前置不应造坏点。
+    const latOk = typeof fix.latitude === 'number' && Number.isFinite(fix.latitude)
+    const lngOk = typeof fix.longitude === 'number' && Number.isFinite(fix.longitude)
+    if (!latOk || !lngOk) {
+      const next = (heartbeatFailures.value[target.id] ?? 0) + 1
+      heartbeatFailures.value = { ...heartbeatFailures.value, [target.id]: next }
+      return
+    }
     await reportErrandLocation({
       orderId: target.id,
-      latitude: typeof fix.latitude === 'number' ? fix.latitude : 0,
-      longitude: typeof fix.longitude === 'number' ? fix.longitude : 0,
+      latitude: fix.latitude,
+      longitude: fix.longitude,
       accuracyMeters: typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy) ? fix.accuracy : 0,
       capturedAt: new Date().toISOString(),
       providerEventId: `hb-${target.id}-${Date.now()}`,
@@ -1867,8 +2120,10 @@ async function reportHeartbeatOnce(target: ErrandOrder): Promise<void> {
  */
 async function silentRefreshCurrent(): Promise<void> {
   if (orderIdParam.value) {
+    const generation = ++detailRefreshGeneration
     try {
       const fresh = await getErrandOrder(orderIdParam.value)
+      if (generation !== detailRefreshGeneration || !pageVisible) return
       if (!order.value || order.value.id === fresh.id) {
         order.value = fresh
         syncFulfillmentPanels([fresh])
@@ -1885,7 +2140,11 @@ async function silentRefreshCurrent(): Promise<void> {
   try {
     const page = filter === 'OPEN'
       ? await listOpenErrandOrders({ limit: PAGE_LIMIT })
-      : await listErrandOrders({ role: filter, limit: PAGE_LIMIT })
+      : await listErrandOrders({
+        role: filter,
+        limit: PAGE_LIMIT,
+        ...(orderStateFilter.value ? { state: orderStateFilter.value } : {}),
+      })
     if (generation !== listGeneration) return
     const target = filter === 'OPEN' ? openOrders : filter === 'RIDER' ? riderOrders : publisherOrders
     const existing = target.value
@@ -1938,6 +2197,8 @@ function stopDetailPolling(): void {
 // ---------- 生命周期清理 ----------
 
 useDidHide(() => {
+  pageVisible = false
+  detailRefreshGeneration += 1
   stopDetailPolling()
   // 页面隐藏立即停上报，后台不再采集定位
   stopAllHeartbeats()
@@ -1948,10 +2209,16 @@ useDidHide(() => {
 // 返回前台同时静默刷新当前 tab 首屏：送达/换码/超时后列表状态仍是旧的，用户看不到进展。
 let booted = false
 useDidShow(() => {
-  if (booted && state.value !== 'loading') void silentRefreshCurrent()
+  pageVisible = true
+  void recoverPayment()
+  if (booted) {
+    // 若上次读取仍在 loading，离开页面期间将它作废；返回时需完整重读，不能依赖旧请求恢复。
+    if (state.value === 'loading') void load(true)
+    else void silentRefreshCurrent()
+  }
   void loadIncomingHandoffs()
   booted = true
-  syncHeartbeatsWithVisibleOrders()
+  // 让静默回读的服务端状态决定是否恢复心跳，避免旧状态在刷新完成前继续采集定位。
   startDetailPolling()
 })
 
@@ -1966,16 +2233,22 @@ usePullDownRefresh(async () => {
 })
 
 useUnload(() => {
+  pageVisible = false
+  detailRefreshGeneration += 1
   stopDetailPolling()
   stopAllHeartbeats()
   stopMinuteTick()
 })
 
 onUnmounted(() => {
+  pageVisible = false
+  detailRefreshGeneration += 1
   stopDetailPolling()
 })
 
 onUnmounted(() => {
+  pageVisible = false
+  detailRefreshGeneration += 1
   stopAllHeartbeats()
   stopMinuteTick()
 })
@@ -1988,6 +2261,9 @@ defineExpose({
   feedbackOrderId,
   view,
   activeTab,
+  orderStateFilter,
+  ORDER_STATE_FILTERS,
+  setOrderStateFilter,
   role,
   order,
   publisherOrders,
@@ -2020,6 +2296,9 @@ defineExpose({
   confirmIncomingHandoff,
   proofIdsByOrder,
   proofPreviewsByOrder,
+  proofRequirementSatisfied,
+  proofUploadAllowed,
+  proofMissingCount,
   pendingOrderId,
   orderIdParam,
   minuteTick,
@@ -2029,6 +2308,7 @@ defineExpose({
   publisherCanDispute,
   disputeBlocked,
   disputeButtonLabel,
+  disputeResultText,
   afterSaleMode,
   autoCompletionCountdown,
   contactFetchEligible,
@@ -2082,6 +2362,7 @@ defineExpose({
 })
 
 onMounted(() => {
+  void recoverPayment()
   startMinuteTick()
   void load()
   void loadIncomingHandoffs()
@@ -2091,6 +2372,7 @@ onMounted(() => {
 <style lang="scss">
 .v2-errand {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   /* 左右边距 28rpx；底部留白 ≥ FAB 高度 + 安全区 */
   padding: 0 28rpx calc(180rpx + env(safe-area-inset-bottom));
@@ -2136,6 +2418,14 @@ onMounted(() => {
     transition: color 120ms ease, background-color 120ms ease;
     &--active { background: var(--feige-surface); color: var(--feige-text); }
   }
+  &__state-filters { width: 100%; margin: 8rpx 0 16rpx; white-space: nowrap; }
+  &__state-filter-track { display: flex; gap: 10rpx; width: max-content; }
+  &__state-filter {
+    padding: 10rpx 20rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    &--active { background: var(--feige-primary); color: var(--feige-primary-contrast); }
+  }
 
   /* 订单卡：Threads 拍平——无描边无阴影，卡片间发丝线分隔 */
   &__card {
@@ -2162,9 +2452,24 @@ onMounted(() => {
     &--danger { color: var(--feige-danger-text); background: var(--feige-danger-bg); }
   }
   &__countdown { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-gold); font-variant-numeric: tabular-nums; }
+  &__dispute-result {
+    padding: 16rpx 20rpx; border-radius: var(--feige-radius-md);
+    background: var(--feige-info-bg); color: var(--feige-info);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; line-height: 1.5;
+  }
+  /* 节点时限（V185）：接单/取货/送达/售后四个截止是平台真会执行的闸，按警示语义上色。
+     这条规则曾整体漏写，text 退回用户代理默认字号与纯黑——深色主题下黑字压在 #1c1c1c 卡片上（对比度 1.4:1）等于不可读。 */
+  &__deadline {
+    font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    color: var(--feige-warning); line-height: 1.5; word-break: break-word;
+  }
   /* 当前收货码：四位大字只读展示，发布者不必先换码 */
   &__code { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-info); letter-spacing: 6rpx; font-variant-numeric: tabular-nums; }
-  &__meta { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  /* 订单事实行里会出现地址、物品描述、来源单号等长串，必须可折行（长 URL 无空格时否则被卡片右边缘硬切且不出省略号） */
+  &__meta { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; word-break: break-word; }
+  /* 交接收件箱（旁路入口）：卡片内纵向排布，标题/单行说明/确认按钮各占一行 */
+  &__handoff-inbox { display: flex; flex-direction: column; gap: 10rpx; }
+  &__handoff-inbox-row { display: flex; flex-direction: column; gap: 8rpx; }
   &__rating-card {
     margin-top: 20rpx; padding: 26rpx 24rpx;
     border: var(--feige-card-border-width) solid var(--feige-card-border-color);
@@ -2181,7 +2486,10 @@ onMounted(() => {
   }
   &__contact { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
   &__location { margin-top: 4rpx; }
+  /* 操作区是 align-items:flex-end 的纵向 flex，输入框不定宽就会缩成内容宽（实测 207px），
+     异议类别/描述的占位文字被裁在中间。这里显式撑满，和下方胶囊按钮对齐。 */
   &__input {
+    width: 100%;
     height: 84rpx; padding: 0 28rpx;
     background: var(--feige-field-bg);
     border: 0; border-radius: var(--feige-radius-md);
@@ -2198,6 +2506,8 @@ onMounted(() => {
   &__evidence-thumb { width: 112rpx; height: 112rpx; border-radius: var(--feige-radius-md); flex-shrink: 0; }
   &__proofs { display: flex; flex-direction: column; gap: 8rpx; align-items: flex-end; }
   &__proof { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+  /* 中转交接面板：账号输入框 + 发起按钮纵向排布（原先无规则，输入框会贴着按钮挤成一行） */
+  &__handoff { display: flex; flex-direction: column; gap: 12rpx; width: 100%; }
   &__option-btn {
     align-self: flex-end;
     height: 72rpx; line-height: 72rpx; padding: 0 36rpx;
@@ -2246,22 +2556,23 @@ onMounted(() => {
   /* 双向评价（P0-1）：星级与词表标签的轻量点选样式 */
   &__rating-row { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 6rpx 0; }
   &__rating-star {
-    font-size: 40rpx; line-height: 1.2; color: var(--feige-border, #efefef); cursor: pointer; /* a11y:fixed: 评分星星图标固定 */
+    font-size: 40rpx; line-height: 1.2; color: var(--feige-border); cursor: pointer; /* a11y:fixed: 评分星星图标固定 */
     &--on { color: var(--feige-gold); }
   }
   &__rating-tag {
     font-size: calc(24rpx * var(--feige-font-scale, 1));
     padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
-    border: 1rpx solid var(--feige-border, #efefef); color: var(--feige-text-secondary, #666666);
-    &--on { border-color: var(--feige-primary, #000000); color: var(--feige-primary, #000000); }
+    border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary);
+    &--on { border-color: var(--feige-primary); color: var(--feige-primary); }
   }
   /* 好评/差评评价骑手弹窗：底部抽屉 */
   &__sheet-mask {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 100;
+    position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0,0,0,0.45); z-index: var(--feige-z-sheet-mask);
     display: flex; align-items: flex-end;
   }
   &__sheet {
-    width: 100%; background: var(--feige-surface, #fff);
+    /* width:100% + 左右 28rpx 内边距，缺 border-box 会横向溢出 56rpx（右侧评价按钮被切） */
+    width: 100%; box-sizing: border-box; background: var(--feige-surface);
     border-radius: var(--feige-radius-lg) var(--feige-radius-lg) 0 0; padding: 32rpx 28rpx calc(40rpx + env(safe-area-inset-bottom));
     display: flex; flex-direction: column; gap: 18rpx;
   }
@@ -2269,7 +2580,7 @@ onMounted(() => {
   &__review-row { display: flex; gap: 18rpx; }
   &__review-btn {
     flex: 1; height: 88rpx; line-height: 88rpx; border-radius: var(--feige-radius-sm);
-    border: 2rpx solid var(--feige-border, #efefef); background: transparent;
+    border: 2rpx solid var(--feige-border); background: transparent;
     color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700;
     &::after { border: 0; }
     &--on { border-color: var(--feige-success-text); background: var(--feige-success-bg); color: var(--feige-success-text); }

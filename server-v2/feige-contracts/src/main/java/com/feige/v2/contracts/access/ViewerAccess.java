@@ -45,6 +45,10 @@ public record ViewerAccess(
         return actorId == null || role == ActorRole.ANONYMOUS;
     }
 
+    public ActiveTenant actionActor() {
+        return new ActiveTenant(actorId, activeTenantId, null, role, 0L, viewScope);
+    }
+
     public boolean verified() {
         return verification != null && verification.verified();
     }

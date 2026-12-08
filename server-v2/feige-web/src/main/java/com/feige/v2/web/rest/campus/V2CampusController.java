@@ -1,5 +1,8 @@
 package com.feige.v2.web.rest.campus;
 
+import com.feige.v2.contracts.access.ActionDecisionPort;
+import com.feige.v2.contracts.access.BusinessAction;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -68,6 +71,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2")
 public class V2CampusController {
 
+    private final ActionDecisionPort actions;
     private final OperationApplicationService operations;
     private final ActivityApplicationService activities;
     private final ActivitySignupApplicationService signups;
@@ -84,7 +88,8 @@ public class V2CampusController {
                               StudentVerificationApplicationService profiles,
                               com.feige.v2.identity.application.CampusAdminService campuses,
                               ActivityTicketPaymentSupport tickets,
-                              UnitOfWork unitOfWork) {
+                              UnitOfWork unitOfWork, ActionDecisionPort actions) {
+        this.actions = Objects.requireNonNull(actions, "actions");
         this.operations = Objects.requireNonNull(operations, "operations");
         this.activities = Objects.requireNonNull(activities, "activities");
         this.signups = Objects.requireNonNull(signups, "signups");
@@ -180,7 +185,7 @@ public class V2CampusController {
                                        @RequestParam(defaultValue = "20") int limit,
                                        HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        CursorPage<Activity> page = activities.visibleActivities(actor.tenantId(), parseCursor(cursor), limit);
+        CursorPage<Activity> page = activities.visibleActivities(actor, parseCursor(cursor), limit);
         return new UserActivityPage(page.items().stream().map(V2CampusController::activityView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -348,6 +353,7 @@ public class V2CampusController {
                                 @RequestParam(defaultValue = "20") int limit,
                                 HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
+        actions.require(actor, null, null, BusinessAction.FORUM_BOARD_READ);
         CursorPage<Board> page = boards.activeBoards(actor.tenantId(), parseCursor(cursor), limit);
         return new UserBoardPage(page.items().stream().map(V2CampusController::boardView).toList(),
                 page.nextCursor(), page.hasMore());

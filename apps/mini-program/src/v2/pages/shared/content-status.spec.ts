@@ -38,5 +38,7 @@ describe('v2 内容状态标签', () => {
 
   it('详情路径唯一构造点', () => {
     expect(contentDetailPath('ct-1')).toBe('/v2/pages/content-detail/index?id=ct-1')
+    expect(contentDetailPath('ct-1', 'cm-1')).toBe('/v2/pages/content-detail/index?id=ct-1&commentId=cm-1')
+    expect(contentDetailPath('ct-1', undefined, 'actors')).toBe('/v2/pages/content-detail/index?id=ct-1&focus=actors')
   })
 })

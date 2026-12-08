@@ -1,0 +1,1 @@
+DROP INDEX idx_sh_lc_legacy_author ON secondhand_listing_comment;

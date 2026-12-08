@@ -57,6 +57,12 @@ export interface LowcodeDataSourceRegistration {
   desensitization: 'public' | 'masked'
   supportedTargets: readonly ('h5' | 'mini-program')[]
   failureState: 'empty' | 'error'
+  /**
+   * 这些 HTTP 状态代表“资源尚不存在=合法空态”，取数器按空页返回，不记数据源错误。
+   * 只允许服务端已文档化的语义（例如钱包在首笔资金事实前没有账户，GET 返回 404），
+   * 不能把 401/403/5xx 也吞成空数据；否则真实故障会伪装成“没有数据”。
+   */
+  emptyOnHttpStatus?: readonly number[]
   /** 字段白名单：fieldMapping.from 必须精确命中或为其点分子路径 */
   fields: readonly LowcodeDataSourceField[]
   /** 上下文参数白名单（详情类数据源） */
@@ -314,7 +320,8 @@ const ERRAND_ORDER_FIELDS: readonly LowcodeDataSourceField[] = [
   { name: 'itemDescription', type: 'string' },
   { name: 'itemValueMinor', type: 'number' },
   { name: 'rewardAmountMinor', type: 'number' },
-  { name: 'riderEarningAmountMinor', type: 'number', description: '骑手预计到手（悬赏减平台佣金）' },
+  { name: 'riderEarningAmountMinor', type: 'number', description: '完成时固化的骑手收益金额' },
+  { name: 'riderEarningSettlementState', type: 'string', description: '骑手收益结算状态' },
   { name: 'currency', type: 'string' },
   { name: 'expectedWindowEnd', type: 'string' },
   { name: 'autoCompleteDeadlineAt', type: 'string' },
@@ -683,6 +690,10 @@ export const LOWCODE_DATA_SOURCES: readonly LowcodeDataSourceRegistration[] = [
     desensitization: 'masked',
     supportedTargets: ['h5', 'mini-program'],
     failureState: 'error',
+    // 钱包读模型在首笔资金事实投影时才建档；未发生过资金动作的用户 GET 返回 404
+    // （V2WalletController#getWallet 明确不在读路径顺手开户）。对这类用户 404 是
+    // “余额为空”而不是取数失败，不能弹“部分内容加载失败”。
+    emptyOnHttpStatus: [404],
     fields: WALLET_FIELDS,
   },
   {
@@ -784,6 +795,8 @@ export const LOWCODE_DATA_SOURCES: readonly LowcodeDataSourceRegistration[] = [
     desensitization: 'masked',
     supportedTargets: ['h5', 'mini-program'],
     failureState: 'empty',
+    // 没有档案行时服务端返回 404；按空页交付，页面展示“去入驻”而不是数据源失败横幅。
+    emptyOnHttpStatus: [404],
     fields: RIDER_PROFILE_FIELDS,
   },
   {

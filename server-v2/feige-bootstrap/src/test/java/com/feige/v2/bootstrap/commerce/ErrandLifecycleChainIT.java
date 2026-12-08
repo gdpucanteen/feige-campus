@@ -1,6 +1,7 @@
 package com.feige.v2.bootstrap.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -108,6 +109,9 @@ class ErrandLifecycleChainIT {
     private static SettlementApplicationService moneySettlements;
     private static JooqLedgerRepository ledgerStore;
     private static MoneyIdGenerator ids;
+    private static org.jooq.DSLContext dsl;
+    private static TimeProvider time;
+    private static JooqUnitOfWork unitOfWork;
 
     @BeforeAll
     static void wireAgainstRealDatabase() {
@@ -126,10 +130,10 @@ class ErrandLifecycleChainIT {
         jooqConfiguration.setTransactionProvider(new org.jooq.impl.ThreadLocalTransactionProvider(
                 jooqConfiguration.connectionProvider()));
         jooqConfiguration.set(SQLDialect.MYSQL);
-        var dsl = DSL.using(jooqConfiguration);
-        TimeProvider time = TimeProvider.system();
+        dsl = DSL.using(jooqConfiguration);
+        time = TimeProvider.system();
         var cipher = new AesGcmCipher(CIPHER_KEY);
-        var unitOfWork = new JooqUnitOfWork(dsl);
+        unitOfWork = new JooqUnitOfWork(dsl);
         var cursors = new com.feige.v2.kernel.pagination.CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30));
         ids = new MoneyIdGenerator(time, new SecureRandom());
 
@@ -158,6 +162,10 @@ class ErrandLifecycleChainIT {
         var services = configuration.compose(
                 V4CommercePortBundles.full(dsl, cipher, time, commerceEvents), unitOfWork);
         errands = services.errands();
+        errands.setCampusZoneService(new com.feige.v2.commerce.application.ErrandCampusZoneService(
+                new com.feige.v2.infrastructure.db.commerce.JooqErrandCampusZoneRepository(dsl),
+                new com.feige.v2.infrastructure.db.commerce.JooqErrandCampusPolicyRepository(dsl), time,
+                unitOfWork));
     }
 
     @Test
@@ -174,6 +182,7 @@ class ErrandLifecycleChainIT {
         // 旧代码在这里 openWallet(tenant, rider)，把缺陷掩得干干净净。
         LedgerAccount escrow = openPlatformEscrow(tenant);
         openPlatformCash(tenant);
+        Money escrowStart = balance(escrow.accountId());
         seedRiderProfile(tenant, rider);
 
         // ① 下单：跑腿单从此可以在真库上诞生（V24 之前 insert 写 NULL 即死）。
@@ -199,7 +208,8 @@ class ErrandLifecycleChainIT {
                 PaymentGatewayPort.ChannelPayOutcome.PAID, java.time.Instant.now(),
                 "notify-" + latest.orderId(), "digest-" + latest.orderId(), "raw-" + latest.orderId(),
                 "sig-elp-valid"));
-        assertThat(balance(escrow.accountId())).as("支付捕获后 escrow 持有全额").isEqualTo(FEE);
+        assertThat(balance(escrow.accountId()).subtract(escrowStart)).as("支付捕获后 escrow 新增全额")
+                .isEqualTo(FEE);
 
         // ③ 交易域消费支付成功通知 → ④ 骑手接单（V4 强制定位同意 + 首点）/取货/送达。
         ErrandOrder paid = errands.consumePaymentSucceeded(new ErrandApplicationService.PaymentSucceededNotice(
@@ -237,7 +247,7 @@ class ErrandLifecycleChainIT {
         assertThat(balance(earning.payeeAccountId())).as("骑手待结算收益账户到账净收益").isEqualTo(earning.amount());
         assertThat(accountKind(earning.payeeAccountId())).as("收益落待结算收益科目，不落可消费钱包（P2-32 分账）")
                 .isEqualTo("RIDER_EARNING");
-        assertThat(balance(escrow.accountId())).as("escrow 扣收益后留存佣金余额")
+        assertThat(balance(escrow.accountId()).subtract(escrowStart)).as("escrow 相对起始余额留存佣金")
                 .isEqualTo(FEE.subtract(earning.amount()));
 
         // ⑦ 结算回执 → SETTLED；重复完成命令纯幂等（队列不再增行）。
@@ -252,6 +262,93 @@ class ErrandLifecycleChainIT {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM commerce_settlement_command WHERE business_event_id = ?", Integer.class,
                 earning.businessEventId())).as("重复完成不再产生第二行队列命令").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("MySQL：暂停新业务期间在途支付回调仍幂等入账，存量单可处理且恢复后可新发单")
+    void schoolPauseDoesNotSwallowInFlightPaymentCallbackAndResumeRestoresPublishing() {
+        jdbc.update("INSERT INTO school (id, aggregate_id, code, name, status, student_verification_enabled, "
+                        + "access_policy_mode, policy_version, created_at, updated_at) "
+                        + "VALUES (?, UNHEX(REPLACE(?, '-', '')), ?, ?, 'ACTIVE', 0, 'OFF', 1, "
+                        + "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE name = VALUES(name)",
+                TENANT, PublicId.random().value(), "errand-lifecycle-it-" + TENANT, "跑腿生命周期集成测试学校");
+        PublicId publisher = PublicId.random();
+        ActiveTenant publisherActor = actor(publisher, ActorRole.STUDENT);
+        LedgerAccount publisherWallet = openWallet(TENANT, publisher);
+        LedgerAccount escrow = openPlatformEscrow(TENANT);
+        openPlatformCash(TENANT);
+        Money pauseEscrowStart = balance(escrow.accountId());
+
+        Instant now = Instant.now();
+        ErrandOrder placed = errands.placeOrder(new ErrandApplicationService.PlaceErrandOrder(TENANT,
+                PublicId.random(), 1, 800, now.minusSeconds(60), now.plusSeconds(3_600),
+                "一号宿舍楼", "图书馆", "CATERING", null, null, FEE, V4_POLICY, "trace-pause-it"),
+                publisherActor, IdempotencyKey.of("it-elp-pause-" + UUID.randomUUID()));
+        PaymentApplicationService.CreatePaymentResult payment = moneyPayments.createPayment(
+                new PaymentApplicationService.CreatePaymentCommand(TENANT, publisher,
+                        publisherWallet.accountId(), escrow.accountId(), MERCHANT, PaymentChannel.WECHAT,
+                        FEE, "ERRAND", placed.orderId(), IdempotencyKey.of("it-elp-pause-pay-" + UUID.randomUUID()),
+                        "trace-pause-pay"));
+        moneyPayments.invokeChannelCreate(payment.paymentOrderId());
+        PaymentOrder inFlight = moneyPayments.requireOrder(payment.paymentOrderId());
+
+        var campusPolicy = new com.feige.v2.commerce.application.ErrandCampusZoneService(
+                new com.feige.v2.infrastructure.db.commerce.JooqErrandCampusZoneRepository(dsl),
+                new com.feige.v2.infrastructure.db.commerce.JooqErrandCampusPolicyRepository(dsl), time,
+                unitOfWork);
+        campusPolicy.updateSchoolPolicy(TENANT,
+                new com.feige.v2.commerce.application.ErrandCampusZoneService.CampusPolicyChange(
+                        false, false, "UTC", 0, "暂停新业务测试", null), PublicId.random());
+
+        PaymentGatewayPort.ChannelCallback lateCallback = new PaymentGatewayPort.ChannelCallback(
+                inFlight.tenantId(), inFlight.orderId(), inFlight.channel(), inFlight.channelTransactionId(),
+                MERCHANT, inFlight.amount(), PaymentGatewayPort.ChannelPayOutcome.PAID, Instant.now(),
+                "notify-pause-" + inFlight.orderId(), "digest-pause-" + inFlight.orderId(),
+                "raw-pause-" + inFlight.orderId(), "sig-pause-valid");
+        moneyPayments.handleCallback(lateCallback);
+        moneyPayments.handleCallback(lateCallback);
+        assertThat(balance(escrow.accountId()).subtract(pauseEscrowStart)).as("重复回调只捕获一次")
+                .isEqualTo(FEE);
+        assertThat(balance(publisherWallet.accountId())).as("重复回调只扣款一次").isEqualTo(Money.ZERO_CNY);
+
+        assertThatThrownBy(() -> errands.placeOrder(new ErrandApplicationService.PlaceErrandOrder(TENANT,
+                PublicId.random(), 1, 800, now.minusSeconds(60), now.plusSeconds(3_600),
+                "一号宿舍楼", "图书馆", "CATERING", null, null, FEE, V4_POLICY, "trace-paused-new"),
+                publisherActor, IdempotencyKey.of("it-elp-paused-new-" + UUID.randomUUID())))
+                .isInstanceOfSatisfying(com.feige.v2.kernel.error.V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(com.feige.v2.kernel.error.ErrorCode.CONFLICT));
+
+        ErrandOrder paid = errands.consumePaymentSucceeded(new ErrandApplicationService.PaymentSucceededNotice(
+                TENANT, placed.orderId(), payment.paymentOrderId(), FEE, "payment-pause-msg", "trace-pause"));
+        assertThat(paid.paymentState().name()).isEqualTo("PAID");
+        assertThat(errands.findForParticipant(TENANT, placed.orderId(), publisherActor).paymentState().name())
+                .isEqualTo("PAID");
+        PublicId rider = PublicId.random();
+        seedRiderProfile(TENANT, rider);
+        ActiveTenant riderActor = actor(rider, ActorRole.STUDENT);
+        Instant acceptAt = Instant.now();
+        ErrandOrder.LocationConsent consent = new ErrandOrder.LocationConsent(1, "rider-consent-pause-it",
+                acceptAt, 30.658601D, 104.063361D, 20, acceptAt);
+        assertThatThrownBy(() -> errands.accept(new ErrandApplicationService.AcceptErrand(TENANT,
+                placed.orderId(), consent, "trace-paused-accept"), riderActor))
+                .isInstanceOfSatisfying(com.feige.v2.kernel.error.V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(com.feige.v2.kernel.error.ErrorCode.CONFLICT));
+
+        campusPolicy.updateSchoolPolicy(TENANT,
+                new com.feige.v2.commerce.application.ErrandCampusZoneService.CampusPolicyChange(
+                        true, true, "UTC", 1, "恢复新业务测试", null), PublicId.random());
+        ErrandOrder resumed = errands.placeOrder(new ErrandApplicationService.PlaceErrandOrder(TENANT,
+                PublicId.random(), 1, 800, now.minusSeconds(60), now.plusSeconds(3_600),
+                "一号宿舍楼", "图书馆", "CATERING", null, null, FEE, V4_POLICY, "trace-resumed-new"),
+                publisherActor, IdempotencyKey.of("it-elp-resumed-new-" + UUID.randomUUID()));
+        assertThat(resumed.orderState().name()).isEqualTo("UNPAID");
+
+        Instant resumedAcceptAt = Instant.now();
+        ErrandOrder.LocationConsent resumedConsent = new ErrandOrder.LocationConsent(1,
+                "rider-consent-resumed-it", resumedAcceptAt, 30.658601D, 104.063361D, 20, resumedAcceptAt);
+        ErrandOrder acceptedAfterResume = errands.accept(new ErrandApplicationService.AcceptErrand(TENANT,
+                placed.orderId(), resumedConsent, "trace-resumed-accept"), riderActor);
+        assertThat(acceptedAfterResume.orderState().name()).isEqualTo("ACCEPTED");
     }
 
     // ------------------------------------------------------------------ 夹具

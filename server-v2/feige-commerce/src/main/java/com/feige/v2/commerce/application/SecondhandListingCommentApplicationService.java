@@ -48,6 +48,11 @@ public class SecondhandListingCommentApplicationService {
     // P0-5 三闸（2026-11-06）：可空 = 切片装配缺席时跳过（生产装配必接）。
     private final AuthorStandingPort authors;
     private final SensitiveWordScanPort sensitiveWords;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     /**
      * 发言冷却与每日上限（forum_setting commerce.secondhandComment* 热读，2026-11-08 配置化）：
@@ -56,6 +61,7 @@ public class SecondhandListingCommentApplicationService {
      */
     private java.util.function.IntSupplier commentCooldownSeconds = () -> 30;
     private java.util.function.IntSupplier commentDailyLimit = () -> 50;
+    private java.util.function.LongFunction<Integer> commentLengthLimit = tenantId -> SecondhandListingComment.MAX_BODY_CODE_POINTS;
 
     public void setCommentCooldownSeconds(java.util.function.IntSupplier v) {
         this.commentCooldownSeconds = java.util.Objects.requireNonNull(v, "commentCooldownSeconds");
@@ -63,6 +69,10 @@ public class SecondhandListingCommentApplicationService {
 
     public void setCommentDailyLimit(java.util.function.IntSupplier v) {
         this.commentDailyLimit = java.util.Objects.requireNonNull(v, "commentDailyLimit");
+    }
+
+    public void setCommentLengthLimit(java.util.function.LongFunction<Integer> limit) {
+        this.commentLengthLimit = java.util.Objects.requireNonNull(limit, "commentLengthLimit");
     }
 
     public SecondhandListingCommentApplicationService(SecondhandListingApplicationService listings,
@@ -106,12 +116,17 @@ public class SecondhandListingCommentApplicationService {
                                          com.feige.v2.contracts.idempotency.IdempotencyKey idempotencyKey) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(listingId, "listingId");
+        Invariant.check(!anonymous, ErrorCode.VALIDATION_FAILED, "商品留言不能匿名");
         Invariant.requireNonNull(idempotencyKey, ErrorCode.VALIDATION_FAILED, "发表商品留言必须携带 Idempotency-Key");
         SecondhandListing listing = listings.detail(actor, listingId);
         // 卖家给自己商品留言是答疑常态，不拦；留言被并发下架的商品会在 detail 的 403 先行挡住，
         // 409 只回答"读到的还是 ON_SALE"这一公开事实。
         Invariant.check(listing.state() == SecondhandListing.State.ON_SALE, ErrorCode.CONFLICT,
                 "只有正在出售的商品可以留言，当前状态: " + listing.state());
+        if (actionDecisions != null) {
+            actionDecisions.require(actor, listingId, null,
+                    com.feige.v2.contracts.access.BusinessAction.SECONDHAND_COMMENT_CREATE);
+        }
 
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_POST);
         // 占有键与写公开事实必须同提交：分成两条自动提交时，"占了键没落行"会让这把键
@@ -149,8 +164,7 @@ public class SecondhandListingCommentApplicationService {
     }
 
     /** 闸三：发言节奏（P0-5）。冷却 + UTC 自然日窗口计数（含已删），刷屏从频率上堵住。 */
-    private void requireCadence(ActiveTenant actor) {
-        java.time.Instant now = time.now();
+    private void requireCadence(ActiveTenant actor, java.time.Instant now) {
         int cooldownSeconds = commentCooldownSeconds.getAsInt();
         if (cooldownSeconds > 0) {
             java.time.Duration cooldown = java.time.Duration.ofSeconds(cooldownSeconds);
@@ -173,46 +187,67 @@ public class SecondhandListingCommentApplicationService {
         String fingerprint = RequestFingerprint.of(actor.tenantId(), listingId, actor.actorId(), body, anonymous);
         java.util.Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
-            Invariant.check(existing.get().completed(), ErrorCode.CONFLICT,
-                    "同一幂等键的留言仍在执行中，请稍后以同一键重试");
-            if (existing.get().tenantId() != actor.tenantId()) {
-                // 他校复用同一把键不算重放，也不能把对方留言的存在性透出去：判不存在而不是 403。
-                throw ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + existing.get().resultId());
+            return replay(actor, existing.get(), fingerprint);
+        }
+
+        // 先查后插的冷却/日上限必须在同一作者的数据库行锁内重放。作者级锁跨 UTC 日界，
+        // 避免按日拆锁时两个请求分别锁住前后两天、都读到昨日/今日的空窗口。
+        return comments.withAuthorCadenceLock(actor.tenantId(), actor.actorId(), () -> {
+            // 等锁期间同一幂等键可能已由另一请求完成；重放不再消耗频控，也不写第二条公开事实。
+            java.util.Optional<IdempotentCommandRepository.Claim> afterLock = idempotency.lookup(scopedKey);
+            if (afterLock.isPresent()) {
+                return replay(actor, afterLock.get(), fingerprint);
             }
-            RequestFingerprint.requireSame(existing.get(), fingerprint);
-            // 重放返回首次那条事实本身（契约对 Idempotency-Key 的承诺就是"重放返回首次结果"）。
-            return comments.findByIdInTenant(existing.get().resultId(), actor.tenantId())
-                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + existing.get().resultId()));
-        }
 
-        // P0-5 三闸（2026-11-06）：只在首次执行裁决，重放不受频控约束（重放返回首次事实，
-        // 不是新发言）。切片装配缺席（null）时对应闸跳过，生产装配必接。
-        requireAuthorStanding(actor);
-        requireCleanText(actor.tenantId(), body);
-        requireCadence(actor);
+            // P0-5 三闸（2026-11-06）：只在首次执行裁决，重放不受频控约束（重放返回首次事实，
+            // 不是新发言）。切片装配缺席（null）时对应闸跳过，生产装配必接。
+            requireAuthorStanding(actor);
+            requireCleanText(actor.tenantId(), body);
+            java.time.Instant now = time.now();
+            requireCadence(actor, now);
 
-        StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(),
-                actor.tenantId());
-        PublicId commentId = PublicId.random();
-        SecondhandListingComment comment = new SecondhandListingComment(commentId, actor.tenantId(),
-                listingId, actor.actorId(), body, anonymous,
-                new SecondhandListingComment.AuthorVerification(snapshot.status(), snapshot.verificationSchoolId()),
-                SecondhandListingComment.State.PUBLISHED, time.now());
-        if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
-                actor.tenantId(), ACTION_POST, commentId, time.now(), null, fingerprint))) {
-            throw ErrorCode.CONFLICT.of("留言请求正在处理中，请以同一幂等键重试");
-        }
-        // 主键冲突 = 同一 ID 被并发抢先（PublicId.random() 基本不可能）：按幂等成功返回重读事实。
-        if (!comments.insert(comment)) {
-            java.util.Optional<SecondhandListingComment> raced = comments.findById(comment.id());
+            StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(),
+                    actor.tenantId());
+            PublicId commentId = PublicId.random();
+            int maxLength = commentLengthLimit.apply(actor.tenantId());
+            Invariant.check(body == null || body.strip().codePointCount(0, body.strip().length()) <= maxLength,
+                    ErrorCode.VALIDATION_FAILED, "商品留言最多 " + maxLength + " 个字符");
+            SecondhandListingComment comment = new SecondhandListingComment(commentId, actor.tenantId(),
+                    listingId, actor.actorId(), body, anonymous,
+                    new SecondhandListingComment.AuthorVerification(snapshot.status(), snapshot.verificationSchoolId()),
+                    SecondhandListingComment.State.PUBLISHED, now);
+            if (!idempotency.tryClaim(new IdempotentCommandRepository.Claim(scopedKey, actor.actorId(),
+                    actor.tenantId(), ACTION_POST, commentId, now, null, fingerprint))) {
+                throw ErrorCode.CONFLICT.of("留言请求正在处理中，请以同一幂等键重试");
+            }
+            // 主键冲突 = 同一 ID 被并发抢先（PublicId.random() 基本不可能）：按幂等成功返回重读事实。
+            if (!comments.insert(comment)) {
+                java.util.Optional<SecondhandListingComment> raced = comments.findByIdInTenant(comment.id(),
+                        actor.tenantId());
+                idempotency.complete(scopedKey, comment.id(), time.now());
+                return raced.orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("留言落库冲突后重读不到行: " + comment.id()));
+            }
             idempotency.complete(scopedKey, comment.id(), time.now());
-            return raced.orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("留言落库冲突后重读不到行: " + comment.id()));
-        }
-        idempotency.complete(scopedKey, comment.id(), time.now());
-        return comment;
+            return comment;
+        });
     }
 
-    /** 商品留言列表（只含未删除，旧→新游标分页）。 */
+    /** 幂等重放只返回本租户首次留言；未完成键仍按处理中冲突拒绝。 */
+    private SecondhandListingComment replay(ActiveTenant actor, IdempotentCommandRepository.Claim claim,
+                                            String fingerprint) {
+        Invariant.check(claim.completed(), ErrorCode.CONFLICT,
+                "同一幂等键的留言仍在执行中，请稍后以同一键重试");
+        if (claim.tenantId() != actor.tenantId()) {
+            // 他校复用同一把键不算重放，也不能把对方留言的存在性透出去：判不存在而不是 403。
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + claim.resultId());
+        }
+        RequestFingerprint.requireSame(claim, fingerprint);
+        // 重放返回首次那条事实本身（契约对 Idempotency-Key 的承诺就是"重放返回首次结果"）。
+        return comments.findByIdInTenant(claim.resultId(), actor.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品留言不存在: " + claim.resultId()));
+    }
+
+    /** 商品公开留言列表（只含未删除、非匿名记录，旧→新游标分页）。 */
     public CursorPage<SecondhandListingComment> list(ActiveTenant actor, PublicId listingId, String cursor,
                                                      int limit) {
         Objects.requireNonNull(actor, "actor");
@@ -221,7 +256,20 @@ public class SecondhandListingCommentApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PAGE_SIZE + "，收到 " + limit);
         }
         listings.detail(actor, listingId);
-        return comments.findPageByListing(actor.tenantId(), listingId, cursor, limit);
+        return comments.findPublicPageByListing(actor.tenantId(), listingId, cursor, limit);
+    }
+
+    /** 作者自助查看仍发布的历史匿名留言；范围完全由可信租户与当前 actor 派生。 */
+    public CursorPage<SecondhandListingComment> myLegacyAnonymousComments(ActiveTenant actor, String cursor,
+                                                                          int limit) {
+        Objects.requireNonNull(actor, "actor");
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PAGE_SIZE + "，收到 " + limit);
+        }
+        if (cursor != null && !cursor.isBlank() && !PublicId.isValid(cursor)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+        }
+        return comments.findLegacyAnonymousPageByAuthor(actor.tenantId(), actor.actorId(), cursor, limit);
     }
 
     /**

@@ -23,7 +23,6 @@ const profileView = {
   orderStats: { buyerTotal: 2, buyerCompleted: 2, sellerTotal: 1, sellerCompleted: 0 },
   // TODO(backend): 契约从 credit(score/sufficientData) 切到 rating(positiveCount/totalCount/rate)；
   // 单测先用新形状，旧 credit 字段保留以兼容防御性读取。
-  credit: { score: 100, sufficientData: true },
   rating: { positiveRate: 92, positiveCount: 12, totalCount: 13, rate: 92 },
   recentListings: [
     { id: '018f0000-0000-7000-8000-00000000e1e1', title: 'Graduate exam papers', state: 'ON_SALE', createdAt: '2026-09-30T02:00:00Z' },
@@ -135,6 +134,26 @@ describe('V2 secondhand user 360 profile', () => {
     expect(wrapper.vm.userId).toBe(USER_ID)
   })
 
+  it('phone lookup switches user: the previous profile is cleared, not left on screen', async () => {
+    mockAdminApi.lookupSecondhandUserByPhone.mockResolvedValue({
+      userId: '018f9999-9999-7999-8999-99999999b2b2',
+      displayName: 'Student B',
+      phone: '13900139000',
+      auditedAt: '2026-10-01T04:00:00Z',
+    } as never)
+    const wrapper = await mountPage()
+    wrapper.vm.userId = USER_ID
+    wrapper.vm.reason = 'complaint review audit'
+    await wrapper.vm.load()
+    expect(wrapper.vm.profile?.identity.userId).toBe(USER_ID)
+
+    wrapper.vm.phone = '13900139000'
+    await wrapper.vm.lookupByPhone()
+    expect(wrapper.vm.userId).toBe('018f9999-9999-7999-8999-99999999b2b2')
+    // 回归：换人查询后上一份档案必须清空——表单已是新用户，屏上不能再挂着 Student A 的画像
+    expect(wrapper.vm.profile).toBeNull()
+  })
+
   it('enters the error phase without pretending the load succeeded', async () => {
     mockAdminApi.getSecondhandUserProfile.mockRejectedValue(new Error('forbidden'))
     const wrapper = await mountPage()
@@ -152,6 +171,8 @@ describe('V2 secondhand user 360 profile', () => {
     wrapper.vm.reason = 'complaint review audit'
     await wrapper.vm.load()
     expect(wrapper.text()).toContain('13800138000')
+    // auditedAt 走 formatRfc3339 本地化展示，不直出原始 UTC ISO 串
+    expect(wrapper.text()).not.toContain('2026-09-30T04:00:00Z')
     expect(wrapper.vm.profile?.identity.displayName).toBe('Student A')
     expect(wrapper.vm.profile?.listings[0]?.title).toBe('Mechanical Keyboard')
     expect(wrapper.vm.profile?.orders[0]?.orderNo).toBe('SH-1001')

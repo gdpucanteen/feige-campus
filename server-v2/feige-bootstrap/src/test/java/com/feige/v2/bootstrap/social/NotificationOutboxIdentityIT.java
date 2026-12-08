@@ -202,11 +202,133 @@ class NotificationOutboxIdentityIT {
     }
 
     @Test
+    void finalStrangerMessageIsAtomicAndReplaysWithoutAnotherEvent() throws Exception {
+        var first = directMessages.send(ctx(sender), PEER, "one", null);
+        directMessages.send(ctx(sender), PEER, "two", null);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var attempts = List.of(ctx(sender), ctx(sender));
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var results = attempts.stream().map(attempt -> executor.submit(() -> {
+                start.await();
+                try {
+                    return directMessages.sendIn(attempt, first.conversationId(), "three", null).message().messageId();
+                } catch (com.feige.v2.kernel.error.V2Exception denied) {
+                    assertThat(denied.errorCode()).isEqualTo(com.feige.v2.kernel.error.ErrorCode.DM_REQUEST_LIMIT);
+                    return null;
+                }
+            })).toList();
+            start.countDown();
+            var ids = new java.util.ArrayList<PublicId>();
+            for (var result : results) {
+                ids.add(result.get(20, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            assertThat(ids.stream().filter(java.util.Objects::nonNull).count()).isEqualTo(1);
+            int winner = ids.getFirst() == null ? 1 : 0;
+            var replay = directMessages.sendIn(attempts.get(winner), first.conversationId(), "three", null);
+            assertThat(replay.replay()).isTrue();
+            assertThat(replay.message().messageId()).isEqualTo(ids.get(winner));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM direct_message", Integer.class)).isEqualTo(3);
+        assertThat(issuedEventIds()).hasSize(3);
+    }
+
+    @Test
+    void deepContextRetainsTargetAndExcludesContinuationEdges() {
+        var root = directMessages.send(ctx(sender), PEER, "old needle", null);
+        var senderCtx = ctx(sender);
+        var peerCtx = ctx(PEER);
+        directMessages.acceptRequest(peerCtx, root.conversationId());
+        var rows = new JooqDirectMessageRepository(dsl, new AesGcmCipher(CIPHER_KEY));
+        var anchor = root.messageId();
+        var ids = new java.util.ArrayList<PublicId>();
+        ids.add(anchor);
+        for (int n = 1; n < 505; n++) {
+            var id = PublicId.random();
+            rows.insertIfNew(com.feige.v2.social.domain.DirectMessage.send(id, root.conversationId(), sender,
+                    PEER, TENANT, null, "needle " + n, "ctx-" + n, Instant.now()));
+            ids.add(id);
+        }
+        var first = directMessages.context(peerCtx, root.conversationId(), anchor, 2, 2, null, null);
+        assertThat(first.items()).extracting(DirectMessageApplicationService.MessageView::messageId)
+                .containsExactlyElementsOf(ids.subList(0, 3));
+        var next = directMessages.context(peerCtx, root.conversationId(), anchor, 2, 2, null, first.newerCursor());
+        assertThat(next.target().messageId()).isEqualTo(anchor);
+        assertThat(next.items()).extracting(DirectMessageApplicationService.MessageView::messageId)
+                .containsExactlyElementsOf(ids.subList(3, 5));
+        var searchPage = directMessages.searchThread(peerCtx, root.conversationId(), "old needle", null, 10);
+        var searchMatches = new java.util.ArrayList<DirectMessageApplicationService.MessageView>(searchPage.items());
+        while (searchPage.nextCursor() != null) {
+            searchPage = directMessages.searchThread(peerCtx, root.conversationId(), "old needle",
+                    searchPage.nextCursor(), 10);
+            searchMatches.addAll(searchPage.items());
+        }
+        assertThat(searchMatches)
+                .extracting(DirectMessageApplicationService.MessageView::messageId).containsExactly(anchor);
+        var badge = directMessages.unreadSummary(peerCtx);
+        assertThat(badge.totalUnread()).isEqualTo(505);
+        assertThat(badge.unreadConversations()).isEqualTo(1);
+        directMessages.markMessageRead(peerCtx, anchor);
+        assertThat(directMessages.readState(senderCtx, root.conversationId()).readThrough()).isEqualTo(anchor);
+        assertThat(directMessages.unreadSummary(peerCtx).totalUnread()).isEqualTo(504);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE read_at IS NULL", Integer.class)).isZero();
+        directMessages.revoke(senderCtx, anchor);
+        var revoked = directMessages.context(peerCtx, root.conversationId(), anchor, 1, 2, null, first.newerCursor());
+        assertThat(revoked.targetState()).isEqualTo("RECALLED");
+        assertThat(revoked.target().body()).doesNotContain("needle");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {1, 50, 51, 101, 120})
+    void backlogTraversesEveryFactWithOldSchoolRowsAhead(int size) {
+        var conversations = new JooqConversationRepository(dsl);
+        var messages = new JooqDirectMessageRepository(dsl, new AesGcmCipher(CIPHER_KEY));
+        var oldSchool = com.feige.v2.social.domain.Conversation.open(PublicId.random(), TENANT + 1, PublicId.random(),
+                PEER, Instant.now(), false);
+        var currentSchool = com.feige.v2.social.domain.Conversation.open(PublicId.random(), TENANT, sender,
+                PEER, Instant.now(), false);
+        var other = com.feige.v2.social.domain.Conversation.open(PublicId.random(), TENANT, CONTENT_OWNER,
+                PEER, Instant.now(), false);
+        for (var conversation : List.of(oldSchool, currentSchool, other)) {
+            conversations.insert(conversation);
+        }
+        for (int i = 0; i < 55; i++) {
+            messages.insertIfNew(com.feige.v2.social.domain.DirectMessage.send(PublicId.random(), oldSchool.id(),
+                    oldSchool.otherParticipant(PEER), PEER, TENANT + 1, null, "older", "old-" + i, Instant.now()));
+        }
+        var expected = new java.util.LinkedHashSet<PublicId>();
+        for (int i = 0; i < size; i++) {
+            var conversation = i % 2 == 0 ? currentSchool : other;
+            PublicId id = PublicId.random();
+            expected.add(id);
+            messages.insertIfNew(com.feige.v2.social.domain.DirectMessage.send(id, conversation.id(),
+                    conversation.otherParticipant(PEER), PEER, TENANT, null, "current", "new-" + i, Instant.now()));
+        }
+        PublicId cursor = null;
+        int total = 0;
+        do {
+            var page = directMessages.flushUndeliveredPage(ctx(PEER), cursor);
+            total += page.routed();
+            cursor = page.nextCursor();
+            assertThat(total).isLessThanOrEqualTo(size);
+        } while (cursor != null);
+        assertThat(total).isEqualTo(size);
+        assertThat(messages.undeliveredFor(PEER, TENANT, null, size + 1))
+                .extracting(com.feige.v2.social.domain.DirectMessage::id).containsExactlyElementsOf(expected);
+        var first = messages.findById(expected.getFirst()).orElseThrow();
+        directMessages.markDeliveredFromFanout(new RealtimeDeliveryPort.Receipt(PEER, first.conversationId(),
+                first.id(), "written", first.id().value()));
+        assertThat(messages.undeliveredFor(PEER, TENANT, null, size + 1)).hasSize(size - 1);
+        assertThat(messages.undeliveredFor(PEER, TENANT + 1, null, 100)).hasSize(55);
+    }
+
+    @Test
     @DisplayName("楼中楼回复扇出两位收件人：两条通知各自一条 outbox，不再撞主键被静默吞掉")
     void replyFanOutProducesOneRowPerRecipient() {
         PublicId contentId = PublicId.random();
         PublicId parentId = PublicId.random();
-        seedParent(contentId, parentId);
+        // 父评论作者与内容作者必须是两个人：扇出按收件人去重（同一人只收一条、本人动作优先），
+        // 父评论若也挂在内容作者名下，这里物理上只有一位收件人。
+        seedParent(contentId, parentId, PEER);
 
         comments.replyTo(ctx(sender), parentId, "回复正文", false);
 
@@ -326,9 +448,9 @@ class NotificationOutboxIdentityIT {
 
     // ------------------------------------------------------------------ 装配与桩
 
-    private void seedParent(PublicId contentId, PublicId parentId) {
+    private void seedParent(PublicId contentId, PublicId parentId, PublicId parentAuthor) {
         seedContent(contentId);
-        commentRows.insert(Comment.post(parentId, contentId, TENANT, CONTENT_OWNER, false, null,
+        commentRows.insert(Comment.post(parentId, contentId, TENANT, parentAuthor, false, null,
                 VerificationStatus.VERIFIED, "顶层", Instant.now()));
     }
 

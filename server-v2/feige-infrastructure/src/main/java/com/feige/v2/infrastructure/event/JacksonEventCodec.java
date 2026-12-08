@@ -3,13 +3,18 @@ package com.feige.v2.infrastructure.event;
 import java.util.Map;
 import java.util.Objects;
 
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
+import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 /**
  * 事件载荷的序列化与封存编解码。
@@ -41,7 +46,15 @@ public final class JacksonEventCodec {
     }
 
     private static JsonMapper defaultMapper() {
+        SimpleModule valueTypes = new SimpleModule("feige-v2-event-value-types");
+        valueTypes.addSerializer(PublicId.class, new ValueSerializer<PublicId>() {
+            @Override
+            public void serialize(PublicId value, JsonGenerator generator, SerializationContext context) {
+                generator.writeString(value.value());
+            }
+        });
         JsonMapper created = JsonMapper.builder()
+                .addModule(valueTypes)
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .build();
         // 事件负载里的未知字段由消费侧策略决定，不能在这里静默吞掉：解码后仍以强类型为准

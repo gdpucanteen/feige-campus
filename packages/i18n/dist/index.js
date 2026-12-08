@@ -4,11 +4,20 @@ import zhCNCommon from './locales/zh-CN/common.json';
 import enUSCommon from './locales/en-US/common.json';
 import zhTWCommon from './locales/zh-TW/common.json';
 import jaJPCommon from './locales/ja-JP/common.json';
+// 编辑器首屏只加载 page-editor 子集，admin 整包会被推迟 4.2s；而“我的页菜单编排”
+// 在编辑器里可直接打开，等 admin 包会让确认框短暂显示原始 key。这里同步带上该组件
+// 实际用到的 35 个词条（约 11KB 原始 JSON，4 语言合计），不把 100KB admin 包拉回首屏。
+import zhCNProfileMenu from './locales/zh-CN/profile-menu.json';
+import enUSProfileMenu from './locales/en-US/profile-menu.json';
+import zhTWProfileMenu from './locales/zh-TW/profile-menu.json';
+import jaJPProfileMenu from './locales/ja-JP/profile-menu.json';
 /** 各 locale 的全部模块名列表（用于按需加载） */
 const MODULE_NAMES = [
     'content', 'errand', 'user', 'trade', 'social', 'payment',
-    'course', 'ai', 'validation', 'admin',
+    'course', 'ai', 'validation', 'admin', 'page-editor',
 ];
+/** 编辑器只读 pageEditor + 后台壳菜单，避免为一次首屏加载整包 100KB gzip 的 admin 词库。 */
+const EDITOR_FIRST_SCREEN_MODULES = ['page-editor', 'validation', 'user'];
 // Keep the eagerly loaded common bundle out of the dynamic import graph. An
 // explicit map works in Vite and Webpack without ambiguous template imports.
 const localeModuleLoaders = {
@@ -23,6 +32,7 @@ const localeModuleLoaders = {
         ai: () => import('./locales/zh-CN/ai.json'),
         validation: () => import('./locales/zh-CN/validation.json'),
         admin: () => import('./locales/zh-CN/admin.json'),
+        'page-editor': () => import('./locales/zh-CN/page-editor.json'),
     },
     'en-US': {
         content: () => import('./locales/en-US/content.json'),
@@ -35,6 +45,7 @@ const localeModuleLoaders = {
         ai: () => import('./locales/en-US/ai.json'),
         validation: () => import('./locales/en-US/validation.json'),
         admin: () => import('./locales/en-US/admin.json'),
+        'page-editor': () => import('./locales/en-US/page-editor.json'),
     },
     'zh-TW': {
         content: () => import('./locales/zh-TW/content.json'),
@@ -47,6 +58,7 @@ const localeModuleLoaders = {
         ai: () => import('./locales/zh-TW/ai.json'),
         validation: () => import('./locales/zh-TW/validation.json'),
         admin: () => import('./locales/zh-TW/admin.json'),
+        'page-editor': () => import('./locales/zh-TW/page-editor.json'),
     },
     'ja-JP': {
         content: () => import('./locales/ja-JP/content.json'),
@@ -59,6 +71,7 @@ const localeModuleLoaders = {
         ai: () => import('./locales/ja-JP/ai.json'),
         validation: () => import('./locales/ja-JP/validation.json'),
         admin: () => import('./locales/ja-JP/admin.json'),
+        'page-editor': () => import('./locales/ja-JP/page-editor.json'),
     },
 };
 /** 已加载的模块缓存（避免重复加载） */
@@ -97,15 +110,37 @@ export function setStoredLocale(locale) {
         // 非 Taro 环境, 忽略
     }
 }
+/** 把编辑器内联菜单词条同步并入首屏 messages；admin 包稍后 merge 时按同路径深度覆盖。 */
+function withProfileMenu(common, profile) {
+    const admin = (common.admin ?? {});
+    const v2 = (admin.v2 ?? {});
+    const profileAdmin = (profile.admin ?? {});
+    const profileV2 = (profileAdmin.v2 ?? {});
+    const commonMessages = {
+        ...(v2.common ?? {}),
+        ...(profileV2.common ?? {}),
+    };
+    const forumMessages = {
+        ...(v2.forumSettings ?? {}),
+        ...(profileV2.forumSettings ?? {}),
+    };
+    return {
+        ...common,
+        admin: {
+            ...admin,
+            v2: { ...v2, common: commonMessages, forumSettings: forumMessages },
+        },
+    };
+}
 const i18n = createI18n({
     legacy: false,
     locale: getStoredLocale(),
     fallbackLocale: 'zh-CN',
     messages: {
-        'zh-CN': zhCNCommon,
-        'en-US': enUSCommon,
-        'zh-TW': zhTWCommon,
-        'ja-JP': jaJPCommon,
+        'zh-CN': withProfileMenu(zhCNCommon, zhCNProfileMenu),
+        'en-US': withProfileMenu(enUSCommon, enUSProfileMenu),
+        'zh-TW': withProfileMenu(zhTWCommon, zhTWProfileMenu),
+        'ja-JP': withProfileMenu(jaJPCommon, jaJPProfileMenu),
     },
 });
 // ============ I18N-002: 按需加载 locale 模块 ============
@@ -143,13 +178,58 @@ export async function loadAllModules(locale) {
 }
 /**
  * 加载当前 locale 的全部模块（初始化时调用）
+ *
+ * 启动只同步加载首屏壳层真正会用到 `admin` / `validation` 两包，其余域包排到浏览器空闲；
+ * 之前 10 个模块 + zh-CN fallback 共 20 个 JSON chunk 会在 `app.mount` 后立刻并发抢占带宽，
+ * 把首个路由页的 JS 下载挤到后面（2026-11-29 低代码编辑器 LCP 实测 5.2–5.8s 的组成之一）。
+ * 未进首屏的域包晚一点合并，页面切过去时通常已就绪；万一未就绪也只是短暂显示 key，不阻塞渲染。
  */
-export async function initLocaleModules() {
+export async function initLocaleModules(routePath) {
     const locale = localeRef().value;
-    await loadAllModules(locale);
-    // 同时加载 fallback locale 的模块
+    const route = routePath ?? (typeof window === 'undefined'
+        ? ''
+        : `${window.location.pathname}${window.location.hash}`);
+    // 编辑器首屏只需要 pageEditor 子树；整包 admin 词库（100KB gzip）交给下面的空闲加载。
+    // 这不是“少翻几页”，而是把路由首屏的静态依赖从 101.8KB 降到约 27KB（2026-11-29 实测）。
+    const isEditorRoute = /(^|\/)v2\/editor-v3(\/|\?|#|$)/.test(route);
+    const firstScreenModules = isEditorRoute
+        ? EDITOR_FIRST_SCREEN_MODULES
+        : ['admin', 'validation', 'user'];
+    await Promise.all(firstScreenModules.map((m) => loadLocaleModule(locale, m)));
+    // 同时加载 fallback locale 的首屏模块
     if (locale !== 'zh-CN') {
-        await loadAllModules('zh-CN');
+        await Promise.all(firstScreenModules.map((m) => loadLocaleModule('zh-CN', m)));
+    }
+    const restModules = MODULE_NAMES.filter((m) => !firstScreenModules.includes(m));
+    // 编辑器首屏已用 page-editor 子集；整包 admin 即使排到 load 后 1.2s，仍会在编辑器路由
+    // 执行后抢带宽（实测 admin 102KB 于 3.15s 开始、4.1s 结束，正好压住 LCP）。编辑器路由下
+    // 把 admin 再推迟 3s，先把首屏传输压到 500KB 内；用户若切去别的后台页，通常已加载完。
+    const deferredModules = isEditorRoute && restModules.includes('admin') ? ['admin'] : [];
+    const immediateModules = restModules.filter((m) => !deferredModules.includes(m));
+    const loadModules = (modules) => {
+        void Promise.all(modules.map((m) => loadLocaleModule(locale, m)));
+        if (locale !== 'zh-CN') {
+            void Promise.all(modules.map((m) => loadLocaleModule('zh-CN', m)));
+        }
+    };
+    const loadRest = () => loadModules(immediateModules);
+    const loadDeferred = () => loadModules(deferredModules);
+    // 等首屏资源 load 完再排其余域包，避免与首个路由 chunk 抢 1.6Mbps 带宽；
+    // 延后 1.2s 是给 LCP 候选留出绘制窗口，不是靠 requestIdleCallback（空闲回调在网络未完成时也会触发）。
+    if (typeof window === 'undefined') {
+        loadRest();
+        return;
+    }
+    const start = () => {
+        setTimeout(loadRest, 1200);
+        if (deferredModules.length)
+            setTimeout(loadDeferred, 4200);
+    };
+    if (document.readyState === 'complete') {
+        start();
+    }
+    else {
+        window.addEventListener('load', start, { once: true });
     }
 }
 /** V2 当前没有语言偏好写入接口；保留异步兼容钩子但不发起网络请求。 */

@@ -50,9 +50,8 @@ import org.jooq.Table;
  *       与详情出口 {@code JooqCommentThreadQueryAdapter} 及用户直觉"删了就不算"统一（B2 口径）。</li>
  *   <li><b>updated_at 无列</b>：读取时以 {@code created_at} 还原 updatedAt（编辑时刻不留痕，
  *       已登记进端口/表不匹配清单）。</li>
- *   <li><b>mention_ciphertext 无聚合字段</b>：写入 NULL，读取忽略；reply_to_account_id 自
- *       P0-3（2026-11-06）起承载被@回复作者（回复一条回复时），直接回复楼层写 NULL——
- *       聚合未建模的字段不能编造。</li>
+ *   <li>reply_to_comment_id 保存实际被回复行。明确选择的提及存入带版本的 mention_ciphertext，
+ *       不根据旧评论的正文推导收件人。</li>
  * </ul>
  *
  * <p>正文按 AES-256-GCM 加密（{@code body_ciphertext} 已登记 PII），AAD 绑
@@ -65,6 +64,11 @@ public final class JooqCommentRepository implements CommentRepository {
     private static final Table<?> COMMENT = table(name("content_comment"));
     private static final Table<?> CONTENT = table(name("content"));
     private static final Table<?> COMMENT_MEDIA = table(name("comment_media"));
+    private static final Table<?> NOTIFICATION = table(name("notification"));
+    private static final Field<byte[]> NOTIFICATION_RECIPIENT =
+            field(name("notification", "recipient_id"), byte[].class);
+    private static final Field<String> NOTIFICATION_DEDUPE =
+            field(name("notification", "dedupe_key"), String.class);
 
     private static final Field<byte[]> CM_COMMENT_ID = field(name("comment_media", "comment_id"), byte[].class);
     private static final Field<Long> CM_TENANT_ID = field(name("comment_media", "tenant_id"), Long.class);
@@ -77,6 +81,8 @@ public final class JooqCommentRepository implements CommentRepository {
     private static final Field<byte[]> PARENT_ID = field(name("content_comment", "parent_id"), byte[].class);
     private static final Field<byte[]> ROOT_ID = field(name("content_comment", "root_id"), byte[].class);
     private static final Field<byte[]> AUTHOR_ID = field(name("content_comment", "author_id"), byte[].class);
+    private static final Field<byte[]> LEGACY_SOURCE_COMMENT_ID =
+            field(name("content_comment", "legacy_source_comment_id"), byte[].class);
     private static final Field<byte[]> BODY_CIPHERTEXT =
             field(name("content_comment", "body_ciphertext"), byte[].class);
     private static final Field<Boolean> ANONYMOUS = field(name("content_comment", "anonymous"), Boolean.class);
@@ -103,7 +109,8 @@ public final class JooqCommentRepository implements CommentRepository {
      */
     private static final String REPLY_COUNT_WHERE =
             "where reply.root_id = {0} and reply.parent_id is not null "
-                    + "and reply.deleted_at is null and reply.state <> 'DELETED'";
+                    + "and reply.deleted_at is null and reply.state not in ('DELETED', 'POLICY_HIDDEN') "
+                    + "and reply.anonymous = false";
     private static final Field<Integer> REPLY_COUNT = field(
             "(select count(*) from content_comment reply " + REPLY_COUNT_WHERE + ")", Integer.class, ID)
             .as("reply_count");
@@ -119,11 +126,12 @@ public final class JooqCommentRepository implements CommentRepository {
 
     static final String STATE_PUBLISHED = "PUBLISHED";
     static final String STATE_HIDDEN = "HIDDEN";
+    static final String STATE_POLICY_HIDDEN = "POLICY_HIDDEN";
     static final String STATE_DELETED = "DELETED";
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID,
             // P0-3：被@回复作者列进投影（读侧按列名还原，对派生表投影也稳健）。
-            field(name("reply_to_account_id"), byte[].class),
+            field(name("reply_to_account_id"), byte[].class), field(name("reply_to_comment_id"), byte[].class),
             BODY_CIPHERTEXT, ANONYMOUS, PSEUDONYM_ID, ANON_ALIAS, ANON_AVATAR_KEY, AUTHOR_VERIFICATION, STATE,
             CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
 
@@ -133,6 +141,36 @@ public final class JooqCommentRepository implements CommentRepository {
     public JooqCommentRepository(DSLContext dsl, AesGcmCipher cipher) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
         this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    private static final Field<byte[]> MENTIONS = field(name("mention_ciphertext"), byte[].class);
+    private static final tools.jackson.databind.json.JsonMapper MAPPER = tools.jackson.databind.json.JsonMapper.builder().build();
+    private static final byte[] MENTION_FORMAT = { 'F', 'G', 'M', 1 };
+
+    private record StoredMention(String userId, int start, int end) { }
+
+    @Override
+    public void storeMentions(PublicId id, List<com.feige.v2.social.domain.CommentMention> mentions) {
+        var tokens = mentions.stream().map(m -> new StoredMention(m.userId().value(), m.start(), m.end())).toList();
+        byte[] encrypted = cipher.encrypt(MAPPER.writeValueAsString(tokens), "comment:" + id.value() + ":mentions:v1");
+        byte[] container = java.nio.ByteBuffer.allocate(MENTION_FORMAT.length + encrypted.length)
+                .put(MENTION_FORMAT).put(encrypted).array();
+        if (dsl.update(COMMENT).set(MENTIONS, container).where(ID.eq(bytes(id)).and(MENTIONS.isNull())).execute() != 1) {
+            throw ErrorCode.CONFLICT.of("评论提及已写入或评论不存在");
+        }
+    }
+
+    @Override
+    public List<com.feige.v2.social.domain.CommentMention> readMentions(PublicId id) {
+        byte[] stored = dsl.select(MENTIONS).from(COMMENT).where(ID.eq(bytes(id))).fetchOne(MENTIONS);
+        if (stored == null || stored.length <= MENTION_FORMAT.length
+                || !java.util.Arrays.equals(stored, 0, MENTION_FORMAT.length, MENTION_FORMAT, 0, MENTION_FORMAT.length)) {
+            return List.of();
+        }
+        String json = cipher.decryptToText(java.util.Arrays.copyOfRange(stored, MENTION_FORMAT.length, stored.length),
+                "comment:" + id.value() + ":mentions:v1");
+        return java.util.Arrays.stream(MAPPER.readValue(json, StoredMention[].class))
+                .map(m -> new com.feige.v2.social.domain.CommentMention(PublicId.parse(m.userId()), m.start(), m.end())).toList();
     }
 
     @Override
@@ -151,6 +189,7 @@ public final class JooqCommentRepository implements CommentRepository {
                     // P0-3：被@回复作者（回复一条回复时）；直接回复顶层楼层写 NULL。
                     .set(field(name("reply_to_account_id"), byte[].class),
                             comment.replyToAccountId() == null ? null : bytes(comment.replyToAccountId()))
+                    .set(field(name("reply_to_comment_id"), byte[].class), bytes(comment.replyToCommentId()))
                     .set(BODY_CIPHERTEXT, sealBody(comment))
                     .set(ANONYMOUS, comment.anonymous())
                     .set(PSEUDONYM_ID, bytes(comment.pseudonymId()))
@@ -239,8 +278,68 @@ public final class JooqCommentRepository implements CommentRepository {
     }
 
     @Override
+    public List<Comment> findByIds(java.util.Collection<PublicId> ids) {
+        if (ids.isEmpty()) return List.of();
+        return dsl.select(COLUMNS).from(COMMENT).where(ID.in(ids.stream().map(id -> bytes(id)).toList()))
+                .fetch(this::map);
+    }
+
+    @Override
+    public List<Comment> contextSide(long tenantId, PublicId contentId, PublicId rootId,
+                                     PublicId anchor, boolean newer, int limit) {
+        Condition scope = TENANT_ID.eq(tenantId).and(CONTENT_ID.eq(bytes(contentId)))
+                .and(ROOT_ID.eq(bytes(rootId))).and(PARENT_ID.eq(bytes(rootId))).and(ANONYMOUS.isFalse());
+        if (anchor != null) {
+            scope = scope.and(newer ? ID.gt(bytes(anchor)) : ID.lt(bytes(anchor)));
+        }
+        return withMedia(dsl.select(COLUMNS).from(COMMENT).where(scope)
+                .orderBy(newer ? ID.asc() : ID.desc()).limit(limit).fetch());
+    }
+
+    @Override
+    public Optional<Comment> findForReply(PublicId commentId) {
+        // Shared record locks allow concurrent replies and serialize moderation/deletion.
+        return dsl.select(COLUMNS).from(COMMENT).where(ID.eq(bytes(commentId))).forShare()
+                .fetchOptional(row -> map(row));
+    }
+
+    @Override
+    public Optional<Comment> findForLegacyRepublish(PublicId commentId) {
+        return dsl.select(COLUMNS).from(COMMENT).where(ID.eq(bytes(commentId))).forUpdate()
+                .fetchOptional(row -> map(row));
+    }
+
+    @Override
+    public Optional<PublicId> legacyRepublishTarget(long tenantId, PublicId authorId, PublicId sourceCommentId) {
+        return dsl.select(ID).from(COMMENT)
+                .where(TENANT_ID.eq(tenantId)).and(AUTHOR_ID.eq(bytes(authorId)))
+                .and(LEGACY_SOURCE_COMMENT_ID.eq(bytes(sourceCommentId)))
+                .limit(1).fetchOptional(row -> id(row.get(ID)));
+    }
+
+    @Override
+    public void linkLegacyRepublish(long tenantId, PublicId authorId, PublicId sourceCommentId,
+                                    PublicId publishedCommentId) {
+        try {
+            int affected = dsl.update(COMMENT).set(LEGACY_SOURCE_COMMENT_ID, bytes(sourceCommentId))
+                    .where(ID.eq(bytes(publishedCommentId))).and(TENANT_ID.eq(tenantId))
+                    .and(AUTHOR_ID.eq(bytes(authorId))).and(ANONYMOUS.isFalse())
+                    .and(LEGACY_SOURCE_COMMENT_ID.isNull()).execute();
+            if (affected == 1) return;
+            Optional<PublicId> existing = legacyRepublishTarget(tenantId, authorId, sourceCommentId);
+            if (existing.filter(publishedCommentId::equals).isPresent()) return;
+            throw ErrorCode.CONFLICT.of("历史匿名评论实名重发映射已存在或目标评论不匹配");
+        } catch (RuntimeException ex) {
+            if (isDuplicateKey(ex)) {
+                throw ErrorCode.CONFLICT.of("历史匿名评论已被另一请求实名重发");
+            }
+            throw ex;
+        }
+    }
+
+    @Override
     public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
-        Condition condition = CONTENT_ID.eq(bytes(contentId)).and(PARENT_ID.isNull());
+        Condition condition = CONTENT_ID.eq(bytes(contentId)).and(PARENT_ID.isNull()).and(ANONYMOUS.isFalse());
         // HOTTEST（论坛审查 Phase 2 / 执行计划 B1.3）：回复数降序、id 降序收尾。reply_count 无列、
         // 由带索引的 root_id 子查询实时推导，候选集是单篇内容的评论，代价可控。
         // 游标必须是复合 keyset（replyCount:id）：只按 id 跳页会把"热度低于游标但 id 更大"的
@@ -254,7 +353,7 @@ public final class JooqCommentRepository implements CommentRepository {
     @Override
     public CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
         // 顶层评论自身 parent_id 为 NULL，天然不会混进回复流。
-        Condition condition = ROOT_ID.eq(bytes(rootCommentId)).and(PARENT_ID.isNotNull());
+        Condition condition = ROOT_ID.eq(bytes(rootCommentId)).and(PARENT_ID.isNotNull()).and(ANONYMOUS.isFalse());
         // 显式 ORDER BY id desc（B1.3）：无序 LIMIT 的返回顺序由执行计划决定，跨页必重复/漏读。
         return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
     }
@@ -275,6 +374,7 @@ public final class JooqCommentRepository implements CommentRepository {
         org.jooq.Table<?> sub = dsl.select(projected).from(COMMENT)
                 .where(ROOT_ID.in(keys))
                 .and(PARENT_ID.isNotNull())
+                .and(ANONYMOUS.isFalse())
                 .asTable("reply_preview_rn");
         org.jooq.Field<Integer> previewRn = java.util.Objects.requireNonNull(
                 sub.field("preview_rn", Integer.class), "reply_preview_rn.preview_rn");
@@ -295,8 +395,37 @@ public final class JooqCommentRepository implements CommentRepository {
 
     @Override
     public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
-        Condition condition = AUTHOR_ID.eq(bytes(authorId)).and(TENANT_ID.eq(tenantId));
+        Condition condition = AUTHOR_ID.eq(bytes(authorId)).and(TENANT_ID.eq(tenantId)).and(ANONYMOUS.isFalse());
         return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
+    }
+
+    @Override
+    public CursorPage<Comment> legacyAnonymousByAuthor(long tenantId, PublicId authorId, String cursor, int limit) {
+        Condition condition = TENANT_ID.eq(tenantId).and(AUTHOR_ID.eq(bytes(authorId)))
+                .and(ANONYMOUS.isTrue()).and(STATE.ne(STATE_DELETED)).and(DELETED_AT.isNull());
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
+    }
+
+    @Override
+    public CursorPage<CommentRepository.LegacyAnonymousNotice> findLegacyAnonymousNoticePage(
+            String cursor, int limit) {
+        if (limit < 1 || limit > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("历史匿名评论提醒扫描页大小须为 1..100");
+        }
+        Condition condition = ANONYMOUS.isTrue().and(STATE.ne(STATE_DELETED)).and(DELETED_AT.isNull());
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<CommentRepository.LegacyAnonymousNotice> fetched = dsl
+                .select(TENANT_ID, AUTHOR_ID, ID)
+                .from(COMMENT)
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(row -> new CommentRepository.LegacyAnonymousNotice(
+                        requireColumn(row.get(TENANT_ID), "tenant_id", "LegacyAnonymousNotice", null),
+                        id(row.get(AUTHOR_ID)), id(row.get(ID))));
+        return SocialValues.pageOf(fetched, limit, item -> item.commentId().value());
     }
 
     @Override
@@ -309,8 +438,18 @@ public final class JooqCommentRepository implements CommentRepository {
                 .where(CONTENT_ID.eq(bytes(contentId)))
                 .and(DELETED_AT.isNull())
                 .and(STATE.ne(STATE_DELETED))
+                .and(STATE.ne(STATE_POLICY_HIDDEN))
+                .and(ANONYMOUS.isFalse())
+                .and(PARENT_ID.isNull().or(publicRoot()))
                 .fetchOne(0, Integer.class);
         return count == null ? 0L : count;
+    }
+
+    private Condition publicRoot() {
+        Table<?> root = table(name("content_comment")).as("public_root");
+        return org.jooq.impl.DSL.exists(dsl.selectOne().from(root)
+                .where(field(name("public_root", "id"), byte[].class).eq(ROOT_ID))
+                .and(field(name("public_root", "anonymous"), Boolean.class).isFalse()));
     }
 
     @Override
@@ -498,6 +637,7 @@ public final class JooqCommentRepository implements CommentRepository {
                 id(row.get(PARENT_ID)),
                 requireColumn(id(row.get(ROOT_ID)), "root_id", "评论", commentId),
                 id(bytesOrNull(row, "reply_to_account_id")),
+                id(bytesOrNull(row, "reply_to_comment_id")),
                 openBody(commentId, requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "评论", commentId)),
                 requireColumn(statusOf(row.get(STATE)), "state", "评论", commentId),
                 requireInstant(row.get(CREATED_AT), "created_at", "评论", commentId),
@@ -558,6 +698,7 @@ public final class JooqCommentRepository implements CommentRepository {
         return switch (status) {
             case VISIBLE -> STATE_PUBLISHED;
             case HIDDEN_BY_REPORT -> STATE_HIDDEN;
+            case POLICY_HIDDEN -> STATE_POLICY_HIDDEN;
             case DELETED -> STATE_DELETED;
         };
     }
@@ -569,6 +710,7 @@ public final class JooqCommentRepository implements CommentRepository {
         return switch (state) {
             case STATE_PUBLISHED -> CommentStatus.VISIBLE;
             case STATE_HIDDEN -> CommentStatus.HIDDEN_BY_REPORT;
+            case STATE_POLICY_HIDDEN -> CommentStatus.POLICY_HIDDEN;
             case STATE_DELETED -> CommentStatus.DELETED;
             default -> throw ErrorCode.INTERNAL_ERROR.of("评论 state 列出现未知值: " + state);
         };

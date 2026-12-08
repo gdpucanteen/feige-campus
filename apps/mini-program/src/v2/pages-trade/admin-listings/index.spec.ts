@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { __setAbilitiesForTest, resetAbilities } from '../../pages/shared/abilities'
+import { NetworkError } from '../../services/api/client'
 
 const { taro, tradeApi, modal } = vi.hoisted(() => ({
   taro: {
@@ -93,10 +94,12 @@ afterEach(() => {
 })
 
 describe('v2 商品排序页', () => {
-  it('无 secondhand.review：不加载列表并弹出无权提示（随后自动退回）', async () => {
+  it('无 secondhand.review：落静态无权态、不加载列表并弹出无权提示（随后自动退回）', async () => {
     __setAbilitiesForTest([])
     const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as Vm
     expect(tradeApi.listListings).not.toHaveBeenCalled()
+    expect(vm.state).toBe('forbidden')
     // 退回是延迟 600ms（先让提示被看见），延迟没跑完不影响"这条路径已被走到"的判定
     expect(taro.showToast).toHaveBeenCalledWith({ title: 'tpl.no-permission', icon: 'none' })
     wrapper.unmount()
@@ -152,6 +155,21 @@ describe('v2 商品排序页', () => {
     await vm.saveSort()
     expect(tradeApi.adminReorderListings).not.toHaveBeenCalled()
     expect(vm.sortMode).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('保存失败：退出排序模式并重载回服务端次序，不保留本地脏预览', async () => {
+    tradeApi.adminReorderListings.mockRejectedValue(new NetworkError('弱网'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as Vm
+    vm.enterSort()
+    const callsBefore = tradeApi.listListings.mock.calls.length
+    await vm.saveSort()
+    await flushPromises()
+    expect(vm.sortMode).toBe(false)
+    expect(vm.saving).toBe(false)
+    // exitSort 触发 load() 回源：失败后列表重新拉一次服务端次序
+    expect(tradeApi.listListings.mock.calls.length).toBeGreaterThan(callsBefore)
     wrapper.unmount()
   })
 })

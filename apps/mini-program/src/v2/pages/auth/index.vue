@@ -40,17 +40,17 @@
           @tap="switchMode('login')"
         >{{ t('mini.auth.backToLogin') }}</text>
         <view class="v2-auth__phw">
-          <input
-            v-if="credentialFormVisible"
-            v-model="identifier"
+          <input v-if="credentialFormVisible" v-model="identifier"
+            placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-auth__input"
             :placeholder="t('mini.auth.accountPlaceholder')"
           />
         </view>
         <view class="v2-auth__phw">
-          <input
-            v-if="credentialFormVisible"
-            v-model="credential"
+          <input v-if="credentialFormVisible" v-model="credential"
+            placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-auth__input"
             :password="true"
             :placeholder="t('mini.auth.passwordPlaceholder')"
@@ -62,8 +62,8 @@
           class="v2-auth__captcha"
         >
           <view class="v2-auth__phw v2-auth__phw--captcha">
-            <input
-              v-model="captchaCode"
+            <input v-model="captchaCode" placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-auth__input v2-auth__captcha-input"
               :maxlength="8"
               :placeholder="t('mini.auth.captchaPlaceholder')"
@@ -106,8 +106,8 @@
         <template v-if="mode === 'recover'">
           <text class="v2-auth__section">{{ t('mini.auth.step1') }}</text>
           <view class="v2-auth__phw">
-            <input
-              v-model="recoverForm.phone"
+            <input v-model="recoverForm.phone" placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-auth__input"
               type="number"
               :maxlength="15"
@@ -115,8 +115,8 @@
             />
           </view>
           <view class="v2-auth__phw">
-            <input
-              v-model="recoverForm.fullName"
+            <input v-model="recoverForm.fullName" placeholder-class="feige-ph"
+              cursor-spacing="20"
               class="v2-auth__input"
               :maxlength="64"
               :placeholder="t('mini.auth.realNamePlaceholder')"
@@ -124,8 +124,8 @@
           </view>
           <view class="v2-auth__captcha">
             <view class="v2-auth__phw v2-auth__phw--captcha">
-              <input
-                v-model="recoverCaptchaCode"
+              <input v-model="recoverCaptchaCode" placeholder-class="feige-ph"
+                cursor-spacing="20"
                 class="v2-auth__input v2-auth__captcha-input"
                 :maxlength="8"
                 :placeholder="t('mini.auth.captchaPlaceholder')"
@@ -158,16 +158,16 @@
               class="v2-auth__field"
             >
               <text class="v2-auth__field-label">{{ question.label }}</text>
-              <input
-                v-model="recoverAnswers[question.key]"
+              <input v-model="recoverAnswers[question.key]" placeholder-class="feige-ph"
+                cursor-spacing="20"
                 class="v2-auth__input"
                 :maxlength="64"
                 :placeholder="t('mini.tpl.answer-placeholder', { label: question.label })"
               />
             </view>
             <view class="v2-auth__phw">
-              <input
-                v-model="recoverNewPassword"
+              <input v-model="recoverNewPassword" placeholder-class="feige-ph"
+                cursor-spacing="20"
                 class="v2-auth__input"
                 type="text"
                 :password="true"
@@ -184,9 +184,9 @@
         </template>
 
         <view class="v2-auth__phw">
-          <input
-            v-if="mode === 'register'"
-            v-model="regForm.phone"
+          <input v-if="mode === 'register'" v-model="regForm.phone"
+            placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-auth__input"
             type="number"
             :maxlength="15"
@@ -194,18 +194,18 @@
           />
         </view>
         <view class="v2-auth__phw">
-          <input
-            v-if="mode === 'register'"
-            v-model="regForm.nickname"
+          <input v-if="mode === 'register'" v-model="regForm.nickname"
+            placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-auth__input"
             :maxlength="32"
             :placeholder="t('mini.tpl.nickname')"
           />
         </view>
         <view class="v2-auth__phw">
-          <input
-            v-if="mode === 'register'"
-            v-model="regForm.credential"
+          <input v-if="mode === 'register'" v-model="regForm.credential"
+            placeholder-class="feige-ph"
+            cursor-spacing="20"
             class="v2-auth__input"
             :password="true"
             :placeholder="t('mini.auth.credentialNewPlaceholder')"
@@ -235,8 +235,8 @@
           <template v-else>
             <text class="v2-auth__campus-hint v2-auth__campus-unavailable">{{ t('mini.tpl.campus-list-unavailable-enter-the-campus-id-ask-') }}</text>
             <view class="v2-auth__phw">
-              <input
-                v-model="manualSchoolId"
+              <input v-model="manualSchoolId" placeholder-class="feige-ph"
+                cursor-spacing="20"
                 class="v2-auth__input"
                 type="number"
                 :placeholder="t('mini.tpl.campus-id-ask-your-campus-admin')"
@@ -295,10 +295,16 @@
 
       <button class="feige-button feige-button--plain v2-auth__ghost feige-press" :disabled="verifying" @tap="handleLogout">{{ t('mini.tpl.sign-out') }}</button>
 
+      <view v-if="intake !== true" class="feige-card v2-auth__card">
+        <text>{{ intake === false ? t('mini.verification.intakeClosed') : t('mini.verification.intakeUnknown') }}</text>
+        <button v-if="intake === null" class="feige-button feige-button--plain" @tap="loadSession">{{ t('mini.common.retry') }}</button>
+        <text class="v2-auth__history-link" @tap="openVerificationHelp">{{ t('mini.verification.schoolHelp') }}</text>
+        <text class="v2-auth__history-link" @tap="openVerificationHistory">{{ t('mini.verification.viewHistory') }}</text>
+      </view>
       <!-- 认证提交入口：仅未认证/被拒/过期可见 -->
       <view v-if="showVerifyEntry" class="feige-card v2-auth__card v2-auth__card--verify">
         <text class="v2-auth__section">{{ t('mini.tpl.submit-student-verification') }}</text>
-        <input v-model="verifyForm.studentNumber" class="v2-auth__input" :placeholder="t('mini.tpl.student-id')" />
+        <input v-model="verifyForm.studentNumber" placeholder-class="feige-ph" cursor-spacing="20" class="v2-auth__input" :placeholder="t('mini.tpl.student-id')" />
         <picker :range="verificationTypeLabels" :value="verificationTypeIndex" @change="onVerificationTypeChange">
           <view class="v2-auth__input v2-auth__input--picker">{{ t('mini.tpl.material-type') }}{{ verificationTypeLabels[verificationTypeIndex] }}</view>
         </picker>
@@ -321,9 +327,9 @@
         签名），客户端把图片字节直传过去即可；重签 503（对象存储未装配）走 errorTextOf 如实提示。
       -->
       <view v-if="showMaterialCard" class="feige-card v2-auth__card v2-auth__card--verify">
-        <text class="v2-auth__section">{{ slotUsable ? uploadWindowLabel : slotMissingLabel }}</text>
+        <text class="v2-auth__section">{{ verification?.evidenceProgress === 'READY' ? t('mini.verification.notePending') : slotUsable ? uploadWindowLabel : slotMissingLabel }}</text>
         <button
-          v-if="slotUsable"
+          v-if="slotUsable && verification?.evidenceProgress !== 'READY'"
           class="v2-auth__ghost feige-press"
           :disabled="materialState === 'uploading'"
           @tap="chooseAndUploadMaterial"
@@ -333,7 +339,7 @@
           class="v2-auth__ghost feige-press"
           :disabled="reissuing"
           @tap="handleReissueUploadUrl"
-        >{{ reissuing ? t('mini.tpl.fetching') : t('mini.tpl.refetch-upload-link') }}</button>
+        >{{ reissuing ? t('mini.tpl.fetching') : verification?.evidenceProgress === 'READY' ? t('mini.verification.replaceMaterial') : t('mini.tpl.refetch-upload-link') }}</button>
         <text v-if="reissueError" class="v2-auth__error">{{ reissueError }}</text>
         <text v-if="materialState === 'failed'" class="v2-auth__error">{{ materialError }}</text>
       </view>
@@ -363,7 +369,8 @@ import PrivacyAuthorizationSheet from '../shared/PrivacyAuthorizationSheet.vue'
  * 页面负责选图并把字节直传过去；槽位缺失/过期时通过重签端点重新获取（PENDING 期间），
  * 失效（403/410）与 503（对象存储未装配）都如实告知，不伪装成功。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { forumDraftScope, forumWriteOptions } from '../../stores/forum-draft-owner'
 import Taro from '@tarojs/taro'
 import { feigeToast } from '../../shared/toast'
 // 登录优化批次：无感登录唯一实现（auth 页 onMounted 是三个触发点之一）。
@@ -381,6 +388,8 @@ import {
   logout,
   me,
   myVerification,
+  myEffectiveActions,
+  confirmVerificationEvidence,
   passwordResetChallenge,
   passwordResetConfirm,
   listConsentsRequired,
@@ -696,7 +705,7 @@ async function applyNearestCampus(silent: boolean): Promise<void> {
 }
 
 /**
- * 启动自动预选（仅注册态选校那一次）：先查授权状态，只有用户<b>此前已授权</b>定位才静默
+ * 启动自动预选（仅注册态选校那一次）：先查授权状态，只有用户<a>此前已授权</a>定位才静默
  * 就近预选——绝不自动弹授权窗（微信要求位置权限由用户主动触发；未授权/拒绝过的用户
  * 继续用「就近校区」按钮主动触发，弹窗说明由那次交互承载）。
  */
@@ -804,6 +813,7 @@ async function handleRegister(): Promise<void> {
 }
 
 const verifying = ref(false)
+const intake = ref<boolean | null>(null)
 const verifyFeedback = ref('')
 const verifyOk = ref(false)
 const verifyForm = ref({ studentNumber: '' })
@@ -812,6 +822,23 @@ const verifyForm = ref({ studentNumber: '' })
 type MaterialPhase = 'idle' | 'uploading' | 'done' | 'failed'
 const materialState = ref<MaterialPhase>('idle')
 const materialError = ref('')
+let verificationOwner: string | null = null
+function acceptsLoadedVerification() {
+  if (verificationOwner !== null && verificationOwner === forumDraftScope().session) return true
+  verifyForm.value.studentNumber = ''
+  verifyFeedback.value = ''
+  reissueError.value = materialError.value = ''
+  currentUser.value = null
+  void loadSession()
+  return false
+}
+let verificationEpoch = 0
+function operation() {
+  const epoch = verificationEpoch
+  const session = forumDraftScope().session
+  return () => epoch === verificationEpoch && session === forumDraftScope().session
+}
+onBeforeUnmount(() => { verificationEpoch++ })
 
 /** 重签拿到的新上传槽：优先于 verification 里可能残留的旧槽（重签的一定更新）。 */
 const reissuedSlot = ref<{ uploadUrl: string; uploadExpiresAt?: string } | null>(null)
@@ -840,7 +867,7 @@ const verificationStatus = computed(() => verification.value?.status ?? currentU
 const isPendingVerification = computed(() => verificationStatus.value === 'PENDING')
 
 /** PENDING 期间材料卡片常驻：有可用槽位 → 直传；没有/过期 → 重签入口。 */
-const showMaterialCard = computed(() => isPendingVerification.value && materialState.value !== 'done')
+const showMaterialCard = computed(() => isPendingVerification.value)
 const slotUsable = computed(() => activeSlot.value !== null && !slotExpired.value)
 const slotMissingLabel = computed(() => (slotExpired.value ? t('mini.tpl.upload-link-expired-you-can-fetch-it-again') : t('mini.tpl.no-material-upload-link-yet-fetch-it-again')))
 
@@ -871,19 +898,29 @@ function materialUploadErrorText(cause: unknown): string {
  * 503（对象存储未装配 CAPABILITY_NOT_CONFIGURED）等失败走 errorTextOf 如实提示，不伪装成功。
  */
 async function handleReissueUploadUrl(): Promise<void> {
-  const verificationId = verification.value?.id
-  if (!verificationId || reissuing.value) return
+  if (!acceptsLoadedVerification()) return
+  const target = verification.value
+  const verificationId = target?.id
+  if (!target || !verificationId || !target.version || reissuing.value) return
+  const current = operation()
   reissuing.value = true
   reissueError.value = ''
   try {
-    reissuedSlot.value = await reissueVerificationEvidenceUploadUrl(verificationId, { skipRetry: true })
+    const slot = await reissueVerificationEvidenceUploadUrl(verificationId, {
+      expectedVersion: target.version,
+      ...(target.evidenceVersion && target.evidenceProgress !== 'READY' ? { evidenceVersion: target.evidenceVersion } : {}),
+    }, { skipRetry: true, ...forumWriteOptions(current) })
+    if (!current() || verification.value?.id !== verificationId) return
+    reissuedSlot.value = slot
+    verification.value = { ...target, version: slot.version, evidenceVersion: slot.evidenceVersion, evidenceProgress: slot.evidenceProgress }
     // 新槽位到手：重置上传四态，复用既有"选图直传"卡片流程
     materialState.value = 'idle'
     materialError.value = ''
   } catch (cause) {
+    if (!current()) return
     reissueError.value = errorTextOf(cause, t('mini.tpl.failed-to-get-the-upload-link-try-again-later'))
   } finally {
-    reissuing.value = false
+    if (current()) reissuing.value = false
   }
 }
 
@@ -906,6 +943,11 @@ async function chooseAndUploadMaterial(): Promise<void> {
 
   // weapp 预签名 PUT 槽位（H5 分支不用它，走同源代理）
   const uploadUrl = pendingUploadUrl.value
+  const target = verification.value
+  if (!target?.id || !target.version || !target.evidenceVersion || target.evidenceProgress === 'READY') return
+  if (!acceptsLoadedVerification()) return
+  const current = operation()
+  const guard = forumWriteOptions(() => current() && verification.value?.id === target.id && verification.value?.version === target.version)
 
   let filePath: string
   let originalFile: Blob | undefined
@@ -918,24 +960,32 @@ async function chooseAndUploadMaterial(): Promise<void> {
   } catch {
     return // 用户取消选图：不是失败，保持当前状态
   }
-  if (!filePath) return
+  if (!filePath || !current()) return
 
   materialState.value = 'uploading'
   try {
     const bytes = await readFileBytes(filePath, originalFile)
+    guard.assertCurrent()
     const mimeType = guessMimeType(filePath)
     if (feigeH5Runtime) {
       // H5：直传对象存储预签名地址被页面 CSP 拦，改由服务端同源代写同一 evidenceRef
       const verificationId = verification.value?.id
       if (!verificationId) throw new Error(t('mini.tpl.verification-record-missing-refresh-the-page-and'))
-      await uploadVerificationEvidenceBytes(verificationId, bytes, mimeType)
+      await uploadVerificationEvidenceBytes(verificationId, target.evidenceVersion, bytes, guard)
     } else {
       await putBytesToUploadUrl(uploadUrl, bytes, mimeType)
     }
+    guard.assertCurrent()
+    const confirmed = await confirmVerificationEvidence(target.id, target.evidenceVersion, target.version, guard)
+    guard.assertCurrent()
+    if (confirmed.evidenceProgress !== 'READY' || confirmed.currentEvidenceVersion !== target.evidenceVersion) throw new Error(t('mini.verification.materialMissing'))
+    verification.value = confirmed
+    reissuedSlot.value = null
     materialState.value = 'done'
     verifyOk.value = true
     verifyFeedback.value = t('mini.tpl.materials-uploaded-awaiting-campus-review')
   } catch (cause) {
+    if (!current()) return
     materialState.value = 'failed'
     materialError.value = materialUploadErrorText(cause)
   }
@@ -964,7 +1014,7 @@ const verificationLabel = computed(() => {
   const status = verification.value?.status ?? currentUser.value?.verification
   const labels: Record<string, string> = {
     get UNVERIFIED() { return t('mini.enums.data.unverified') },
-    get PENDING() { return t('mini.enums.data.under-review') },
+    get PENDING() { return verification.value?.evidenceProgress === 'READY' ? t('mini.enums.data.under-review') : t('mini.verification.materialMissing') },
     get VERIFIED() { return t('mini.enums.data.verified') },
     get REJECTED() { return t('mini.enums.data.rejected') },
     get EXPIRED() { return t('mini.enums.data.expired') },
@@ -976,16 +1026,27 @@ const verificationLabel = computed(() => {
 /** 服务端认证状态未达标时才展示提交入口（按钮可用性来自服务端字段，不来自本地猜测）。 */
 const showVerifyEntry = computed(() => {
   const status = verification.value?.status ?? currentUser.value?.verification ?? 'UNVERIFIED'
-  return status !== 'VERIFIED' && status !== 'PENDING'
+  return intake.value === true && status !== 'VERIFIED' && status !== 'PENDING'
 })
 
 async function loadSession(): Promise<void> {
+  verificationEpoch++
+  if (verificationOwner !== forumDraftScope().session) verifyForm.value.studentNumber = ''
+  verificationOwner = null
+  intake.value = null
+  const current = operation()
+  verification.value = null
+  reissuedSlot.value = null
+  materialState.value = 'idle'
+  reissuing.value = false
+  verifying.value = false
   state.value = 'loading'
   errorText.value = ''
   try {
     // R-15 收尾：登录成功/带令牌进页都会走这里的 me()——直接用它回填 session.viewer，
     // 不额外发第二个 profile 请求；失败只影响页面态，不影响登录流程（tokens 已落库）。
-    const profile = await me()
+    const profile = await me({ skipCache: true, ...forumWriteOptions(current) })
+    if (!current()) return
     currentUser.value = profile
     // 受限态只认服务端下发：mutedUntil 在未来才提示禁言；封禁账号在 /me 前置已拒绝。
     applyRestrictionFromServer(restrictionFromProfile(profile))
@@ -995,19 +1056,28 @@ async function loadSession(): Promise<void> {
       nickname: profile.nickname,
     })
     try {
-      verification.value = await myVerification()
-    } catch {
-      verification.value = null
+      const [record, policy] = await Promise.all([
+        myVerification({ skipCache: true, ...forumWriteOptions(current) }),
+        myEffectiveActions({ skipCache: true, ...forumWriteOptions(current) }).then(value => value.studentVerificationEnabled, () => null),
+      ])
+      if (!current()) return
+      verificationOwner = forumDraftScope().session
+      intake.value = policy
+      verification.value = record
+    } catch (cause) {
+      if (!current()) return
+      throw cause
     }
     // PENDING 且内存里没有一次性上传槽：自动重签一个，让"选图上传"按钮直接可用。
     // 之前要用户手动点"重新获取上传链接"——uploadUrl 是页面内存态，离开页面就没了，
     // 回来后不自动重签会让用户面对一个没有选图入口的死卡片（2026-11-01 用户实测）。
     // 503（对象存储未装配）等失败静默：卡片回落到"重新获取"按钮 + 如实错误，不伪装成功。
-    if (verification.value?.status === 'PENDING' && verification.value.id && !activeSlot.value?.uploadUrl) {
+    if (verification.value?.status === 'PENDING' && verification.value.evidenceProgress !== 'READY' && verification.value.id && !activeSlot.value?.uploadUrl) {
       void handleReissueUploadUrl()
     }
     state.value = 'success'
   } catch (cause) {
+    if (!current()) return
     const info = describePageError(cause)
     if (info.kind === 'auth') {
       // 本地挂着已失效的令牌：清掉直接回登录表单，而不是停在报错页
@@ -1131,12 +1201,18 @@ async function onWechatPhone(e: { detail?: { code?: string } }): Promise<void> {
   }
 }
 
+function openVerificationHelp(): void {
+  Taro.navigateTo({ url: '/v2/pages/help/index' }).catch(() => undefined)
+}
+
 function openVerificationHistory(): void {
   Taro.navigateTo({ url: '/v2/pages-trade/verification/index' })
 }
 
 async function handleVerify(): Promise<void> {
-  if (!canSubmitVerify.value || verifying.value) return
+  if (!acceptsLoadedVerification()) return
+  if (!showVerifyEntry.value || !canSubmitVerify.value || verifying.value) return
+  const current = operation()
   verifying.value = true
   verifyFeedback.value = ''
   // 新一次受理会换新的上传槽：上一轮的重签槽与材料状态随之作废
@@ -1144,26 +1220,33 @@ async function handleVerify(): Promise<void> {
   materialState.value = 'idle'
   materialError.value = ''
   try {
-    verification.value = await submitVerification({
+    const submitted = await submitVerification({
       studentNumber: verifyForm.value.studentNumber.trim(),
       verificationType: VERIFICATION_TYPES[verificationTypeIndex.value],
-    }, { skipRetry: true })
+    }, { skipRetry: true, ...forumWriteOptions(current) })
+    if (!current()) return
+    verification.value = submitted
     verifyOk.value = true
     // 材料改为"申请后由服务端签发一次性上传槽"：拿到 uploadUrl 才提示去上传，否则只说在审。
-    verifyFeedback.value = verification.value?.uploadUrl
-      ? t('mini.tpl.accepted-select-and-upload-proof-materials-befor')
-      : t('mini.tpl.submitted-awaiting-campus-review')
+    verifyFeedback.value = t('mini.verification.materialMissing')
   } catch (cause) {
+    if (!current()) return
     verifyOk.value = false
+    if (cause instanceof V2ApiError && cause.code === 'STUDENT_VERIFICATION_DISABLED') {
+      intake.value = false
+      verifyFeedback.value = t('mini.verification.intakeClosed')
+      return
+    }
     verifyFeedback.value = cause instanceof V2ApiError && cause.code === 'STUDENT_VERIFICATION_DUPLICATE'
       ? t('mini.tpl.a-verification-is-already-pending-or-approved-do')
       : errorTextOf(cause, t('mini.tpl.submission-failed-try-again-later'))
   } finally {
-    verifying.value = false
+    if (current()) verifying.value = false
   }
 }
 
 async function handleLogout(): Promise<void> {
+  verificationEpoch++
   try {
     await logout({ scope: 'CURRENT_SESSION' }, { skipRetry: true }).catch(() => undefined)
   } finally {
@@ -1280,7 +1363,8 @@ onMounted(() => {
 <style lang="scss">
 .v2-auth {
   min-height: 100vh;
-  background: var(--feige-bg);
+  min-height: 100dvh;
+  background: var(--feige-ag);
   padding: 28rpx;
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
@@ -1396,7 +1480,7 @@ onMounted(() => {
     background: var(--feige-surface-muted); border: 0;
     font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
     &--active {
-      background: var(--feige-text); color: var(--feige-bg); font-weight: 600;
+      background: var(--feige-text); color: var(--feige-ag); font-weight: 600;
     }
   }
   &__campus-hint { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }

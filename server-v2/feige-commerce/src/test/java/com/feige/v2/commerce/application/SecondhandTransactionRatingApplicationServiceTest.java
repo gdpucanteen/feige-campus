@@ -49,6 +49,16 @@ class SecondhandTransactionRatingApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("运营发布边界：评价按租户收紧字符上限")
+    void tenantPublishBoundsTightenRatingComment() {
+        service.setCommentLimit(tenantId -> tenantId == TENANT ? 2 : 500);
+        var tooLong = new SecondhandTransactionRatingApplicationService.RateCommand(
+                orderId, 88, new Dimensions(90, 80, 94), "abcd");
+        assertThat(catchThrowable(() -> service.rate(buyer, tooLong))).isInstanceOf(V2Exception.class);
+        assertThat(ratings.saved).isEmpty();
+    }
+
+    @Test
     @DisplayName("completed order: buyer and seller each may create one independent rating")
     void eachParticipantMayRateOnceOnCompletedOrder() {
         var fromBuyer = service.rate(buyer, command(91));
@@ -61,6 +71,18 @@ class SecondhandTransactionRatingApplicationServiceTest {
         assertThat(fromSeller.rateeId()).isEqualTo(buyerId);
         assertThat(fromSeller.side()).isEqualTo(RatedSide.SELLER);
         assertThat(ratings.findForOrder(TENANT, orderId)).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("学校策略拒绝交易评价时不写入评价")
+    void actionDecisionDeniesRatingBeforeInsert() {
+        service.setActionDecisions(request -> new com.feige.v2.contracts.access.ActionDecision(
+                request.action().key, com.feige.v2.contracts.access.ActionDecision.Outcome.DENIED,
+                request.action().unverified, 4L));
+
+        assertThatThrownBy(() -> service.rate(buyer, command(91)))
+                .isInstanceOf(com.feige.v2.contracts.access.SchoolActionDenied.class);
+        assertThat(ratings.saved).isEmpty();
     }
 
     @Test
@@ -242,6 +264,11 @@ class SecondhandTransactionRatingApplicationServiceTest {
         public List<SecondhandTransactionRating> findForOrder(long tenantId, PublicId orderId) {
             return saved.stream().filter(value -> value.tenantId() == tenantId && value.orderId().equals(orderId))
                     .toList();
+        }
+
+        @Override
+        public List<SecondhandTransactionRating> findRecentForUser(long tenantId, PublicId userId, int limit) {
+            return findForUser(tenantId, userId);
         }
 
         @Override

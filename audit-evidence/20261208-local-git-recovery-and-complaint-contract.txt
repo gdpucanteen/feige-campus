@@ -1,0 +1,59 @@
+本地 Git 管理恢复与二手投诉契约收口
+日期：2026-12-08（Asia/Shanghai）
+
+范围与来源
+- 用户确认当前目录长期本地开发、未同步 GitHub，并授权完成后提交合并。
+- 当前工作区原 .git 缺失；旁边旧 worktree 的 .git 文件仍指向该缺失目录。
+- 从用户指定 origin https://github.com/gdpucanteen/feige-campus.git 获取现存历史，
+  以 a80e8294ecc5599ff640a6dc0ceb5848c595c358 为父基线恢复 Git 管理。
+- 当前累计 V2 源码、测试、契约、配置模板、设计与文档整体入库；不能将全部累计改动
+  归因于本次契约修复，也不能据此声称完成逐行全量审查。
+- 远端旧 main 已保存在 archive/github-main-before-local-20261208。
+- 独立本地备份位于同级 feige-campus-recovery-20261208：remote-before-local.bundle、
+  source/、source-manifest.json（12017 个候选文件的 SHA-256）、验证日志与上传清单。
+- 现有本地 env、凭据、node_modules、target、构建缓存、浏览器测试报告不上传。
+  既有审计历史保留；本地新增原始审计附件仍留本地，未将未审阅的 HTTP/数据附件批量提交。
+- 新增 .gitignore 条目排除 .swc、playwright-report 和 test-results；只从索引移除缓存，
+  没有删除磁盘业务文件。packages/i18n/dist 按仓库约定保留。
+
+投诉契约修复
+- policy GET channel 引用统一枚举，前端渠道下拉共用契约值域；policy GET/PUT 已有真实消费。
+- nullable enum 纳入同步门禁；仅解包恰好一枚 null 与一枚非 null 的 oneOf，
+  不把真实多分支 oneOf 的第一项误当成完整值域。
+- policy PUT 补充升级负责人无权受理时实际返回的 404，并重新生成 TypeScript 类型。
+- ComplaintPolicyView 四枚 required nullable 字段显式 ALWAYS，保留全局 NON_NULL 下的
+  channel、merchantRef、responseMinutes、escalationAssignee 键。
+- 新增生产 Jackson 配置的序列化单测；实际 HTTP IT 补初始 GET 和学校级 PUT 的键存在断言。
+- 独立复审指出上述 nullable、404 和 oneOf 问题；修复后复核未发现新的阻断项。
+
+本轮实际验证（日志存于独立本地备份目录）
+- pnpm test --concurrency=1：最终前端全量 7/7 workspace 任务通过。
+  首次全量曾发现策略弹窗宽度和焦点归还缺口；工作树后续补齐，16 项相关测试通过。
+- pnpm type-check --concurrency=1：最终 9/9 任务通过。
+- pnpm build：3/3 任务通过；编辑器预算 366.0KB/500KB，小程序包体门禁通过。
+- pnpm api:generate：通过。
+- pnpm -C packages/api-contract test：23 files / 302 tests 通过。
+- check-contract-sync：632 operations / 519 paths，未登记差异 0。
+- check-contract-sync --selftest：93 个变异样本全部符合预期，30 项断言通过。
+  oneOf 新钉子在修复前 2/30 失败，修复后 30/30。
+- mvn -B -ntp clean test：12 modules BUILD SUCCESS；独立报告门禁核实
+  5259 tests / 0 failures / 0 errors / 0 skipped，报告为本轮新生成。
+- V2AdminSecondhandComplaintPolicyWireTest：修复前 1/1 失败（channel 键缺失），
+  最小注解修复后 1/1 通过。上述全量单测先于该新增单测，不能把两轮当成一次全量。
+- 定向 Docker-backed V2SecondhandChannelComplaintIT 3/3、V2MigrationRehearsalIT 11/11，
+  failures/errors/skipped/ flakes 全 0，命令退出 0。
+  命令显式使用 -Dv2.coverage.module.skip=true，未验证全量集成覆盖率门槛。
+  退出阶段有后台扫描器连接已停止 MySQL 的日志，以及 Surefire fork 30 秒终止警告；
+  该运行不是干净停机证明，也不构成生产可用性证明。
+- 最终 mvn -B -ntp -Pci verify -DskipTests：12 modules BUILD SUCCESS，SpotBugs 检查通过。
+- V2-only、schema catalog、baseline、ledger、docs index、metric emission、metrics contract、
+  gate runtime、setting consumers、deadline honouring、i18n keys、env tracking 均退出 0。
+- lowcode style covered=0；迁移文件 V/U 284/284 无违规，提交前旧历史 V/U 184/184 连续。
+  新提交树的迁移链须在提交后再次验证。
+- 暂存新改文本的 GitHub token、JWT、私钥模式扫描未发现实际密钥；赋值模式命中均为
+  环境引用、表达式或测试/文档。此为有限模式检查，不是完整秘密审计。
+
+证据边界
+- 当前为代码版本同步和专项契约验收，不是 staging/production 发布。
+- 本轮未复跑完整 Docker 集成套件；真实支付/通知、真机、对象存储和目标集群未验证。
+- 工作树存在既有非业务空白警告；未为了此次 Git 恢复批量改写其他业务源文件格式。

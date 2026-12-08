@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Optional;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -189,6 +190,45 @@ class V2PaymentControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(payments, refunds);
+    }
+
+    @Test
+    @DisplayName("GET /payments/{id}/refunds/latest：冷启动恢复该支付单最近一笔本人退款")
+    void readsLatestRefundForPayment() throws Exception {
+        when(refunds.findLatestForOwner(TENANT_A, STUDENT, ORDER))
+                .thenReturn(Optional.of(V2MoneyEndpointHarness.refund(TENANT_A, RefundState.PROCESSING, 500L)));
+
+        mvc.perform(get("/api/v2/payments/" + ORDER.value() + "/refunds/latest")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(REFUND.value()))
+                .andExpect(jsonPath("$.paymentId").value(ORDER.value()))
+                .andExpect(jsonPath("$.status").value("PROCESSING"));
+
+        verify(refunds).findLatestForOwner(TENANT_A, STUDENT, ORDER);
+        verify(refunds, never()).refundsOfOrder(any());
+    }
+
+    @Test
+    @DisplayName("GET /payments/{id}/refunds/latest：没有退款返回 204，不把无退款误报成 404")
+    void latestRefundAbsentIsNoContent() throws Exception {
+        when(refunds.findLatestForOwner(TENANT_A, STUDENT, ORDER)).thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/v2/payments/" + ORDER.value() + "/refunds/latest")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    @DisplayName("GET /payments/{id}/refunds/latest：同校他人仍由用例统一收敛为 404")
+    void latestRefundCannotBeReadByAnotherStudent() throws Exception {
+        when(refunds.findLatestForOwner(TENANT_A, OTHER_SCHOOL_STUDENT, ORDER))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + ORDER));
+
+        mvc.perform(get("/api/v2/payments/" + ORDER.value() + "/refunds/latest")
+                        .header("Authorization", "Bearer same-school-other-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
     }
 
     // ------------------------------------------------------------------ POST /api/v2/payments/{id}/refund

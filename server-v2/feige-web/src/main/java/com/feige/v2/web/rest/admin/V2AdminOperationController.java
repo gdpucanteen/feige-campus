@@ -4,7 +4,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -50,6 +52,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -206,6 +209,21 @@ public class V2AdminOperationController {
 
     // ------------------------------------------------------------------ 页面模板
 
+    @GetMapping("/pages/agreement-references")
+    public AgreementPageReferenceView agreementReferences(@RequestParam String docKey,
+                                                          @RequestParam(required = false) String cursor,
+                                                          HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        if (!admin.isPlatformAdmin()) {
+            throw ErrorCode.ACCESS_DENIED.of("需要平台管理员权限");
+        }
+        var page = pages.agreementReferences(admin, docKey, cursor);
+        return new AgreementPageReferenceView(page.items(), page.nextCursor(), page.hasMore());
+    }
+
+    public record AgreementPageReferenceView(List<PagePublisher.AgreementReference> items, String nextCursor,
+                                             boolean hasMore) { }
+
     /**
      * 发布/回滚/下线页面版本。契约的 {@code targetVersion} 在 PUBLISH 语义下即"要发布的修订号"，
      * {@code expectedVersion} 是模板头的乐观锁版本；OFFLINE 只需要 expectedVersion——下线的是
@@ -220,47 +238,66 @@ public class V2AdminOperationController {
     public PageReleaseView releasePage(@RequestBody @Valid PageReleaseRequest body,
                                        HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        if (body.action() == PageReleaseRequest.PageAction.OFFLINE) {
-            if (body.expectedVersion() == null) {
-                throw ErrorCode.VALIDATION_FAILED.of("页面下线必须携带模板乐观锁版本 expectedVersion");
+        // 契约对所有写操作要求 Idempotency-Key。本路由此前不读该头，网络重试只能靠
+        // expectedVersion 撞 409 兜底，重放也拿不到首次回执（审查 P1-6）。
+        // 与 appendDraft 同一套 reserve / replay / abandon 纪律。
+        IdempotencyKey key = requireIdempotencyKey(request);
+        String scopedKey = scopedKey(admin, "pages.release:" + body.pageId() + ":" + body.action(), key);
+        String fingerprint = fingerprint("release", body.pageId().value(), body.action().name(),
+                String.valueOf(body.targetVersion()), String.valueOf(body.expectedVersion()), auditReason(body));
+        PageReleaseView replay = replayReleaseIfPresent(admin, scopedKey, fingerprint, body.pageId().value());
+        if (replay != null) {
+            return replay;
+        }
+        reserveOrReject(scopedKey, fingerprint);
+        try {
+            if (body.action() == PageReleaseRequest.PageAction.OFFLINE) {
+                if (body.expectedVersion() == null) {
+                    throw ErrorCode.VALIDATION_FAILED.of("页面下线必须携带模板乐观锁版本 expectedVersion");
+                }
+                PageModel.Release takenDown = pages.offline(admin, body.pageId(), body.expectedVersion());
+                String reason = body.reason() == null || body.reason().isBlank() ? "页面下线" : body.reason();
+                adminAudit.record(admin, AdminAuditService.SensitiveAction.PAGE_OFFLINE, "page_template",
+                        body.pageId(), reason, null, PageModel.Template.PUBLISHED, PageModel.Template.ARCHIVED
+                                + " release=" + takenDown.id().value() + " revision=" + takenDown.revision(),
+                        V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+                idempotency.complete(scopedKey, fingerprint, takenDown.id().value(), Instant.now());
+                return toView(takenDown);
             }
-            PageModel.Release takenDown = pages.offline(admin, body.pageId(), body.expectedVersion());
-            String reason = body.reason() == null || body.reason().isBlank() ? "页面下线" : body.reason();
-            adminAudit.record(admin, AdminAuditService.SensitiveAction.PAGE_OFFLINE, "page_template",
-                    body.pageId(), reason, null, PageModel.Template.PUBLISHED, PageModel.Template.ARCHIVED
-                            + " release=" + takenDown.id().value() + " revision=" + takenDown.revision(),
+            if (body.targetVersion() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of(
+                        body.action() + " 必须携带 targetVersion（PUBLISH=要发布的修订号，ROLLBACK=回退到的修订号）");
+            }
+            if (body.expectedVersion() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("页面发布必须携带模板乐观锁版本 expectedVersion");
+            }
+            // v3 页面红线预检（PUBLISH 与 ROLLBACK 都过：不允许旧修订带着危险内容回线上）；
+            // 带 schemaVersion 的内容才校验，存量 v2 block 模型由既有管道负责（见 LowcodeSchemaPrecheck）。
+            String schema = pages.revisionSchema(admin, body.pageId(), body.targetVersion());
+            if (LowcodeSchemaPrecheck.declaresSchemaVersion(schema)) {
+                LowcodeSchemaPrecheck.requireV3Safe(schema);
+            }
+            // 领域成功后写审计（与 OFFLINE 同一纪律）：releaseId/revision 进 afterSummary，
+            // 审计可定位操作者、页面、版本与结果（工程手册 §7.2 第 6 步 / §7.5 验收）。
+            PageModel.Release released = switch (body.action()) {
+                case PUBLISH -> pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
+                case ROLLBACK -> pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
+                case OFFLINE -> throw new IllegalStateException("OFFLINE 已在上方分支处理");
+            };
+            adminAudit.record(admin, body.action() == PageReleaseRequest.PageAction.ROLLBACK
+                    ? AdminAuditService.SensitiveAction.PAGE_ROLLBACK
+                    : AdminAuditService.SensitiveAction.PAGE_PUBLISH, "page_template",
+                    body.pageId(), auditReason(body), null,
+                    "revision=" + body.targetVersion(),
+                    "state=" + released.state() + " release=" + released.id().value()
+                            + " revision=" + released.revision(),
                     V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-            return toView(takenDown);
+            idempotency.complete(scopedKey, fingerprint, released.id().value(), Instant.now());
+            return toView(released);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scopedKey);
+            throw ex;
         }
-        if (body.targetVersion() == null) {
-            throw ErrorCode.VALIDATION_FAILED.of(
-                    body.action() + " 必须携带 targetVersion（PUBLISH=要发布的修订号，ROLLBACK=回退到的修订号）");
-        }
-        if (body.expectedVersion() == null) {
-            throw ErrorCode.VALIDATION_FAILED.of("页面发布必须携带模板乐观锁版本 expectedVersion");
-        }
-        // v3 页面红线预检（PUBLISH 与 ROLLBACK 都过：不允许旧修订带着危险内容回线上）；
-        // 带 schemaVersion 的内容才校验，存量 v2 block 模型由既有管道负责（见 LowcodeSchemaPrecheck）。
-        String schema = pages.revisionSchema(admin, body.pageId(), body.targetVersion());
-        if (LowcodeSchemaPrecheck.declaresSchemaVersion(schema)) {
-            LowcodeSchemaPrecheck.requireV3Safe(schema);
-        }
-        // 领域成功后写审计（与 OFFLINE 同一纪律）：releaseId/revision 进 afterSummary，
-        // 审计可定位操作者、页面、版本与结果（工程手册 §7.2 第 6 步 / §7.5 验收）。
-        PageModel.Release released = switch (body.action()) {
-            case PUBLISH -> pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
-            case ROLLBACK -> pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
-            case OFFLINE -> throw new IllegalStateException("OFFLINE 已在上方分支处理");
-        };
-        adminAudit.record(admin, body.action() == PageReleaseRequest.PageAction.ROLLBACK
-                ? AdminAuditService.SensitiveAction.PAGE_ROLLBACK
-                : AdminAuditService.SensitiveAction.PAGE_PUBLISH, "page_template",
-                body.pageId(), auditReason(body), null,
-                "revision=" + body.targetVersion(),
-                "state=" + released.state() + " release=" + released.id().value()
-                        + " revision=" + released.revision(),
-                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return toView(released);
     }
 
     private static String auditReason(PageReleaseRequest body) {
@@ -279,13 +316,14 @@ public class V2AdminOperationController {
     }
 
     public record PageReleaseView(String id, String tenantId, String pageId, int revision, String state,
-                                  String publishedBy, Instant publishedAt) {
+                                  String publishedBy, Instant publishedAt, String failureReason,
+                                  String rollbackOf) {
     }
 
     // ------------------------------------------------------------------ 页面草稿
 
-    /** 页面 schema 的 REST 层上限：契约 {@code maxLength} 同值（262144 字节）；领域的硬上限是 512KB。 */
-    private static final int MAX_PAGE_SCHEMA_BYTES = 256 * 1024;
+    /** 页面 schema 的 REST 层上限：契约 {@code maxLength} 同值（512KB），与领域硬上限一致。 */
+    private static final int MAX_PAGE_SCHEMA_BYTES = 512 * 1024;
 
     /**
      * 新建页面草稿（契约 {@code POST /api/v2/admin/pages/drafts}，201 + {@code PageDraft}）。
@@ -398,6 +436,34 @@ public class V2AdminOperationController {
     }
 
     /**
+     * 本租户发布看板：最近 50 条发布/回滚单，按插入时间倒序；不跨校，不需要 pageId。
+     */
+    @GetMapping("/pages/releases")
+    public List<PageReleaseView> listRecentPageReleases(@RequestParam(defaultValue = "50") int limit,
+                                                        HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        int bounded = Math.max(1, Math.min(limit, 50));
+        return pages.history(admin, bounded).stream()
+                .map(V2AdminOperationController::toView)
+                .toList();
+    }
+
+    /**
+     * 发布历史（契约 {@code GET /api/v2/admin/pages/{pageId}/releases}）：
+     * 最近 50 条发布/回滚单，含失败原因与被回滚的发布单，按插入时间倒序。
+     */
+    @GetMapping("/pages/{pageId}/releases")
+    public List<PageReleaseView> listPageReleases(@PathVariable String pageId,
+                                                  @RequestParam(defaultValue = "50") int limit,
+                                                  HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        int bounded = Math.max(1, Math.min(limit, 50));
+        return pages.history(admin, requireId(pageId), bounded).stream()
+                .map(V2AdminOperationController::toView)
+                .toList();
+    }
+
+    /**
      * 读取指定草稿修订（契约 {@code GET /api/v2/admin/pages/{pageId}/revisions/{revision}}）：
      * schema 全文 + 当前模板头乐观锁版本（编辑器载回历史修订后追加新修订时回填 expectedVersion）。
      * 修订不存在 404；没有修订线的页面 404。
@@ -461,6 +527,51 @@ public class V2AdminOperationController {
     }
 
     public record AdminMediaDownloadUrlView(String mediaId, String url, Instant expiresAt) {
+    }
+
+    /**
+     * 管理端素材批量预览签发（契约 {@code POST /api/v2/admin/media/download-urls}，2026-11-20）：
+     * 授权语义与单签（GET media/{id}/download-url）完全一致（APPROVED、未隔离、未删除、本租户）。
+     * 供审核队列缩略图一次一签——此前逐图 GET 一页最多 180 个请求。响应复用契约
+     * {@code MediaDownloadUrlBatch}（urls map + rejected 穷尽，论坛 P2-7 检验过的形状）；
+     * C 端批量端点（POST /api/v2/media/download-urls）走学生端属主/可见性语义，
+     * 对审核队列里的待审图会拒签，因此管理台必须有独立的 admin 语义批量入口。
+     */
+    @PostMapping("/media/download-urls")
+    public AdminMediaDownloadUrlBatchView adminMediaBatchDownloadUrls(
+            @RequestBody @Valid AdminMediaDownloadUrlsRequest body, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        MediaApplicationService.BatchDownloadUrls batch =
+                mediaLibrary.issueAdminPreviewUrls(admin,
+                        body.mediaIds().stream().map(V2AdminOperationController::requireId).toList());
+        // LinkedHashMap 保序：响应顺序与入参一致，便于与队列行对照排查
+        Map<String, AdminMediaDownloadUrlEntryView> urls = new LinkedHashMap<>();
+        for (MediaApplicationService.IssuedUrl entry : batch.issued()) {
+            urls.put(entry.mediaId().value(),
+                    new AdminMediaDownloadUrlEntryView(entry.signed().url(), entry.signed().expiresAt()));
+        }
+        List<AdminMediaRejectedView> rejected = new java.util.ArrayList<>(batch.rejected().size());
+        for (MediaApplicationService.RejectedMedia entry : batch.rejected()) {
+            rejected.add(new AdminMediaRejectedView(entry.mediaId().value(), entry.errorCode().name()));
+        }
+        return new AdminMediaDownloadUrlBatchView(urls, List.copyOf(rejected));
+    }
+
+    public record AdminMediaDownloadUrlsRequest(
+            @NotNull @Size(min = 1, max = MediaApplicationService.MAX_BATCH_DOWNLOAD_URLS)
+            List<String> mediaIds) {
+    }
+
+    /** 契约 {@code MediaDownloadUrlBatch.urls} 的值形状：只有 url 与 expiresAt。 */
+    public record AdminMediaDownloadUrlEntryView(String url, Instant expiresAt) {
+    }
+
+    /** 契约 {@code MediaDownloadUrlBatch.rejected} 的条目形状：mediaId + 失败码。 */
+    public record AdminMediaRejectedView(String mediaId, String errorCode) {
+    }
+
+    public record AdminMediaDownloadUrlBatchView(Map<String, AdminMediaDownloadUrlEntryView> urls,
+                                                 List<AdminMediaRejectedView> rejected) {
     }
 
     /**
@@ -753,9 +864,10 @@ public class V2AdminOperationController {
     public ActivityView createActivity(@RequestBody @Valid ActivityCreateRequest body,
                                        HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        Activity activity = activities.create(admin, new ActivityApplicationService.CreateActivity(body.title(),
-                body.description(), body.location(), body.capacity(), body.ticketAmountMinor(), body.currency(),
-                body.startsAt(), body.endsAt(), null, body.coverMediaId()));
+        Activity activity = unitOfWork.inTransaction(() -> activities.create(admin,
+                new ActivityApplicationService.CreateActivity(body.title(), body.description(), body.location(),
+                        body.capacity(), body.ticketAmountMinor(), body.currency(), body.startsAt(), body.endsAt(),
+                        null, body.coverMediaId())));
         return toView(activity);
     }
 
@@ -780,9 +892,9 @@ public class V2AdminOperationController {
                                        @RequestBody @Valid ActivityUpdateCopyRequest body,
                                        HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        Activity activity = activities.updateCopy(admin, requireId(activityId),
+        Activity activity = unitOfWork.inTransaction(() -> activities.updateCopy(admin, requireId(activityId),
                 new ActivityApplicationService.UpdateActivityCopy(body.title(), body.description(), body.location(),
-                        body.coverMediaId()));
+                        body.coverMediaId())));
         return toView(activity);
     }
 
@@ -880,7 +992,7 @@ public class V2AdminOperationController {
 
     private static void requireSchemaWithinLimit(String schema) {
         if (schema != null && schema.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PAGE_SCHEMA_BYTES) {
-            throw ErrorCode.VALIDATION_FAILED.of("页面 schema 超过 256KB 上限");
+            throw ErrorCode.VALIDATION_FAILED.of("页面 schema 超过 512KB 上限");
         }
     }
 
@@ -941,6 +1053,31 @@ public class V2AdminOperationController {
         return toDraftView(snapshot, "DRAFT");
     }
 
+    /**
+     * 发布类请求的重放：幂等记录里存的是 releaseId；按模板历史把那次发布单找回来。
+     * 找不到（比如历史窗口已被裁掉）就如实报"仍在处理"，不伪造一个新的发布回执。
+     */
+    private PageReleaseView replayReleaseIfPresent(ActiveTenant admin, String scopedKey, String fingerprint,
+                                                  String pageId) {
+        IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
+        if (existing == null) {
+            return null;
+        }
+        if (!existing.requestFingerprint().equals(fingerprint)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
+        }
+        if (existing.resultRef() == null) {
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的请求正在处理，请稍后重试");
+        }
+        PublicId templateId = requireId(pageId);
+        String releaseId = existing.resultRef();
+        return pages.history(templateId, 50).stream()
+                .filter((release) -> release.id().value().equals(releaseId))
+                .findFirst()
+                .map((com.feige.v2.platform.operation.PageModel.Release release) -> toView(release))
+                .orElseThrow(() -> ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的发布仍在处理，请稍后重试"));
+    }
+
     private AnnouncementView replayAnnouncementIfPresent(ActiveTenant admin, String scopedKey, String fingerprint) {
         IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
         if (existing == null) {
@@ -985,7 +1122,8 @@ public class V2AdminOperationController {
         return new PageReleaseView(release.id().value(), V2Wire.tenant(release.tenantId()), release.templateId().value(),
                 release.revision(),
                 AdminStateVocabulary.requireEmitted("PageReleaseReceipt.state", release.state(), release.id()),
-                release.publishedBy() == null ? null : release.publishedBy().value(), release.publishedAt());
+                release.publishedBy() == null ? null : release.publishedBy().value(), release.publishedAt(),
+                release.failureReason(), release.rollbackOf() == null ? null : release.rollbackOf().value());
     }
 
     private static FeedbackView toView(FeedbackTicket t) {

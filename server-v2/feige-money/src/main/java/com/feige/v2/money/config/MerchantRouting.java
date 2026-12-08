@@ -144,14 +144,14 @@ public record MerchantRouting(Map<Long, Map<PaymentChannel, String>> byTenant) {
      *                                              该租户没有在这个渠道上登记收单主体
      */
     public String merchantIdOf(long tenantId, PaymentChannel channel) {
+        return configuredMerchantId(tenantId, channel)
+                .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of("租户 " + tenantId + " 在 " + channel
+                        + " 渠道上没有登记收单商户号（feige.v2.payment.wechat.tenant-merchants），拒绝猜测"));
+    }
+
+    public java.util.Optional<String> configuredMerchantId(long tenantId, PaymentChannel channel) {
         Objects.requireNonNull(channel, "channel");
-        Map<PaymentChannel, String> perChannel = byTenant.get(tenantId);
-        String merchantId = perChannel == null ? null : perChannel.get(channel);
-        if (merchantId == null) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("租户 " + tenantId + " 在 " + channel
-                    + " 渠道上没有登记收单商户号（feige.v2.payment.wechat.tenant-merchants），拒绝猜测");
-        }
-        return merchantId;
+        return java.util.Optional.ofNullable(byTenant.getOrDefault(tenantId, Map.of()).get(channel));
     }
 
     /** 已登记的 "租户/渠道=商户号" 清单：启动日志与自检脚本用，不参与任何资金判定。 */

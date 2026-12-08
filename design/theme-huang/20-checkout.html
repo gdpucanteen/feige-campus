@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>确认付款 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 0 12px; }
+  .nav__t { font-size: 17px; font-weight: 800; flex: 1; }
+  .card { padding: 14px; margin-bottom: 12px; }
+  .grp { font-size: 10.5px; font-weight: 700; color: #8a7745; letter-spacing: .4px; margin: 0 4px 8px; }
+
+  .item { display: flex; gap: 12px; }
+  .item__p { width: 74px; height: 74px; border-radius: 14px; overflow: hidden; flex: 0 0 74px; }
+  .item__p img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .item__t { font-size: 13.5px; font-weight: 700; line-height: 1.35; }
+  .item__m { font-size: 10px; color: var(--ink-3); margin-top: 5px; }
+  .item__b { display: flex; align-items: baseline; gap: 6px; margin-top: 9px; }
+  .item__b .price { font-size: 16px; font-weight: 800; }
+  .item__b .muted { font-size: 10px; margin-left: auto; }
+
+  .deliver { display: flex; align-items: center; gap: 11px; padding: 13px 0; }
+  .deliver + .deliver { border-top: 1px solid var(--line-soft); }
+  .deliver__ic { width: 34px; height: 34px; border-radius: 12px; background: var(--brand-mist); display: grid; place-items: center; }
+  .deliver__ic .ic { width: 17px; height: 17px; color: #8a6400; }
+  .deliver__t { font-size: 13px; font-weight: 700; }
+  .deliver__d { font-size: 10px; color: var(--ink-3); margin-top: 3px; }
+
+  .fee { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; padding: 7px 0; color: var(--ink-2); }
+  .fee b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .fee--sum { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 12px; font-size: 13px; }
+  .fee--sum b { font-size: 17px; color: var(--price); }
+
+  .pay { display: flex; align-items: center; gap: 11px; padding: 14px 0; }
+  .pay + .pay { border-top: 1px solid var(--line-soft); }
+  .pay__ic { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font-size: 14px; font-weight: 800; }
+  .pay__ic--wx { background: #E8F7EE; color: #0b8a4a; }
+  .pay__ic--bal { background: var(--brand-soft); color: #6b4b00; }
+  .pay__t { font-size: 13.5px; font-weight: 700; }
+  .pay__d { font-size: 10px; color: var(--ink-3); margin-top: 3px; }
+  .radio { width: 21px; height: 21px; border-radius: 50%; border: 2px solid #e3d4a8; flex: 0 0 21px; margin-left: auto; }
+  .radio.on { border-color: var(--ink); background: var(--ink); box-shadow: inset 0 0 0 4px #fff; }
+
+  .safe { display: flex; gap: 9px; font-size: 10.5px; line-height: 1.55; color: var(--ink-2); background: rgba(255,255,255,.7); border-radius: var(--r-md); padding: 12px 14px; }
+  .safe .ic { width: 14px; height: 14px; flex: 0 0 14px; color: #8a6400; margin-top: 1px; }
+
+  .actionbar { position: absolute; left: 0; right: 0; bottom: 0; height: 84px; padding: 12px 16px 26px; background: #fff; border-top: 1px solid var(--line-soft); display: flex; align-items: center; gap: 14px; box-shadow: 0 -6px 20px rgba(176,128,0,.08); }
+  .actionbar__sum { font-size: 10px; color: var(--ink-3); }
+  .actionbar__sum b { display: block; font-size: 21px; color: var(--price); font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .actionbar .btn { flex: 1; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__t">确认付款</div>
+    </div>
+
+    <div class="card">
+      <div class="item">
+        <div class="item__p"><img src="img/cart.jpg" alt="" /></div>
+        <div class="grow">
+          <div class="item__t">三层折叠小推车 社团换新余量</div>
+          <div class="item__m">陈可 · 计算机 22 · 信用 98</div>
+          <div class="item__b">
+            <span class="price"><span class="price__sym">¥</span>45</span>
+            <span class="muted">× 1</span>
+          </div>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--line-soft);margin-top:12px"></div>
+      <div class="deliver">
+        <div class="deliver__ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg></div>
+        <div class="grow">
+          <div class="deliver__t">当面交易 · 三饭门口</div>
+          <div class="deliver__d">今晚 19:00 · 对方可顺路送达</div>
+        </div>
+        <span class="pill pill--line" style="height:28px;font-size:11px">改</span>
+      </div>
+    </div>
+
+    <div class="grp">费用明细</div>
+    <div class="card" style="padding:8px 14px 12px">
+      <div class="fee"><span>商品金额</span><b>¥45.00</b></div>
+      <div class="fee"><span>校园保障服务费</span><b>¥0.00</b></div>
+      <div class="fee"><span>优惠券</span><b style="color:var(--green)">-¥0.00</b></div>
+      <div class="fee fee--sum"><span>应付</span><b>¥45.00</b></div>
+    </div>
+
+    <div class="grp">支付方式</div>
+    <div class="card" style="padding:2px 14px">
+      <div class="pay">
+        <div class="pay__ic pay__ic--wx">微</div>
+        <div class="grow">
+          <div class="pay__t">微信支付</div>
+          <div class="pay__d">推荐 · 付款后卖家收到取件提醒</div>
+        </div>
+        <div class="radio on"></div>
+      </div>
+      <div class="pay">
+        <div class="pay__ic pay__ic--bal">余</div>
+        <div class="grow">
+          <div class="pay__t">校园余额</div>
+          <div class="pay__d">可用 ¥12.50 · 不足部分需换方式</div>
+        </div>
+        <div class="radio"></div>
+      </div>
+    </div>
+
+    <div class="safe">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.4-3 8.2-7 9-4-.8-7-4.6-7-9V7z"/><path d="M9 12l2 2 4-4"/></svg>
+      <span>货款先由平台托管，确认收货后才打给卖家；24 小时内可申请退款。</span>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="actionbar__sum">应付<b>¥45.00</b></div>
+    <button class="btn btn--primary">立即支付</button>
+  </div>
+</div>
+</body>
+</html>

@@ -68,6 +68,7 @@ export default defineConfig({
     },
   },
   build: {
+    manifest: true,
     // R-27（2026-10-20）：压缩插件依赖未在锁文件里（不新增依赖），改用拆 chunk 处理
     // ECharts 559.8KB 超限警告：把 echarts 按子域拆成 4 块（charts/components/renderers/core），
     // zrender 继续独立；chunkSizeWarningLimit 收回 Vite 默认 500KB 作为真实信号，

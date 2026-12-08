@@ -122,6 +122,9 @@ public abstract class V2EndToEndFixture {
     @Autowired
     protected com.feige.v2.identity.port.TenantMembershipRepository membershipRepository;
 
+    @Autowired
+    protected com.feige.v2.identity.port.TenantAccountProvisioningPort tenantAccountProvisioning;
+
     protected JdbcTemplate jdbc;
     protected HttpClient client;
     private String origin;
@@ -193,9 +196,41 @@ public abstract class V2EndToEndFixture {
             schoolRepository.insert(School.open(schoolId, PublicId.random(), name, null,
                     School.MemberSwitchPolicy.ALLOWED, Instant.now()));
         }
+        var tenantAccounts = new com.feige.v2.infrastructure.db.money.JooqTenantAccountProvisioning(
+                org.jooq.impl.DSL.using(dataSource, org.jooq.SQLDialect.MYSQL));
+        tenantAccounts.provisionPlatformRevenue(schoolId, Instant.now());
+        tenantAccounts.provisionPlatformSubsidy(schoolId, Instant.now());
         if (schoolAccessPolicyRepository.findBySchoolId(schoolId).isEmpty()) {
             schoolAccessPolicyRepository.insert(SchoolAccessPolicy.initial(schoolId, Instant.now()));
         }
+        // This helper persists a school row directly, bypassing CampusAdminService#createSchool.
+        // Mirror the production account-provisioning side effect so E2E settings and subsidy
+        // flows observe the same revenue and subsidy ledger accounts as a normally created school.
+        tenantAccountProvisioning.provisionPlatformRevenue(schoolId, Instant.now());
+        tenantAccountProvisioning.provisionPlatformSubsidy(schoolId, Instant.now());
+    }
+
+    /** Build the strict PUT payload from the admin settings read view without response-only fields. */
+    protected ObjectNode secondhandSettingsUpdate(Session admin, String reason) {
+        return secondhandSettingsUpdate(admin.get("/api/v2/admin/secondhand/settings"), reason);
+    }
+
+    protected ObjectNode secondhandSettingsUpdate(Response current, String reason) {
+        org.assertj.core.api.Assertions.assertThat(current.status())
+                .as("read secondhand settings: %s", current.body()).isEqualTo(200);
+        ObjectNode update = (ObjectNode) current.body().deepCopy();
+        update.put("expectedVersion", update.remove("version").asLong()).put("reason", reason);
+        update.remove("updatedAt");
+        update.remove("currency");
+        update.remove("campaignSubsidyBudgets");
+        update.remove("confirmedPlatformRevenueAvailableMinor");
+        JsonNode disclosureCategories = update.path("categoryDisclosureTemplates").path("categories");
+        if (disclosureCategories.isArray()) {
+            disclosureCategories.forEach(category -> {
+                if (category instanceof ObjectNode categoryPayload) categoryPayload.remove("version");
+            });
+        }
+        return update;
     }
 
     // ------------------------------------------------------------------ HTTP 驱动
@@ -388,8 +423,16 @@ public abstract class V2EndToEndFixture {
             return V2EndToEndFixture.this.put(path, accessToken, newKey("idem"), body);
         }
 
+        public Response putWith(String path, String idempotencyKey, JsonNode body) {
+            return V2EndToEndFixture.this.put(path, accessToken, idempotencyKey, body);
+        }
+
         public Response delete(String path) {
             return V2EndToEndFixture.this.delete(path, accessToken, newKey("idem"));
+        }
+
+        public Response deleteWith(String path, String idempotencyKey) {
+            return V2EndToEndFixture.this.delete(path, accessToken, idempotencyKey);
         }
 
         public JsonNode me() {
@@ -608,26 +651,31 @@ public abstract class V2EndToEndFixture {
             throw new IllegalStateException("MFA 领绑定票据失败: " + challenge.status() + " " + challenge.body());
         }
         TotpCodes codes = new TotpCodes(queryParam(challenge.body().path("provisioningUri").asText(), "secret"));
-        Response bound = post("/api/v2/auth/mfa/verify", admin.accessToken, newKey("mfa-confirm"),
-                body().put("method", "TOTP")
-                        .put("challengeId", challenge.body().path("challengeId").asText())
-                        .put("code", codes.next()));
-        if (!bound.ok()) {
-            throw new IllegalStateException("MFA 确认绑定失败: " + bound.status() + " " + bound.body());
+        Response bound = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            bound = post("/api/v2/auth/mfa/verify", admin.accessToken, newKey("mfa-confirm"),
+                    body().put("method", "TOTP")
+                            .put("challengeId", challenge.body().path("challengeId").asText())
+                            .put("code", codes.next()));
+            if (bound.ok()) {
+                return codes;
+            }
+            if (!"AUTH_MFA_INVALID".equals(bound.body().path("code").asText())) {
+                throw new IllegalStateException("MFA 确认绑定失败: " + bound.status() + " " + bound.body());
+            }
         }
-        return codes;
+        throw new IllegalStateException("MFA 确认绑定连续 3 次被拒: " + bound.status() + " " + bound.body());
     }
 
     /**
      * 收紧一所学校的访问策略（真管理端 PUT，因此必然过一次二次因子）。
      *
-     * @param adminCodes 该管理员的发码器；请求体里的 {@code expectedVersion} 服务端并不采信
-     *                   （版本从库里回读后做 CAS），所以这里不传
      */
     protected JsonNode changeAccessPolicy(Session admin, long schoolId, String mode, String reason,
                                           TotpCodes adminCodes) {
+        long version = admin.get("/api/v2/admin/schools/" + schoolId + "/access-policy").body().required("policyVersion").asLong();
         Response updated = put("/api/v2/admin/schools/" + schoolId + "/access-policy", admin.accessToken,
-                newKey("policy"), body().put("mode", mode).put("reason", reason).put("otpCode", adminCodes.next()));
+                newKey("policy"), body().put("mode", mode).put("studentVerificationEnabled", true).put("expectedVersion", version).put("reason", reason).put("otpCode", adminCodes.next()));
         if (!updated.ok()) {
             throw new IllegalStateException("改学校策略失败 school=" + schoolId + " mode=" + mode + ": "
                     + updated.status() + " " + updated.body());
@@ -654,6 +702,25 @@ public abstract class V2EndToEndFixture {
         }
         String verificationId = submitted.body().path("id").asText();
 
+        long evidenceVersion = submitted.body().path("evidenceVersion").asLong();
+        byte[] png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLz8AAAAASUVORK5CYII=");
+        String uploadPath = "/api/v2/verifications/" + verificationId + "/evidence-bytes?evidenceVersion=" + evidenceVersion;
+        var upload = HttpRequest.newBuilder(URI.create(origin + uploadPath))
+                .header("Authorization", "Bearer " + student.accessToken)
+                .header("X-Client-Version", CLIENT_VERSION).header("Idempotency-Key", newKey("ver-bytes"))
+                .header("Content-Type", "application/octet-stream").POST(HttpRequest.BodyPublishers.ofByteArray(png)).build();
+        try {
+            if (client.send(upload, HttpResponse.BodyHandlers.discarding()).statusCode() != 204) {
+                throw new IllegalStateException("上传认证材料失败");
+            }
+        } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
+        catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new IllegalStateException(ex); }
+        Response confirmed = post("/api/v2/verifications/" + verificationId + "/evidence/" + evidenceVersion + "/confirm",
+                student.accessToken, newKey("ver-confirm"), body().put("expectedVersion", submitted.body().path("version").asLong()));
+        if (!confirmed.ok()) throw new IllegalStateException("确认材料失败: " + confirmed.status());
+        Response preview = get("/api/v2/admin/verifications/" + verificationId + "/evidence-url?evidenceVersion=" + evidenceVersion, admin.accessToken);
+        if (!preview.ok()) throw new IllegalStateException("材料预览失败: " + preview.status());
+
         // expectedVersion 只能从管理端列表回填（契约请求体不含它，见 V2AdminVerificationController#requireVersion）
         Response queue = get("/api/v2/admin/verifications?status=PENDING&limit=100", admin.accessToken);
         if (!queue.ok()) {
@@ -672,6 +739,7 @@ public abstract class V2EndToEndFixture {
         Response approved = post("/api/v2/admin/verifications/" + verificationId + "/approve",
                 admin.accessToken, newKey("ver-approve"),
                 body().put("note", "E2E 台架批准").put("expectedVersion", expectedVersion)
+                        .put("expectedEvidenceVersion", evidenceVersion).put("reviewEvidenceToken", preview.body().path("reviewEvidenceToken").asText())
                         .put("otpCode", adminCodes.next()));
         if (!approved.ok()) {
             throw new IllegalStateException("批准认证失败: " + approved.status() + " " + approved.body());
@@ -697,7 +765,7 @@ public abstract class V2EndToEndFixture {
             this.secret = base32Decode(base32Secret);
         }
 
-        /** 下一个可用码。服务侧只接受 {@code currentStep ± 1}，透支到未来就要等墙钟走过去。 */
+        /** 下一个可用码。服务端容许当前步前后各一步，使用当前步可降低请求跨过边界后过期的概率。 */
         String next() {
             return codeAt(0);
         }
@@ -708,7 +776,7 @@ public abstract class V2EndToEndFixture {
          */
         String codeAt(int offset) {
             long current = Math.floorDiv(System.currentTimeMillis() / 1000L, STEP_SECONDS);
-            long step = Math.max(nextStep, current - CLOCK_TOLERANCE_STEPS) + offset;
+            long step = Math.max(nextStep, current) + offset;
             if (offset != 0) {
                 // 只借窗口内的另两格做"负例"，不推进发放器的高水位，否则会把正例的可用步吃掉。
                 return totp(secret, step);

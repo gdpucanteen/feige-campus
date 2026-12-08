@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>钱包 · 明亮黄</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="screen.css" />
+<style>
+  .nav { display: flex; align-items: center; gap: 10px; padding: 6px 0 12px; }
+  .nav__t { font-size: 17px; font-weight: 800; flex: 1; }
+  .nav a { font-size: 11.5px; color: var(--ink-2); text-decoration: none; }
+
+  /* 余额主卡：整屏只有这一张黑卡，靠反色压住明黄底 */
+  .bal { position: relative; overflow: hidden; border-radius: var(--r-xl); padding: 18px 18px 16px; background: #1a1a1a; box-shadow: 0 14px 30px rgba(40, 28, 0, .26); margin-bottom: 12px; }
+  .bal::after { content: ""; position: absolute; right: -54px; top: -60px; width: 190px; height: 190px; border-radius: 50%; background: radial-gradient(circle, rgba(255,212,59,.42), transparent 66%); }
+  .bal__l { font-size: 10.5px; color: #c9c0ab; letter-spacing: .4px; }
+  .bal__v { font-size: 34px; font-weight: 800; color: var(--brand); letter-spacing: -.8px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .bal__v small { font-size: 15px; margin-right: 2px; }
+  .bal__row { display: flex; gap: 10px; margin-top: 16px; position: relative; z-index: 1; }
+  .bal__btn { flex: 1; height: 40px; border-radius: 999px; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; }
+  .bal__btn--main { background: var(--brand); color: #1a1a1a; }
+  .bal__btn--ghost { background: rgba(255,255,255,.12); color: #f4eddc; }
+  .bal__f { display: flex; gap: 14px; margin-top: 14px; font-size: 10px; color: #a99f8a; position: relative; z-index: 1; }
+  .bal__f b { color: #f4eddc; font-weight: 700; }
+
+  .card { padding: 14px; margin-bottom: 12px; }
+  .grp { font-size: 10.5px; font-weight: 700; color: #8a7745; letter-spacing: .4px; margin: 0 4px 8px; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .stat { text-align: center; padding: 4px 0; }
+  .stat + .stat { border-left: 1px solid var(--line-soft); }
+  .stat b { display: block; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .stat span { display: block; font-size: 10px; color: var(--ink-3); margin-top: 4px; }
+
+  .rec { display: flex; align-items: center; gap: 11px; padding: 12px 0; }
+  .rec + .rec { border-top: 1px solid var(--line-soft); }
+  .rec__ic { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; flex: 0 0 36px; background: var(--brand-mist); }
+  .rec__ic .ic { width: 17px; height: 17px; color: #8a6400; }
+  .rec__ic--out { background: #FFF0F0; }
+  .rec__ic--out .ic { color: #c71f2d; }
+  .rec__t { font-size: 13px; font-weight: 700; }
+  .rec__d { font-size: 10px; color: var(--ink-3); margin-top: 3px; }
+  .rec__v { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .rec__v--in { color: var(--green); }
+  .rec__v--out { color: var(--ink); }
+
+  .more { text-align: center; font-size: 11px; color: var(--ink-3); padding: 10px 0 0; }
+  .tabbar { background: #fff; }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="statusbar__right">
+      <div class="statusbar__bar" style="height:5px"></div>
+      <div class="statusbar__bar" style="height:8px"></div>
+      <div class="statusbar__bar" style="height:11px"></div>
+      <div style="width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;margin-left:3px">
+        <div style="position:absolute;inset:1.5px;width:70%;background:var(--ink);border-radius:1.5px"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="nav">
+      <div class="iconbtn" style="width:34px;height:34px">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+      </div>
+      <div class="nav__t">钱包</div>
+      <a>账单明细</a>
+    </div>
+
+    <div class="bal">
+      <div class="bal__l">可提现余额</div>
+      <div class="bal__v"><small>¥</small>286.50</div>
+      <div class="bal__row">
+        <div class="bal__btn bal__btn--main">提现到微信</div>
+        <div class="bal__btn bal__btn--ghost">充值</div>
+      </div>
+      <div class="bal__f">
+        <span>待结算 <b>¥45.00</b></span>
+        <span>本月收入 <b>¥318.00</b></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><b>12</b><span>本月成交</span></div>
+        <div class="stat"><b style="color:var(--price)">¥318</b><span>卖出收入</span></div>
+        <div class="stat"><b>4</b><span>跑腿完成</span></div>
+      </div>
+    </div>
+
+    <div class="grp">最近明细</div>
+    <div class="card">
+      <div class="rec">
+        <div class="rec__ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg></div>
+        <div class="grow">
+          <div class="rec__t">卖出 · 三层折叠小推车</div>
+          <div class="rec__d">今天 14:24 · 已托管，确认收货后到账</div>
+        </div>
+        <div class="rec__v rec__v--in">+45.00</div>
+      </div>
+      <div class="rec">
+        <div class="rec__ic"><svg class="ic" viewBox="0 0 24 24"><path d="M13 3l-8 11h6l-1 7 8-11h-6z"/></svg></div>
+        <div class="grow">
+          <div class="rec__t">跑腿 · 代取快递 ×2</div>
+          <div class="rec__d">昨天 18:02 · 已完成</div>
+        </div>
+        <div class="rec__v rec__v--in">+12.00</div>
+      </div>
+      <div class="rec">
+        <div class="rec__ic rec__ic--out"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></div>
+        <div class="grow">
+          <div class="rec__t">提现到微信</div>
+          <div class="rec__d">11-29 21:40 · 已到账</div>
+        </div>
+        <div class="rec__v rec__v--out">-100.00</div>
+      </div>
+      <div class="rec">
+        <div class="rec__ic rec__ic--out"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg></div>
+        <div class="grow">
+          <div class="rec__t">买入 · 白色台灯</div>
+          <div class="rec__d">11-28 20:11 · 交易完成</div>
+        </div>
+        <div class="rec__v rec__v--out">-28.00</div>
+      </div>
+    </div>
+    <div class="more">查看全部 26 条明细</div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/></svg>
+      <span>首页</span>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>
+      <span>闲置</span>
+    </div>
+    <div class="tab tab--create">
+      <div class="create"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div>
+    </div>
+    <div class="tab">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 17l4-9 4 6 3-4 5 7z"/></svg>
+      <span>跑腿</span>
+    </div>
+    <div class="tab tab--on">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-3.4 3.1-6 7-6s7 2.6 7 6"/></svg>
+      <span>我的</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

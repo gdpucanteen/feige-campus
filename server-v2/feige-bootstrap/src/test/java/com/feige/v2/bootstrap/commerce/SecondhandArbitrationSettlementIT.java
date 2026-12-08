@@ -352,8 +352,12 @@ class SecondhandArbitrationSettlementIT {
         assertThat(again.outcome()).isEqualTo(com.feige.v2.commerce.port.SettlementCommandPort.Outcome.DUPLICATE);
         assertThat(commandRows(order)).isEqualTo(2);
 
+        // 佣金腿与放款腿各一条回执：佣金未到时订单按新口径只能停在 SETTLEMENT_REQUESTED。
+        String feeEventId = trades.findForActor(party(seller), order).secondhandPlatformFeeEventId();
+        trades.recordSettlementResult(new SettlementReceipt(TENANT, order, feeEventId,
+                true, "佣金已结算", "trace-receipt-fee"));
         trades.recordSettlementResult(new SettlementReceipt(TENANT, order, released.command().businessEventId(),
-                true, "已放款", "trace-receipt-2"));
+                true, "已放款", "trace-receipt-2", released.command().amount(), PublicId.random()));
         assertThat(orderRow(order)).containsEntry("settlement_state", "SETTLED")
                 .containsEntry("escrow_state", "RELEASED");
     }

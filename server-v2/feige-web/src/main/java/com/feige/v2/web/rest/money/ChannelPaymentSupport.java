@@ -45,13 +45,21 @@ public final class ChannelPaymentSupport {
      * （E2E workerRetriesWhenChannelIsNotConfigured 钉死），入口预检会把它砍成 503。
      */
     public PaymentChannel channelOf(long tenantId, PaymentChannel requested) {
-        PaymentChannel resolved = channelSelection.resolve(tenantId, requested);
-        var registered = channelConfig.runtimeChannelOf(resolved);
+        PaymentChannel resolved = resolveChannel(tenantId, requested);
+        requireChannelEnabled(resolved);
+        return resolved;
+    }
+
+    public PaymentChannel resolveChannel(long tenantId, PaymentChannel requested) {
+        return channelSelection.resolve(tenantId, requested);
+    }
+
+    public void requireChannelEnabled(PaymentChannel channel) {
+        var registered = channelConfig.runtimeChannelOf(channel);
         if (registered != null && !registered.enabled()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("收单渠道 " + resolved
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("收单渠道 " + channel
                     + " 已在后台停用：新支付意图暂不受理，恢复收款请联系平台管理员");
         }
-        return resolved;
     }
 
     /** 付款人 openid（微信/天阙下单同用）：未绑定微信按能力未配置拒绝。 */

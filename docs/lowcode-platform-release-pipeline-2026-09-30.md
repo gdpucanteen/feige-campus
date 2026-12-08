@@ -10,7 +10,7 @@
 
 - `LowcodeSchemaPrecheck.requireV3Safe(schema)` 接入 `POST /api/v2/admin/pages` 的 **PUBLISH 与 ROLLBACK** 两条路径（回滚也过红线：不允许旧修订带着危险内容回线上）。
 - **口径：带 `schemaVersion` 字段的内容才按 v3 校验**；存量 v2 block 模型（无该字段）直接放行，既有页面管道与既有测试零影响。
-- 服务端红线：JSON 合法性、版本白名单（3.0）、pageKey 形态、256KB 体积、节点 ≤1000、危险内容深扫（`javascript:`/`vbscript:`/`data:text/html`/`<script`）、动作白名单、外链 https、租户参数禁列、`ds-` 数据源形态。不通过 → `VALIDATION_FAILED`（复用既有错误码，零目录变更），消息携带最多 5 条问题。
+- 服务端红线：JSON 合法性、版本白名单（3.0）、pageKey 形态、512KB 体积、节点 ≤1000、危险内容深扫（`javascript:`/`vbscript:`/`data:text/html`/`<script`）、动作白名单、外链 https、租户参数禁列、`ds-` 数据源形态。不通过 → `VALIDATION_FAILED`（复用既有错误码，零目录变更），消息携带最多 5 条问题。
 - **登记的缺口**：组件 manifest / 数据源字段面 / 路由登记的全量服务端镜像**未实现**——这三层语义校验由共享契约包在编辑器与模板自检执行（同仓同源，两侧不分叉）；服务端全量镜像在 Java 侧重建成本高，登记为后续决策点（可选：发布 Worker 内调 TS 校验或生成 Java 镜像）。
 
 ## 2. 运行时拉取端点（手册 §7.3/§7.4 的消费链闭环）

@@ -40,7 +40,7 @@ export const LOWCODE_SCHEMA_LATEST = '3.2'
 export const LOWCODE_SCHEMA_LIMITS = {
   MAX_REGIONS: 30,
   MAX_NODES_PER_REGION: 100,
-  MAX_NODES_TOTAL: 300,
+  MAX_NODES_TOTAL: 1000,
   MAX_NODES_TOTAL_HARD: 1000,
   MAX_ACTIONS: 64,
   MAX_DATA_BINDINGS: 32,
@@ -48,7 +48,8 @@ export const LOWCODE_SCHEMA_LIMITS = {
   MAX_FIELD_MAPPINGS: 16,
   MAX_PARAMS: 16,
   MAX_PROPS_PER_NODE: 32,
-  MAX_SCHEMA_BYTES: 262144,
+  /** 序列化字节上限：1000 节点带 9 个常规样式键实测 343,582 字节；原 256KB 会让“1000 节点”在发布层失效。 */
+  MAX_SCHEMA_BYTES: 524288,
   /** 容器 nodes 嵌套层数上限：region 直属节点为第 1 层，容器子节点逐层 +1。 */
   MAX_NODE_DEPTH: 4,
 } as const
@@ -70,11 +71,19 @@ const THEME_REF_RE = /^theme-[a-z0-9][a-z0-9-]{0,62}$/
 const RELEASE_ID_RE = /^rel_[a-zA-Z0-9][a-zA-Z0-9_-]{0,60}$/
 const SOURCE_ID_RE = /^ds-[a-z0-9][a-z0-9-]{0,62}$/
 const FIELD_PATH_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+/** 循环条目字段路径：只允许 `$item.` + 受限字段路径，供循环子树内的 visibleWhen 使用。 */
+const ITEM_FIELD_PATH_RE = /^\$item\.[a-zA-Z0-9_][a-zA-Z0-9_.]{0,56}$/
 const NATIVE_ACTION_RE = /^[a-z0-9]+(:[a-z0-9-]+){1,4}$/
 const EVENT_KEY_RE = /^[a-z0-9_.-]{1,64}$/
 const PHONE_RE = /^[0-9+()-]{5,20}$/
 const STYLE_STRING_RE = /^[a-zA-Z0-9 .%_-]{1,40}$/
-const BOX_SHADOW_RE = /^[a-zA-Z0-9 ,.#()-]*$/
+/**
+ * boxShadow 需要 rgba()/十六进制与逗号分隔的多层阴影，不能套用 STYLE_STRING_RE。
+ * 与 Java 端 `LowcodeSchemaPrecheck.BOX_SHADOW` 必须逐字同形：此前 TS 无长度上限、
+ * Java 走 `[a-zA-Z0-9 .%_-]{1,40}` 把括号/逗号/`#` 全拒掉，编辑器能存、存草稿即 400
+ * （2026-11-28 审查 P1-4）。仍排除 `;` `{` `}` `/` `<` `>`，不留 CSS 注入面。
+ */
+const BOX_SHADOW_RE = /^[a-zA-Z0-9 ,.#%()_-]{1,120}$/
 
 const ROOT_FIELDS: readonly string[] = [
   'schemaVersion', 'pageKey', 'releaseId', 'target', 'pageMeta', 'themeRef',
@@ -448,12 +457,22 @@ function checkStyle(style: unknown, path: string, issues: LowcodeSchemaIssue[]):
   }
 }
 
-function checkCondition(cond: unknown, path: string, issues: LowcodeSchemaIssue[]): boolean {
+function checkCondition(cond: unknown, path: string, issues: LowcodeSchemaIssue[], allowItemPath = false): boolean {
   if (!isPlainObject(cond)) return fail(issues, 'CONDITION_INVALID', path, 'visibleWhen 条件必须是对象或 null', 'validationMsgs.conditionObject')
   rejectUnknownFields(cond, CONDITION_FIELDS, path, issues)
   let ok = true
-  if (typeof cond.fieldPath !== 'string' || !FIELD_PATH_RE.test(cond.fieldPath)) {
-    ok = fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`, 'fieldPath 必须是受限字段路径', 'validationMsgs.conditionFieldPath')
+  const fieldPath = typeof cond.fieldPath === 'string' ? cond.fieldPath : ''
+  const itemPath = fieldPath.startsWith('$item.')
+  const outsideRepeat = itemPath && !allowItemPath
+  if (!FIELD_PATH_RE.test(fieldPath) && !(allowItemPath && ITEM_FIELD_PATH_RE.test(fieldPath))) {
+    // 两个分支各写一条 fail()：messageKey 必须是字面量，发布校验消息门禁才扫得到这两个站点
+    // （写成 ternary 表达式时 check-validation-msgs 读不出键，会把 conditionFieldPath 判成死键，
+    //  2026-11-28 实测）。消息与键必须成对，改文案要同时改四语言 validationMsgs。
+    ok = outsideRepeat
+      ? fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`,
+          'visibleWhen 的 $item. 字段只能出现在循环容器子树内', 'validationMsgs.conditionItemFieldOutsideRepeat')
+      : fail(issues, 'CONDITION_INVALID', `${path}.fieldPath`,
+          'fieldPath 必须是受限字段路径', 'validationMsgs.conditionFieldPath')
   }
   const operator = cond.operator
   if (cond.onMissing !== undefined && cond.onMissing !== 'show' && cond.onMissing !== 'hide') {
@@ -639,6 +658,7 @@ function checkNode(
   node: unknown,
   p: string,
   depth: number,
+  repeatDepth: number,
   acc: NodeAccumulator,
   actionIds: Set<string>,
   issues: LowcodeSchemaIssue[],
@@ -694,7 +714,7 @@ function checkNode(
     if (TRANSACTION_CRITICAL_COMPONENT_TYPES.includes(String(node.componentType))) {
       fail(issues, 'TRANSACTION_CRITICAL_HIDDEN', `${p}.visibleWhen`, `交易关键组件 "${String(node.componentType)}" 不得使用 visibleWhen 条件显隐（入口必须始终可见）`, 'validationMsgs.transactionCriticalHidden', { type: String(node.componentType) })
     } else {
-      checkCondition(node.visibleWhen, `${p}.visibleWhen`, issues)
+      checkCondition(node.visibleWhen, `${p}.visibleWhen`, issues, repeatDepth > 0)
     }
   }
   // 3.1 容器子节点：递归校验；仅形状在此把关，"哪些组件允许携带 children"由注册表交叉校验负责
@@ -705,7 +725,7 @@ function checkNode(
       fail(issues, 'NODE_DEPTH_EXCEEDED', `${p}.nodes`, `容器嵌套最多 ${LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH} 层`, 'validationMsgs.nodeDepthMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_NODE_DEPTH })
     } else {
       node.nodes.forEach((child, ci) => {
-        checkNode(child, `${p}.nodes[${ci}]`, depth + 1, acc, actionIds, issues)
+        checkNode(child, `${p}.nodes[${ci}]`, depth + 1, repeatDepth + (node.componentType === 'repeat-container' ? 1 : 0), acc, actionIds, issues)
       })
     }
   }
@@ -871,8 +891,13 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
       if (region.nodes.length > LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION) {
         fail(issues, 'NODE_LIMIT_EXCEEDED', `${rp}.nodes`, `单区域节点数超过上限 ${LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION}`, 'validationMsgs.nodesPerRegionMax', { max: LOWCODE_SCHEMA_LIMITS.MAX_NODES_PER_REGION })
       }
-      region.nodes.forEach((node, ni) => checkNode(node, `regions[${ri}].nodes[${ni}]`, 1, acc, actionIds, issues))
+      region.nodes.forEach((node, ni) => checkNode(node, `regions[${ri}].nodes[${ni}]`, 1, 0, acc, actionIds, issues))
     })
+    // 全页零节点：区域数组非空但每个区域都没有节点，运行时 loaded 后会整屏空白。
+    // 跨区域聚合的存在性下限，单区域 nodes 仍允许为空（容器可空）。
+    if (acc.total === 0) {
+      fail(issues, 'NODE_STRUCTURE_INVALID', 'regions', '页面至少需要一个节点（所有区域均为空）', 'validationMsgs.nodesTotalMin')
+    }
     if (acc.total > Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)) {
       fail(issues, 'NODE_LIMIT_EXCEEDED', 'regions', `节点总数 ${acc.total} 超过上限 ${Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD)}`, 'validationMsgs.nodesTotalMax', { total: acc.total, max: Math.min(maxNodes, LOWCODE_SCHEMA_LIMITS.MAX_NODES_TOTAL_HARD) })
     }

@@ -116,35 +116,53 @@ class S3BlobStorageIT {
                 .isEqualTo(new String(payload, StandardCharsets.UTF_8));
     }
 
+    private static byte[] png(int rgb) throws IOException {
+        var image = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, rgb);
+        var output = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", output);
+        return output.toByteArray();
+    }
+
     @Test
-    @DisplayName("认证材料：stage 上传位可直传；未封存拒绝读取；seal 后签名可读；purge 后拒绝")
-    void evidenceLifecycleOnRealStorage() throws Exception {
-        PublicId actor = PublicId.random();
-        // 1) stage：一次性上传位，直传字节（预签名 PUT）
-        VerificationEvidencePort.StagedEvidence staged =
-                evidence.stage(actor, 3L, VerificationType.STUDENT_CARD, Instant.now(), Duration.ofMinutes(5));
-        assertThat(staged.uploadUrl()).doesNotContain("***");
-        assertThat(statusOf(staged.uploadUrl(), "PUT", "学籍材料字节流".getBytes(StandardCharsets.UTF_8)))
-                .isEqualTo(200);
-        // 2) 未封存：读取被拒绝
-        assertThat(catchThrowableOfType(
-                () -> evidence.signForRead(staged.evidenceRef(), Instant.now(), Duration.ofMinutes(1)),
-                V2Exception.class)).isNotNull();
-        // 3) seal 后：签名 URL 取回原字节
-        evidence.seal(staged.evidenceRef(), PublicId.random(), Instant.now());
-        VerificationEvidencePort.SignedEvidenceUrl signed =
-                evidence.signForRead(staged.evidenceRef(), Instant.now(), Duration.ofMinutes(1));
-        HttpResponse<byte[]> response = http.send(
-                HttpRequest.newBuilder(URI.create(signed.url())).GET().build(),
-                HttpResponse.BodyHandlers.ofByteArray());
-        assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(new String(response.body(), StandardCharsets.UTF_8)).contains("学籍材料");
-        // 4) 排程清除：签名立即拒绝；到期物理删除后对象不存在
-        evidence.schedulePurge(staged.evidenceRef(), Instant.now().plusSeconds(3600), "IT 清理");
-        assertThat(catchThrowableOfType(
-                () -> evidence.signForRead(staged.evidenceRef(), Instant.now(), Duration.ofMinutes(1)),
-                V2Exception.class)).isNotNull();
-        evidence.purgeNow(staged.evidenceRef());
-        assertThat(storage.exists(staged.evidenceRef())).isFalse();
+    void uploadedAndProxiedImagesRemainPrivateImmutableSnapshots() throws Exception {
+        var initial = png(0x112233);
+        var replacement = png(0xffeedd);
+        var now = Instant.now();
+        var staged = evidence.stage(PublicId.random(), 3L, VerificationType.STUDENT_CARD, now, Duration.ofSeconds(15));
+        String sealed = "verification-sealed/" + PublicId.random().value();
+        assertThat(statusOf(staged.uploadUrl(), "PUT", initial)).isEqualTo(200);
+        var frozen = evidence.freeze(staged.evidenceRef(), sealed, now);
+        assertThat(frozen.byteSize()).isEqualTo(initial.length);
+        assertThat(frozen.detectedMime()).isEqualTo("image/png");
+        assertThat(evidence.freeze(staged.evidenceRef(), sealed, now).sha256()).isEqualTo(frozen.sha256());
+        var first = evidence.signForRead(sealed, Instant.now(), Duration.ofMinutes(1));
+        assertThat(statusOf(staged.uploadUrl(), "PUT", replacement)).isEqualTo(200);
+        assertThat(storage.readAll(staged.evidenceRef(), 4096)).containsExactly(replacement);
+        assertThat(storage.readAll(sealed, 4096)).containsExactly(initial);
+        assertThat(storage.stat(sealed).orElseThrow().contentType()).isEqualTo("image/png");
+        assertThat(statusOf(first.url().split("\\?")[0], "GET", null)).isEqualTo(403);
+        assertThat(catchThrowableOfType(() -> evidence.freeze(staged.evidenceRef(), sealed, now), V2Exception.class))
+                .isNotNull();
+        var second = evidence.signForRead(sealed, Instant.now(), Duration.ofMinutes(1));
+        for (var signed : java.util.List.of(first, second)) {
+            var read = http.send(HttpRequest.newBuilder(URI.create(signed.url())).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(read.statusCode()).isEqualTo(200);
+            assertThat(read.body()).containsExactly(initial);
+        }
+        var expiring = evidence.signForRead(sealed, Instant.now(), Duration.ofSeconds(5));
+        assertThat(statusOf(expiring.url(), "GET", null)).isEqualTo(200);
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(20)).until(() -> statusOf(expiring.url(), "GET", null) == 403);
+        assertThat(statusOf(second.url(), "GET", null)).isEqualTo(200);
+        var proxy = evidence.stage(PublicId.random(), 3L, VerificationType.STUDENT_CARD, Instant.now(), Duration.ofMinutes(1));
+        evidence.putBytes(proxy.evidenceRef(), replacement);
+        String sealedProxy = "verification-sealed/" + PublicId.random().value();
+        evidence.freeze(proxy.evidenceRef(), sealedProxy, now);
+        assertThat(storage.readAll(sealedProxy, 4096)).containsExactly(replacement);
+        for (String key : java.util.List.of(staged.evidenceRef(), sealed, proxy.evidenceRef(), sealedProxy)) {
+            evidence.purge(key);
+            assertThat(storage.exists(key)).isFalse();
+        }
+        assertThat(statusOf(second.url(), "GET", null)).isEqualTo(404);
     }
 }

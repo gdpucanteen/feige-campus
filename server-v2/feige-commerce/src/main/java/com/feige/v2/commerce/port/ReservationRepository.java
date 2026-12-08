@@ -3,6 +3,8 @@ package com.feige.v2.commerce.port;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.List;
+import java.util.Map;
 
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -20,11 +22,20 @@ public interface ReservationRepository {
     Optional<Reservation> hold(Ticket ticket);
 
     /**
-     * 发布时初始化库存行（V2 单件模型，available 即发布入参）：缺行在 {@link #hold}
+     * 发布时初始化库存行（available 即发布库存数）：缺行在 {@link #hold}
      * 与"库存不足"同样返回空，因此发布链路必须落初值。幂等：已有行原样保留，
-     * 重放发布/自愈补种都不得改写并发扣减后的余量。
+     * 重放发布/自愈补种都不得改写并发扣减后的余量。每个商品最多 1000 件。
      */
     void ensureStock(PublicId listingId, long tenantId, int available);
+
+    int availableStock(PublicId listingId, long tenantId);
+
+    /** 只调整可售余量，保留已有的预约。原余量不同或库存行不存在时返回 false。 */
+    boolean compareAndSetAvailable(PublicId listingId, long tenantId, int expectedAvailable, int available);
+
+    Map<PublicId, Integer> availableStock(long tenantId, List<PublicId> listingIds);
+
+    int activeReservations(PublicId listingId, long tenantId);
 
     /** 归还预约（取消、超时、订单关闭）。只作用于 ACTIVE 行。 */
     boolean release(PublicId listingId, PublicId orderId, String reason);

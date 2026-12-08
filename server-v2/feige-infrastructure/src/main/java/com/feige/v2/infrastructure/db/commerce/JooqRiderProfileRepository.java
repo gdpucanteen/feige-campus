@@ -91,6 +91,14 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
     /** V91：规则培训考试通过时刻（NULL=未通过）。 */
     private static final Field<java.time.LocalDateTime> TRAINING_PASSED_AT =
             field(name("errand_rider_profile", "training_passed_at"), java.time.LocalDateTime.class);
+    private static final Field<String> TRAINING_EXAM_VERSION =
+            field(name("errand_rider_profile", "training_exam_version"), String.class);
+    private static final Field<Integer> TRAINING_EXAM_SCORE =
+            field(name("errand_rider_profile", "training_exam_score"), Integer.class);
+    private static final Field<String> TRAINING_EXAM_ANSWERS =
+            field(name("errand_rider_profile", "training_exam_answers_json"), String.class);
+    private static final Field<java.time.LocalDateTime> TRAINING_EXAM_ATTEMPTED_AT =
+            field(name("errand_rider_profile", "training_exam_attempted_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("errand_rider_profile", "version"), Long.class);
 
     /** 显式类型化投影：星号读回来的 DATETIME(6)/TIME 会被推成 Timestamp，类型化字段直接 ClassCastException。 */
@@ -346,18 +354,27 @@ public final class JooqRiderProfileRepository implements RiderProfileRepository 
     }
 
     @Override
-    public boolean markTrainingPassed(long tenantId, PublicId riderId, Instant passedAt) {
+    public Optional<Instant> recordTrainingAttempt(long tenantId, PublicId riderId, String examVersion, int score,
+                                                   String answerFactsJson, Instant attemptedAt, boolean passed) {
         Objects.requireNonNull(riderId, "riderId");
-        Objects.requireNonNull(passedAt, "passedAt");
-        // 谓词带 training_passed_at IS NULL：已通过的档案重考影响 0 行，读作"此前已通过"而非并发冲突。
+        Objects.requireNonNull(examVersion, "examVersion");
+        Objects.requireNonNull(answerFactsJson, "answerFactsJson");
+        Objects.requireNonNull(attemptedAt, "attemptedAt");
+        // 失败作答也保留本次版本、分数和答案，training_passed_at 仍为 NULL。
+        // 已通过档案不再覆盖首次及格答案快照，更新影响 0 行后返回原通过时刻。
         int affected = dsl.update(PROFILES)
-                .set(TRAINING_PASSED_AT, utc(passedAt))
+                .set(TRAINING_PASSED_AT, passed ? utc(attemptedAt) : null)
+                .set(TRAINING_EXAM_VERSION, examVersion)
+                .set(TRAINING_EXAM_SCORE, score)
+                .set(TRAINING_EXAM_ANSWERS, answerFactsJson)
+                .set(TRAINING_EXAM_ATTEMPTED_AT, utc(attemptedAt))
                 .set(VERSION, VERSION.add(1))
                 .where(ACCOUNT_ID.eq(UuidBytes.toBytes(riderId.uuid())))
                 .and(TENANT_ID.eq(tenantId))
                 .and(TRAINING_PASSED_AT.isNull())
                 .execute();
-        return affected > 0;
+        if (affected > 0) return passed ? Optional.of(attemptedAt) : Optional.empty();
+        return findTrainingPassedAt(tenantId, riderId);
     }
 
     // ------------------------------------------------------------------ 内部

@@ -10,7 +10,6 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.List;
 
-import com.feige.v2.commerce.port.SecondhandCreditRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository;
@@ -35,7 +34,6 @@ class SecondhandUserProfileApplicationServiceTest {
     private final SecondhandProfileAccessAuditRepository audit = mock(SecondhandProfileAccessAuditRepository.class);
     private final SecondhandListingRepository listings = mock(SecondhandListingRepository.class);
     private final SecondhandOrderRepository orders = mock(SecondhandOrderRepository.class);
-    private final SecondhandCreditRepository credits = mock(SecondhandCreditRepository.class);
     private final StudentVerificationSnapshotPort verifications = mock(StudentVerificationSnapshotPort.class);
     private final TimeProvider time = TimeProvider.mutable(Instant.parse("2026-09-30T10:00:00Z"));
     private final ActiveTenant admin = new ActiveTenant(PublicId.random(), SCHOOL, SCHOOL,
@@ -44,7 +42,7 @@ class SecondhandUserProfileApplicationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SecondhandUserProfileApplicationService(listings, orders, credits, audit,
+        service = new SecondhandUserProfileApplicationService(listings, orders, audit,
                 verifications, time, V2Metrics.noop(), directory);
     }
 
@@ -111,9 +109,6 @@ class SecondhandUserProfileApplicationServiceTest {
                 new SecondhandListingRepository.ListingStats(0, 0, 0, 0, 0));
         when(listings.findPageBySeller(SCHOOL, subject, null, 5)).thenReturn(CursorPage.empty());
         when(orders.orderStatsFor(SCHOOL, subject)).thenReturn(new SecondhandOrderRepository.OrderStats(0, 0, 0, 0));
-        when(credits.find(SCHOOL, subject)).thenReturn(java.util.Optional.empty());
-        when(credits.countEvents(SCHOOL, subject)).thenReturn(0L);
-
         var profile = service.profile(admin, subject, "complaint audit");
 
         assertThat(profile.identity().phone()).isEqualTo("13800138000");

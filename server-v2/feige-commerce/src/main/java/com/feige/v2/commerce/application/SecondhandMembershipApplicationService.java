@@ -42,6 +42,11 @@ public class SecondhandMembershipApplicationService {
     private final TimeProvider time;
     /** 显式事务边界：占键 → insert 权益 → 结算键必须同提交同回滚。 */
     private final com.feige.v2.kernel.tx.UnitOfWork unitOfWork;
+    private volatile com.feige.v2.contracts.access.ActionDecisionPort actionDecisions;
+
+    public void setActionDecisions(com.feige.v2.contracts.access.ActionDecisionPort actionDecisions) {
+        this.actionDecisions = Objects.requireNonNull(actionDecisions, "actionDecisions");
+    }
 
     public SecondhandMembershipApplicationService(SecondhandPolicyApplicationService policy,
                                                   SecondhandGlobalSettingRepository settingsStore,
@@ -101,7 +106,9 @@ public class SecondhandMembershipApplicationService {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(planCode, "planCode");
         Invariant.requireNonNull(idempotencyKey, ErrorCode.VALIDATION_FAILED, "购买会员必须携带 Idempotency-Key");
-        policy.requireCertified(actor, "购买会员");
+        SecondhandBuyerAccess.requireAllowed(actor, actionDecisions,
+                com.feige.v2.contracts.access.BusinessAction.SECONDHAND_MEMBERSHIP_PURCHASE,
+                () -> policy.requireCertified(actor, "购买会员"));
 
         SecondhandGlobalSettings.Plan plan = policy.settings(actor.tenantId()).membership().plan(planCode);
         if (plan == null || !plan.purchasable()) {

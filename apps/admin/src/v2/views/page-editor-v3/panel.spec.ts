@@ -6,6 +6,7 @@ import {
   componentPanelGroups,
   customPanelGroup,
   defaultPropsFor,
+  hasInnerSurface,
   lockedStyleDescriptors,
   panelItemsForTypes,
   propFieldDescriptors,
@@ -35,7 +36,8 @@ describe('componentPanelGroups', () => {
     // 2026-11-10 设置写回组件入册：switch-row + radio-group（basic 19 → 21，总数 48）。
     // 同日并线再入册 4 个设置组件（basic 21 → 25，总数 48 → 52）；分层本身不变。
     // 2026-11-12 并线再入册 7 个数据类组件（data 10 → 17，总数 52 → 59）；basic/layout/business 不变。
-    expect(counts).toEqual({ basic: 25, layout: 9, data: 17, business: 8 })
+    // 2026-11-28 Phase 1 循环容器入册（layout 9 → 10，总数 59 → 60）。
+    expect(counts).toEqual({ basic: 25, layout: 10, data: 17, business: 8 })
     const business = groups.find((g) => g.category === 'business')!
     expect(business.items.every((i) => i.orchestration === 'controlled')).toBe(true)
   })
@@ -101,7 +103,7 @@ describe('propFieldDescriptors / defaultPropsFor', () => {
   it('按钮组件：枚举字段派生为下拉', () => {
     const fields = propFieldDescriptors(manifestOf('button'))
     const tone = fields.find((f) => f.key === 'tone')
-    expect(tone?.enumValues).toEqual(['primary', 'secondary', 'ghost', 'danger'])
+    expect(tone?.enumValues).toEqual(['primary', 'secondary', 'ghost', 'danger', 'success'])
     const label = fields.find((f) => f.key === 'label')
     expect(label?.required).toBe(true)
   })
@@ -272,5 +274,14 @@ describe('最近使用 / 收藏（组件面板效率层）', () => {
     expect(group).not.toBeNull()
     expect(group!.category).toBe('favorites')
     expect(group!.items.map((i) => i.componentType)).toEqual(['text', 'image'])
+  })
+
+  it('hasInnerSurface：只对自带卡面/气泡的组件提示，基础组件不提示', () => {
+    // 提示是"背景可能被内层盖住"，不是"组件不支持背景"——基础组件套上背景是真可见的
+    expect(hasInnerSurface('data-card')).toBe(true)
+    expect(hasInnerSurface('post-card')).toBe(true)
+    expect(hasInnerSurface('text')).toBe(false)
+    expect(hasInnerSurface('container')).toBe(false)
+    expect(hasInnerSurface(undefined)).toBe(false)
   })
 })

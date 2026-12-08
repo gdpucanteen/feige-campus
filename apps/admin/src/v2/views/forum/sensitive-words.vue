@@ -23,6 +23,8 @@ const addVisible = ref(false)
 const addWordsText = ref('')
 const addReason = ref('')
 const adding = ref(false)
+/** 行级启停/删除的统一在途锁：请求期间两颗行按钮都禁用，防双击重放（启停是版本 CAS，撞了就 409）。 */
+const mutating = ref(false)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -43,13 +45,22 @@ function onFilterChange(): void {
 }
 
 async function submitAdd(): Promise<void> {
-  const words = addWordsText.value
+  const rawTokens = addWordsText.value
     .split(/[，,\n]/)
     .map((word) => word.trim())
-    .filter((word) => word.length >= 2 && word.length <= 64)
+  // 空 token（连续分隔符/首尾逗号）直接跳过，不计入长度不合规；单字/超长词单独计数并回告，不静默丢弃
+  const invalidLength = rawTokens.filter((word) => word !== '' && (word.length < 2 || word.length > 64))
+  let words = rawTokens.filter((word) => word.length >= 2 && word.length <= 64)
+  // 契约单批上限 200：超出的部分本地截断并明说，而不是让整批请求被服务端 400 打回
+  if (words.length > 200) {
+    words = words.slice(0, 200)
+    ElMessage.warning(t('admin.v2.sensitiveWords.batchCapped'))
+  }
   const reason = addReason.value.trim()
   if (words.length === 0) {
-    ElMessage.warning(t('admin.v2.sensitiveWords.warnEmpty'))
+    ElMessage.warning(invalidLength.length > 0
+      ? t('admin.v2.sensitiveWords.warnAllInvalidLength')
+      : t('admin.v2.sensitiveWords.warnEmpty'))
     return
   }
   if (reason.length < 2 || reason.length > 512) {
@@ -63,6 +74,9 @@ async function submitAdd(): Promise<void> {
     let message = t('admin.v2.sensitiveWords.added', { count: result.items.length })
     if (skipped > 0) {
       message += t('admin.v2.sensitiveWords.skippedDuplicates', { count: skipped })
+    }
+    if (invalidLength.length > 0) {
+      message += t('admin.v2.sensitiveWords.skippedInvalidLength', { count: invalidLength.length })
     }
     ElMessage.success(message)
     addVisible.value = false
@@ -87,6 +101,7 @@ async function toggleEnabled(row: AdminSensitiveWordRecord): Promise<void> {
       t('admin.v2.sensitiveWords.reasonTitle'),
       { inputPattern: /^[\s\S]{2,512}$/, inputErrorMessage: t('admin.v2.sensitiveWords.reasonLengthError') },
     )
+    mutating.value = true
     const saved = await setSensitiveWordState(row.id, next, row.revision, String(reason))
     row.enabled = saved.enabled
     row.revision = saved.revision
@@ -94,6 +109,8 @@ async function toggleEnabled(row: AdminSensitiveWordRecord): Promise<void> {
   } catch (cause) {
     if (cause === 'cancel' || cause === 'close') return
     ElMessage.error(describeFailure(cause))
+  } finally {
+    mutating.value = false
   }
 }
 
@@ -104,12 +121,15 @@ async function removeRow(row: AdminSensitiveWordRecord): Promise<void> {
       t('admin.v2.sensitiveWords.removeTitle'),
       { inputPattern: /^[\s\S]{2,512}$/, inputErrorMessage: t('admin.v2.sensitiveWords.reasonLengthError') },
     )
+    mutating.value = true
     await removeSensitiveWord(row.id, String(reason))
     ElMessage.success(t('admin.v2.sensitiveWords.removed'))
     await load()
   } catch (cause) {
     if (cause === 'cancel' || cause === 'close') return
     ElMessage.error(describeFailure(cause))
+  } finally {
+    mutating.value = false
   }
 }
 
@@ -146,11 +166,11 @@ onMounted(() => { void load() })
       <el-table-column prop="revision" :label="t('admin.v2.sensitiveWords.colRevision')" width="90" />
       <el-table-column fixed="right" :label="t('admin.v2.sensitiveWords.colAction')" width="160">
         <template #default="{ row }">
-          <el-button link :type="row.enabled ? 'warning' : 'success'"
+          <el-button link :type="row.enabled ? 'warning' : 'success'" :disabled="mutating"
             @click="toggleEnabled(row as AdminSensitiveWordRecord)">
             {{ row.enabled ? t('admin.v2.sensitiveWords.actionToggleOff') : t('admin.v2.sensitiveWords.actionToggleOn') }}
           </el-button>
-          <el-button link type="danger" @click="removeRow(row as AdminSensitiveWordRecord)">
+          <el-button link type="danger" :disabled="mutating" @click="removeRow(row as AdminSensitiveWordRecord)">
             {{ t('admin.v2.sensitiveWords.actionDelete') }}
           </el-button>
         </template>

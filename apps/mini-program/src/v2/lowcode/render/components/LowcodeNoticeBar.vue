@@ -1,6 +1,7 @@
 <template>
   <view class="lowcode-notice-bar" :style="rootStyle" hover-class="lowcode-notice-bar--hover" @tap.stop="onTap">
-    <text class="lowcode-notice-bar__icon">{{ icon || '📢' }}</text>
+    <text v-if="icon" class="lowcode-notice-bar__icon">{{ icon }}</text>
+    <view v-else class="feige-i feige-i-notice-gray lowcode-notice-bar__icon" />
     <view class="lowcode-notice-bar__scroller">
       <text
         v-if="scrollable"
@@ -13,6 +14,7 @@
 </template>
 
 <script setup lang="ts">
+import { rpxLength } from '../normalize-style'
 /**
  * 公告条：左侧喇叭图标 + 文案，可选横向滚动播放。
  * 点击上抛 tap，由分发器按 node.events(tap) 供给 actionId；
@@ -26,6 +28,11 @@ const props = defineProps<{
   scrollable?: boolean
   bgColor?: string
   textColor?: string
+  /** 节点 style 的边框/圆角落到公告条本体。 */
+  borderColor?: string
+  borderWidth?: number
+  radius?: number
+  surfaceStyle?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +41,11 @@ const emit = defineEmits<{
 
 const rootStyle = computed(() => ({
   backgroundColor: props.bgColor || 'var(--feige-warning-bg)',
+  ...(props.radius !== undefined ? { borderRadius: `${rpxLength(props.radius)}` } : {}),
+  ...(props.borderWidth !== undefined && props.borderWidth > 0 && props.borderColor !== undefined
+    ? { border: `${rpxLength(props.borderWidth)} solid ${props.borderColor}` }
+    : {}),
+  ...(props.surfaceStyle ?? {}),
 }))
 const textStyle = computed(() => ({
   color: props.textColor || 'var(--feige-warning)',
@@ -45,6 +57,8 @@ function onTap(): void { emit('tap') }
 <style>
 .lowcode-notice-bar {
   display: flex;
+  box-sizing: border-box;
+  width: 100%;
   flex-direction: row;
   align-items: center;
   gap: 16rpx;
@@ -54,6 +68,8 @@ function onTap(): void { emit('tap') }
 .lowcode-notice-bar--hover { opacity: 0.85; }
 .lowcode-notice-bar__icon {
   flex-shrink: 0;
+  width: calc(28rpx * var(--feige-font-scale, 1));
+  height: calc(28rpx * var(--feige-font-scale, 1));
   font-size: calc(28rpx * var(--feige-font-scale, 1));
 }
 .lowcode-notice-bar__scroller {

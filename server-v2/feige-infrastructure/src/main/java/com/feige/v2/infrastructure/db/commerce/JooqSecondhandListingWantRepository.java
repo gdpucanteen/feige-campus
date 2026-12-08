@@ -6,6 +6,9 @@ import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Objects;
 import com.feige.v2.commerce.port.SecondhandListingWantRepository;
@@ -35,10 +38,55 @@ public final class JooqSecondhandListingWantRepository implements SecondhandList
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("secondhand_listing_want", "created_at"), LocalDateTime.class);
 
+    private static final Table<?> RATE = table(name("secondhand_listing_want_rate"));
+    private static final Field<Long> RATE_TENANT = field(name("secondhand_listing_want_rate", "tenant_id"), Long.class);
+    private static final Field<byte[]> RATE_USER = field(name("secondhand_listing_want_rate", "user_id"), byte[].class);
+    private static final Field<LocalDate> RATE_DAY = field(name("secondhand_listing_want_rate", "day_start"), LocalDate.class);
+    private static final Field<Integer> RATE_USED = field(name("secondhand_listing_want_rate", "used_count"), Integer.class);
+    private static final Field<LocalDateTime> RATE_LAST = field(name("secondhand_listing_want_rate", "last_want_at"), LocalDateTime.class);
+
     private final DSLContext dsl;
 
     public JooqSecondhandListingWantRepository(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public Admission reserveWant(long tenantId, PublicId listingId, PublicId userId, Instant at,
+                                 boolean unlimited, Integer dailyLimit, int cooldownSeconds) {
+        Objects.requireNonNull(listingId, "listingId");
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(at, "at");
+        if (existsWant(tenantId, listingId, userId)) {
+            return Admission.ALREADY_WANTED;
+        }
+        LocalDate day = at.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        dsl.insertInto(RATE).set(RATE_TENANT, tenantId).set(RATE_USER, UuidBytes.toBytes(userId.uuid()))
+                .set(RATE_DAY, day).set(RATE_USED, 0)
+                .onDuplicateKeyIgnore().execute();
+        var row = dsl.select(RATE_USED, RATE_LAST).from(RATE)
+                .where(RATE_TENANT.eq(tenantId)).and(RATE_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .and(RATE_DAY.eq(day)).forUpdate().fetchOne();
+        if (row == null) {
+            throw new IllegalStateException("想要频控租约行初始化后不可读取");
+        }
+        // 锁内复查：并发重复想要由先提交者插入事实，后到者不得再扣一次频次。
+        if (existsWant(tenantId, listingId, userId)) {
+            return Admission.ALREADY_WANTED;
+        }
+        int used = row.get(RATE_USED) == null ? 0 : row.get(RATE_USED);
+        if (!unlimited && used >= dailyLimit) {
+            return Admission.DAILY_LIMIT;
+        }
+        LocalDateTime last = row.get(RATE_LAST);
+        if (cooldownSeconds > 0 && last != null
+                && Duration.between(last, utc(at)).getSeconds() < cooldownSeconds) {
+            return Admission.COOLDOWN;
+        }
+        dsl.update(RATE).set(RATE_USED, used + 1).set(RATE_LAST, utc(at))
+                .where(RATE_TENANT.eq(tenantId)).and(RATE_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .and(RATE_DAY.eq(day)).execute();
+        return Admission.ALLOWED;
     }
 
     @Override

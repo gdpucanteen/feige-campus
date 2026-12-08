@@ -13,17 +13,22 @@ import com.feige.v2.platform.media.MediaObject;
  *
  * <p>列对应关系（V1__v2_baseline.sql）：{@code id / tenant_id / owner_id / object_key / mime_type /
  * byte_size / sha256 / magic_sniffed / moderation_state / quarantine / retention_until /
- * created_at / deleted_at / version}。{@code object_key} 上有唯一索引，重复登记必须落到
+ * created_at / deleted_at / version}。{@code dedupe_key} 与 {@code object_key} 分别有唯一索引，重复登记必须落到
  * {@link #insert} 返回 {@code false}，而不是抛出不受控异常。
  */
 public interface MediaObjectRepository {
 
-    /** @return false 表示 {@code object_key} 已存在（同一文件重复登记），调用方复用既有对象 */
+    /** @return false 表示物理键或逻辑去重键已存在，调用方复用既有对象 */
     boolean insert(MediaObject object);
 
     Optional<MediaObject> findById(PublicId id);
 
+    /** 调用方事务内锁定媒体行，随后在同一事务检查引用并推进退休状态。 */
+    Optional<MediaObject> findByIdForUpdate(PublicId id);
+
     Optional<MediaObject> findByObjectKey(String objectKey);
+
+    Optional<MediaObject> findByLogicalKey(String logicalKey);
 
     /** 乐观锁 CAS：版本不匹配返回 false，调用方必须重读而不是覆盖。 */
     boolean update(MediaObject object, long expectedVersion);
@@ -54,6 +59,8 @@ public interface MediaObjectRepository {
      * 而不是在媒体侧自己判断读者身份。
      */
     List<PublicId> linkedContentIds(PublicId mediaId);
+
+    default List<PublicId> linkedCommentIds(PublicId mediaId) { return List.of(); }
 
     /**
      * 该媒体是否还有<b>任何</b>引用行存在——跨全部媒体引用面清点，见
@@ -87,6 +94,17 @@ public interface MediaObjectRepository {
      */
     int purge(PublicId id, Instant notBefore);
 
-    /** 尚未设置 {@code retention_until} 的在库对象（上传后长时间未挂内容），用于清理任务。 */
+    /** 租约令牌锁住对象 key；orphanBefore 非空时仅认领超时未完成上传。 */
+    default boolean claimDeletion(PublicId id, Instant now, Instant leaseUntil,
+                                  Instant orphanBefore, PublicId token) {
+        throw new UnsupportedOperationException("媒体删除租约未实现");
+    }
+
+    /** 当前租约持有者还须重新验证候选状态，避免上传完成后被迟到的孤儿清扫删除。 */
+    default boolean completeDeletion(PublicId id, PublicId token, Instant now, Instant orphanBefore) {
+        throw new UnsupportedOperationException("媒体删除租约未实现");
+    }
+
+    /** 超过宽限期仍为 {@code PENDING_UPLOAD} 的未完成上传对象；已完成媒体不得挤占清扫批次。 */
     List<MediaObject> findOrphaned(Instant olderThan, int limit);
 }

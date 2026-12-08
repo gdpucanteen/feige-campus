@@ -568,14 +568,16 @@ public final class JooqContentRepository implements ContentRepository {
                 conditions.add(CREATED_AT.gt(utc(tc.createdAt()))
                         .or(CREATED_AT.eq(utc(tc.createdAt())).and(ID.gt(bytes(tc.id())))));
             } else if (publicFeed) {
-                // 公共列表 ORDER BY pinned DESC, id DESC 的复合 keyset：本页末行 (p, id) 之后 =
-                // (pinned = p AND id < id_last) OR pinned < p。pinned 是布尔：p=true 时后半段即 pinned=false。
+                // 公共列表 ORDER BY pinned DESC, collapsed ASC, id DESC 的三键 keyset（A7a 折叠沉底）：
+                // 本页末行 (p, c, id) 之后 = (p=p AND c=c AND id<last) OR (p=p AND collapsed>c)
+                // OR pinned<p。布尔列在 MySQL 是 tinyint，gt/lt 直接按 0/1 比较。
                 ContentValues.PinnedCursor pc =
                         decodePinnedCursor(query.cursor(), query.tenantId(), query.scope());
                 byte[] lastId = bytes(pc.id());
-                Condition keyset = pc.pinned()
-                        ? PINNED.eq(false).or(PINNED.eq(true).and(ID.lt(lastId)))
-                        : PINNED.eq(false).and(ID.lt(lastId));
+                Condition keyset = PINNED.eq(pc.pinned())
+                        .and(COLLAPSED.eq(pc.collapsed()).and(ID.lt(lastId)))
+                        .or(PINNED.eq(pc.pinned()).and(COLLAPSED.gt(pc.collapsed())))
+                        .or(PINNED.lt(pc.pinned()));
                 conditions.add(keyset);
             } else {
                 // 作者主页 / 审核队列倒序游标 = "小于"（最新在前）
@@ -586,10 +588,12 @@ public final class JooqContentRepository implements ContentRepository {
         // 串文叙事序 = created_at 升序 + id 决胜（fullaudit-20261006 D-FA-094）：
         // UUIDv7 同毫秒内 rand 位随机，单靠 id 升序时同毫秒发布的两帖叙事序随机翻转；
         // created_at 是 DATETIME(6) 微秒精度，正常时钟下严格区分创建次序。
-        // 公共列表置顶优先：PINNED.desc() 让管理员/版主置顶的帖子恒在最前，id 决胜同 pinned 内的次序。
+        // 公共列表置顶优先 + 折叠沉底（A7a）：PINNED.desc() 让置顶帖恒在最前；
+        // COLLAPSED.asc() 让被折叠（举报联动/管理端 FOLD）的帖子沉到列表尾部——"折叠是
+        // 降权不是删除"自此在查询侧真正生效（此前 collapsed 列在所有读路径零消费，F10a）。
         List<org.jooq.OrderField<?>> ordering = switch (query.scope()) {
             case THREAD -> List.of(CREATED_AT.asc(), ID.asc());
-            case FEED, BOARD, TOPIC, FOLLOWING -> List.of(PINNED.desc(), ID.desc());
+            case FEED, BOARD, TOPIC, FOLLOWING -> List.of(PINNED.desc(), COLLAPSED.asc(), ID.desc());
             default -> List.of(ID.desc());
         };
         List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
@@ -601,7 +605,8 @@ public final class JooqContentRepository implements ContentRepository {
                 record -> query.scope() == ContentListQuery.Scope.THREAD
                         ? encodeThreadCursor(query.tenantId(), query.scope(), record.createdAt(), record.id())
                         : publicFeed
-                                ? encodePinnedCursor(query.tenantId(), query.scope(), record.pinned(), record.id())
+                                ? encodePinnedCursor(query.tenantId(), query.scope(), record.pinned(),
+                                        record.collapsed(), record.id())
                                 : encodeCursor(query.tenantId(), query.scope(), record.id()));
         return page;
     }
@@ -620,15 +625,18 @@ public final class JooqContentRepository implements ContentRepository {
             conditions.add(KIND.eq(query.kind().name()));
         }
         if (query.cursor() != null) {
-            // (score, id) 复合 keyset：本页末行之后 = score 更小，或同 score 但 id 更早。
+            // (score, collapsed, id) 三键 keyset（A7a 折叠沉底）：本页末行之后 = score 更小，
+            // 或同 score 但折叠位更靠后（collapsed ASC：1 在 0 之后），或同 (score,collapsed) 但 id 更早。
             ContentValues.HotCursor cursor =
                     decodeHotCursor(query.cursor(), query.tenantId(), query.scope());
             conditions.add(HOT_SCORE.lt(cursor.score())
-                    .or(HOT_SCORE.eq(cursor.score()).and(ID.lt(bytes(cursor.id())))));
+                    .or(HOT_SCORE.eq(cursor.score()).and(COLLAPSED.gt(cursor.collapsed())))
+                    .or(HOT_SCORE.eq(cursor.score()).and(COLLAPSED.eq(cursor.collapsed())
+                            .and(ID.lt(bytes(cursor.id()))))));
         }
         List<Record> rows = dsl.select(COLUMNS).select(HOT_SCORE).from(CONTENT)
                 .where(conditions)
-                .orderBy(HOT_SCORE.desc(), ID.desc())
+                .orderBy(HOT_SCORE.desc(), COLLAPSED.asc(), ID.desc())
                 .limit(query.limit() + 1L)
                 .fetch();
         List<ContentRecord> records = hydrate(rows);
@@ -639,7 +647,8 @@ public final class JooqContentRepository implements ContentRepository {
                     score == null ? 0L : score));
         }
         CursorPage<ContentRepository.ScoredContent> page = pageOf(scored, query.limit(),
-                row -> encodeHotCursor(query.tenantId(), query.scope(), row.hotScore(), row.content().id()));
+                row -> encodeHotCursor(query.tenantId(), query.scope(), row.hotScore(),
+                        row.content().collapsed(), row.content().id()));
         return page;
     }
 

@@ -17,8 +17,12 @@ import static org.jooq.impl.DSL.table;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -94,6 +98,31 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
 
     private static final String UK_PAGE_REVISION = "uk_page_revision";
     private static final String UK_PAGE_SLUG = "uk_page_slug";
+    /** 同租户同 page_key 只允许一份 PUBLISHED 方案（V189 的 STORED 生成列唯一键）。 */
+    private static final String UK_PAGE_KEY_APPLIED = "uk_page_key_applied";
+
+    /**
+     * 已解密且已校验的 revision 明文缓存（P2-2）。
+     *
+     * <p>revision 只追加、不可变，按 revisionId 缓存天然不需要失效；同时记录 DB 读到的
+     * {@code schema_checksum}——键相同但校验和变了（被就地改写）会重新解密并立即抛错。
+     * TTL 60 秒是刻意的取舍：让热页面的重复拉取跳过 AES + 全量 SHA-256，又把
+     * "只在密文列被改写、校验和未同步改"这种篡改的发现延迟压到 ≤60s（发布写新行，天然不吃旧缓存）。
+     * 容量 128 条，按访问顺序淘汰，避免把 schema 明文无限堆在堆里。
+     */
+    private static final int SCHEMA_CACHE_MAX = 128;
+    private static final Duration SCHEMA_CACHE_TTL = Duration.ofSeconds(60);
+
+    private record CachedSchema(String checksum, String plain, long loadedAtNanos) {
+    }
+
+    private final Map<String, CachedSchema> schemaCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedSchema> eldest) {
+                    return size() > SCHEMA_CACHE_MAX;
+                }
+            });
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -141,6 +170,25 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                 .fetch(this::mapTemplate)
                 .stream()
                 .findFirst();
+    }
+
+    @Override
+    public List<PageModel.PublishedSchema> publishedSchemas(long tenantId, String afterSlug, int limit) {
+        var templateId = field(name("page_template", "id"), byte[].class);
+        var revisionId = field(name("page_revision", "id"), byte[].class);
+        var templateTenant = field(name("page_template", "tenant_id"), Long.class);
+        var revisionTenant = field(name("page_revision", "tenant_id"), Long.class);
+        var cursor = afterSlug == null ? org.jooq.impl.DSL.noCondition() : T_SLUG.gt(afterSlug);
+        return dsl.select(templateId, T_SLUG, T_PAGE_KEY, T_NAME, revisionId, R_REVISION, R_SCHEMA, R_CHECKSUM)
+                .from(TEMPLATE).join(REVISION)
+                .on(R_TEMPLATE.eq(templateId).and(R_REVISION.eq(T_PUBLISHED)).and(revisionTenant.eq(templateTenant)))
+                .where(templateTenant.eq(tenantId).and(T_STATE.eq(PageModel.Template.PUBLISHED)).and(cursor))
+                .orderBy(T_SLUG.asc()).limit(limit)
+                .fetch(row -> {
+                    PublicId id = id(row.value1());
+                    String schema = verifiedPlain(id(row.value5()), id, row.value6(), row.value7(), row.value8());
+                    return new PageModel.PublishedSchema(id, row.value2(), row.value3(), row.value4(), row.value6(), schema);
+                });
     }
 
     @Override
@@ -218,18 +266,25 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     public boolean updateTemplate(PageModel.Template template, long expectedVersion) {
         Objects.requireNonNull(template, "template");
         requireNextVersion(template.version(), expectedVersion + 1, "PageTemplate", template.id());
-        return dsl.update(TEMPLATE)
-                .set(T_NAME, template.name())
-                .set(T_PAGE_KEY, template.pageKey())
-                .set(T_STATE, template.state())
-                .set(T_HEAD, template.headRevision())
-                .set(T_PUBLISHED, template.publishedRevision())
-                .set(T_VERSION, template.version())
-                .set(T_UPDATED, utc(template.updatedAt()))
-                .where(T_ID.eq(bytes(template.id())))
-                .and(T_TENANT.eq(template.tenantId()))
-                .and(T_VERSION.eq(expectedVersion))
-                .execute() == 1;
+        try {
+            return dsl.update(TEMPLATE)
+                    .set(T_NAME, template.name())
+                    .set(T_PAGE_KEY, template.pageKey())
+                    .set(T_STATE, template.state())
+                    .set(T_HEAD, template.headRevision())
+                    .set(T_PUBLISHED, template.publishedRevision())
+                    .set(T_VERSION, template.version())
+                    .set(T_UPDATED, utc(template.updatedAt()))
+                    .where(T_ID.eq(bytes(template.id())))
+                    .and(T_TENANT.eq(template.tenantId()))
+                    .and(T_VERSION.eq(expectedVersion))
+                    .execute() == 1;
+        } catch (RuntimeException ex) {
+            if (isDuplicateKey(ex) && conflictsOn(ex, UK_PAGE_KEY_APPLIED)) {
+                throw ErrorCode.CONFLICT.of("同 pageKey 已有另一份已发布方案，请先归档再发布: " + template.pageKey());
+            }
+            throw ex;
+        }
     }
 
     // ------------------------------------------------------------ revision（append-only）
@@ -391,7 +446,21 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
         return dsl.select(RELEASE_COLUMNS)
                 .from(RELEASE)
                 .where(P_TEMPLATE.eq(bytes(templateId)))
-                .orderBy(P_PUBLISHED_AT.desc(), P_ID.desc())
+                // PENDING/RENDERING/FAILED 的 published_at 为 NULL，MySQL DESC 会把 NULL 排最后；
+                // 只按 published_at 排序会让“最近 50 条”漏掉正在处理/刚失败的发布。id 是 UUIDv7（时间有序），
+                // 作为第一排序键才是真正的插入顺序，published_at 只做同毫秒稳定排序。
+                .orderBy(P_ID.desc(), P_PUBLISHED_AT.desc())
+                .limit(limit)
+                .fetch(this::mapRelease);
+    }
+
+    @Override
+    public List<PageModel.Release> releaseHistoryForTenant(long tenantId, int limit) {
+        return dsl.select(RELEASE_COLUMNS)
+                .from(RELEASE)
+                .where(P_TENANT.eq(tenantId))
+                // 同上：published_at 可空，按 id（UUIDv7）倒序才是最近插入的发布单。
+                .orderBy(P_ID.desc(), P_PUBLISHED_AT.desc())
                 .limit(limit)
                 .fetch(this::mapRelease);
     }
@@ -428,6 +497,36 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                 .execute() == 1;
     }
 
+    @Override
+    public int purgeRevisions(int keepLatestPerTemplate, java.time.Instant olderThan) {
+        Objects.requireNonNull(olderThan, "olderThan");
+        if (keepLatestPerTemplate < 0) {
+            throw new IllegalArgumentException("keepLatestPerTemplate 不能为负");
+        }
+        LocalDateTime cutoff = LocalDateTime.ofInstant(olderThan, java.time.ZoneOffset.UTC);
+        // 逐模板算边界（head_revision - keepLatest），而不是一条全局 SQL：
+        // 每页版本号独立，混在一起会把版本少的页面全留着；同时相关子查询在
+        // DELETE ... WHERE 里对同名表引用容易出歧义，逐模板更可读也更好证明。
+        Field<Integer> outerRevision = field(name("page_revision", "revision"), Integer.class);
+        int total = 0;
+        for (Record template : dsl.select(T_ID, T_HEAD).from(TEMPLATE).fetch()) {
+            int boundary = template.get(T_HEAD) - keepLatestPerTemplate;
+            if (boundary <= 0) continue;
+            total += dsl.deleteFrom(REVISION)
+                    .where(R_TEMPLATE.eq(template.get(T_ID)))
+                    .and(R_REVISION.le(boundary))
+                    .and(R_CREATED_AT.lt(cutoff))
+                    // 被任何 release 引用（含历史 ROLLED_BACK）的版本永不删：回滚/审计按
+                    // (template_id, revision) 找行，删了等于毁掉可回滚历史。
+                    .andNotExists(dsl.selectOne()
+                            .from(RELEASE)
+                            .where(P_TEMPLATE.eq(template.get(T_ID)))
+                            .and(P_REVISION.eq(outerRevision)))
+                    .execute();
+        }
+        return total;
+    }
+
     // ------------------------------------------------------------ row mapping
 
     private PageModel.Template mapTemplate(Record row) {
@@ -448,23 +547,37 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     private PageModel.Revision mapRevision(Record row) {
         PublicId revisionId = requireColumn(id(row.get(R_ID)), "id", "PageRevision", null);
         PublicId templateId = requireColumn(id(row.get(R_TEMPLATE)), "template_id", "PageRevision", revisionId);
-        byte[] schema = requireColumn(row.get(R_SCHEMA), "schema_ciphertext", "PageRevision", revisionId);
-        String plain = new String(cipher.decrypt(schema, revisionAad(templateId, row.get(R_REVISION))),
-                StandardCharsets.UTF_8);
+        int revisionNumber = requireColumn(row.get(R_REVISION), "revision", "PageRevision", revisionId);
         String checksum = requireColumn(row.get(R_CHECKSUM), "schema_checksum", "PageRevision", revisionId);
-        if (!checksum.equalsIgnoreCase(sha256Hex(plain))) {
-            // append-only 事实被就地改写：校验和立即暴露，绝不能把被篡改的 schema 当历史用
-            throw ErrorCode.INTERNAL_ERROR.of("页面修订 " + templateId.value() + "#" + row.get(R_REVISION)
-                    + " 的 schema 校验和不一致，疑似被改写");
-        }
+        byte[] schema = requireColumn(row.get(R_SCHEMA), "schema_ciphertext", "PageRevision", revisionId);
+        String plain = verifiedPlain(revisionId, templateId, revisionNumber, schema, checksum);
         return new PageModel.Revision(revisionId,
                 requireColumn(row.get(R_TENANT), "tenant_id", "PageRevision", revisionId),
                 templateId,
-                requireColumn(row.get(R_REVISION), "revision", "PageRevision", revisionId),
+                revisionNumber,
                 plain,
                 checksum,
                 requireColumn(id(row.get(R_CREATED_BY)), "created_by", "PageRevision", revisionId),
                 requireInstant(row.get(R_CREATED_AT), "created_at", "PageRevision", revisionId));
+    }
+
+    /** 解密 + 校验和命中缓存时直接回明文（P2-2）；校验和或 TTL 一变就重新解密并重新校验。 */
+    private String verifiedPlain(PublicId revisionId, PublicId templateId, int revisionNumber,
+                                 byte[] schema, String checksum) {
+        CachedSchema cached = schemaCache.get(revisionId.value());
+        if (cached != null && cached.checksum().equals(checksum)
+                && System.nanoTime() - cached.loadedAtNanos() < SCHEMA_CACHE_TTL.toNanos()) {
+            return cached.plain();
+        }
+        String plain = new String(cipher.decrypt(schema, revisionAad(templateId, revisionNumber)),
+                StandardCharsets.UTF_8);
+        if (!checksum.equalsIgnoreCase(sha256Hex(plain))) {
+            // append-only 事实被就地改写：校验和立即暴露，绝不能把被篡改的 schema 当历史用
+            throw ErrorCode.INTERNAL_ERROR.of("页面修订 " + templateId.value() + "#" + revisionNumber
+                    + " 的 schema 校验和不一致，疑似被改写");
+        }
+        schemaCache.put(revisionId.value(), new CachedSchema(checksum, plain, System.nanoTime()));
+        return plain;
     }
 
     private PageModel.Release mapRelease(Record row) {

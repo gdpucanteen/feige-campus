@@ -30,6 +30,51 @@ import org.junit.jupiter.api.Test;
 @DisplayName("私信准入：收件人策略在建会话入口上生效")
 class DirectMessagePolicyTest {
 
+    @Test
+    void readingFirstIncomingMessageLeavesLaterMessageUnread() {
+        var first = world.messageService.send(world.sender("dm-anchor-first"), SocialFixtures.DM_RECEIVER, "one", null);
+        var second = world.messageService.send(world.sender("dm-anchor-second"), SocialFixtures.DM_RECEIVER, "two", null);
+        var receipt = world.messageService.markMessageRead(world.receiver("dm-anchor-read"), first.messageId());
+        assertThat(receipt.unreadCount()).isEqualTo(1);
+        assertThat(world.notifications.all().stream().filter(n -> !n.read()).map(n -> n.eventId()))
+                .containsExactly("dm:" + second.messageId().value());
+        assertThat(world.messages.findById(second.messageId()).orElseThrow().readAt()).isNull();
+        assertThatThrownBy(() -> world.messageService.markMessageRead(world.sender("dm-anchor-self"), first.messageId()))
+                .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    void lostThirdAcknowledgementReplaysBeforeRequestLimit() {
+        var first = world.messageService.send(world.sender("dm-replay-first"), SocialFixtures.DM_RECEIVER, "one", null);
+        world.messageService.sendIn(world.sender("dm-replay-second"), first.conversationId(), "two", null);
+        var third = world.messageService.sendIn(world.sender("dm-replay-third"), first.conversationId(), "three", null);
+        int events = world.events.published.size();
+        int notifications = world.notifications.size();
+
+        var replay = world.messageService.sendIn(world.sender("dm-replay-third"), first.conversationId(), "three", null);
+        assertThat(replay.replay()).isTrue();
+        assertThat(replay.message().messageId()).isEqualTo(third.message().messageId());
+        assertThat(world.messages.size()).isEqualTo(3);
+        assertThat(world.events.published).hasSize(events);
+        assertThat(world.notifications.size()).isEqualTo(notifications);
+        assertThatThrownBy(() -> world.messageService.sendIn(world.sender("dm-replay-fourth"),
+                first.conversationId(), "four", null)).isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.DM_REQUEST_LIMIT));
+    }
+
+    @Test
+    void replayRequiresOriginalBodyAndReplyTarget() {
+        var first = world.messageService.send(world.sender("dm-original-first"), SocialFixtures.DM_RECEIVER, "one", null);
+        var ctx = world.sender("dm-original-second");
+        world.messageService.sendIn(ctx, first.conversationId(), "two", null, first.messageId());
+        assertThatThrownBy(() -> world.messageService.sendIn(ctx, first.conversationId(), "changed", null,
+                first.messageId())).isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+        assertThatThrownBy(() -> world.messageService.sendIn(ctx, first.conversationId(), "two", null, null))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
+    }
+
     private final SocialFixtures.World world = new SocialFixtures.World();
 
     @Test

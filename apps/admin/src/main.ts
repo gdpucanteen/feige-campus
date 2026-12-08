@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
+import { ElMessage } from 'element-plus'
 import * as Sentry from '@sentry/vue'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
@@ -31,6 +32,25 @@ if (SENTRY_DSN) {
 app.use(createPinia())
 app.use(router)
 app.use(i18n)
+
+/**
+ * P3-29: 全局异常兜底。原先没有任何 errorHandler，组件渲染/生命周期抛错只落浏览器控制台，
+ * 用户侧表现为"点了没反应/白屏"且无任何提示。这里做三件事：留日志、已配置时上报 Sentry、
+ * 对同一处错误只弹一次 toast（错误循环时不刷屏）。真正的页面级兜底仍由 ErrorBoundary 负责。
+ */
+let lastErrorSignature = ''
+app.config.errorHandler = (err, _instance, info) => {
+  const message = err instanceof Error ? err.message : String(err)
+  const signature = `${String(info)}:${message}`
+  console.error('[v2-admin] 未捕获异常:', info, err)
+  if (SENTRY_DSN) Sentry.captureException(err, { extra: { info: String(info) } })
+  if (signature === lastErrorSignature) return
+  lastErrorSignature = signature
+  // i18n.global 在 @feige/i18n 里导出的是 Composer 与 GlobalProperties 的联合，直接取 .t 会被
+  // 收窄成不可调用；这里按"键 ⇒ 文案"的签名取一次，运行时仍是原来那枚 t。
+  const translate = i18n.global.t as unknown as (key: string) => string
+  ElMessage.error(translate('admin.v2.errorBoundary.title'))
+}
 
 app.mount('#app')
 

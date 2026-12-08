@@ -10,7 +10,7 @@ import com.feige.v2.kernel.pagination.CursorPage;
 /**
  * 卖家关注关系仓储端口（V117）。
  *
- * <p>关系幂等：(follower_id, seller_id) 唯一约束兜底。重复关注返回已存在事实；
+ * <p>关系幂等：(tenant_id, follower_id, seller_id) 唯一约束兜底。重复关注返回已存在事实；
  * 取关硬删行（二手关注没有"取关后可回溯"的产品需求）。
  */
 public interface SellerFollowRepository {
@@ -19,10 +19,10 @@ public interface SellerFollowRepository {
     Record upsert(long tenantId, PublicId followerId, PublicId sellerId, Instant now);
 
     /** 取消关注：删除关系行。返回是否真的删了一行。 */
-    boolean remove(PublicId followerId, PublicId sellerId);
+    boolean remove(long tenantId, PublicId followerId, PublicId sellerId);
 
-    /** 查询关注状态。 */
-    Optional<Record> find(PublicId followerId, PublicId sellerId);
+    /** 查询当前租户内的关注状态。 */
+    Optional<Record> find(long tenantId, PublicId followerId, PublicId sellerId);
 
     /** 我的关注卖家列表（分页，按 created_at 倒序）。 */
     CursorPage<Record> pageByFollower(PublicId followerId, long tenantId, String cursor, int limit);

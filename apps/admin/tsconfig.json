@@ -12,10 +12,8 @@
     "skipLibCheck": true,
     "noUnusedLocals": false,
     "noEmit": true,
-    // TS 6 把 baseUrl 弃用做成默认报错（TS5101）；paths 语义不依赖 baseUrl 的前提下
-    // 暂以官方静默开关过渡，7.0 前迁移到无 baseUrl 的 paths 写法
-    "ignoreDeprecations": "6.0",
     "baseUrl": ".",
+    "ignoreDeprecations": "6.0",
     "paths": {
       "@/*": ["src/*"],
       "@api-schema": ["../../packages/api-contract/generated/typescript/schema"]
@@ -27,7 +25,7 @@
     "forceConsistentCasingInFileNames": true,
     "noPropertyAccessFromIndexSignature": false
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "src/vite-env.d.ts", "vitest.config.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "src/vite-env.d.ts"],
   "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/test/**"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

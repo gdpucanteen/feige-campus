@@ -78,6 +78,39 @@ class DuplicateEscrowPaymentAdmissionTest {
         assertThat(replay.paymentOrderId()).isEqualTo(first.paymentOrderId());
     }
 
+    @Test
+    void schoolDecisionPrecedesAllPaymentFactsAndDoesNotSuppressExistingCallbacks() {
+        var actor = com.feige.v2.contracts.tenant.ActiveTenant.of(TENANT, buyer);
+        var first = world.payments.createPayment(command(world.nextKey("accepted")));
+        var order = world.payments.requireOrder(first.paymentOrderId());
+        world.payments.invokeChannelCreate(order.orderId());
+        int jobs = world.jobs.all().size();
+        var expected = java.util.Map.of("SECONDHAND", "secondhand.order.pay", "ERRAND", "errand.order.pay",
+                "VIP", "secondhand.membership.purchase");
+        for (var type : expected.entrySet()) {
+            world.payments.setActionDecisions(request -> {
+                assertThat(request.actor()).isEqualTo(actor);
+                assertThat(request.objectId()).isEqualTo(bizOrder);
+                assertThat(request.action().key).isEqualTo(type.getValue());
+                throw ErrorCode.ACCESS_DENIED.of("closed by school");
+            });
+            var base = command(world.nextKey("denied"));
+            var denied = new PaymentApplicationService.CreatePaymentCommand(TENANT, buyer, base.walletAccountId(),
+                    base.payeeAccountId(), base.merchantId(), base.channel(), base.amount(), type.getKey(),
+                    bizOrder, base.idempotencyKey(), base.traceId(), null, actor);
+            assertThat(catchThrowable(() -> world.payments.createPayment(denied)))
+                    .isInstanceOf(V2Exception.class).hasMessageContaining("closed by school");
+        }
+        assertThat(world.orderStore.all()).hasSize(1);
+        assertThat(world.ledgerStore.entryCount()).isZero();
+        assertThat(world.jobs.all()).hasSize(jobs);
+        assertThat(world.confirmPaid(order).status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.PAID);
+        int captured = world.ledgerStore.entryCount();
+        assertThat(captured).isPositive();
+        assertThat(world.confirmPaid(order).status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.DUPLICATE);
+        assertThat(world.ledgerStore.entryCount()).isEqualTo(captured);
+    }
+
     private static void assertDenied(Runnable call) {
         Throwable thrown = catchThrowable(call::run);
         assertThat(thrown).isInstanceOf(V2Exception.class);

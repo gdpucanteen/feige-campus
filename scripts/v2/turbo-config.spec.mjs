@@ -15,3 +15,10 @@ test('type-check waits for the package build task', () => {
     'type-check must depend on the package-local build to avoid concurrent dist writes',
   )
 })
+
+test('mini-program build cache contains only WeChat artifacts', () => {
+  const miniConfig = JSON.parse(
+    readFileSync(resolve(process.cwd(), 'apps/mini-program/turbo.json'), 'utf8'),
+  )
+  assert.deepEqual(miniConfig.tasks.build.outputs, ['dist-weapp/**'])
+})

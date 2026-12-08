@@ -10,6 +10,8 @@
 :root,
 html,
 page {
+  /* 动态内联样式的 rpx 基准：WXSS 用原生 1rpx，H5 由 theme.ts 覆写为 100vw/750 */
+  --feige-rpx: 1rpx;
   /* 中性面：Threads light = 纯白底 + 灰分隔线 */
   --feige-bg: #ffffff;
   --feige-surface: #ffffff;
@@ -67,14 +69,26 @@ page {
   /* 危险色分两档：--feige-danger 管图标填充/描边/底（#ed4956 在纯白上只有 3.69:1，只适合做非文字）；
      文字（错误说明、涨价数字、删除键）用 --feige-danger-text #c22f3c = 5.58:1 / #fef2f2 上 5.10:1 / #efefef 上 4.85:1。 */
   --feige-danger-text: #c22f3c;
+  /* 实心危险底（红底 + 文字的场景：错误条、危险主按钮、未读角标）。
+     --feige-danger (#ed4956) 压白字只有 3.69:1，小字/加粗都不达标，只够做纯色块与图标；
+     要"整块红底上读字"就必须换这一档：#c22f3c 压白 5.58:1（深色 #ff8a94 压 on-cta 深字 ≈ 11:1）。 */
+  --feige-danger-solid: #c22f3c;
   /* 用法铁律（2026-11-11 立）：--feige-danger / --feige-success 是**非文字**档，
      只用于图标填充、描边、背景；任何正文、状态文字、金额数字一律走对应的 -text 档。
      --feige-warning (#b45309) 例外：白底 5.05 / 自家浅底 4.87 已达标，不拆档。
      判据不能只看令牌值——同一色压在白底与浅灰 tint 上能差 0.6 个点（#767676 白底 4.54 / #efefef 上 3.98）。 */
   --feige-danger-bg: #fef2f2;
   --feige-info: #0284c7;
+  /* info 也分两档：#0284c7 白底约 4.09:1，小字标签不达 4.5；文字（提示标签、信息态）用 --feige-info-text #075985 ≈ 7.56:1。 */
+  --feige-info-text: #075985;
   --feige-info-bg: #f0f9ff;
   --feige-gold: #d97706;
+  /* 我的页菜单卡片的分组圆点色：纯装饰色块、不承载文字，因此不进对比度分档。
+     页面只许消费这四个令牌，不再在 index.vue 里各写一份 hex（ui-tokens 棘轮会拦）。 */
+  --feige-dot-trade: #f59e0b;
+  --feige-dot-errand: #3b82f6;
+  --feige-dot-content: #8b5cf6;
+  --feige-dot-account: #10b981;
 
   /* 未读蓝（Threads/IG 未读点与未读徽标口径，深浅色同值；2026-10-08 实测 threads.com） */
   --feige-unread: #0095f6;
@@ -86,6 +100,13 @@ page {
   --feige-cta-press: var(--feige-primary-strong);
   /* CTA/图片上压白的文字与指示点：深浅同值，避免各处再写 #fff（深色下与卡面同色会糊） */
   --feige-on-cta: #ffffff;
+  /* 图片/深色遮罩（rgba 黑 45%~65%）上的文字与图标：照片上只有白字可读，
+     因此与皮肤无关恒白。原先这些位置复用 on-cta，深色主题下 on-cta 翻黑，
+     实测压字直接糊进遮罩（2026-11-30 修）。 */
+  --feige-on-media: #ffffff;
+  /* 实心危险底上的文字：浅色白字（#c22f3c 上 5.58:1）；深色沿用 on-cta 的深字
+     （#ff8a94 上 9.3:1）。与 on-cta 拆开，皮肤把 CTA 改成浅底深字时不会连带弄坏红底白字。 */
+  --feige-on-danger: #ffffff;
   /* 开关旋钮（settings/notification-settings 的 switch knob）：浅深同值恒白。
      旋钮压在 --feige-border-strong 轨道上，深色若随 surface/primary-contrast 翻黑
      会与轨道同灰失去可见性——iOS/Threads 深色开关旋钮同样保持浅色。 */
@@ -162,6 +183,21 @@ page {
   --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.06);
   --feige-shadow-primary: 0 4rpx 14rpx rgba(0, 0, 0, 0.18);
   --feige-glass: rgba(255, 255, 255, 0.92);
+
+  /* ─── 液态玻璃底栏（H5 自绘导航）───
+     按 Apple Liquid Glass 的三层做法拆开：底色只给 0.1（透出并模糊下方内容），
+     tint 层补下半部可读性，sheen/rim 两层做顶部镜面高光与玻璃厚度。
+     只靠一层 0.62 白底会变成"磨砂塑料片"，这是上一版看起来不像玻璃的主因。 */
+  --feige-glass-nav-bg: rgba(255, 255, 255, 0.12);
+  --feige-glass-nav-tint: rgba(255, 255, 255, 0.18);
+  --feige-glass-nav-border: rgba(255, 255, 255, 0.52);
+  --feige-glass-nav-hairline: rgba(16, 24, 40, 0.12);
+  --feige-glass-nav-sheen: rgba(255, 255, 255, 0.92);
+  --feige-glass-nav-active: rgba(255, 255, 255, 0.14);
+  --feige-glass-nav-shadow: rgba(16, 24, 40, 0.24);
+  --feige-glass-nav-rim: rgba(255, 255, 255, 0.7);
+  --feige-glass-nav-inner: rgba(255, 255, 255, 0.22);
+  --feige-glass-nav-glow: rgba(120, 170, 255, 0.12);
 }
 
 /* ─── 深色令牌（Threads 黑 #101010，与浅色同一 mixin 结构）─── */
@@ -217,7 +253,11 @@ page {
   /* 深色下红字必须提亮：#c22f3c 在 #101010 上仅 3.41:1，取 #ff8a94 = 8.44:1 */
   --feige-danger-text: #ff8a94;
   --feige-danger-bg: rgba(237, 73, 86, 0.14);
+  /* 实心危险底与浅色同构：深色下 #ff8a94 压 on-cta（深字）9.3:1；沿用 #ed4956 压白字同样只有 3.69:1 */
+  --feige-danger-solid: #ff8a94;
   --feige-info: #38bdf8;
+  /* 暗色下 #38bdf8 对深底已高对比，文字与图形同值即可，不再拆档。 */
+  --feige-info-text: #38bdf8;
   --feige-info-bg: rgba(2, 132, 199, 0.16);
   --feige-gold: #fbbf24;
 
@@ -228,6 +268,8 @@ page {
   --feige-cta: var(--feige-primary);
   --feige-cta-press: var(--feige-primary-strong);
   --feige-on-cta: var(--feige-primary-contrast);
+  --feige-on-media: #ffffff;
+  --feige-on-danger: var(--feige-on-cta);
   /* 开关旋钮深浅同值恒白（见浅色块说明） */
   --feige-switch-knob: #ffffff;
 
@@ -235,6 +277,19 @@ page {
   --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.5);
   --feige-shadow-primary: 0 4rpx 16rpx rgba(0, 0, 0, 0.5);
   --feige-glass: rgba(16, 16, 16, 0.92);
+
+  /* 深色玻璃底栏：底色 0.26，让下方内容真正透出来；亮度交给 sheen/rim，
+     不再用一层 0.58 的深色实底把内容盖死。 */
+  --feige-glass-nav-bg: rgba(20, 20, 22, 0.26);
+  --feige-glass-nav-tint: rgba(255, 255, 255, 0.04);
+  --feige-glass-nav-border: rgba(255, 255, 255, 0.22);
+  --feige-glass-nav-hairline: rgba(255, 255, 255, 0.1);
+  --feige-glass-nav-sheen: rgba(255, 255, 255, 0.5);
+  --feige-glass-nav-active: rgba(255, 255, 255, 0.16);
+  --feige-glass-nav-shadow: rgba(0, 0, 0, 0.62);
+  --feige-glass-nav-rim: rgba(255, 255, 255, 0.32);
+  --feige-glass-nav-inner: rgba(255, 255, 255, 0.1);
+  --feige-glass-nav-glow: rgba(120, 170, 255, 0.1);
 }
 
 /* H5：显式深色 */
@@ -266,6 +321,7 @@ page {
 
 .feige-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--feige-bg);
   color: var(--feige-text);
   box-sizing: border-box;
@@ -288,6 +344,36 @@ page {
 
 .feige-muted { color: var(--feige-text-secondary); }
 .feige-subtle { color: var(--feige-text-tertiary); }
+
+/* 通用按钮（2026-12-01）：全站 241 个 <button> 里有 16 个原本不挂 class，
+   吃的是微信原生默认样式（固定白底 + 5px 圆角 + 黑字），换皮肤不跟随、深色模式下是刺眼白块。
+   次级动作（加载更多 / 重试 / 去支付 / 去申诉）统一挂 .feige-btn.feige-btn--ghost。
+   用 class 选择器而不是 button 元素选择器：WXSS 对属性选择器支持不稳，且元素选择器会被
+   .feige-page button 这类后代规则盖住，容易误伤已有 225 个自带样式的按钮。 */
+.feige-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 64rpx;
+  margin: 0;
+  padding: 0 24rpx;
+  color: var(--feige-btn-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  background: var(--feige-btn-bg);
+  border: 0;
+  border-radius: var(--feige-btn-radius);
+}
+.feige-btn::after { border: none; }
+.feige-btn[disabled] { opacity: 0.5; }
+.feige-btn--ghost {
+  color: var(--feige-btn-ghost-text);
+  background: var(--feige-btn-ghost-bg);
+  border: var(--feige-btn-ghost-border-width) solid var(--feige-btn-ghost-border-color);
+}
 
 /* 分区标题行 */
 .feige-section {
@@ -335,6 +421,20 @@ page {
   outline-offset: 2PX;
 }
 .feige-button[disabled] { opacity: 0.35; color: var(--feige-btn-text); }
+
+/* 禁用态兜底：Taro 内置 `taro-button-core[disabled]{color:rgba(255,255,255,.6)}` 的权重是
+   (0,1,1)，高于页面业务类 `.v2-x__ghost`(0,1,0)，于是凡是没有自己写 [disabled] 颜色的次要
+   按钮，禁用后文字都变成 60% 白——落在浅色/浅粉底上实测 1.05:1，整颗按钮看起来是空的，
+   用户会读成"点了没反应"。这里用 (0,2,1) 的权重把禁用态统一收成中性底 + 三级灰字，
+   深浅两套主题都可读（浅色 #efefef+#767676 ≈ 4.3:1，深色 #262626+#878787 ≈ 4.9:1）。
+   .feige-button 已有自己的禁用口径（保留本色 + 0.35 透明度），不参与这条兜底。 */
+taro-button-core[disabled][class]:not([class*='feige-button']),
+button[disabled][class]:not([class*='feige-button']) {
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-tertiary);
+  border-color: var(--feige-border);
+  opacity: 1;
+}
 
 .feige-button--soft {
   --feige-btn-bg: var(--feige-btn-soft-bg);
@@ -439,8 +539,8 @@ page {
   line-height: 32rpx;
   padding: 0 10rpx;
   border-radius: var(--feige-radius-full);
-  background: #ef4444;
-  color: #ffffff;
+  background: var(--feige-danger-solid);
+  color: var(--feige-on-danger);
   font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 700;
   text-align: center;
@@ -470,8 +570,12 @@ page {
      不存在与业务样式打架的诉求，用 !important 一次压平到令牌（浅 #6b6b6b = 5.16:1 / 暗 #949494）。 */
   color: var(--feige-text-placeholder) !important;
 }
-.feige-input {
-  height: 84rpx;
+/* weapp 端 placeholder 只能靠 placeholder-class 上色（H5 走上面那条 ::placeholder）。
+   页面没有自己的占位类时统一挂这个，避免小程序默认 #808080 与令牌在深色下有色差。 */
+.feige-ph {
+  color: var(--feige-text-placeholder);
+}
+.feige-input {  height: 84rpx;
   padding: 0 28rpx;
   background: var(--feige-input-bg);
   border: var(--feige-input-border-width) solid var(--feige-input-border-color);
@@ -706,7 +810,7 @@ page {
 
 /* 价格 */
 .feige-price {
-  color: #ef4444;
+  color: var(--feige-danger-text);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }

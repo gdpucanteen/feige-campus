@@ -32,7 +32,10 @@ public class V2NavConfigClientController {
     public record NavConfigClientView(List<NavItemView> items, String backgroundColor,
                                       String color, String selectedColor, int height,
                                       String borderStyle, int borderWidth, String borderColor,
-                                      String borderLineStyle, long version, Instant updatedAt) {
+                                      String borderLineStyle,
+                                      NavConfigService.NavGlassStyle glass,
+                                      NavConfigService.NavSkinPolicy skinPolicy,
+                                      long version, Instant updatedAt) {
 
         static NavConfigClientView from(NavConfigService.Resolved resolved) {
             return new NavConfigClientView(
@@ -45,6 +48,8 @@ public class V2NavConfigClientController {
                     resolved.config().borderWidth(),
                     resolved.config().borderColor(),
                     resolved.config().borderLineStyle(),
+                    resolved.config().glass(),
+                    resolved.config().skinPolicy(),
                     resolved.version(),
                     resolved.updatedAt());
         }
@@ -53,12 +58,30 @@ public class V2NavConfigClientController {
     /** 契约 {@code NavItemConfig}。 */
     public record NavItemView(String key, String label, String icon, String selectedIcon,
                               Integer iconSize, String color, String selectedColor,
-                              String path, boolean raised, String badge) {
+                              String path, boolean raised, String badge,
+                              Boolean labelVisible, Integer labelFontSize, Integer slotWidth,
+                              String activeStyle, String activeBgColor,
+                              Integer activeBgOpacity, Integer activeBorderOpacity, Integer underlineWidth,
+                              Integer glowOpacity, Integer glowRadius,
+                              Integer idleOpacity, String idleStyle, Integer idleBgOpacity,
+                              Integer selectedIconSize, String idleBgColor,
+                         String badgeColor, Integer badgeSize,
+                         String activeBorderColor, Integer activeBorderWidth,
+                         String idleBorderColor, Integer idleBorderWidth, Integer idleBorderOpacity) {
 
         static NavItemView from(NavConfigService.NavItem item) {
             return new NavItemView(item.key(), item.label(), item.icon(), item.selectedIcon(),
                     item.iconSize(), item.color(), item.selectedColor(),
-                    item.path(), item.raised(), item.badge());
+                    item.path(), item.raised(), item.badge(),
+                    item.labelVisible(), item.labelFontSize(), item.slotWidth(),
+                    item.activeStyle(), item.activeBgColor(),
+                    item.activeBgOpacity(), item.activeBorderOpacity(), item.underlineWidth(),
+                    item.glowOpacity(), item.glowRadius(),
+                    item.idleOpacity(), item.idleStyle(), item.idleBgOpacity(),
+                    item.selectedIconSize(), item.idleBgColor(),
+                    item.badgeColor(), item.badgeSize(),
+                    item.activeBorderColor(), item.activeBorderWidth(),
+                    item.idleBorderColor(), item.idleBorderWidth(), item.idleBorderOpacity());
         }
     }
 }

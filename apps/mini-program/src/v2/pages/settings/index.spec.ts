@@ -120,6 +120,25 @@ describe('v2 隐私设置页', () => {
     wrapper.unmount()
   })
 
+  it('保存成功后按服务端合并投影回填表单（归一化/改写不以本地旧值重写）', async () => {
+    identityApi.updateProfilePrivacy.mockResolvedValueOnce(serverPrivacy({
+      directMessagePolicy: 'EVERYONE',
+      showFollowingList: false,
+      updatedAt: '2026-09-20T09:30:00Z',
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      form: { directMessagePolicy: string; showFollowingList: boolean }
+      save: () => Promise<void>
+    }
+    vm.form.directMessagePolicy = 'FOLLOWERS_ONLY'
+    vm.form.showFollowingList = true
+    await vm.save()
+    expect(vm.form.directMessagePolicy).toBe('EVERYONE')
+    expect(vm.form.showFollowingList).toBe(false)
+    wrapper.unmount()
+  })
+
   it('保存期间 showLoading(mask) 且失败路径也 hideLoading 兜底（提交反馈统一通道）', async () => {
     identityApi.updateProfilePrivacy.mockRejectedValueOnce(new NetworkError('弱网'))
     const wrapper = await mountPage()
@@ -193,6 +212,27 @@ describe('v2 隐私设置页', () => {
     expect(contentApi.updateNotificationPreferences).toHaveBeenCalledWith({ mutedKinds: ['MENTION'] })
     // 服务端回读投影收敛会话内事实
     expect(vm.mutedKinds.has('LIKE')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('二手降价与恢复在售提醒有独立的退订开关', async () => {
+    contentApi.getNotificationPreferences.mockResolvedValueOnce({
+      mutedKinds: ['secondhand.price.drop.subscribed'],
+    })
+    contentApi.updateNotificationPreferences.mockResolvedValueOnce({ mutedKinds: [] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mutedKinds: Set<string>
+      toggleNotificationKind: (kind: string) => Promise<void>
+    }
+
+    expect(wrapper.text()).toContain('二手商品降价提醒')
+    expect(wrapper.text()).toContain('二手商品恢复在售提醒')
+    expect(vm.mutedKinds.has('secondhand.price.drop.subscribed')).toBe(true)
+    await vm.toggleNotificationKind('secondhand.price.drop.subscribed')
+
+    expect(contentApi.updateNotificationPreferences).toHaveBeenCalledWith({ mutedKinds: [] })
+    expect(vm.mutedKinds.has('secondhand.price.drop.subscribed')).toBe(false)
     wrapper.unmount()
   })
 
@@ -324,6 +364,7 @@ describe('退出登录抑制（登录优化批次）', () => {
     await flushPromises()
     expect(silentAuth.markLoggedOut).toHaveBeenCalledTimes(1)
     expect(identityApi.logout).toHaveBeenCalledWith({ scope: 'CURRENT_SESSION' }, { skipRetry: true })
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_search_history')
     expect(taro.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
     wrapper.unmount()
   })
@@ -338,7 +379,89 @@ describe('退出登录抑制（登录优化批次）', () => {
     await vm.handleDeleteAccount()
     await flushPromises()
     expect(silentAuth.markLoggedOut).toHaveBeenCalledTimes(1)
+    expect(taro.removeStorageSync).toHaveBeenCalledWith('v2_search_history')
     expect(taro.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 主题 × 配色两条轴：用户在小程序里既能换整体风格，也能在当前风格内换强调色，
+ * 并且切回经典黑白时配色必须彻底失效（不能残留彩色按钮）。
+ * 主题状态是模块级单例，因此每个用例都先 resetModules 再按存储预置"新会话"。
+ */
+describe('主题 + 配色双轴', () => {
+  async function mountFresh(storage: Record<string, string>) {
+    taro.getStorageSync.mockImplementation((key: string) => storage[key] ?? '')
+    vi.resetModules()
+    const mod = await import('./index.vue')
+    const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('明亮黄下展示五个配色并回读已存选择，点选后写入本地存储', async () => {
+    const wrapper = await mountFresh({ 'feige-ui-skin': 'sunny', 'feige-ui-palette': 'mist' })
+    const vm = wrapper.vm as unknown as { paletteId: string }
+
+    expect(vm.paletteId).toBe('mist')
+    expect(wrapper.text()).toContain('雾蓝')
+
+    const options = wrapper.findAll('.v2-settings__palette-option')
+    expect(options).toHaveLength(5)
+    await options[1].trigger('tap')
+    expect(taro.setStorageSync).toHaveBeenCalledWith('feige-ui-palette', 'tangerine')
+    expect(wrapper.vm && (wrapper.vm as unknown as { paletteId: string }).paletteId).toBe('tangerine')
+    wrapper.unmount()
+  })
+
+  it('切回经典黑白：配色行不出现，生效配色回落跟随主题', async () => {
+    const wrapper = await mountFresh({ 'feige-ui-skin': 'threads', 'feige-ui-palette': 'sakura' })
+    const vm = wrapper.vm as unknown as { paletteId: string }
+
+    expect(vm.paletteId).toBe('honey')
+    expect(wrapper.findAll('.v2-settings__palette-option')).toHaveLength(0)
+    expect(wrapper.text()).toContain('经典黑白')
+    wrapper.unmount()
+  })
+
+  /**
+   * 后台「强制统一」= 用户端没有这个入口。
+   * 只置灰是不够的：一个点不动的开关只会让人反复点、反复猜，所以整块不渲染；
+   * 生效皮肤仍必须是管理员那套，用户自己的历史偏好留在本地、不写回、不弹窗。
+   */
+  it('后台强制统一：界面风格整块隐藏，生效皮肤取管理员那套', async () => {
+    const wrapper = await mountFresh({
+      'feige_nav_config_v1': JSON.stringify({
+        skinPolicy: { skin: 'sunny', policy: 'FORCED', tabBarFollowSkin: true },
+      }),
+    })
+    const vm = wrapper.vm as unknown as { skinId: string; skinLocked: boolean }
+
+    expect(vm.skinLocked).toBe(true)
+    expect(vm.skinId).toBe('sunny')
+    expect(wrapper.find('[data-test="settings-skin-card"]').exists()).toBe(false)
+    expect(wrapper.findAll('.v2-settings__skin-option')).toHaveLength(0)
+    expect(wrapper.findAll('.v2-settings__palette-option')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('界面风格')
+    // 深浅模式是另一条轴，管理员锁皮肤不等于锁黑白：它必须还在。
+    expect(wrapper.text()).toContain('深色')
+    wrapper.unmount()
+  })
+
+  it('解除强制：入口回来，并回到用户自己选的那套', async () => {
+    const wrapper = await mountFresh({
+      'feige-ui-skin': 'mint',
+      'feige_nav_config_v1': JSON.stringify({
+        skinPolicy: { skin: 'sunny', policy: 'USER_CHOICE', tabBarFollowSkin: false },
+      }),
+    })
+    const vm = wrapper.vm as unknown as { skinId: string; skinLocked: boolean }
+
+    expect(vm.skinLocked).toBe(false)
+    expect(vm.skinId).toBe('mint')
+    expect(wrapper.find('[data-test="settings-skin-card"]').exists()).toBe(true)
+    expect(wrapper.findAll('.v2-settings__skin-option')).toHaveLength(6)
     wrapper.unmount()
   })
 })

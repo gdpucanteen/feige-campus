@@ -82,4 +82,27 @@ class ReportListingVisibilityTest {
                 .as("重复举报不得让同一举报人被二次计入阈值口径")
                 .isOne();
     }
+
+    @Test
+    @DisplayName("私信举报必须引用举报人可访问的具体入站消息，且不接受会话或用户 ID")
+    void directMessageReportRequiresReportableMessageReference() {
+        PublicId messageId = SocialFixtures.id("d3");
+        var reporter = SocialFixtures.World.ctx(SocialFixtures.DM_RECEIVER,
+                com.feige.v2.contracts.tenant.ActorRole.STUDENT, SocialFixtures.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null, "dmrpt0001");
+
+        assertThatThrownBy(() -> world.reportService.file(reporter, messageId,
+                ReactionTargetType.DIRECT_MESSAGE, Report.Reason.HARASSMENT, null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThat(world.reports.rowsCount()).isZero();
+
+        world.reportableMessages.add(messageId);
+        var filed = world.reportService.file(reporter, messageId,
+                ReactionTargetType.DIRECT_MESSAGE, Report.Reason.HARASSMENT, "不当私信");
+        assertThat(filed.report().targetType()).isEqualTo(ReactionTargetType.DIRECT_MESSAGE);
+        assertThat(filed.report().targetId()).isEqualTo(messageId);
+        assertThat(world.reports.rowsCount()).isEqualTo(1);
+    }
 }

@@ -16,8 +16,8 @@ import com.feige.v2.kernel.id.PublicId;
  * @param policyVersion 变更时该校策略版本，消费者用它校验缓存 key 是否已换代
  */
 public record StudentVerificationChanged(
-        PublicId verificationId,
-        PublicId accountId,
+        String verificationId,
+        String accountId,
         long schoolId,
         VerificationStatus previousStatus,
         VerificationStatus status,
@@ -25,8 +25,8 @@ public record StudentVerificationChanged(
         long policyVersion) {
 
     public StudentVerificationChanged {
-        Objects.requireNonNull(verificationId, "verificationId");
-        Objects.requireNonNull(accountId, "accountId");
+        PublicId.parse(Objects.requireNonNull(verificationId, "verificationId"));
+        PublicId.parse(Objects.requireNonNull(accountId, "accountId"));
         Objects.requireNonNull(previousStatus, "previousStatus");
         Objects.requireNonNull(status, "status");
         Objects.requireNonNull(changedAt, "changedAt");

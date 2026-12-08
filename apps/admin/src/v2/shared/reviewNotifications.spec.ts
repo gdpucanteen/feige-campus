@@ -7,6 +7,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { subscribeReviewNotifications, type ReviewNotificationStatus } from './reviewNotifications'
 
+vi.mock('../api/client', () => ({
+  apiClient: { options: { clientVersion: '2.7.1' } },
+}))
+
 vi.mock('../api/session', () => ({
   createSessionTokenStore: () => ({ getAccessToken: () => 'tok-1' }),
 }))
@@ -44,6 +48,29 @@ afterEach(() => {
 })
 
 describe('subscribeReviewNotifications', () => {
+  it('握手携带共享客户端版本，通过版本门禁后才能收到审核推送', async () => {
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers)
+      if (headers.get('X-Client-Version') !== '2.7.1') return statusResponse(426)
+      return sseResponse([
+        'event: review-queue\ndata: {"type":"admin.review.queue","tenantId":"101","contentId":"version-gated"}\n\n',
+      ])
+    })
+    const onEvent = vi.fn()
+    const sub = subscribeReviewNotifications('http://localhost:8082', onEvent)
+    try {
+      await flush()
+      expect(onEvent).toHaveBeenCalledWith({
+        type: 'admin.review.queue', tenantId: '101', contentId: 'version-gated',
+      })
+      const headers = new Headers(fetchMock.mock.calls[0][1].headers)
+      expect(headers.get('Authorization')).toBe('Bearer tok-1')
+      expect(headers.get('Accept')).toBe('text/event-stream')
+    } finally {
+      sub.stop()
+    }
+  })
+
   it('SSE 帧解析：合法 review-queue 帧回调 onEvent，状态 open', async () => {
     fetchMock.mockResolvedValueOnce(sseResponse([
       'event: review-queue\ndata: {"type":"admin.review.queue","tenantId":"101","contentId":"c-1"}\n\n',
