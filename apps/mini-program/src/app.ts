@@ -492,6 +492,9 @@ if (process.env.TARO_ENV === 'h5') {
    * `growth/settings/feedback` 这类页没有大标题，返回栏补上标题，页面才有名字。
    */
   function markOwnTitle(): void {
+    // A delayed check can outlive its shell (or the H5 document during teardown).
+    // Detached shell callbacks must not inspect or update the replacement page.
+    if (typeof document === 'undefined' || !bar.isConnected) return
     const want = (document.title || '').trim()
     if (!want) return
     const path = location.hash.replace(/^#/, '').split('?')[0]

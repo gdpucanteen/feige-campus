@@ -136,6 +136,38 @@ afterEach(() => {
 })
 
 describe('app.ts H5 外壳 · 装配', () => {
+  it.each(['connected', 'detached', 'document-removed'] as const)('标题延迟判重遵守外壳生命周期：%s', async (reason) => {
+    vi.useFakeTimers()
+    const timeout = vi.spyOn(window, 'setTimeout')
+    try {
+      setHash('#/v2/pages/growth/index')
+      document.title = '成长记录'
+      await importApp()
+      const callbacks = timeout.mock.calls
+        .filter(([handler, delay]) => typeof handler === 'function' && (delay === 350 || delay === 1200))
+        .map(([handler]) => handler as () => void)
+      expect(callbacks.length).toBeGreaterThanOrEqual(2)
+      if (reason !== 'document-removed') {
+        if (reason === 'detached') document.getElementById('h5-page-chrome')?.remove()
+        const page = document.createElement('div')
+        page.className = 'taro_page taro_page_show'
+        page.innerHTML = '<h1 style="font-size: 20px">成长记录</h1>'
+        document.body.append(page)
+        document.body.classList.remove('h5-title-dup')
+        for (const callback of callbacks) callback()
+        expect(document.body.classList.contains('h5-title-dup')).toBe(reason === 'connected')
+      } else {
+        vi.stubGlobal('document', undefined)
+        for (const callback of callbacks) expect(() => callback()).not.toThrow()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      vi.clearAllTimers()
+      timeout.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('返回栏：id/返回键 aria-label/箭头图标类；侧栏与底栏按默认五槽装配', async () => {
     await importApp()
     const bar = document.getElementById('h5-page-chrome')

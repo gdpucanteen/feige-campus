@@ -1,0 +1,29 @@
+H5 标题延迟回调生命周期修复
+日期：2026-12-08（Asia/Shanghai）
+基线：3e4cb3dda3f2e693e9e48214c6e3f739108a6114
+云端运行：https://github.com/gdpucanteen/feige-campus/actions/runs/48060646464
+
+发现与修复
+- 该轮代码门禁、后端单测与监控检查通过；前端作业失败在 Mini 测试的四次未捕获异常：
+  ReferenceError: document is not defined，Timeout.markOwnTitle，app.ts:495。
+- H5 外壳在路由变化后安排350/1200ms标题判重；回调可能晚于外壳移除或document销毁。
+- markOwnTitle 增加 document 存在与所属 bar.isConnected 校验；失效闭包不再读写替换页面。
+  正常已挂载外壳的标题判重流程保持不变。没有关闭异常检查或忽略Vitest错误。
+
+回归与验证
+- 新增真实回调的参数化回归：外壳连接、外壳移除、document销毁。
+  外壳连接时仍须设置 h5-title-dup；外壳移除后不得改新页面；document不存在不得抛异常。
+- RED：旧实现的 detached/document-removed 两例均失败，分别误改 body 与读取 undefined.title。
+- GREEN：三份 app/H5/use-page-title 专项通过；最终全量 Mini 232 files / 3166 tests 全通过，
+  0 unhandled errors，覆盖率：statements84.54%、branches78.14%、functions78.47%、lines88.14%。
+- vue-tsc --noEmit、两文件ESLint、git diff --check均退出0。
+- H5 build退出0；Webpack仍有两个既有体积建议，入口app为1.06MiB，不把构建成功解释为容量达标。
+- 独立只读复审通过，包含新增connected正向对照。
+
+验证环境边界
+- 在独立git worktree验证；复用本机已安装依赖，新一轮GitHub干净安装结果另行等待。
+- 全量首跑发现Windows checkout CRLF使既有i18n测试误认pull-refresh-gesture.ts行尾中文注释。
+  仅在隔离目录将该文件还原为HEAD原始LF字节，与Linux检出一致；无业务差异，不纳入提交。
+- 此修复令失效回调安全退出，没有增加H5外壳完整dispose API，也没有宣称取消了所有延迟任务。
+- 真实微信设备、staging/production与外部支付通知本轮未验证。
+- 原始RED/GREEN、全量测试、构建日志存于本地feige-campus-recovery-20261208/github-ci/。
