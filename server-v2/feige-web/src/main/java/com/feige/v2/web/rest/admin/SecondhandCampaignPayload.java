@@ -25,12 +25,13 @@ public record SecondhandCampaignPayload(
         @NotNull @Size(max = 20) List<@NotBlank String> categoryCodes,
         @NotNull ItemKind itemKind,
         @NotNull @Size(max = 30) List<@NotBlank String> listingIds,
-        SubsidyPayload subsidy) {
+        SubsidyPayload subsidy,
+        String campusId) {
 
     public SecondhandCampaignPayload(String key, String title, Position position, Boolean enabled,
             Instant startsAt, Instant endsAt, List<String> categoryCodes, ItemKind itemKind,
             List<String> listingIds) {
-        this(key, title, position, enabled, startsAt, endsAt, categoryCodes, itemKind, listingIds, null);
+        this(key, title, position, enabled, startsAt, endsAt, categoryCodes, itemKind, listingIds, null, null);
     }
 
     Campaign toDomain() {
@@ -38,14 +39,19 @@ public record SecondhandCampaignPayload(
             if (!PublicId.isValid(value)) throw ErrorCode.VALIDATION_FAILED.of("精选商品 ID 必须为合法资源 ID");
             return PublicId.parse(value);
         }).toList();
+        if (campusId != null && !PublicId.isValid(campusId)) {
+            throw ErrorCode.VALIDATION_FAILED.of("campusId 必须为合法校区 ID");
+        }
         return new Campaign(key, title, position, enabled, startsAt, endsAt, categoryCodes, itemKind, ids,
-                subsidy == null ? Subsidy.disabled() : subsidy.toDomain());
+                subsidy == null ? Subsidy.disabled() : subsidy.toDomain(),
+                campusId == null ? null : PublicId.parse(campusId));
     }
 
     static SecondhandCampaignPayload of(Campaign campaign) {
         return new SecondhandCampaignPayload(campaign.key(), campaign.title(), campaign.position(), campaign.enabled(),
                 campaign.startsAt(), campaign.endsAt(), campaign.categoryCodes(), campaign.itemKind(),
-                campaign.listingIds().stream().map(PublicId::value).toList(), SubsidyPayload.of(campaign.subsidy()));
+                campaign.listingIds().stream().map(PublicId::value).toList(), SubsidyPayload.of(campaign.subsidy()),
+                campaign.campusId() == null ? null : campaign.campusId().value());
     }
 
     public record SubsidyPayload(String currency, Boolean enabled, Long totalBudgetMinor, DiscountType discountType,

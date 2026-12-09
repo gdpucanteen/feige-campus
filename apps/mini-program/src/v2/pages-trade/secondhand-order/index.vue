@@ -83,6 +83,19 @@
             >{{ preset }}</text>
           </view>
         </scroll-view>
+        <scroll-view v-if="campusOptions.length" class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
+          <view class="v2-sh-order__quick-track">
+            <text class="v2-sh-order__quick-chip" data-test="market-campus-all"
+              :class="{ 'v2-sh-order__quick-chip--active': !filterCampus }" @tap="setCampusFilter('')">
+              {{ t('mini.secondhandOrder.allCampuses') }}
+            </text>
+            <text v-for="campus in campusOptions" :key="campus.id" class="v2-sh-order__quick-chip"
+              :data-test="'market-campus-' + campus.id"
+              :class="{ 'v2-sh-order__quick-chip--active': filterCampus === campus.id }" @tap="setCampusFilter(campus.id)">
+              {{ campus.name }}
+            </text>
+          </view>
+        </scroll-view>
         <scroll-view class="v2-sh-order__quick" scroll-x :show-scrollbar="false">
           <view class="v2-sh-order__quick-track">
             <text
@@ -456,7 +469,7 @@
             <text v-if="shipmentDeadlineTextOf(order.shipmentDeadlineAt, t, formatDateTime)" class="v2-sh-order__hint">{{ shipmentDeadlineTextOf(order.shipmentDeadlineAt, t, formatDateTime) }}</text>
             <view class="v2-sh-order__row">
               <text
-                v-for="mode in DELIVERY_MODES"
+                v-for="mode in deliveryModesFor(order)"
                 :key="mode.value"
                 class="v2-sh-order__option"
                 :class="{ 'v2-sh-order__option--active': shipFormOf(order.id).mode === mode.value }"
@@ -583,6 +596,11 @@
             </view>
           </view>
           <text v-if="feedbackOrderId === order.id" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
+          <button v-if="feedbackOrderId === order.id && paymentSupportReason" class="v2-sh-order__ghost"
+                  :data-test="`${paymentSupportReason}-failure-support`"
+                  @tap="openSupportTicket('SECONDHAND_ORDER', order.id, 'PAYMENT')">
+            {{ paymentSupportReason === 'payment' ? t('mini.secondhandOrder.paymentFailureSupport') : t('mini.secondhandOrder.refundFailureSupport') }}
+          </button>
         </view>
         <view v-if="ordersError" class="v2-sh-order__more v2-sh-order__more--error" @tap="loadMoreOrders">{{ ordersError }} {{ t('mini.tpl.tap-to-retry') }}</view>
         <view v-else-if="ordersMore" class="v2-sh-order__more" @tap="loadMoreOrders">
@@ -705,6 +723,7 @@
               </view>
             </view>
             <!-- 交易地点（V76）：卖家声明的当面交易参考点，未声明缺席 -->
+            <text v-if="viewingCampusName" class="v2-sh-order__trade-location">{{ viewingCampusName }}</text>
             <text v-if="viewingListing.tradeLocation" class="v2-sh-order__trade-location">{{ t('mini.tpl.trade-location') }}{{ viewingListing.tradeLocation }}{{ t('mini.tpl.trade-location-note-suffix') }}</text>
 
             <!-- 卖家卡：统一身份、认证标识与完成卖单数。 -->
@@ -771,6 +790,7 @@
             </view>
             <!-- P0-1 修复（2026-11-06）：状态条只认有效态（PENDING/ACCEPTED）——此前对一切非
                  PENDING 状态渲染"报价已通过"，取消/拒绝/过期被显示成已通过，向买家展示假事实 -->
+            <text v-if="staleOffer" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.offerListingChanged') }}</text>
             <view v-if="hasActiveOffer && !isFreeGiftListing" class="v2-sh-order__offer-status">
               <text v-if="myOffer?.state === 'PENDING'" class="v2-sh-order__offer-status-text">
                 {{ t('mini.secondhandV2.offerPending', { amount: priceText(myOffer?.amountMinor ?? 0) }) }}
@@ -899,8 +919,9 @@
                   <text class="v2-sh-order__received-amount">¥{{ priceText(offer.amountMinor) }}</text>
                   <text v-if="offer.message" class="v2-sh-order__meta">{{ offer.message }}</text>
                 </view>
+                <text v-if="!matchesOfferVersion(offer, viewingListing)" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.offerListingChanged') }}</text>
                 <view class="v2-sh-order__received-actions">
-                  <button class="v2-sh-order__received-accept" :disabled="offerActionBusyId === offer.id" @tap="acceptOfferAction(offer)">{{ t('mini.secondhandV2.offerAccept') }}</button>
+                  <button v-if="matchesOfferVersion(offer, viewingListing)" class="v2-sh-order__received-accept" :disabled="offerActionBusyId === offer.id" @tap="acceptOfferAction(offer)">{{ t('mini.secondhandV2.offerAccept') }}</button>
                   <button class="v2-sh-order__received-reject" :disabled="offerActionBusyId === offer.id" @tap="rejectOfferAction(offer)">{{ t('mini.secondhandV2.offerReject') }}</button>
                 </view>
               </view>
@@ -1192,7 +1213,7 @@
           <text v-if="activeOrder.freeGift" class="v2-sh-order__hint">{{ t('mini.secondhandV2.giftWaitingSeller') }}</text>
           <view class="v2-sh-order__row">
             <text
-              v-for="mode in DELIVERY_MODES"
+              v-for="mode in deliveryModesFor(activeOrder)"
               :key="mode.value"
               class="v2-sh-order__option"
               :class="{ 'v2-sh-order__option--active': shipFormOf(activeOrder.id).mode === mode.value }"
@@ -1418,6 +1439,11 @@
 
       <view v-if="view === 'listing' && !listingParam" class="v2-sh-order__more" @tap="backToTabs">{{ t('mini.tpl.back-to-list') }}</view>
       <text v-if="feedbackOrderId === (activeOrder?.id ?? 'create')" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
+      <button v-if="activeOrder && feedbackOrderId === activeOrder.id && paymentSupportReason" class="v2-sh-order__ghost"
+              :data-test="`${paymentSupportReason}-failure-support`"
+              @tap="openSupportTicket('SECONDHAND_ORDER', activeOrder.id, 'PAYMENT')">
+        {{ paymentSupportReason === 'payment' ? t('mini.secondhandOrder.paymentFailureSupport') : t('mini.secondhandOrder.refundFailureSupport') }}
+      </button>
     </view>
 
     <!-- 闲鱼式中央发布按钮：列表浏览态常驻，直达发布页 -->
@@ -1446,8 +1472,18 @@
     <!-- 举报商品向导（#12）：原因分类 → 确认+补充说明 → 提交。
          提交端点已接线（POST /secondhand/listings/{id}/reports，举报领域 LISTING 目标同口径）。 -->
     <FeigeBottomSheet :visible="offerSheetOpen" :title="t('mini.tpl.make-offer')" @close="offerSheetOpen = false">
-      <view class="v2-sh-order__offer-form">
-        <text class="v2-sh-order__meta">{{ t('mini.secondhandV2.offerFormHint', { price: priceText(viewingListing?.priceAmountMinor ?? 0) }) }}</text>
+      <view v-if="offerReviewListing" class="v2-sh-order__offer-form">
+        <text class="v2-sh-order__meta">{{ CONDITION_LABELS[offerReviewListing.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
+        <text class="v2-sh-order__desc-text">{{ offerReviewListing.description || t('mini.secondhandOrder.noListingDescription') }}</text>
+        <ListingDisclosure :disclosure="offerReviewListing.disclosure" />
+        <view v-if="previousCheckoutListing && previousCheckoutListing.id === offerReviewListing.id">
+          <text class="v2-sh-order__meta">{{ t('mini.secondhandOrder.previousListingInformation') }}</text>
+          <text class="v2-sh-order__meta">{{ CONDITION_LABELS[previousCheckoutListing.conditionLevel ?? ''] ?? t('mini.common.unknownCondition') }}</text>
+          <text class="v2-sh-order__desc-text">{{ previousCheckoutListing.description || t('mini.secondhandOrder.noListingDescription') }}</text>
+          <text v-if="listingImagesChanged(previousCheckoutListing, offerReviewListing)" class="v2-sh-order__meta">{{ t('mini.secondhandOrder.checkoutImagesChanged') }}</text>
+          <ListingDisclosure v-if="listingDisclosureChanged(previousCheckoutListing, offerReviewListing)" :disclosure="previousCheckoutListing.disclosure" />
+        </view>
+        <text class="v2-sh-order__meta">{{ t('mini.secondhandV2.offerFormHint', { price: priceText(offerReviewListing.priceAmountMinor) }) }}</text>
         <input v-model="offerAmountYuan" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__input" type="digit"
                :placeholder="t('mini.secondhandV2.offerAmountPlaceholder')" />
         <textarea v-model="offerMessage" placeholder-class="feige-ph" cursor-spacing="20" class="v2-sh-order__report-detail" maxlength="200"
@@ -1540,6 +1576,7 @@ import {
   getWantState,
   listListingComments,
   listListings,
+  listSecondhandCampuses,
   listMyListings,
   markSecondhandListingSoldOffline,
   listSecondhandOrders,
@@ -1569,7 +1606,7 @@ import {
   getSellerFollowState,
 } from '../../services/api/trade'
 import type { AddressBookEntry, PaymentOrder, SecondhandListing, SecondhandListingAppeal, SecondhandListingComment, SecondhandOffer, SecondhandOrder, SecondhandOrderTimelineEntry, SecondhandSellerSummary, SecondhandTransactionRating, SecondhandWantState, SecondhandSort } from '../../services/api/trade'
-import type { MyListingState, SecondhandOrderAgreementTerm, SecondhandOrderTermsResponse, SecondhandRestockSubscription } from '../../services/api/trade'
+import type { MyListingState, SecondhandCampus, SecondhandOrderAgreementTerm, SecondhandOrderTermsResponse, SecondhandRestockSubscription } from '../../services/api/trade'
 import type { SecondhandPriceDropSubscription } from '../../services/api/trade'
 import { currentIdentityGeneration, onTokensLifecycle } from '../../services/api/client'
 import { agreementImageSources } from '../../shared/agreement-image'
@@ -1674,6 +1711,12 @@ const DELIVERY_MODES = [
   // 服务端有闸门：本单上没有已收款的跑腿单时这一档会被 409 拒绝，前端不预判、只如实报错。
   { value: 'ERRAND', get label() { return deliveryModeLabel('ERRAND') } },
 ] as const
+const FREE_GIFT_DELIVERY_MODES = DELIVERY_MODES.filter(mode =>
+  mode.value === 'CAMPUS_PICKUP' || mode.value === 'IN_PERSON',
+)
+function deliveryModesFor(order: SecondhandOrder): typeof DELIVERY_MODES | typeof FREE_GIFT_DELIVERY_MODES {
+  return order.freeGift ? FREE_GIFT_DELIVERY_MODES : DELIVERY_MODES
+}
 
 const CLAIM_TYPES = [
   { value: 'REFUND_FOR_ME', label: t('mini.tpl.refund-to-me') },
@@ -1716,6 +1759,7 @@ const errorKind = ref<PageErrorKind>('error')
 const feedback = ref('')
 const actionOk = ref(false)
 const feedbackOrderId = ref('')
+const paymentSupportReason = ref<'payment' | 'refund' | null>(null)
 
 const view = ref<'tabs' | 'listing'>('tabs')
 const activeTab = ref<TabKey>('DISCOVER')
@@ -2013,6 +2057,7 @@ const remark = ref('')
 const myOffer = ref<SecondhandOffer | null>(null)
 const receivedOffers = ref<SecondhandOffer[]>([])
 const offerSheetOpen = ref(false)
+const offerReviewListing = ref<SecondhandListing | null>(null)
 const offerAmountYuan = ref('')
 const offerMessage = ref('')
 const offerSubmitting = ref(false)
@@ -2020,7 +2065,13 @@ const offerSubmitting = ref(false)
 const offerActionBusyId = ref('')
 // 删评论在途闸：确认弹窗后响应返回前连点只发一次 deleteListingComment，避免并发重复删除
 const commentDeletingId = ref('')
-const acceptedOffer = computed(() => myOffer.value?.state === 'ACCEPTED' ? myOffer.value : null)
+function matchesOfferVersion(offer: SecondhandOffer, listing: SecondhandListing | null): boolean {
+  return !!listing && offer.listingId === listing.id && offer.listingVersion != null
+    && offer.listingVersion === listing.version
+}
+
+const staleOffer = computed(() => !!myOffer.value && !matchesOfferVersion(myOffer.value, viewingListing.value))
+const acceptedOffer = computed(() => !staleOffer.value && myOffer.value?.state === 'ACCEPTED' ? myOffer.value : null)
 
 watch(() => acceptedOffer.value?.expiresAt, (until, _, onCleanup) => {
   if (!until) return
@@ -2041,12 +2092,14 @@ const effectiveOrderCurrency = computed(() => acceptedOffer.value?.currency
  * 取消/拒绝/过期不属于有效还价，不再渲染也不挡再报价入口。
  */
 const hasActiveOffer = computed(() =>
-  myOffer.value !== null
+  myOffer.value !== null && !staleOffer.value
   && (myOffer.value.state === 'PENDING' || myOffer.value.state === 'ACCEPTED'))
 
 let listingOffersGeneration = 0
 watch(restockIdentity, () => {
   listingOffersGeneration++
+  offerSheetOpen.value = false
+  offerReviewListing.value = null
   myOffer.value = null
   receivedOffers.value = []
   if (viewingListing.value && !activeOrder.value) void loadListingOffers(viewingListing.value)
@@ -2079,7 +2132,8 @@ async function loadListingOffers(listing: SecondhandListing): Promise<void> {
 
 function openOfferSheet(): void {
   if (isFreeGiftListing.value) return
-  if (!viewingListing.value || myOffer.value) return
+  if (!viewingListing.value || hasActiveOffer.value) return
+  offerReviewListing.value = viewingListing.value
   offerAmountYuan.value = ''
   offerMessage.value = ''
   offerSheetOpen.value = true
@@ -2092,9 +2146,23 @@ function offerMinorFromInput(): number {
   return Number(parts[0]) * 100 + Number((parts[1] ?? '').padEnd(2, '0'))
 }
 
+async function refreshOfferDisclosure(listing: SecondhandListing, identity: number): Promise<void> {
+  const message = t('mini.secondhandOrder.offerListingChanged')
+  await refreshCheckoutAfterPriceChange(listing, identity, message)
+  if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+  offerSheetOpen.value = false
+  offerReviewListing.value = null
+  feigeToast(message)
+}
+
 async function submitOffer(): Promise<void> {
-  const listing = viewingListing.value
-  if (!listing || offerSubmitting.value) return
+  const listing = offerReviewListing.value
+  if (!offerSheetOpen.value || !listing || viewingListing.value?.id !== listing.id || offerSubmitting.value) return
+  const identity = currentIdentityGeneration()
+  if (listing.version == null || listing.version !== viewingListing.value.version) {
+    await refreshOfferDisclosure(listing, identity)
+    return
+  }
   const amountMinor = offerMinorFromInput()
   if (amountMinor <= 0 || amountMinor >= listing.priceAmountMinor) {
     feigeToast(t('mini.secondhandV2.offerAmountInvalid'))
@@ -2102,14 +2170,21 @@ async function submitOffer(): Promise<void> {
   }
   offerSubmitting.value = true
   try {
-    myOffer.value = await createSecondhandOffer(listing.id, {
-      amountMinor,
+    const submitted = await createSecondhandOffer(listing.id, {
+      listingVersion: listing.version, amountMinor,
       currency: listing.currency,
       ...(offerMessage.value.trim() ? { message: offerMessage.value.trim() } : {}),
     })
+    if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+    myOffer.value = submitted
     offerSheetOpen.value = false
     feigeToast(t('mini.secondhandV2.offerSubmitted'))
   } catch (cause) {
+    if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+    if (cause instanceof V2ApiError && cause.code === 'OPTIMISTIC_LOCK_CONFLICT') {
+      await refreshOfferDisclosure(listing, identity)
+      return
+    }
     feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerSubmitFailed')))
   } finally {
     offerSubmitting.value = false
@@ -2135,13 +2210,21 @@ async function cancelMyOffer(): Promise<void> {
 }
 
 async function acceptOfferAction(offer: SecondhandOffer): Promise<void> {
-  if (offerActionBusyId.value) return
+  const listing = viewingListing.value
+  if (offerActionBusyId.value || !listing || !matchesOfferVersion(offer, listing)) return
+  const identity = currentIdentityGeneration()
   offerActionBusyId.value = offer.id
   try {
     const accepted = await acceptSecondhandOffer(offer.id)
+    if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
     receivedOffers.value = receivedOffers.value.filter((item) => item.id !== accepted.id)
     feigeToast(t('mini.secondhandV2.offerAcceptedToast'))
   } catch (cause) {
+    if (identity !== currentIdentityGeneration() || viewingListing.value?.id !== listing.id) return
+    if (cause instanceof V2ApiError && cause.code === 'OPTIMISTIC_LOCK_CONFLICT') {
+      await refreshOfferDisclosure(listing, identity)
+      return
+    }
     feigeToast(errorTextOf(cause, t('mini.secondhandV2.offerActionFailed')))
   } finally {
     offerActionBusyId.value = ''
@@ -2873,6 +2956,46 @@ const CONDITION_FILTERS = [
 ] as const
 
 const filterCategory = ref('')
+const filterCampus = ref('')
+const campusOptions = ref<SecondhandCampus[]>([])
+const viewingCampusName = computed(() => campusOptions.value.find((campus) => campus.id === viewingListing.value?.campusId)?.name ?? '')
+let campusDirectoryGeneration = 0
+onUnmounted(() => { campusDirectoryGeneration++ })
+
+async function refreshMarketCampuses(): Promise<void> {
+  const request = ++campusDirectoryGeneration
+  const identity = currentIdentityGeneration()
+  try {
+    const directory = await listSecondhandCampuses()
+    if (request !== campusDirectoryGeneration || identity !== currentIdentityGeneration()) return
+    campusOptions.value = directory.campuses
+    if (filterCampus.value && !directory.campuses.some((campus) => campus.id === filterCampus.value)) {
+      filterCampus.value = ''
+      if (view.value === 'tabs' && activeTab.value === 'DISCOVER') void searchListings()
+    }
+  } catch {
+    // An optional filter does not interrupt scrolling an already loaded market.
+  }
+}
+
+watch(restockIdentity, () => {
+  campusDirectoryGeneration++
+  campusOptions.value = []
+  filterCampus.value = ''
+  if (view.value === 'tabs' && activeTab.value === 'DISCOVER') {
+    listings.value = []
+    listingsCursor.value = null
+    listingsMore.value = false
+    void refreshMarketCampuses()
+    void searchListings()
+  }
+})
+
+function setCampusFilter(campusId: string): void {
+  if (filterCampus.value === campusId) return
+  filterCampus.value = campusId
+  void searchListings()
+}
 const filterCondition = ref('')
 const filterMinPrice = ref('')
 const filterMaxPrice = ref('')
@@ -3093,7 +3216,7 @@ async function handleApproveRefund(order: SecondhandOrder): Promise<void> {
     replaceOrder(await approveSecondhandRefund(order.id))
     setCardFeedback(order.id, true, t('mini.secondhandOrder.refundApproved'))
   } catch (cause) {
-    setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.refundApproveFailed')))
+    setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.refundApproveFailed')), 'refund')
   } finally {
     pendingOrderId.value = ''
   }
@@ -3121,7 +3244,7 @@ async function handleRejectRefund(order: SecondhandOrder): Promise<void> {
     rejectForms[order.id] = { reason: '' }
     setCardFeedback(order.id, true, t('mini.secondhandOrder.refundRejected'))
   } catch (cause) {
-    setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.refundRejectFailed')))
+    setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.refundRejectFailed')), 'refund')
   } finally {
     pendingOrderId.value = ''
   }
@@ -3140,7 +3263,7 @@ async function handleWithdrawRefund(order: SecondhandOrder): Promise<void> {
     replaceOrder(await withdrawSecondhandRefund(order.id))
     setCardFeedback(order.id, true, t('mini.secondhandOrder.refundWithdrawn'))
   } catch (cause) {
-    setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.refundWithdrawFailed')))
+    setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.refundWithdrawFailed')), 'refund')
   } finally {
     pendingOrderId.value = ''
   }
@@ -3527,8 +3650,9 @@ async function openOrderListing(order: SecondhandOrder): Promise<void> {
   }
 }
 
-function openSupportTicket(type: 'SECONDHAND_LISTING' | 'SECONDHAND_ORDER', id: string): void {
-  void Taro.navigateTo({ url: `/v2/pages/feedback/index?sourceType=${type}&sourceId=${encodeURIComponent(id)}&__lc=native` })
+function openSupportTicket(type: 'SECONDHAND_LISTING' | 'SECONDHAND_ORDER', id: string, category?: 'PAYMENT'): void {
+  const categoryParam = category ? `&category=${category}` : ''
+  void Taro.navigateTo({ url: `/v2/pages/feedback/index?sourceType=${type}&sourceId=${encodeURIComponent(id)}${categoryParam}&__lc=native` })
 }
 
 async function copyOrderNo(order: SecondhandOrder): Promise<void> {
@@ -3645,10 +3769,11 @@ async function contactListingSeller(): Promise<void> {
   }
 }
 
-function setCardFeedback(orderId: string, ok: boolean, text: string): void {
+function setCardFeedback(orderId: string, ok: boolean, text: string, supportReason: 'payment' | 'refund' | null = null): void {
   actionOk.value = ok
   feedback.value = text
   feedbackOrderId.value = orderId
+  paymentSupportReason.value = supportReason
 }
 
 // ---------- P2-1 关注卖家 / P2-6 我想要 ----------
@@ -3739,7 +3864,7 @@ function discoverQuery(): Parameters<typeof listListings>[0] {
   const trimmed = keyword.value.trim()
   const minMinor = priceFilterMinorOf(filterMinPrice.value)
   const maxMinor = priceFilterMinorOf(filterMaxPrice.value)
-  const home = sortMode.value === 'HOME' && !trimmed && !filterCategory.value && !filterCondition.value
+  const home = sortMode.value === 'HOME' && !trimmed && !filterCategory.value && !filterCondition.value && !filterCampus.value
     && minMinor === null && maxMinor === null
   return {
     limit: PAGE_LIMIT,
@@ -3747,6 +3872,7 @@ function discoverQuery(): Parameters<typeof listListings>[0] {
     ...(home ? { home: true } : {}),
     ...(trimmed ? { keyword: trimmed } : {}),
     ...(filterCategory.value ? { category: filterCategory.value } : {}),
+    ...(filterCampus.value ? { campusId: filterCampus.value } : {}),
     ...(filterCondition.value ? { conditionLevel: filterCondition.value as SecondhandListing['conditionLevel'] } : {}),
     ...(minMinor !== null && !Number.isNaN(minMinor) ? { minPriceMinor: minMinor } : {}),
     ...(maxMinor !== null && !Number.isNaN(maxMinor) ? { maxPriceMinor: maxMinor } : {}),
@@ -4586,7 +4712,7 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
       // 对用户没有信息量还暴露英文内部串：一律落统一的"已取消或支付失败"文案。
       setCardFeedback(order.id, false, t('mini.secondhandOrder.payIncomplete', {
         reason: t('mini.tpl.cancelled-by-user-or-payment-channel-failure'),
-      }))
+      }), 'payment')
     } else {
       const status = intent?.status ?? 'PAYING'
       const channel = intent?.channel ?? 'WECHAT'
@@ -4607,9 +4733,9 @@ async function handlePay(order: SecondhandOrder): Promise<void> {
   } catch (cause) {
     if (generation !== currentIdentityGeneration()) return
     if (cause instanceof V2ApiError && (cause.code === 'CAPABILITY_NOT_CONFIGURED' || cause.httpStatus === 503)) {
-      setCardFeedback(order.id, false, cause.envelope && cause.message ? t('mini.secondhandOrder.payChannelReason', { reason: cause.message }) : t('mini.tpl.payment-channel-unavailable-cannot-pay-now'))
+      setCardFeedback(order.id, false, cause.envelope && cause.message ? t('mini.secondhandOrder.payChannelReason', { reason: cause.message }) : t('mini.tpl.payment-channel-unavailable-cannot-pay-now'), 'payment')
     } else {
-      setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.payFailed')))
+      setCardFeedback(order.id, false, errorTextOf(cause, t('mini.secondhandOrder.payFailed')), 'payment')
     }
   } finally {
     pendingOrderId.value = ''
@@ -4690,7 +4816,7 @@ async function handleRefund(order: SecondhandOrder): Promise<void> {
       ? t('mini.tpl.refund-already-settled-cannot-reapply')
       : cause instanceof V2ApiError && cause.code === 'TRADE_ALREADY_SHIPPED'
         ? t('mini.tpl.order-shipped-request-a-refund-via-arbitration')
-        : errorTextOf(cause, t('mini.tpl.failed-to-request-refund-try-again-later')))
+        : errorTextOf(cause, t('mini.tpl.failed-to-request-refund-try-again-later')), 'refund')
   } finally {
     pendingOrderId.value = ''
   }
@@ -5081,6 +5207,7 @@ defineExpose({
 
 onMounted(() => {
   void recoverPayment()
+  void refreshMarketCampuses()
   void load()
 })
 
@@ -5105,6 +5232,7 @@ Taro.useDidShow(() => {
 })
 
 Taro.usePullDownRefresh(() => {
+  if (view.value === 'tabs' && activeTab.value === 'DISCOVER') void refreshMarketCampuses()
   void load().finally(() => {
     void Taro.stopPullDownRefresh()
   })

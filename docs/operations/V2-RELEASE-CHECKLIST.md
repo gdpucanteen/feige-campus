@@ -308,7 +308,7 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 | `feige.v2.identity.captcha-required`（V71） | `true` | 登录图形验证码闸。**生产/staging 保持缺省 true**；置 false 的唯一合法场景是集成测试台架（`V2EndToEndFixture`，台架读不出图里的码）。误关的后果：登录接口对自动脚本裸奔（仍有限流兜底，但少了人机判定） |
 | **（V71 密保找回）** | — | 不是开关而是流程：V71 三张表（`auth_captcha`/`account_security_question`/`auth_reset_challenge`）上线后，用户先在「账号安全 → 密保问题」登记 2-3 题，之后才能自助重置。**未登记密保的账号走找回会得到 409**（显式引导找管理员，不是故障）。管理员代重置仍走 `POST /admin/users#RESET_CREDENTIAL` |
 | **（V72 细粒度 RBAC）** | — | 上线即生效：内置角色权限集固定（`SCHOOL_ADMIN`/`PLATFORM_ADMIN` 全量、`MODERATOR` 论坛 4 键、`FINANCE_OPERATOR` 3 键）；自定义角色由各校管理员在「角色与权限」页自建。切换前决策：是否为既有管理账号指派自定义角色（不指派 = 维持内置全量，无行为变化）。权限变更服务端 ≤30s 生效（缓存），前端菜单刷新页面后更新；越权尝试看 `operation_audit` 的 `identity.permission.denied` DENY 行 |
-| **（没有这个开关）** 学生认证材料存储 | — | 自助认证不是"开关没开"：`VerificationEvidencePort` 装配里唯一的实现是拒绝式类（`V2IdentityConfiguration#verificationEvidencePort`），两条自助方式都要求上传材料 → `POST /api/v2/verifications` 恒 503、审核队列恒空、**现网没有任何账号能成为 `VERIFIED`**，`VERIFIED_ONLY`/`VERIFIED_SAME_SCHOOL` 等价关闭。要开放它缺的是真实适配器（`@Primary`）+ 桶与 ACL，不是配置项（实测见运维手册 §1.7） |
+| 学生认证材料存储 `feige.v2.storage.enabled` | `false` | 启用且接入 S3 兼容存储时使用 `S3VerificationEvidenceAdapter`，支持预签名上传、封存及授权读取。关闭时材料操作返回 503。启用学生认证准入前，在目标学校验证桶权限、上传、审核、访问撤销和材料清理。 |
 | 管理员二次因子 | 无密钥可配 | 高风险动作未绑定 TOTP 即 403 `AUTH_MFA_REQUIRED`。切换前逐个确认待用的管理账号已完成 `mfa/enroll → mfa/verify`，否则上线第一天所有审核/封禁/策略动作全红 |
 
 ## 7. 网关与客户端

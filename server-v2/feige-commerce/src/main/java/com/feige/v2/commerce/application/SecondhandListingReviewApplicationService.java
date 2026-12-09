@@ -190,7 +190,7 @@ public class SecondhandListingReviewApplicationService {
                 || listing.mediaIds().isEmpty() || listing.price().isZero()) return null;
         var config = policy.settings(admin.tenantId()).moderation().photoReview();
         var rule = photoReviewRule(config, listing.category());
-        if (!rule.enabled()) return null;
+        if (!rule.enabled() || rule.excludesTitle(listing.title())) return null;
         Instant now = time.now();
         var sample = listings.sampleSellerPhotos(admin.tenantId(), listing.sellerId(), listing.listingId(),
                 listing.category(), listing.mediaIds(), now.minus(rule.windowHours(), ChronoUnit.HOURS),
@@ -201,6 +201,7 @@ public class SecondhandListingReviewApplicationService {
         List<DuplicatePhotoMatch> previews = new ArrayList<>();
         if (!current.isEmpty()) {
             for (var candidate : sample.candidates()) {
+                if (rule.excludesTitle(candidate.title())) continue;
                 var album = albumOf(candidate.mediaIds(), sample.verifiedDigests());
                 if (album.isEmpty()) {
                     unverified++;
@@ -212,8 +213,9 @@ public class SecondhandListingReviewApplicationService {
                 }
             }
         }
-        return new DuplicatePhotoReview(rule.windowHours(), rule.sampleLimit(),
-                sample.examinedCount(), sample.truncated(), !current.isEmpty(), unverified, matched, previews);
+        return new DuplicatePhotoReview(rule.windowHours(), rule.sampleLimit(), sample.examinedCount(),
+                sample.truncated(), !current.isEmpty(), unverified, matched,
+                matched >= rule.minimumMatches() ? previews : List.of());
     }
 
     private SecondhandPhotoReviewPolicy.Rule photoReviewRule(SecondhandPhotoReviewPolicy config, String category) {

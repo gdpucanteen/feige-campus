@@ -1,0 +1,36 @@
+V260 二手商品咨询校级限频本地验收
+记录时间 2026-12-05 10:04 CST / 02:04 UTC
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6，验证来源为未提交工作树候选。
+
+功能口径
+PC 二手设置中的 0 表示停用。首联上限 0～100 次，以买家账号和学校为键，按北京时间零点重置。
+买家主动发起的陌生请求在首条普通咨询成功发送时计数。会话打开、有效幂等重放、卖家回复、已有会话后续消息和通过归属校验的订单沟通不消耗首联额度。首次启用从新发送开始计数，停用期间的发送不扣额。
+催问间隔 0～86400 秒。同一商品会话中，卖家未回复时限制买家的再次发送；卖家回复可解除间隔。
+REST、WebSocket 和转发共用业务闸。两种拒绝均返回 RATE_LIMITED、对应 scope 与 retryAfterSeconds，HTTP 同时提供 Retry-After。小程序保留输入和发送键，四种语言均有提示。
+
+红灯与修复
+旧版本真 HTTP 保存新增运营字段得到 400，前端回归复现限频时草稿被清空。
+首联首次接线真库轮复现 MySQL 8.4 UPSERT 报错 Column 'used_count' in field list is ambiguous。限定旧值所属表后复跑原断言。
+
+专项真库
+候选 C:\Users\Admin\AppData\Local\Temp\feige-dm-first-contact-rerun-260\server-v2
+命令 mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandDmActionMatrixIT#schoolFirstContactLimitCountsOnlyTheFirstSuccessfulSendAcrossListings+schoolConsultationFollowUpCooldownSerializesNewSendsAndKeepsRetriesIdempotent -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+MySQL 8.4 / Redis 7.4，2 项，0 failures、0 errors、0 skipped，BUILD SUCCESS，10:03:02 CST。
+并发两个陌生商品会话只准一个首联。已拒请求保留空会话，非法引用不消耗额度或留下计数行，既有会话、关联订单沟通和另一买家仍可发送，换日释放额度。
+同一商品并发催问只落一条消息，成功请求同键回放相同消息。HTTP 与 WebSocket 拒绝返回剩余等待时间，其他商品独立，卖家回复和停用改变后续发送结果。旧 PC 请求省略催问字段会沿用当前值。
+对工作区的首联仓储、私信应用服务、错误对象、IT 源码和 V260/U260 逐一比对 SHA-256，六份相同。
+专项候选省略快照时正在并行修改的铺货和面交单测源文件各一份。专项 Maven 命令按所列方法运行，显式跳过模块覆盖率阈值。
+
+迁移
+候选 C:\Users\Admin\AppData\Local\Temp\feige-dm-first-contact-verified-260\server-v2
+V2MigrationRehearsalIT 2 项，0 failures、0 errors、0 skipped。测试类初始化时从空库执行 260 枚迁移，随后逆序执行全部回滚并重装，另逐表对账 schema_catalog 与 information_schema。两轮候选 V260/U260 内容相同。
+V260 SHA-256 3BAC1D2AEE8ABF1216D72799BEB75C13844371B8F9CFB81EADF558635EA384CC
+U260 SHA-256 DF2D3C62A4ACC1632524AAD6C95196EDEA3E3934445142CF428655F1A4454A31
+
+自动化
+同一专项候选的 DirectMessagePolicyTest 12 项、JooqDirectMessageRepositoryTest 14 项、JooqSecondhandGlobalSettingRepositoryTest 11 项、V2AdminSecondhandEndpointsTest 44 项、RateLimitDeclarationCoverageTest 4 项，共 85 项，0 failures、0 errors、0 skipped，BUILD SUCCESS。
+管理后台设置页 43/43，小程序聊天页 49/49，两端 type-check 退出码 0。
+V2-only、契约同步、schema catalog、260 对迁移和四语言 i18n 静态门禁通过。
+
+待验收
+目标环境多副本、容量、实际通知投递及真机体验待验证。学校级静默时段、降价和专题订阅、事务通知触达状态仍待独立闭环。

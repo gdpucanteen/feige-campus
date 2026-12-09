@@ -1,6 +1,8 @@
 package com.feige.v2.platform.operation;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -12,11 +14,15 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.platform.notification.NotificationFact;
 import com.feige.v2.platform.port.AdSlotRepository;
 import com.feige.v2.platform.port.AnnouncementRepository;
 import com.feige.v2.platform.port.ContentAccessGateway;
 import com.feige.v2.platform.port.DomainEventPublisher;
+import com.feige.v2.platform.port.FeedbackFollowUpRepository;
 import com.feige.v2.platform.port.FeedbackTicketRepository;
+import com.feige.v2.platform.port.NotificationFactGateway;
 import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.contracts.access.ViewerAccess;
 
@@ -33,6 +39,9 @@ import com.feige.v2.contracts.access.ViewerAccess;
 public final class OperationApplicationService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final String FEEDBACK_NOTICE_KIND = "SECONDHAND_FEEDBACK_UPDATE";
+    private static final String FEEDBACK_NOTICE_TARGET = "FEEDBACK_TICKET";
+    private static final String FEEDBACK_NOTICE_ROUTE = "/v2/pages/feedback/index?__lc=native";
 
     private final AnnouncementRepository announcements;
     private final AdSlotRepository adSlots;
@@ -41,6 +50,10 @@ public final class OperationApplicationService {
     private final OperationAuditGateway audit;
     private final DomainEventPublisher events;
     private final TimeProvider time;
+    private final UnitOfWork transactions;
+    private final NotificationFactGateway notificationFacts;
+    private final FeedbackFollowUpRepository followUps;
+    private final java.util.function.BiPredicate<Long, PublicId> eligibleFeedbackHandler;
 
     public OperationApplicationService(AnnouncementRepository announcements,
                                        AdSlotRepository adSlots,
@@ -48,7 +61,10 @@ public final class OperationApplicationService {
                                        ContentAccessGateway access,
                                        OperationAuditGateway audit,
                                        DomainEventPublisher events,
-                                       TimeProvider time) {
+                                       TimeProvider time, UnitOfWork transactions,
+                                       NotificationFactGateway notificationFacts,
+                                       FeedbackFollowUpRepository followUps,
+                                       java.util.function.BiPredicate<Long, PublicId> eligibleFeedbackHandler) {
         this.announcements = Objects.requireNonNull(announcements, "announcements");
         this.adSlots = Objects.requireNonNull(adSlots, "adSlots");
         this.feedback = Objects.requireNonNull(feedback, "feedback");
@@ -56,6 +72,10 @@ public final class OperationApplicationService {
         this.audit = Objects.requireNonNull(audit, "audit");
         this.events = Objects.requireNonNull(events, "events");
         this.time = Objects.requireNonNull(time, "time");
+        this.transactions = Objects.requireNonNull(transactions, "transactions");
+        this.notificationFacts = Objects.requireNonNull(notificationFacts, "notificationFacts");
+        this.followUps = Objects.requireNonNull(followUps, "followUps");
+        this.eligibleFeedbackHandler = Objects.requireNonNull(eligibleFeedbackHandler, "eligibleFeedbackHandler");
     }
 
     // ------------------------------------------------------------------ 公告
@@ -235,12 +255,20 @@ public final class OperationApplicationService {
      * （{@code uk_feedback_idem}），重放判定由唯一键仲裁而不是先读后写。
      */
     public FeedbackTicket submitFeedback(ActiveTenant tenant, String kind, String detail, String idempotencyKey) {
+        return submitFeedback(tenant, kind, detail, idempotencyKey, Duration.ZERO, Duration.ZERO);
+    }
+
+    FeedbackTicket submitFeedback(ActiveTenant tenant, String kind, String detail, String idempotencyKey,
+                                  Duration responseWindow, Duration resolutionWindow) {
         Objects.requireNonNull(tenant, "tenant");
         require(kind != null && !kind.isBlank(), ErrorCode.VALIDATION_FAILED, "反馈类型缺失");
         require(detail != null && !detail.isBlank(), ErrorCode.VALIDATION_FAILED, "反馈内容缺失");
         require(detail.length() <= 4000, ErrorCode.VALIDATION_FAILED, "反馈内容超过 4000 字符");
+        Instant createdAt = time.now().truncatedTo(ChronoUnit.MICROS);
+        Instant responseDeadline = responseWindow.isZero() ? null : createdAt.plus(responseWindow);
+        Instant resolutionDeadline = resolutionWindow.isZero() ? null : createdAt.plus(resolutionWindow);
         FeedbackTicket ticket = FeedbackTicket.open(PublicId.random(), tenant.tenantId(), tenant.actorId(),
-                kind.trim(), detail.trim(), null, time.now());
+                kind.trim(), detail.trim(), null, createdAt, responseDeadline, resolutionDeadline);
         return feedback.insertIdempotent(ticket, idempotencyKey == null || idempotencyKey.isBlank()
                 ? null : idempotencyKey).orElse(ticket);
     }
@@ -286,14 +314,23 @@ public final class OperationApplicationService {
      * 空白回复按"只受理"处理，不产生"回复了空字符串"的假事实。
      */
     public FeedbackTicket startHandlingFeedback(ActiveTenant tenant, PublicId id, String reply) {
-        requireAdmin(tenant, "受理反馈");
-        FeedbackTicket current = loadFeedback(tenant, id);
-        FeedbackTicket handling = current.startHandling(tenant.actorId(), time.now(), reply);
-        if (!feedback.update(handling, current.version())) {
-            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
-        }
-        audit(AdminAuditService.SensitiveAction.FEEDBACK_HANDLE, "feedback_ticket", tenant, handling.id(), current.state(), handling.state(), null);
-        return handling;
+        requireFeedbackStaff(tenant);
+        return transactions.inTransaction(() -> {
+            FeedbackTicket current = loadFeedback(tenant, id);
+            boolean linked = followUps.source(tenant.tenantId(), id).isPresent();
+            requireCurrentFeedbackHandler(tenant, current, linked);
+            Instant now = time.now();
+            FeedbackTicket handling = current.startHandling(tenant.actorId(), now, reply);
+            if (!feedback.update(handling, current.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
+            }
+            audit(AdminAuditService.SensitiveAction.FEEDBACK_HANDLE, "feedback_ticket", tenant, handling.id(),
+                    current.state(), handling.state(), null);
+            if (linked && handling.repliedAt() != null) {
+                notifySecondhandFeedback(handling, "REPLIED", "二手客服工单有新回复", now);
+            }
+            return handling;
+        });
     }
 
     public FeedbackTicket startHandlingFeedback(ActiveTenant tenant, PublicId id) {
@@ -306,15 +343,94 @@ public final class OperationApplicationService {
      * {@code feedback_ticket.outcome}，并原样进操作审计的 reason，用户侧读得回。
      */
     public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply, String outcome) {
-        requireAdmin(tenant, "结单反馈");
-        FeedbackTicket current = loadFeedback(tenant, id);
-        FeedbackTicket closed = current.close(tenant.actorId(), time.now(), reply, outcome);
-        if (!feedback.update(closed, current.version())) {
-            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
+        requireFeedbackStaff(tenant);
+        return transactions.inTransaction(() -> {
+            FeedbackTicket current = loadFeedback(tenant, id);
+            boolean linked = followUps.source(tenant.tenantId(), id).isPresent();
+            requireCurrentFeedbackHandler(tenant, current, linked);
+            Instant now = time.now();
+            FeedbackTicket closed = current.close(tenant.actorId(), now, reply, outcome);
+            if (!feedback.update(closed, current.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
+            }
+            audit(AdminAuditService.SensitiveAction.FEEDBACK_CLOSE, "feedback_ticket", tenant, closed.id(),
+                    current.state(), closed.state(), "结单结论 " + closed.outcome());
+            if (linked) notifySecondhandFeedback(closed, "CLOSED", "二手客服工单已结单", now);
+            return closed;
+        });
+    }
+
+    public enum FeedbackHandlingAction { ASSIGN, TAKE_OVER, ESCALATE }
+
+    public record FeedbackHandling(PublicId assigneeId, long version, boolean overdue) { }
+
+    public FeedbackHandling feedbackHandling(ActiveTenant actor, PublicId id) {
+        requireFeedbackStaff(actor);
+        FeedbackTicket ticket = linkedFeedback(actor, id);
+        return new FeedbackHandling(ticket.handlerId(), ticket.version(), ticket.overdueAt(time.now()));
+    }
+
+    public FeedbackHandling routeFeedback(ActiveTenant actor, PublicId id, FeedbackHandlingAction action,
+                                          PublicId assignee, long expectedVersion, String reason) {
+        requireFeedbackStaff(actor);
+        return transactions.inTransaction(() -> {
+            FeedbackTicket current = linkedFeedback(actor, id);
+            if (current.version() != expectedVersion || current.closed()) {
+                throw ErrorCode.CONFLICT.of("工单已经结案或有更新，请刷新详情");
+            }
+            Instant now = time.now();
+            if (action == FeedbackHandlingAction.ESCALATE && !current.overdueAt(now)) {
+                throw ErrorCode.CONFLICT.of("工单尚未达到响应或结案时限");
+            }
+            PublicId next = action == FeedbackHandlingAction.TAKE_OVER ? actor.actorId() : assignee;
+            if (next == null || !eligibleFeedbackHandler.test(actor.tenantId(), next)) {
+                throw ErrorCode.VALIDATION_FAILED.of("处理人必须是本校具有反馈工单权限的有效成员");
+            }
+            if (next.equals(current.handlerId())) {
+                throw ErrorCode.CONFLICT.of("该成员已是工单处理人");
+            }
+            FeedbackTicket updated = current.assignTo(next);
+            if (!feedback.update(updated, current.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
+            }
+            var auditAction = switch (action) {
+                case ASSIGN -> AdminAuditService.SensitiveAction.FEEDBACK_ASSIGN;
+                case TAKE_OVER -> AdminAuditService.SensitiveAction.FEEDBACK_TAKE_OVER;
+                case ESCALATE -> AdminAuditService.SensitiveAction.FEEDBACK_ESCALATE;
+            };
+            audit(auditAction, "feedback_ticket", actor, id,
+                    current.handlerId() == null ? null : current.handlerId().value(), next.value(), reason);
+            return new FeedbackHandling(next, updated.version(), updated.overdueAt(now));
+        });
+    }
+
+    private FeedbackTicket linkedFeedback(ActiveTenant actor, PublicId id) {
+        return feedback.findByIdInTenant(actor.tenantId(), id)
+                .filter(ticket -> ticket.accountId() != null && !"APPEAL".equals(ticket.kind()))
+                .filter(ticket -> followUps.source(actor.tenantId(), id).isPresent())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手客服工单不存在"));
+    }
+
+    void requireFeedbackStaff(ActiveTenant actor) {
+        if (!actor.isAdmin() && !eligibleFeedbackHandler.test(actor.tenantId(), actor.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("需要客服管理权限");
         }
-        audit(AdminAuditService.SensitiveAction.FEEDBACK_CLOSE, "feedback_ticket", tenant, closed.id(),
-                current.state(), closed.state(), "结单结论 " + closed.outcome());
-        return closed;
+    }
+
+    private void requireCurrentFeedbackHandler(ActiveTenant actor, FeedbackTicket ticket, boolean linked) {
+        if (!linked) {
+            requireAdmin(actor, "处理反馈");
+        } else if (ticket.handlerId() != null && !ticket.handlerId().equals(actor.actorId())) {
+            throw ErrorCode.CONFLICT.of("工单已有处理人，请先接管");
+        }
+    }
+
+    private void notifySecondhandFeedback(FeedbackTicket ticket, String action, String title, Instant now) {
+        if (ticket.accountId() == null) return;
+        String dedupeKey = NotificationFact.dedupeKeyOf(null, action, FEEDBACK_NOTICE_TARGET, ticket.id());
+        notificationFacts.appendIfAbsent(new NotificationFact(PublicId.random(), ticket.tenantId(), ticket.accountId(),
+                dedupeKey, FEEDBACK_NOTICE_KIND, title, "请在我的反馈中查看处理进度。",
+                FEEDBACK_NOTICE_ROUTE, false, FEEDBACK_NOTICE_TARGET, ticket.id(), null, null, now));
     }
 
     public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply) {
@@ -326,12 +442,7 @@ public final class OperationApplicationService {
     }
 
     public Optional<FeedbackTicket> feedbackOf(ActiveTenant tenant, PublicId id) {
-        FeedbackTicket ticket = feedback.findById(id).orElse(null);
-        if (ticket == null) {
-            return Optional.empty();
-        }
-        tenant.requireSameTenant(ticket.tenantId());
-        return Optional.of(ticket.redacted());
+        return feedback.findByIdInTenant(tenant.tenantId(), id).map(FeedbackTicket::redacted);
     }
 
     /**
@@ -369,10 +480,8 @@ public final class OperationApplicationService {
     }
 
     private FeedbackTicket loadFeedback(ActiveTenant tenant, PublicId id) {
-        FeedbackTicket ticket = feedback.findById(id)
+        return feedback.findByIdInTenant(tenant.tenantId(), id)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("反馈工单不存在: " + id));
-        tenant.requireSameTenant(ticket.tenantId());
-        return ticket;
     }
 
     /** 只有服务端签发的角色可以进入运营写路径。 */

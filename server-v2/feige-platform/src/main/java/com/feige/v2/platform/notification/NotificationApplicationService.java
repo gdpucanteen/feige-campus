@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -21,6 +22,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.jobs.DurableJob;
+import com.feige.v2.platform.jobs.DurableJobRunner;
 import com.feige.v2.platform.port.ContentAccessGateway;
 import com.feige.v2.platform.port.DurableJobRepository;
 import com.feige.v2.platform.port.NotificationChannelGateway;
@@ -63,6 +65,7 @@ public final class NotificationApplicationService {
     private final ContentAccessGateway access;
     private final DurableJobRepository jobs;
     private final TimeProvider time;
+    private final BiFunction<Long, Instant, Optional<Instant>> secondhandQuietUntil;
     private final Map<NotificationDelivery.Channel, NotificationChannelGateway> channels =
             new EnumMap<>(NotificationDelivery.Channel.class);
     private java.util.function.UnaryOperator<NotificationFact> referenceProjection = java.util.function.UnaryOperator.identity();
@@ -90,11 +93,22 @@ public final class NotificationApplicationService {
                                           DurableJobRepository jobs,
                                           TimeProvider time,
                                           List<NotificationChannelGateway> channelGateways) {
+        this(facts, preferences, access, jobs, time, channelGateways, (tenantId, now) -> Optional.empty());
+    }
+
+    public NotificationApplicationService(NotificationFactGateway facts,
+                                          NotificationPreferenceGateway preferences,
+                                          ContentAccessGateway access,
+                                          DurableJobRepository jobs,
+                                          TimeProvider time,
+                                          List<NotificationChannelGateway> channelGateways,
+                                          BiFunction<Long, Instant, Optional<Instant>> secondhandQuietUntil) {
         this.facts = Objects.requireNonNull(facts, "facts");
         this.preferences = Objects.requireNonNull(preferences, "preferences");
         this.access = Objects.requireNonNull(access, "access");
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.time = Objects.requireNonNull(time, "time");
+        this.secondhandQuietUntil = Objects.requireNonNull(secondhandQuietUntil, "secondhandQuietUntil");
         for (NotificationChannelGateway gateway : channelGateways == null ? List.<NotificationChannelGateway>of()
                 : channelGateways) {
             if (this.channels.putIfAbsent(gateway.channel(), gateway) != null) {
@@ -146,16 +160,16 @@ public final class NotificationApplicationService {
         if (selected.isEmpty()) {
             return NotificationOutcome.inAppOnly(fact.id(), command.recipientId(), rendered.masked());
         }
-        boolean quiet = preference.inQuietHours(now);
+        Duration quietDelay = quietDelay(fact, preference, now);
         if (command.deferExternalDelivery()) {
-            return deferExternalDelivery(fact, command, selected, quiet, preference, now, rendered.masked());
+            return deferExternalDelivery(fact, selected, quietDelay, now, rendered.masked());
         }
         Map<NotificationDelivery.Channel, String> delivered = new EnumMap<>(NotificationDelivery.Channel.class);
         List<NotificationDelivery.Channel> deferred = new ArrayList<>();
         List<NotificationDelivery.Channel> retrying = new ArrayList<>();
         List<NotificationDelivery.Channel> dropped = new ArrayList<>();
         for (NotificationDelivery.Channel channel : selected) {
-            if (quiet && channel != NotificationDelivery.Channel.WEBSOCKET) {
+            if (!quietDelay.isZero() && channel != NotificationDelivery.Channel.WEBSOCKET) {
                 // 免打扰：WS 只做在线静默推送不打扰（无声音、不弹通知），其余延后
                 deferred.add(channel);
                 continue;
@@ -187,7 +201,7 @@ public final class NotificationApplicationService {
         if (!deferred.isEmpty()) {
             // 免打扰释放任务随键携带被延后的渠道清单（{@link #quietBusinessKey}），到点按它重投（V-02）。
             String quietKey = quietBusinessKey(fact.id(), deferred);
-            if (!schedule(JOB_NOTIFY_QUIET, quietKey, durationUntilQuietEnd(preference, now))) {
+            if (!schedule(JOB_NOTIFY_QUIET, quietKey, quietDelay)) {
                 accountStuckSchedule(JOB_NOTIFY_QUIET, quietKey, deferred, dropped);
             }
         }
@@ -196,14 +210,13 @@ public final class NotificationApplicationService {
                 List.copyOf(deferred), rendered.masked(), now);
     }
 
-    private NotificationOutcome deferExternalDelivery(NotificationFact fact, NotificationCommand command,
-            Set<NotificationDelivery.Channel> selected, boolean quiet,
-            NotificationPreferenceGateway.Preference preference, Instant now, boolean masked) {
+    private NotificationOutcome deferExternalDelivery(NotificationFact fact,
+            Set<NotificationDelivery.Channel> selected, Duration quietDelay, Instant now, boolean masked) {
         List<NotificationDelivery.Channel> queued = new ArrayList<>();
         List<NotificationDelivery.Channel> dropped = new ArrayList<>();
         List<NotificationDelivery.Channel> deferred = new ArrayList<>();
         for (NotificationDelivery.Channel channel : selected) {
-            if (quiet && channel != NotificationDelivery.Channel.WEBSOCKET) {
+            if (!quietDelay.isZero() && channel != NotificationDelivery.Channel.WEBSOCKET) {
                 deferred.add(channel);
             } else {
                 scheduleForRetry(fact.id().value() + ":" + channel.name(), Duration.ZERO, channel, queued, dropped);
@@ -211,11 +224,11 @@ public final class NotificationApplicationService {
         }
         if (!deferred.isEmpty()) {
             String quietKey = quietBusinessKey(fact.id(), deferred);
-            if (!schedule(JOB_NOTIFY_QUIET, quietKey, durationUntilQuietEnd(preference, now))) {
+            if (!schedule(JOB_NOTIFY_QUIET, quietKey, quietDelay)) {
                 accountStuckSchedule(JOB_NOTIFY_QUIET, quietKey, deferred, dropped);
             }
         }
-        return new NotificationOutcome(fact.id(), command.recipientId(), OutcomeStatus.SENT,
+        return new NotificationOutcome(fact.id(), fact.recipientId(), OutcomeStatus.SENT,
                 List.of(), List.copyOf(queued), List.copyOf(dropped), List.copyOf(deferred), masked, now);
     }
 
@@ -251,6 +264,13 @@ public final class NotificationApplicationService {
         }
         NotificationPreferenceGateway.Preference preference = preferences.of(fact.recipientId());
         Instant now = time.now();
+        if (isSecondhandOptional(fact)) {
+            if (preference.muted(fact.kind())) return 0;
+            Duration schoolOrPersonalDelay = quietDelay(fact, preference, now);
+            if (!schoolOrPersonalDelay.isZero()) {
+                throw new DurableJobRunner.DeferUntil(now.plus(schoolOrPersonalDelay));
+            }
+        }
         if (preference.inQuietHours(now)) {
             // 窗口被延长：外呼再推迟到新窗口结束——按渠道拆重试任务，到点重投，不在静默时段硬闯。
             Duration postpone = durationUntilQuietEnd(preference, now);
@@ -341,9 +361,12 @@ public final class NotificationApplicationService {
         }
         NotificationPreferenceGateway.Preference preference = preferences.of(fact.recipientId());
         Instant now = time.now();
-        if (channel != NotificationDelivery.Channel.WEBSOCKET && preference.inQuietHours(now)) {
-            throw new com.feige.v2.platform.jobs.DurableJobRunner.DeferUntil(
-                    now.plus(durationUntilQuietEnd(preference, now)));
+        if (isSecondhandOptional(fact) && preference.muted(fact.kind())) {
+            return true;
+        }
+        if (channel != NotificationDelivery.Channel.WEBSOCKET) {
+            Duration postpone = quietDelay(fact, preference, now);
+            if (!postpone.isZero()) throw new DurableJobRunner.DeferUntil(now.plus(postpone));
         }
         NotificationDelivery delivery = new NotificationDelivery(fact.id(), fact.tenantId(), fact.recipientId(),
                 channel, fact.kind(), fact.title(), fact.body(), fact.route(), fact.masked(),
@@ -509,6 +532,21 @@ public final class NotificationApplicationService {
             return preference.smsAllowed() ? preferences.phoneNumberForSms(recipientId).orElse(null) : null;
         }
         return null;
+    }
+
+    private static boolean isSecondhandOptional(NotificationFact fact) {
+        return "secondhand.price.drop.subscribed".equals(fact.kind())
+                || "secondhand.sale.restock".equals(fact.kind())
+                || "secondhand.campaign.started".equals(fact.kind());
+    }
+
+    private Duration quietDelay(NotificationFact fact, NotificationPreferenceGateway.Preference preference, Instant now) {
+        Duration personal = preference.inQuietHours(now) ? durationUntilQuietEnd(preference, now) : Duration.ZERO;
+        if (!isSecondhandOptional(fact)) return personal;
+        return secondhandQuietUntil.apply(fact.tenantId(), now)
+                .map(end -> Duration.between(now, end))
+                .filter(school -> school.compareTo(personal) > 0)
+                .orElse(personal);
     }
 
     private Duration durationUntilQuietEnd(NotificationPreferenceGateway.Preference preference, Instant now) {

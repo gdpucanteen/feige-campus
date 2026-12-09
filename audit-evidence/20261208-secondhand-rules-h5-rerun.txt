@@ -1,0 +1,2 @@
+PASS Chromium 390x844: directory summary, article navigation, and share URL opened in a fresh tab. Built H5, local HTTP fixture.
+exitCode=0

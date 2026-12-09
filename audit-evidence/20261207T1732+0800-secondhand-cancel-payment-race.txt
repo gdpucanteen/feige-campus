@@ -1,0 +1,29 @@
+# 2026-12-07 订单取消与支付确认并发（隔离 MySQL IT）
+
+## 覆盖范围
+
+- 在 `SecondhandArbitrationChainIT` 新增 `concurrentCancelAndPaymentConfirmationKeepOrderInventoryAndSubsidyConsistent`。
+- 两个并发任务通过同步闸同时执行买家取消和本地 `TradeApplicationService.consumePaymentSucceeded`，真实 MySQL 持久层执行订单版本/状态 CAS。
+- 用已成功的本地支付事实驱动支付确认，并验证最终订单不会停留在 `CREATED/RESERVED`，补贴 reservation 仅落为 `RELEASED` 或 `REDEEMED`，预算预占归零、追加式补贴事件恰有 reserve 加一个终态事件。
+- 交叉校验库存 reservation 与库存余量。未付款取消胜出时补贴释放、库存释放、余量恢复为 1。支付确认胜出时补贴核销，库存为已消费或因后续成功取消而恢复。
+- 校验本地 payment order 为 `PAID` 且 escrow 余额等于冻结报价金额，避免此次测试把支付入账误认为丢失或重复。
+
+## 隔离验证
+
+- 副本路径：`%TEMP%\\feige-order-cancel-payment-race-20261207`。
+- 命令：`mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dv2.coverage.module.skip=true -Dtest=SecondhandArbitrationChainIT#concurrentCancelAndPaymentConfirmationKeepOrderInventoryAndSubsidyConsistent -Dsurefire.failIfNoSpecifiedTests=false test`
+- 最终结果：`BUILD SUCCESS`，新增 Testcontainers/MySQL IT `1/1`，0 failures、0 errors、0 skipped。
+- 该用例只用本地支付应用与测试 gateway fixture 建立支付事实，不调用真实支付渠道。
+- 未运行真实 `TradePaymentEventHandler` 的孤儿支付自动退款链，因此不证明退款自动发起/渠道退款，也不覆盖真实资金闭环。
+- Reactor 的 JaCoCo coverage gate 按定向测试设置跳过。本结果不代替完整 integration coverage gate。
+
+## TDD 记录
+
+初次隔离运行因测试误查 `money_ledger_entry.source_id=payment_order_id` 而失败，数据库中该字段口径并非支付订单 ID。根据实际应用持久化事实，断言改为检查本次独立 escrow 余额和支付单 `PAID` 状态。随后隔离重跑通过。该初次失败是断言查询错误，不代表业务实现缺陷。
+
+## 完整验证结果补充
+
+- `mvn -B -ntp -pl feige-bootstrap -Pintegration -DskipTests test`：`BUILD SUCCESS`，执行 integration profile 绑定的 JaCoCo gate。指令覆盖率 73.33%，最低要求 55%。
+- `SecondhandCampaignSubsidyRestorationIT` 当前共享源码副本外复跑：3/3、0 failures/errors/skips。输出完整 Reactor `BUILD SUCCESS`，该定向运行跳过 coverage threshold。
+- 订单 race 定向复跑：`SecondhandArbitrationChainIT#concurrentCancelAndPaymentConfirmationKeepOrderInventoryAndSubsidyConsistent` 1/1、0 failures/errors/skips，完整 Reactor `BUILD SUCCESS`，该定向运行跳过 coverage threshold。
+- 全部 164 个集成报告及 796 项已完成。其原长运行 Maven 进程退出码没有保留，因此本证据不声称原全量命令具备 `BUILD SUCCESS` 退出码；报告均为零失败，绑定 JaCoCo 门禁另有上列 fresh run。

@@ -9,6 +9,8 @@ import com.feige.v2.kernel.id.PublicId;
 public interface DirectMessageFeedbackEvidencePort {
     Optional<PublicId> findReportId(long tenantId, PublicId feedbackTicketId);
 
+    Optional<PublicId> findTicketIdByReport(long tenantId, PublicId reportId);
+
     /** @return true only when the immutable association was inserted by this call. */
     boolean insert(long tenantId, PublicId feedbackTicketId, PublicId reportId, PublicId linkedBy, Instant linkedAt);
 }

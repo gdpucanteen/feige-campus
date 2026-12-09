@@ -25,7 +25,19 @@ public final class SecondhandCampaignSubsidyQuote {
         requireNonnegativeCny(sellerNet, "卖家净额");
         if (!rule.enabled() || itemAmount.isZero()) return Money.ZERO_CNY;
         if (budget == null) throw ErrorCode.CONFLICT.of("专题补贴预算事实不存在");
+        Money discount = candidateDiscount(rule, itemAmount, sellerNet, budget.buyerUsed());
+        if (discount.isPositive() && budget.budget().available().isLessThan(discount)) {
+            throw ErrorCode.CONFLICT.of("专题补贴预算不足，请刷新后重试");
+        }
+        return discount;
+    }
 
+    public static Money candidateDiscount(Subsidy rule, Money itemAmount, Money sellerNet, Money buyerUsed) {
+        Objects.requireNonNull(rule, "rule");
+        requireNonnegativeCny(itemAmount, "商品金额");
+        requireNonnegativeCny(sellerNet, "卖家净额");
+        requireNonnegativeCny(buyerUsed, "买家已用补贴");
+        if (!rule.enabled() || itemAmount.isZero()) return Money.ZERO_CNY;
         long calculatedMinor = switch (rule.discountType()) {
             case FIXED -> rule.discountValue();
             case PERCENT_BPS -> BigInteger.valueOf(itemAmount.minor())
@@ -38,15 +50,10 @@ public final class SecondhandCampaignSubsidyQuote {
         discount = lesser(discount, itemAmount);
         discount = lesser(discount, sellerNet);
         Money buyerCap = Money.ofCnyMinor(rule.perBuyerCapMinor());
-        Money buyerUsed = budget.buyerUsed();
         if (buyerUsed.isGreaterThan(buyerCap)) {
             throw ErrorCode.INTERNAL_ERROR.of("买家专题补贴用量超过配置上限");
         }
-        discount = lesser(discount, buyerCap.subtract(buyerUsed));
-        if (discount.isPositive() && budget.budget().available().isLessThan(discount)) {
-            throw ErrorCode.CONFLICT.of("专题补贴预算不足，请刷新后重试");
-        }
-        return discount;
+        return lesser(discount, buyerCap.subtract(buyerUsed));
     }
 
     private static void requireNonnegativeCny(Money amount, String name) {

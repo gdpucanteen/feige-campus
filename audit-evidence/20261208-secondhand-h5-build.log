@@ -1,0 +1,299 @@
+
+> @feige/mini-program@2.0.0 build:h5 C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+> taro build --type h5 && node scripts/build-h5-brotli.mjs
+
+👽 Taro v4.3.3
+
+
+
+● Webpack █████████████████████████  (0%)  
+ 
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (10%) 0/1 entries 1/1 dependencie
+s 0/0 modules 0 active 
+ 
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (10%) 0/1 entries 360/441 depende
+ncies 2/327 modules 1 active 
+ babel-loader › src\app.ts
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (10%) 0/1 entries 360/441 depende
+ncies 2/327 modules 1 active 
+ babel-loader › src\app.ts
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (11%) 0/1 entries 461/1700 depend
+encies 11/373 modules 1 active 
+ babel-loader › src\app.ts
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (12%) 0/1 entries 1644/1704 depen
+dencies 26/563 modules 2 active 
+ vue-loader › src\v2\pages\chat\index.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (26%) 0/1 entries 3245/3312 depen
+dencies 283/920 modules 8 active 
+ ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\chat\inde
+x.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (26%)  
+ ...postcs_729d609a46b03bc6b429f1dad97ad0e3\node_modules\postcss-loader\dist\c
+js.js
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (26%)  
+ ...modules\.pnpm\resolve-url-loader@5.0.0\node_modules\resolve-url-loader\ind
+ex.js
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (26%)  
+ ..._sass@1.1_489c773a6b1723d14b7c1257d3cf9da9\node_modules\sass-loader\dist\c
+js.js
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (31%) 0/1 entries 3575/3624 depen
+dencies 400/1015 modules 25 active 
+ ...oader › sass-loader › vue-loader › src\v2\pages-trade\listing-publish\inde
+x.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (45%) 0/1 entries 3927/3994 depen
+dencies 734/1125 modules 26 active 
+ ...r › resolve-url-loader › sass-loader › vue-loader › src\v2\pages\chat\inde
+x.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (53%) 0/1 entries 4170/4248 depen
+dencies 976/1224 modules 30 active 
+ babel-loader › src\v2\shared\agreement-image.ts
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (55%) 0/1 entries 4532/4594 depen
+dencies 1189/1430 modules 44 active 
+ ...loader › vue-loader › src\v2\pages-trade\secondhand-order\ListingDisclosur
+e.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (62%) 0/1 entries 4834/4834 depen
+dencies 1488/1554 modules 42 active 
+ ...oader › vue-loader › src\v2\pages-trade\secondhand-order\MeetingPlacePicke
+r.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ building (63%) 0/1 entries 4850/4856 depen
+dencies 1515/1554 modules 33 active 
+ ... › vue-loader › src\v2\pages-trade\secondhand-campaign\MarketCampaignBanne
+r.vue
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (70%)  
+ plugins
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (71%) dependencies optimization 
+ FlagDependencyUsagePlugin
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (73%)  
+ after chunk graph
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (78%)  
+ chunk modules optimization
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (87%)  
+ code generation
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (88%)  
+ runtime requirements
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (92%) asset processing 
+ PersistentChildCompilerSingletonPlugin
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (92%) asset processing 
+ CssMinimizerPlugin
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (92%) asset processing 
+ HtmlWebpackPlugin
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (92%) asset processing 
+ RealContentHashPlugin
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+● Webpack █████████████████████████ sealing (92%)  
+ asset processing
+
+- 即将开始启动编译，请稍等~
+[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+√ Webpack
+  Compiled successfully in 15.75s
+
+- 即将开始启动编译，请稍等~
+⚠️ Warnings: 
+
+AssetsOverSizeLimitWarning: asset size limit: The following asset(s) exceed the recommended size limit (244 KiB).
+This can impact web performance.
+Assets: 
+  js/7811.9a2bf0e511d77c9d439c.js (336 KiB)
+  js/4633.2a0ea575cadf512807ad.js (269 KiB)
+  js/8024.c47c88d7b5818461236f.js (433 KiB)
+  js/7356.4edf86ec739381f4c3ae.js (367 KiB)
+  js/5023.e38e1976d1748ceb6e37.js (588 KiB)
+  js/5357.d472f8a19cb05311d63d.js (257 KiB)
+  js/3960.3ddb996f738e9236ddb2.js (353 KiB)
+  js/6216.a5a09b9a71468811fb9f.js (524 KiB)
+  js/9539.b49f2db5efa2bfd89be6.js (325 KiB)
+  js/9762.09f5b22e1ab1ea6f2a7f.js (292 KiB)
+  js/6903.13aea35cbb8a602209ef.js (249 KiB)
+  js/7300.2c5457a7336de1fd53b5.js (263 KiB)
+  js/9864.8ba6717f498e585f0ac4.js (250 KiB)
+  js/9701.260064fabd5e13579f08.js (488 KiB)
+  js/9369.4a624ac58f9a6940f2af.js (255 KiB)
+  js/4088.357d721972f2cca89e3b.js (282 KiB)
+  js/2052.0a7614e332c060679aa1.js (412 KiB)
+  js/2104.0177bccd795f39693ca1.js (297 KiB)
+  js/8443.8674ddd7884ea54e0e49.js (336 KiB)
+  js/8318.c76d74e58b345aeceed0.js (274 KiB)
+  js/3798.48e17ca00d4a295d5db6.js (617 KiB)
+  js/4870.760b1e5980a8054ae50b.js (283 KiB)
+  js/9429.80eb54fd9bffb7ec440a.js (415 KiB)
+  js/app.eaf13edde4621ea4a6c2.js (605 KiB)
+
+EntrypointsOverSizeLimitWarning: entrypoint size limit: The following entrypoint(s) combined asset size exceeds the recommended limit (244 KiB). This can impact web performance.
+Entrypoints:
+  app (1.06 MiB)
+      js/9429.80eb54fd9bffb7ec440a.js
+      css/app.b83e7671949c494e2453.css
+      js/app.eaf13edde4621ea4a6c2.js
+
+⚠️  编译警告. 2026/12/8 22:52:30
+
+AssetsOverSizeLimitWarning: asset size limit: The following asset(s) exceed the recommended size limit (244 KiB).
+This can impact web performance.
+Assets: 
+  js/7811.9a2bf0e511d77c9d439c.js (336 KiB)
+  js/4633.2a0ea575cadf512807ad.js (269 KiB)
+  js/8024.c47c88d7b5818461236f.js (433 KiB)
+  js/7356.4edf86ec739381f4c3ae.js (367 KiB)
+  js/5023.e38e1976d1748ceb6e37.js (588 KiB)
+  js/5357.d472f8a19cb05311d63d.js (257 KiB)
+  js/3960.3ddb996f738e9236ddb2.js (353 KiB)
+  js/6216.a5a09b9a71468811fb9f.js (524 KiB)
+  js/9539.b49f2db5efa2bfd89be6.js (325 KiB)
+  js/9762.09f5b22e1ab1ea6f2a7f.js (292 KiB)
+  js/6903.13aea35cbb8a602209ef.js (249 KiB)
+  js/7300.2c5457a7336de1fd53b5.js (263 KiB)
+  js/9864.8ba6717f498e585f0ac4.js (250 KiB)
+  js/9701.260064fabd5e13579f08.js (488 KiB)
+  js/9369.4a624ac58f9a6940f2af.js (255 KiB)
+  js/4088.357d721972f2cca89e3b.js (282 KiB)
+  js/2052.0a7614e332c060679aa1.js (412 KiB)
+  js/2104.0177bccd795f39693ca1.js (297 KiB)
+  js/8443.8674ddd7884ea54e0e49.js (336 KiB)
+  js/8318.c76d74e58b345aeceed0.js (274 KiB)
+  js/3798.48e17ca00d4a295d5db6.js (617 KiB)
+  js/4870.760b1e5980a8054ae50b.js (283 KiB)
+  js/9429.80eb54fd9bffb7ec440a.js (415 KiB)
+  js/app.eaf13edde4621ea4a6c2.js (605 KiB)
+
+EntrypointsOverSizeLimitWarning: entrypoint size limit: The following entrypoint(s) combined asset size exceeds the recommended limit (244 KiB). This can impact web performance.
+Entrypoints:
+  app (1.06 MiB)
+      js/9429.80eb54fd9bffb7ec440a.js
+      css/app.b83e7671949c494e2453.css
+      js/app.eaf13edde4621ea4a6c2.js
+
+assets by info 12.7 MiB [1m[32m[immutable][39m[22m
+  assets by path [1m[32mjs/*.js[39m[22m 12 MiB 71 assets
+  assets by path [1m[32mcss/*.css[39m[22m 728 KiB 61 assets
+assets by path [1m[32mstatic/images/assets/anon/*.png[39m[22m 33.8 KiB
+  asset [1m[32mstatic/images/assets/anon/fox.png[39m[22m 2.92 KiB [1m[32m[emitted][39m[22m [from: src/assets/anon/fox.png]
+  + 13 assets
+assets by path [1m[32massets/[39m[22m 19.4 KiB
+  assets by path [1m[32massets/lowcode/*.svg[39m[22m 7.25 KiB 5 assets
+  assets by path [1m[32massets/pwa/*.png[39m[22m 12.2 KiB 2 assets
+assets by status 1.66 KiB [1m[33m[compared for emit][39m[22m
+  asset [1m[32m../manifest.webmanifest[39m[22m 602 bytes [1m[33m[compared for emit][39m[22m [from: src/manifest.webmanifest] [1m[32m[copied][39m[22m
+  asset [1m[32m../project.config.json[39m[22m 564 bytes [1m[33m[compared for emit][39m[22m [from: src/project.config.json] [1m[32m[copied][39m[22m
+  asset [1m[32m../theme.json[39m[22m 537 bytes [1m[33m[compared for emit][39m[22m [from: src/theme.json] [1m[32m[copied][39m[22m
+asset [1m[32mindex.html[39m[22m 1.65 KiB [1m[32m[emitted][39m[22m
+asset [1m[32mmanifest.webmanifest[39m[22m 602 bytes [1m[32m[emitted][39m[22m [from: src/manifest.webmanifest] [1m[32m[copied][39m[22m
+Entrypoint [1mapp[39m[22m [1m[33m[big][39m[22m 1.06 MiB = [1m[32mjs/9429.80eb54fd9bffb7ec440a.js[39m[22m 415 KiB [1m[32mcss/app.b83e7671949c494e2453.css[39m[22m 66.2 KiB [1m[32mjs/app.eaf13edde4621ea4a6c2.js[39m[22m 605 KiB
+
+[1m[33mWARNING[39m[22m in [1masset size limit: The following asset(s) exceed the recommended size limit (244 KiB).
+This can impact web performance.
+Assets: 
+  js/7811.9a2bf0e511d77c9d439c.js (336 KiB)
+  js/4633.2a0ea575cadf512807ad.js (269 KiB)
+  js/8024.c47c88d7b5818461236f.js (433 KiB)
+  js/7356.4edf86ec739381f4c3ae.js (367 KiB)
+  js/5023.e38e1976d1748ceb6e37.js (588 KiB)
+  js/5357.d472f8a19cb05311d63d.js (257 KiB)
+  js/3960.3ddb996f738e9236ddb2.js (353 KiB)
+  js/6216.a5a09b9a71468811fb9f.js (524 KiB)
+  js/9539.b49f2db5efa2bfd89be6.js (325 KiB)
+  js/9762.09f5b22e1ab1ea6f2a7f.js (292 KiB)
+  js/6903.13aea35cbb8a602209ef.js (249 KiB)
+  js/7300.2c5457a7336de1fd53b5.js (263 KiB)
+  js/9864.8ba6717f498e585f0ac4.js (250 KiB)
+  js/9701.260064fabd5e13579f08.js (488 KiB)
+  js/9369.4a624ac58f9a6940f2af.js (255 KiB)
+  js/4088.357d721972f2cca89e3b.js (282 KiB)
+  js/2052.0a7614e332c060679aa1.js (412 KiB)
+  js/2104.0177bccd795f39693ca1.js (297 KiB)
+  js/8443.8674ddd7884ea54e0e49.js (336 KiB)
+  js/8318.c76d74e58b345aeceed0.js (274 KiB)
+  js/3798.48e17ca00d4a295d5db6.js (617 KiB)
+  js/4870.760b1e5980a8054ae50b.js (283 KiB)
+  js/9429.80eb54fd9bffb7ec440a.js (415 KiB)
+  js/app.eaf13edde4621ea4a6c2.js (605 KiB)[39m[22m
+
+[1m[33mWARNING[39m[22m in [1mentrypoint size limit: The following entrypoint(s) combined asset size exceeds the recommended limit (244 KiB). This can impact web performance.
+Entrypoints:
+  app (1.06 MiB)
+      js/9429.80eb54fd9bffb7ec440a.js
+      css/app.b83e7671949c494e2453.css
+      js/app.eaf13edde4621ea4a6c2.js
+[39m[22m
+
+webpack 5.104.1 compiled with [1m[33m2 warnings[39m[22m in 15757 ms
+
+[h5-brotli] 137 precompressed .br written under dist/ (lowcode preload 8024.c47c88d7b5818461236f.js)
+pnpmBuildExitCode=0

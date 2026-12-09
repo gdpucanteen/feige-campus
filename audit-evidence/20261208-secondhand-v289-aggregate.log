@@ -1,0 +1,30 @@
+verification_root=C:\Users\Admin\AppData\Local\Temp\feige-v289-coverage-318e0cb3f9404019ae76b0aee0ea8833
+mavenExitCode=0 classes=80 coverage_sha256=893E37E62FE2A3241D977604DD6BEE30617DED6DBEEDB8BCE64F8456BD5A07B8 source=C:\Users\Admin\Desktop\feige-campus\audit-evidence\20261208-secondhand-v289-integration-parallel.log
+mavenExitCode=0 classes=90 coverage_sha256=EA774DD355BC02ADF7B1E7FCFBB50803D69F1159CAA435C2EAA071669E1D1D63 source=C:\Users\Admin\Desktop\feige-campus\audit-evidence\20261208-secondhand-v289-integration-complement.log
+matching_bootstrap_class_files=149
+[assert-surefire-ran] 根 C:\Users\Admin\AppData\Local\Temp\feige-v289-coverage-318e0cb3f9404019ae76b0aee0ea8833
+  [32m✓[0m feige-bootstrap R7：现扫 *IT.java 170 个 → 有报告 170 个
+  [32m✓[0m feige-bootstrap  tests=828 failures=0 errors=0 skipped=0 (170 份报告)
+  合计：模块 1 个 / 报告 170 份 / tests=828 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 170 份 / R7 现扫 *IT.java 170 个、缺报告 0 个
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥150 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥30 | R6 skipped≤0 | R7 每个 *IT.java 都要有报告
+[32m  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0[0m
+reportExitCode=0
+mergeExitCode=0
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-bootstrap ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-v289-coverage-318e0cb3f9404019ae76b0aee0ea8833\feige-bootstrap\target\jacoco-it.exec
+[INFO] Analyzed bundle 'feige-bootstrap' with 138 classes
+[INFO] All coverage checks have been met.
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  1.240 s
+[INFO] Finished at: 2026-12-09T03:32:56+08:00
+[INFO] ------------------------------------------------------------------------
+coverageExitCode=0

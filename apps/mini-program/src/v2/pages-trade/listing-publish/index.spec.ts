@@ -26,6 +26,7 @@ const { taro, trade, mediaApi, content } = vi.hoisted(() => ({
   trade: {
     TRADE_PATHS: { listings: '/api/v2/secondhand/listings' },
     createListing: vi.fn(),
+    listSecondhandCampuses: vi.fn(),
     // V41 起页面挂载即取发布资格：测试默认"已认证 + 额度内"，闸门相关用例单独覆写
     getPublishPolicy: vi.fn(),
     getListing: vi.fn(),
@@ -109,6 +110,7 @@ beforeEach(() => {
   taro.getStorageSync.mockReturnValue('')
   draftScope.current.mockReturnValue({ owner: 'seller-a-school-a', session: 'seller-a-session' })
   trade.getSecondhandCategoryDisclosureTemplates.mockResolvedValue({ categories: [] })
+  trade.listSecondhandCampuses.mockResolvedValue({ version: 0, campuses: [] })
   // 默认"本校开了二手跑腿、后台默认卖家承担"：估算块可见，价格由 mock 给
   trade.getSecondhandErrandFee.mockResolvedValue({
     enabled: true, priceable: true, feeMinor: 500, tierNo: 2, tierMaxWeightGrams: 3000,
@@ -398,9 +400,12 @@ describe('v2 发布二手商品页', () => {
     wrapper.unmount()
   })
 
-  it('提交成功 → createListing 收到契约体（priceAmountMinor=1250、mediaIds、weightGrams）→ showToast + navigateBack', async () => {
+  it('发布时提交所选校区和原有商品字段', async () => {
     trade.createListing.mockResolvedValue({ id: 'ls-9', state: 'ON_SALE' })
+    trade.listSecondhandCampuses.mockResolvedValueOnce({ version: 1,
+      campuses: [{ id: '0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001', name: '东校区', enabled: true }] })
     const wrapper = await mountPage()
+    await wrapper.get('[data-test="listing-campus-0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001"]').trigger('tap')
     const vm = wrapper.vm as unknown as LpVm
     vm.title = '二手自行车'
     vm.description = '九成新，校园自提'
@@ -424,6 +429,7 @@ describe('v2 发布二手商品页', () => {
       contactPolicy: 'DM_OR_VERIFY',
       category: '数码',
       mediaIds: ['md-1'],
+      campusId: '0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001',
       tradeLocation: '东区教学楼一层大厅',
       weightGrams: 2500,
       stockQuantity: 3,

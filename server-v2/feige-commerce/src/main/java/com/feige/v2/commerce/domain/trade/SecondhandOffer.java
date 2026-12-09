@@ -24,7 +24,7 @@ import com.feige.v2.kernel.money.Money;
 public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
                               PublicId sellerId, Money amount, String message, State state, Instant createdAt,
                               Instant updatedAt, Instant expiresAt, Instant respondedAt, PublicId orderId,
-                              long version, boolean exclusiveReservation) {
+                              long version, boolean exclusiveReservation, Long listingVersion) {
 
     public static final Duration TTL = Duration.ofHours(24);
     public static final Duration ACCEPTED_TTL = Duration.ofHours(2);
@@ -59,7 +59,7 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
                            PublicId sellerId, Money amount, String message, State state, Instant createdAt,
                            Instant updatedAt, Instant expiresAt, Instant respondedAt, PublicId orderId, long version) {
         this(id, tenantId, listingId, buyerId, sellerId, amount, message, state, createdAt, updatedAt,
-                expiresAt, respondedAt, orderId, version, false);
+                expiresAt, respondedAt, orderId, version, false, null);
     }
 
     public static SecondhandOffer request(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
@@ -74,11 +74,23 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
     public static SecondhandOffer request(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
                                           PublicId sellerId, Money amount, String message, Duration ttl,
                                           Instant now) {
+        return request(id, tenantId, listingId, buyerId, sellerId, amount, message, ttl, now, null);
+    }
+
+    public static SecondhandOffer request(PublicId id, long tenantId, PublicId listingId, PublicId buyerId,
+                                          PublicId sellerId, Money amount, String message, Duration ttl,
+                                          Instant now, Long listingVersion) {
         Objects.requireNonNull(now, "now");
         Objects.requireNonNull(ttl, "ttl");
         String normalized = message == null || message.isBlank() ? null : message.trim();
         return new SecondhandOffer(id, tenantId, listingId, buyerId, sellerId, amount, normalized,
-                State.PENDING, now, now, now.plus(ttl), null, null, 1L);
+                State.PENDING, now, now, now.plus(ttl), null, null, 1L, false, listingVersion);
+    }
+
+    public void requireListingVersion(long currentVersion) {
+        if (listingVersion == null || listingVersion != currentVersion) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("商品信息已更新，请查看当前披露并重新还价");
+        }
     }
 
     public boolean active() {
@@ -106,7 +118,7 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
         Objects.requireNonNull(acceptedTtl, "acceptedTtl");
         requirePending(actorId, now);
         return new SecondhandOffer(id, tenantId, listingId, buyerId, sellerId, amount, message, State.ACCEPTED,
-                createdAt, now, now.plus(acceptedTtl), now, null, version + 1, exclusive);
+                createdAt, now, now.plus(acceptedTtl), now, null, version + 1, exclusive, listingVersion);
     }
 
     public SecondhandOffer reject(PublicId actorId, Instant now) {
@@ -153,6 +165,11 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
         return with(State.EXPIRED, now, expiresAt, orderId, version + 1, respondedAt);
     }
 
+    public SecondhandOffer expireForListingChange(Instant now) {
+        if (!active()) throw ErrorCode.CONFLICT.of("只有有效还价可因商品变更而过期");
+        return with(State.EXPIRED, now, now, orderId, version + 1, respondedAt);
+    }
+
     private void requirePending(PublicId actorId, Instant now) {
         Objects.requireNonNull(actorId, "actorId");
         Objects.requireNonNull(now, "now");
@@ -170,7 +187,7 @@ public record SecondhandOffer(PublicId id, long tenantId, PublicId listingId, Pu
     private SecondhandOffer with(State nextState, Instant now, Instant nextExpiresAt, PublicId nextOrderId,
                                  long nextVersion, Instant nextRespondedAt) {
         return new SecondhandOffer(id, tenantId, listingId, buyerId, sellerId, amount, message, nextState,
-                createdAt, now, nextExpiresAt, nextRespondedAt, nextOrderId, nextVersion, exclusiveReservation);
+                createdAt, now, nextExpiresAt, nextRespondedAt, nextOrderId, nextVersion, exclusiveReservation, listingVersion);
     }
 
 

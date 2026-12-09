@@ -1,0 +1,60 @@
+校园二手 V2 买家占单上限与取消冷却
+生成时间（UTC） 2026-12-04T15:14:07Z
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+未提交工作树候选，Flyway V254。Docker Engine 29.8.0，Testcontainers MySQL 8.4.11。
+保留执行命令、关键输出和采样边界。后端与 OpenAPI 2709 个 Git 可见文件逐文件验证 SHA-256。最终集成快照与工作树一致，单测快照只差不参与单测的 CommercePlaceOrderAtomicityIT 修正夹具。
+OpenAPI SHA-256 3b4849ab56a5d08bcd8e820770641f32ca699673900558e7f3dab2e78c8812bc
+
+回归先于实现
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT#buyerReservationLimitSerializesAcrossListingsAndAllowsReplayAndRelease' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+旧代码编译失败，缺少承载占单上限的配置。增加设置、真实预留计数及数据库行锁后，第一轮下单、安装和迁移演练 52/52。
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT#buyerCancellationCooldownUsesOnlyTheBuyersOwnCancellationOfTheSameListing' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+旧代码实际接受了买家主动取消后立即重占同件商品的请求，断言出现 Expecting code to raise a throwable。
+加入冷却后第一轮全组出错于卖家无权取消的反例夹具。改用带审批的本校管理员和买家关闭未成交订单，保持取消授权规则。
+
+后端最终验证
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=<unit快照>/server-v2 --since=2026-12-04T15:04:26.2955822Z --min-tests=1500 --max-skipped=0
+11 个模块 / 657 份报告 / tests=5110 failures=0 errors=0 skipped=0。
+BUILD SUCCESS，2026-12-04T23:07:37+08:00。
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=<final-it快照>/server-v2 --since=2026-12-04T15:08:46.9413616Z --only=feige-bootstrap --min-tests=53 --min-suffix=3 --require-suffix=IT --max-skipped=0
+下单原子性 22、迁移往返 10、空库安装 21。tests=53 failures=0 errors=0 skipped=0。
+BUILD SUCCESS，2026-12-04T23:12:47+08:00。定向显式跳过 bootstrap 模块覆盖率判据。
+占单用例验证同校同账号并发下两件不同商品只能成功一张订单、同键回放、他校独立、取消后释放。
+冷却用例验证原买家主动取消后同商品的新报价及订单均拒绝、同买家其他商品和其他买家可下单、带审批的管理员取消不触发。回拨测试流转时刻，确认超过配置期限后同键可以重新下单。
+
+前端、契约与门禁
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm -C apps/admin exec vitest run src/v2/views/secondhand/settings.spec.ts
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+PC 设置专项 37/37，API 契约 299/299，无缓存类型检查 9/9、测试 7/7、构建 3/3。
+node <临时目录>/feige-buyer-controls-pc-smoke.cjs
+Chromium 使用 PC 构建与接口替身。初始默认两个设置为 0，编辑为 2 件与 15 分钟，提交带现有设置版本和理由，重新打开页面后两项回显。无脚本错误。
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-setting-consumers.mjs
+node scripts/v2/check-deadline-honouring.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-docs-index.mjs
+node scripts/v2/check-editor-budget.mjs
+node scripts/v2/check-mini-package-budget.mjs
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/secondhand/settings.vue apps/admin/src/v2/views/secondhand/settings.spec.ts
+git -c core.safecrlf=false diff --check -- server-v2 apps/admin/src/v2/views/secondhand packages/api-contract docs/superpowers
+契约未登记差异 0，V1～V254 迁移和回滚配对，212 张存活表、0 孤儿。编辑器 365.2KB gzip，微信小程序主包 2,055,350 字节、交易分包 897,356 字节，包体门禁通过。变更路径空白检查通过。
+
+目标环境只读检查
+docker exec feige-v2-backend-2 curl -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/migrations
+{"currentVersion":"221","migrationsApplied":221,"failed":false}
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' feige-v2-alertbridge
+/feige-v2-alertbridge unhealthy
+adb devices
+List of devices attached（空）
+kubectl config current-context
+error: current-context is not set
+早期 V253 全量 Docker 集成仍在隔离快照执行。V254 的定向验证、前端替身和之前 V253 恢复演练均只覆盖相应范围。真实资金按负责人确认延期。议价独占、恢复订阅、当前候选完整集成与正式发布仍待实施或验收。

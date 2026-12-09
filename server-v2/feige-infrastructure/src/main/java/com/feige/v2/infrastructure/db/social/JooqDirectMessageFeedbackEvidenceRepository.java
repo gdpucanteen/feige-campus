@@ -41,6 +41,14 @@ public final class JooqDirectMessageFeedbackEvidenceRepository implements Direct
     }
 
     @Override
+    public Optional<PublicId> findTicketIdByReport(long tenantId, PublicId reportId) {
+        byte[] raw = dsl.select(TICKET_ID).from(LINK)
+                .where(TENANT_ID.eq(tenantId).and(REPORT_ID.eq(bytes(reportId))))
+                .fetchOne(TICKET_ID);
+        return Optional.ofNullable(raw).map(SocialValues::id);
+    }
+
+    @Override
     public boolean insert(long tenantId, PublicId feedbackTicketId, PublicId reportId,
                           PublicId linkedBy, java.time.Instant linkedAt) {
         try {

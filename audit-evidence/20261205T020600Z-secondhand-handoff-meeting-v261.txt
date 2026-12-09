@@ -1,0 +1,31 @@
+校园二手公共面交点与交接码本地验证
+记录日期 2026-12-05 Asia/Shanghai
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6，测试源码为未提交 V262 工作树的隔离候选。
+Maven 隔离候选 C:\Users\Admin\AppData\Local\Temp\feige-meeting-5f4cb725\server-v2
+本机 Docker Engine 29.8.0，Testcontainers MySQL 8.4、Redis 7.4。
+
+> mvn -B -ntp -pl feige-bootstrap -am -Dtest=SecondhandHandoffServiceTest,SecondhandMeetingPolicyTest,RateLimitDeclarationCoverageTest,V2AdminSecondhandEndpointsTest,AdminPermissionCoverageTest -Dsurefire.failIfNoSpecifiedTests=false test
+SecondhandHandoffServiceTest 6/6，SecondhandMeetingPolicyTest 2/2，V2AdminSecondhandEndpointsTest 44/44，AdminPermissionCoverageTest 3/3，RateLimitDeclarationCoverageTest 4/4。
+合计 59 项，0 failures，0 errors，0 skipped，BUILD SUCCESS，结束 10:03:47。
+
+> mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandHandoffIT,V2SecondhandMeetingIT -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true test
+V2SecondhandHandoffIT 1/1。真实 HTTP 覆盖缺幂等键、默认停用、错配类目、学校修改、同键签发回放、尝试次数同键回放、非当事人及跨校拒绝、密文存储、两并发仅一次成功及一次时间线事实、核验后仍需确认收货。
+V2SecondhandMeetingIT 1/1。真实 HTTP 覆盖学校管理权限与配置 CAS、跨校目录与时段隔离、非开放时刻不能建约、地点及时间侦测与冻结、临停后原快照保留、同键下单回放与不同预约版本冲突。
+合计 2 项，0 failures，0 errors，0 skipped，BUILD SUCCESS，结束 10:06:37。定向命令显式跳过 JaCoCo 门槛。
+
+> pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/settings.spec.ts src/v2/views/orders/index.spec.ts
+2 个文件，100 项通过。
+> pnpm --filter @feige/mini-program exec vitest run src/v2/a11y-font-scale.spec.ts src/v2/viewport-units.spec.ts src/v2/shared/form-field-guard.spec.ts src/v2/pages-trade/secondhand-order/OrderHandoff.spec.ts src/v2/pages-trade/secondhand-order/index.spec.ts src/v2/pages-trade/secondhand-order/index.deep.spec.ts
+6 个文件，155 项通过。含验货确认、错误次数、取消、换号/切校后丢弃已发出的码响应。
+> pnpm --filter @feige/admin type-check
+> pnpm --filter @feige/mini-program type-check
+两端退出 0。
+> pnpm --filter @feige/api-contract exec vitest run tests/contract.spec.ts
+1 个文件，48 项通过。
+> node scripts/v2/check-contract-sync.mjs
+> node scripts/v2/check-i18n-keys.mjs
+> node scripts/v2/check-v2-migrations.mjs
+> node scripts/v2/check-schema-catalog.mjs
+全部通过。V/U 262 对连续。Schema catalog 219 张当前存活表，孤儿 0，I18n 核对四种语言。
+
+仍需开发的面交能力为双方确认改约、私人改约权限与位置保护、公共地点临停主动通知、扫码及拒收专用入口。现有订单售后仍可用。小程序真机、弱网链路、目标环境多副本与容量验收待补。

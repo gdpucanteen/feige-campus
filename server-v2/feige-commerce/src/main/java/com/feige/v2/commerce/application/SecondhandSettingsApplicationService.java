@@ -19,9 +19,12 @@ import com.feige.v2.kernel.id.PublicId;
 public class SecondhandSettingsApplicationService {
 
     private final SecondhandGlobalSettingRepository settingsStore;
+    private final SecondhandCampusService campuses;
 
-    public SecondhandSettingsApplicationService(SecondhandGlobalSettingRepository settingsStore) {
+    public SecondhandSettingsApplicationService(SecondhandGlobalSettingRepository settingsStore,
+                                                 SecondhandCampusService campuses) {
         this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore");
+        this.campuses = Objects.requireNonNull(campuses, "campuses");
     }
 
     /** 当前设置行；无行 = 未配置（version=0）。 */
@@ -42,6 +45,8 @@ public class SecondhandSettingsApplicationService {
         if (expectedVersion < 0) {
             throw ErrorCode.VALIDATION_FAILED.of("expectedVersion 不得为负: " + expectedVersion);
         }
+        settings.campaignSchedule().campaigns().stream().map(row -> row.campusId())
+                .filter(Objects::nonNull).distinct().forEach(id -> campuses.requireKnown(tenantId, id));
         // 仓储的 null 语义是"仅当无行时插入"——契约的 expectedVersion=0（首次初始化）映射到它；
         // 非 0 则原样下传做常规 CAS。行已存在时的 0 同样得到 409（重复初始化），不会静默覆盖。
         Integer repoExpected = expectedVersion == 0 ? null : Integer.valueOf(expectedVersion);

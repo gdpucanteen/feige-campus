@@ -1,0 +1,88 @@
+校园二手 V2 到期商品违规处置验收
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+整理时间（UTC） 2026-12-04T10:53:24.2377113Z
+未提交候选。Docker Engine 29.8.0，Testcontainers MySQL 8.4、Redis 7.4，候选 Flyway V248。
+以下采样计数、门禁和错误摘要，省略夹具详细日志。各命令均从仓库根运行，注明 server-v2 的除外。
+
+后端全量单测，隔离快照 server-v2
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v248-unit-4ae79e157eba49fd9a69323416c492af\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-04T10:45:18.2902212Z
+合计：模块 11 个 / 报告 656 份 / tests=5103 failures=0 errors=0 skipped=0
+旧固定测试断言随新增通知种类、CAS 绑定位置变更而失败，已修正目录断言与 SQL 断言。最终完整复跑。
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T18:48:25+08:00
+
+真库集成，隔离快照 server-v2
+mvn -B -ntp -Pintegration '-Dtest=SecondhandWriteAtomicityIT,V2MigrationRehearsalIT,V2SchemaInstallIT,V2SecondhandDmActionMatrixIT#expiredListingHistoryFollowsTheOrderAndExactConversationReadBoundaries' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v248-takedown-57716b7b96e64f56a67435388f4e9911\reports-final --only=feige-bootstrap --min-tests=38 --min-suffix=4 --max-skipped=0 --require-suffix=IT --since=2026-12-04T10:43:48.4940115Z
+4 份当前报告复制时保存原修改时间并逐份比对 SHA-256。38 项，无失败、错误、跳过。定向命令跳过模块覆盖率门槛。
+交易原子性 6、真实 HTTP 1、迁移往返 10、空库装库 21。旧实现的真库定向用例在到期 REMOVED 处置步骤先失败，PC 详情和小程序入口也分别复现旧行为。
+真实 HTTP 覆盖处置记录一次、操作审计两次（首次和重放）、公开直链与咨询摘要收回、原订单保留。
+联合复跑中已退出的真库夹具留有后台连接池报错，所有选定测试最终通过。
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 41.03 s
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 265.1 s
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 98.95 s
+[INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 44.42 s
+[INFO] Tests run: 38, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T18:52:04+08:00
+
+前端
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+node scripts/v2/check-editor-budget.mjs
+pnpm --filter @feige/mini-program build:h5
+类型检查、测试、构建分别 9/9、7/7、3/3，0 缓存。API 契约 299/299，PC 审核和设置 53/53，小程序二手页 129/129。
+开始时并行执行 Turbo 构建和类型检查共享输出，构建遇到 ENOENT。另一次构建遇到 TS5033。后续独立重跑成功。
+@feige/mini-program:build: 主包: 2,055,350 bytes (2007.2 KiB)
+@feige/mini-program:build: v2/pages-trade: 897,356 bytes (876.3 KiB)
+@feige/mini-program:build: [check-mini-package-budget] pass (raw artifact byte budget)
+[editor-budget] 路由 JS 302.4KB + CSS 62.3KB = gzip 合计 364.8KB（预算 500KB）
+webpack 5.104.1 compiled with [1m[33m2 warnings[39m[22m in 4601 ms
+
+Chromium，用构建产物和 API 替身
+node <临时目录>/feige-v248-pc-smoke.cjs
+node <临时目录>/feige-v248-h5-smoke.cjs
+PC 取消零写入。确认提交一次且带版本和幂等键。详情同时显示原到期事实与处置结果，处置入口撤下。H5 显示已违规下架，隐藏重新上架，禁止下单。历史订单和普通到期咨询仍可打开各自的摘要。
+
+目标静态门禁
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-docs-index.mjs
+node scripts/v2/check-setting-consumers.mjs
+node scripts/v2/check-deadline-honouring.mjs
+node scripts/v2/check-ledger-intact.mjs
+node scripts/v2/check-metric-emission.mjs
+node scripts/v2/check-metrics-contract.mjs
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/secondhand/review.vue apps/admin/src/v2/views/secondhand/review.spec.ts apps/admin/src/v2/views/secondhand/settings.vue apps/admin/src/v2/api/admin.ts apps/mini-program/src/v2/pages-trade/secondhand-order/index.vue apps/mini-program/src/v2/pages-trade/secondhand-order/index.spec.ts
+上述门禁通过。契约未登记差异 0，四语 2,838 个字面量调用可解析。
+
+发布边界
+pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment staging
+pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment production
+mvn -B -ntp -Pci verify -DskipTests（隔离快照 server-v2）
+docker exec feige-v2-backend-2 curl -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/ready
+docker exec feige-v2-backend-2 curl -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/migrations
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' feige-v2-alertbridge feige-v2-backend-2
+kubectl config current-context
+staging 清单 62 PASS。production 清单 3 FAIL：环境变量、Kubernetes 占位、回调白名单。
+现役输出 {"status":"UP","writeFrozen":false}，{"currentVersion":"221","migrationsApplied":221,"failed":false}。告警桥 unhealthy，无当前 Kubernetes context。
+[ERROR] Medium: Private method com.feige.v2.identity.application.SchoolPolicyWorkflow.applyRestrictions(ActionRequest, boolean, SchoolPolicyWorkflowRepository$Revision) is never called [com.feige.v2.identity.application.SchoolPolicyWorkflow] At SchoolPolicyWorkflow.java:[line 194] UPM_UNCALLED_PRIVATE_METHOD
+[ERROR] Medium: Private method com.feige.v2.identity.application.SchoolPolicyWorkflow.denial(ActionRequest, SchoolPolicyWorkflow$ReaderRules) is never called [com.feige.v2.identity.application.SchoolPolicyWorkflow] At SchoolPolicyWorkflow.java:[line 128] UPM_UNCALLED_PRIVATE_METHOD
+[ERROR] Medium: new com.feige.v2.identity.application.SchoolUserSanctionWorkflow(SchoolUserSanctionRepository, AdminMfaService, AdminPermissionService, TimeProvider, UnitOfWork) may expose internal representation by storing an externally mutable object into SchoolUserSanctionWorkflow.mfa [com.feige.v2.identity.application.SchoolUserSanctionWorkflow] At SchoolUserSanctionWorkflow.java:[line 35] EI_EXPOSE_REP2
+[ERROR] Medium: new com.feige.v2.identity.application.SchoolUserSanctionWorkflow(SchoolUserSanctionRepository, AdminMfaService, AdminPermissionService, TimeProvider, UnitOfWork) may expose internal representation by storing an externally mutable object into SchoolUserSanctionWorkflow.permissions [com.feige.v2.identity.application.SchoolUserSanctionWorkflow] At SchoolUserSanctionWorkflow.java:[line 36] EI_EXPOSE_REP2
+[INFO] BUILD FAILURE
+
+真实 HTTP 单类隔离复验（同候选，仅重复验证，不计入 38 项之外）
+mvn -B -ntp -Pintegration '-Dtest=V2SecondhandDmActionMatrixIT#expiredListingHistoryFollowsTheOrderAndExactConversationReadBoundaries' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+后端与 OpenAPI 的 2695 个 Git 可见文件经 Get-FileHash -Algorithm SHA256 核对，工作目录与两份测试快照一致。快照排除 .env 和本地 Maven classpath 文件 cp-test.txt。
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 221.1 s -- in com.feige.v2.bootstrap.e2e.V2SecondhandDmActionMatrixIT
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T18:53:02+08:00

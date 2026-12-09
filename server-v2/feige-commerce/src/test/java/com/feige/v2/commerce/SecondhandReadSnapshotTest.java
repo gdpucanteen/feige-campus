@@ -67,7 +67,7 @@ class SecondhandReadSnapshotTest {
         var events = new ArrayList<>(List.of(change));
         var directory = new PublicDirectory(1, "Asia/Shanghai", places);
         var availability = new AvailableSlots(1, slots);
-        var history = new History(null, 1, true, true, events);
+        var history = new History(null, 1, true, true, events, true);
 
         assertSnapshot(places, directory.places(), place);
         assertSnapshot(slots, availability.slots(), slot);

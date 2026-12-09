@@ -1,0 +1,9 @@
+2026-12-08 CST | Secondhand support response and resolution overdue monitoring
+
+- The Java probe and the PC queue use the same predicates for the frozen response and resolution deadlines. The response backlog excludes answered tickets. Both counts exclude closed tickets and tickets without an applicable frozen deadline. Gauges publish global counts without school or identity labels, refresh every 15 seconds by default, and retain the previous snapshot when a refresh fails.
+- Compose and Kubernetes define the same two warning alerts. Prometheus uses max across replicas sharing the database and alerts after a positive count persists for 5 minutes. The alerts reuse the existing warning route.
+- Promtool v3.13.0 ran in containers with networking disabled. The red rule test received no alerts where both were expected. After implementation, check config succeeded, check rules reported 42 Compose rules, and test rules passed. Synthetic two-replica cases checked the five-minute delay, counts of 2 and 1 without double counting, and resolution when the counts returned to zero.
+- Offline kubectl kustomize rendered both staging and production. The rendered ServiceMonitor was present in both overlays. The two rendered alert definitions matched the Compose definitions in a structural comparison. Promtool accepted all 6 rules in each rendered PrometheusRule.
+- Targeted Maven unit run in an isolated source snapshot passed 24/24 (23 admin read gateway tests and 1 Gauge test) with 0 failures, errors or skips.
+- Targeted V2FeedbackFollowUpIT against MySQL 8.4 and Redis passed 1/1 with 0 failures, errors or skips at 2026-12-08T21:00:02+08:00. Real HTTP queue results and Gauge counts agreed before and after ticket closure. The focused Maven runs bypassed aggregate JaCoCo enforcement.
+- Metrics emission and contract gates passed. Cluster discovery, receiver delivery, and query cost at production volume remain unverified.

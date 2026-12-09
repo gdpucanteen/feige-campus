@@ -1,0 +1,7 @@
+locator.waitFor: Timeout 10000ms exceeded.
+Call log:
+  - waiting for getByText('版次与缺页') to be visible
+    4 × locator resolved to hidden <h2>版次与缺页</h2>
+
+fixture requests: /api/v2/agreements, /api/v2/page-skins, /api/v2/agreements/textbook-rules, /api/v2/page-skins
+exitCode=1

@@ -1,0 +1,59 @@
+校园二手 V2 成交效率验收
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+整理时间（UTC） 2026-12-04T11:21:37.6924646Z
+未提交候选，Flyway V250。Docker Engine 29.8.0，Testcontainers MySQL 8.4。采样命令结果、用例计数及问题摘要。
+工作树与后端两份隔离快照的 2699 个 Git 可见后端及 OpenAPI 文件 SHA-256 一致。快照排除 .env 与本地 classpath 文件 cp-test.txt。
+
+旧代码复现
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts -t '七天售出率使用'
+旧页面未请求成交效率，1 项失败。
+mvn -B -ntp -Pintegration '-Dtest=SecondhandWriteAtomicityIT#firstPublicSaleIsRecordedOnInsertOrApprovalAndPreservedAcrossRelist' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+旧候选未记录首上架事实，读取 first_on_sale_at 时 MySQL 返回 Unknown column，1 项错误。
+
+后端单测，在隔离快照 server-v2 执行
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v250-unit-0e3b3f6a0cef4f82ad2114004e8429ea\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-04T11:17:24.1929576Z
+  合计：模块 11 个 / 报告 656 份 / tests=5104 failures=0 errors=0 skipped=0
+最初固定 20 个绑定的仓储单测未涵盖新增事实。已更新断言，确认写入首上架时间、价格与开关，完整复跑退出 0。
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T19:20:01+08:00
+
+MySQL 定向集成，另一份隔离快照 server-v2
+mvn -B -ntp -Pintegration '-Dtest=SecondhandWriteAtomicityIT,AdminReadModelIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+第一次联合运行的原子性 7、迁移往返 10、空库安装 21 均通过。读模型第二次截点比第一次晚两秒，窗口边界的素材已成为第三件未满观察期商品，更新断言后单独复跑。
+mvn -B -ntp -Pintegration '-Dtest=AdminReadModelIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+第二轮读模型 39/39，BUILD SUCCESS。两次运行仅变更测试断言，生产源一致。4 份通过报告逐份核对 SHA-256 并保留原修改时间后合并门禁。
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v250-it-958857cac59d4cc6a1250cf67e07fd51\final-reports --only=feige-bootstrap --min-tests=77 --min-suffix=4 --max-skipped=0 --require-suffix=IT --since=2026-12-04T11:13:41.4629473Z
+  合计：模块 1 个 / 报告 4 份 / tests=77 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 4 份
+真库样本 10 件成熟、3 件七天内完成、2 件未满七天，直接证明 30% 分母口径。追加截点晚到全退使分子降至 2。覆盖部分退款、跨校、普通赠送、恰好到达七天的订单、重上架保留首次时间。
+
+前端
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+node scripts/v2/check-editor-budget.mjs
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts
+node <临时目录>/feige-v250-pc-smoke.cjs
+前端类型检查、测试、构建为 9/9、7/7、3/3，零缓存。PC 报表 8/8，API 契约 299/299。
+Chromium 使用真实 PC 构建产物与 API 替身，页面显示售出率 30% 和 36 小时中位时长，确认请求带统计开关、切换周期重新拉取，旧 CSV 正常导出。
+
+静态门禁
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-docs-index.mjs
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/operational-reports/index.vue apps/admin/src/v2/views/operational-reports/index.spec.ts
+全部通过。
+
+环境边界
+docker exec feige-v2-backend-2 curl -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/migrations
+{"currentVersion":"221","migrationsApplied":221,"failed":false}
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' feige-v2-alertbridge
+/feige-v2-alertbridge unhealthy
+kubectl config current-context
+error: current-context is not set
+目标环境、完整 Docker 集成、微信真机及真实渠道资金均未在本轮验收。查询采用索引收窄，目标环境吞吐尚未实测。

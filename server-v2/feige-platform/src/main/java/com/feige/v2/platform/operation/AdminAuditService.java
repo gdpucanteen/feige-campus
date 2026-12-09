@@ -202,6 +202,9 @@ public final class AdminAuditService {
         FEEDBACK_HANDLE(false),
         /** 反馈工单结单 */
         FEEDBACK_CLOSE(false),
+        FEEDBACK_ASSIGN(false),
+        FEEDBACK_TAKE_OVER(false),
+        FEEDBACK_ESCALATE(false),
         /** 人工审核放行 */
         MODERATION_APPROVE(false),
         /** 人工审核驳回 */

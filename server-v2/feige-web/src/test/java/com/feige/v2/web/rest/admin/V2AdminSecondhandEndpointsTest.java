@@ -87,6 +87,10 @@ class V2AdminSecondhandEndpointsTest {
             mock(SecondhandPolicyApplicationService.class);
     private final SecondhandSettingsApplicationService settingsService =
             mock(SecondhandSettingsApplicationService.class);
+    private final com.feige.v2.commerce.port.SecondhandCampaignSubsidyRepository campaignBudgets =
+            mock(com.feige.v2.commerce.port.SecondhandCampaignSubsidyRepository.class);
+    private final com.feige.v2.commerce.port.SecondhandCampaignSubsidyAccountingPort campaignAccounting =
+            mock(com.feige.v2.commerce.port.SecondhandCampaignSubsidyAccountingPort.class);
     private final SecondhandSellerCountPreviewService sellerCountPreview =
             mock(SecondhandSellerCountPreviewService.class);
     private final SecondhandLegacyNoticePolicyService legacyNoticePolicies =
@@ -101,7 +105,8 @@ class V2AdminSecondhandEndpointsTest {
     void setUp() {
         Mockito.reset(listings, reviewService, commentService, authors, adminAudit, policy, settingsService,
                 sellerCountPreview,
-                legacyNoticePolicies);
+                legacyNoticePolicies, campaignBudgets, campaignAccounting);
+        when(campaignAccounting.confirmedPlatformRevenueAvailable(anyLong())).thenReturn(Money.ZERO_CNY);
         // 作者快照桩:审核回执要过 AuthorSnapshotPublic.verification 出参闸。
         // 该格自 2026-10-12 起是**可选格**(契约 required 只剩 authorId),读不到时就整键缺席——
         // 不再像从前那样 fail-closed 成 500。这里始终桩一份 VERIFIED 快照,是为了固定住"有值"那半边。
@@ -114,7 +119,9 @@ class V2AdminSecondhandEndpointsTest {
                 new V2AdminSecondhandReviewController(reviewService, commentService, authors, adminAudit, unitOfWork), tenants);
         settingsMvc = V2AdminEndpointHarness.mvc(
                 new V2AdminSecondhandSettingsController(policy, settingsService, sellerCountPreview, payoutHolds(),
-                        tradeTimings(), tradeNodes(), legacyNoticePolicies, adminAudit, time, unitOfWork), tenants);
+                        tradeTimings(), tradeNodes(), legacyNoticePolicies, adminAudit, time, unitOfWork,
+                        new com.feige.v2.commerce.application.SecondhandCampaignSubsidyService(
+                                campaignBudgets, campaignAccounting, unitOfWork, time)), tenants);
     }
 
     @Test
@@ -160,6 +167,44 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(jsonPath("$.buyerChargeMinor").value(10_512))
                 .andExpect(jsonPath("$.sellerReceivesMinor").value(9_932))
                 .andExpect(jsonPath("$.platformMarginMinor").value(20));
+        verifyNoInteractions(settingsService, adminAudit);
+        org.junit.jupiter.api.Assertions.assertEquals(0, unitOfWork.calls);
+    }
+
+    @Test
+    void campaignSubsidyPreviewUsesSchoolBalancesAndShowsBudgetAndMarginShortfalls() throws Exception {
+        long tenant = V2AdminEndpointHarness.TENANT_A;
+        when(campaignAccounting.confirmedPlatformRevenueAvailable(tenant)).thenReturn(Money.ofCnyMinor(100));
+        when(campaignBudgets.summary(tenant, "move-out")).thenReturn(java.util.Optional.of(
+                new com.feige.v2.commerce.port.SecondhandCampaignSubsidyRepository.BudgetSummary(
+                        tenant, "move-out", 1, Money.ofCnyMinor(150), Money.ofCnyMinor(50), Money.ZERO_CNY, 1)));
+        String draft = channelFeePreviewBody(50, 10).strip().replaceFirst("}$", """
+                ,"campaignSubsidy":{"campaignKey":"move-out","rule":{"currency":"CNY","enabled":true,
+                  "totalBudgetMinor":300,"discountType":"FIXED","discountValue":12,
+                  "perOrderCapMinor":12,"perBuyerCapMinor":24}}}
+                """);
+
+        settingsMvc.perform(post("/api/v2/admin/secondhand/settings/channel-fee-preview")
+                        .header("Authorization", "Bearer admin-token").contentType("application/json").content(draft))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.campaignSubsidy.discountMinor").value(12))
+                .andExpect(jsonPath("$.campaignSubsidy.buyerChargeMinor").value(10_500))
+                .andExpect(jsonPath("$.campaignSubsidy.sellerReceivesMinor").value(9_932))
+                .andExpect(jsonPath("$.campaignSubsidy.platformNetMinor").value(8))
+                .andExpect(jsonPath("$.campaignSubsidy.minimumPlatformMarginMinor").value(10))
+                .andExpect(jsonPath("$.campaignSubsidy.belowMinimumMargin").value(true))
+                .andExpect(jsonPath("$.campaignSubsidy.confirmedRevenueShortfallMinor").value(50))
+                .andExpect(jsonPath("$.campaignSubsidy.orderBudgetShortfallMinor").value(0))
+                .andExpect(jsonPath("$.campaignSubsidy.remainingBudgetMinor").value(238));
+        settingsMvc.perform(post("/api/v2/admin/secondhand/settings/channel-fee-preview")
+                        .header("Authorization", "Bearer admin-token").contentType("application/json")
+                        .content(draft.replace("\"totalBudgetMinor\":300", "\"totalBudgetMinor\":55")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.campaignSubsidy.orderBudgetShortfallMinor").value(7))
+                .andExpect(jsonPath("$.campaignSubsidy.remainingBudgetMinor").value(0));
+        settingsMvc.perform(post("/api/v2/admin/secondhand/settings/channel-fee-preview")
+                        .header("Authorization", "Bearer student-token").contentType("application/json").content(draft))
+                .andExpect(status().isForbidden());
         verifyNoInteractions(settingsService, adminAudit);
         org.junit.jupiter.api.Assertions.assertEquals(0, unitOfWork.calls);
     }
@@ -581,11 +626,13 @@ class V2AdminSecondhandEndpointsTest {
         var aliases = new SecondhandSearchAliases(true, List.of(
                 new SecondhandSearchAliases.Rule("线代", SecondhandSearchAliases.Kind.TITLE, "线性代数", null)));
         var home = new SecondhandHomeDisplay(4, 12, 2, true);
+        var quietHours = new com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours(true, "23:00", "07:00");
         var existing = new SecondhandGlobalSettings(defaults.quota(), defaults.membership(),
                 defaults.graduationSeason(), defaults.imRetention(), defaults.moderation(),
                 defaults.expiryHandling(), defaults.notificationTemplates(), defaults.feePolicy(),
                 new SecondhandGlobalSettings.OperationalSettings(ops.creditRewards(), ops.wantControls(),
-                        ops.reviewSla(), ops.publishBounds(), expected, reminder, giftPolicy, 3, 15, true, true, aliases, home));
+                        ops.reviewSla(), ops.publishBounds(), expected, reminder, giftPolicy, 3, 15, true, true, aliases, home,
+                        ops.priceDropNoticeEnabled(), ops.supportResponseHours(), ops.supportResolutionHours(), quietHours));
         when(settingsService.find(TENANT)).thenReturn(Optional.of(
                 new SecondhandSettingsApplicationService.Saved(1, existing, PublicId.random(), T0)));
         when(settingsService.save(eq(TENANT), any(), any(), eq(1), any())).thenAnswer(invocation -> {
@@ -598,6 +645,7 @@ class V2AdminSecondhandEndpointsTest {
             org.assertj.core.api.Assertions.assertThat(saved.operational().exclusiveOffersEnabled()).isTrue();
             org.assertj.core.api.Assertions.assertThat(saved.operational().searchAliases()).isEqualTo(aliases);
             org.assertj.core.api.Assertions.assertThat(saved.operational().homeDisplay()).isEqualTo(home);
+            org.assertj.core.api.Assertions.assertThat(saved.operational().marketingQuietHours()).isEqualTo(quietHours);
             return Optional.of(new SecondhandSettingsApplicationService.Saved(2, saved, PublicId.random(), T0));
         });
         String body = settingsBody("{\"retentionDays\":90,\"destroyEnabled\":true}")

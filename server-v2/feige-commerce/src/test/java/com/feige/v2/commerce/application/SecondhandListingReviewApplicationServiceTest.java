@@ -261,6 +261,22 @@ class SecondhandListingReviewApplicationServiceTest {
         assertThat(signal.matches()).extracting(row -> row.listingId()).containsExactly(match.listingId());
         assertThat(listing.state()).isEqualTo(SecondhandListing.State.REVIEWING);
         assertThat(reviews.all()).isEmpty();
+
+        var defaults = SecondhandGlobalSettings.defaults();
+        var threshold = new com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy.Rule(true, 2, 3, 2, List.of());
+        settings.put(2, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(), defaults.graduationSeason(),
+                defaults.imRetention(), new SecondhandGlobalSettings.Moderation(false,
+                        new com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy(threshold, List.of())),
+                defaults.expiryHandling(), defaults.notificationTemplates()));
+        assertThat(reader.duplicatePhotoReview(admin, listing).matches()).isEmpty();
+
+        var exclusion = new com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy.Rule(true, 2, 3, 1,
+                List.of("同图教材"));
+        settings.put(3, new SecondhandGlobalSettings(defaults.quota(), defaults.membership(), defaults.graduationSeason(),
+                defaults.imRetention(), new SecondhandGlobalSettings.Moderation(false,
+                        new com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy(exclusion, List.of())),
+                defaults.expiryHandling(), defaults.notificationTemplates()));
+        assertThat(reader.duplicatePhotoReview(admin, listing).matchedCount()).isZero();
     }
 
     @Test

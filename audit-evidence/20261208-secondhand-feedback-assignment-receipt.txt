@@ -1,0 +1,8 @@
+2026-12-08 CST | Secondhand support assignment idempotency
+
+- The handling POST scopes each Idempotency-Key to the trusted school, administrator and handling operation. The fingerprint includes the ticket ID and the complete request body.
+- The existing idempotency log stores the encrypted response snapshot in the transaction that writes the ticket and audit event. The replay path checks current access to the school ticket before returning the original receipt.
+- In the isolated MySQL 8.4 and Redis HTTP test, the baseline returned 409 for the same successful assignment key. After the fix it returned 200 with the identical receipt, even after the ticket was closed. The same key with a changed reason returned IDEMPOTENT_KEY_REUSED, and a different key with the stale version returned CONFLICT. The database contained exactly one assignment audit event.
+- V2SecondhandFeedbackNoticeIT#replaysOriginalAssignmentReceiptAndRejectsChangedRequests passed 1/1 with 0 failures, 0 errors and 0 skips. BUILD SUCCESS at 2026-12-08T21:25:07+08:00.
+- V2ModuleArchitectureTest passed 9/9 with 0 failures, 0 errors and 0 skips. BUILD SUCCESS at 2026-12-08T21:25:36+08:00.
+- Both Maven commands ran in the isolated source snapshot and bypassed aggregate JaCoCo enforcement.

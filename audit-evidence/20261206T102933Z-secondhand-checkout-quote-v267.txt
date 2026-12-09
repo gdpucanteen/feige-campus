@@ -1,0 +1,67 @@
+校园二手交易 V2 报价有效期验证记录
+UTC 20261206T102933Z | HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6 | 工作树候选 V267
+命令输出仅采样最终断言、计数及必要环境说明。排除测试令牌、Spring 临时凭据和完整 HTTP 日志。
+后端使用两个同源码隔离副本。17 个变更后端文件及 2 个契约文件 SHA-256 一致。
+Docker daemon 29.8.0；专项容器 mysql:8.4（MySQL 8.4.11）、redis:7.4-alpine。
+
+【报价独立时限红绿验证】
+mvn -B -ntp -pl feige-commerce -am -Dtest=SecondhandFeeSnapshotApplicationTest#expiredCheckoutQuoteLeavesStockAvailableAndSuccessfulRequestsCanStillReplay -Dsurefire.failIfNoSpecifiedTests=false test
+实现前失败：Expecting code to raise a throwable.
+实现后报价过期和篡改拒绝、库存和快照不变、原单重放断言通过。
+mvn -B -ntp -Dtest=V2ModuleArchitectureTest,CursorCodecTest,SecondhandFeeSnapshotApplicationTest,CommerceContextWiringTest -Dsurefire.failIfNoSpecifiedTests=false test
+架构门禁初次失败为应用层直接依赖 javax.crypto。移至 Kernel 并由游标和报价共用后，4 类共 29 项通过。
+
+【全量本地单测与 CI】
+目录 C:\Users\Admin\AppData\Local\Temp\feige-verify-quote-v267-unit\server-v2
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-verify-quote-v267-unit\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-06T10:13:13Z
+mvn -B -ntp -Pci verify -DskipTests
+单测和 CI 均为 BUILD SUCCESS。11 个代码模块 SpotBugs BugInstance size=0、Error size=0。
+
+【Docker 定向集成】
+目录 C:\Users\Admin\AppData\Local\Temp\feige-verify-7779a24d\server-v2
+mvn -B -ntp -Pintegration -Dtest=CommercePlaceOrderAtomicityIT#changedCheckoutFeeRequiresConfirmationAndOrderFreezesRequotedAmounts+exclusiveAcceptedOfferProtectsLastUnitAndConvertsToTheWinningOrder,V2SecondhandOrderPlaceActionMatrixIT,V2MigrationRehearsalIT,V2SecondhandReadCapacityIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true -Dv2.load.secondhand.rows=1000 -Dv2.load.secondhand.rps=50 -Dv2.load.secondhand.duration=PT20S test
+Maven BUILD SUCCESS。专项命令跳过模块覆盖率检查。Surefire 在四类测试已出报告后记录 fork 退出等待超时并回收子进程，未产生失败、错误或跳过用例。
+先逐份核对 4 个指定 XML 的名称、用例数、修改时间（不早于 2026-12-06T10:11:58Z）和零失败/错误/跳过，再复制至专项报告目录。直接在有旧单测报告的目录运行 R4 会拒绝旧报告。
+node scripts/v2/assert-surefire-ran.mjs --root=专项报告目录 --only=feige-bootstrap --min-tests=14 --max-skipped=0 --require-suffix=IT --min-suffix=4 --since=2026-12-06T10:11:58Z
+Finance/channel calls in the test run are local fixtures. No live payment, refund or payout.
+固定到达率采样为本机单实例，合成商品 1,000 件，关闭 HTTP 限流。生产容量未验证。
+
+【前端与静态门禁】
+pnpm api:generate
+pnpm --filter @feige/i18n aggregate
+pnpm --filter @feige/i18n build
+pnpm exec turbo run test type-check --force
+pnpm --dir apps/admin exec eslint src/v2/views/secondhand/settings.vue src/v2/views/secondhand/settings.spec.ts --max-warnings=0
+pnpm --dir apps/mini-program exec eslint src/v2/pages-trade/secondhand-order/index.vue src/v2/pages-trade/secondhand-order/index.spec.ts --max-warnings=0
+node scripts/v2/check-mini-package-budget.mjs
+node scripts/v2/check-editor-budget.mjs
+node "$env:TEMP/feige-quote-pc-smoke.cjs"
+逐项执行 node scripts/v2/ 下的 assert-v2-only、check-schema-catalog、check-contract-sync、check-v2-migrations、check-baseline-table、check-ledger-intact、check-docs-index、check-metric-emission、check-metrics-contract、check-setting-consumers、check-deadline-honouring、check-i18n-keys；audit-lowcode-style-consumption 使用 --check。全部退出 0。
+git -c core.safecrlf=false diff --check
+
+【采样输出】
+  合计：模块 11 个 / 报告 667 份 / tests=5157 failures=0 errors=0 skipped=0
+  生效判据：R1 模块=feige-bootstrap,feige-commerce,feige-content,feige-contracts,feige-identity,feige-infrastructure,feige-kernel,feige-money,feige-platform,feige-social,feige-web | R3 failures+errors=0 | R2 tests≥1500 | R4 报告晚于本轮起点 | R6 skipped≤0
+[33m  本轮未生效：R5(类名后缀)、R7(源文件↔报告一一对应)——别把这句读成"那几条也绿了"[0m
+[32m  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0[0m
+[assert-surefire-ran] 根 C:\Users\Admin\AppData\Local\Temp\feige-quote-it-report-view-20261206T102831Z
+  [32m✓[0m feige-bootstrap  tests=14 failures=0 errors=0 skipped=0 (4 份报告)
+  合计：模块 1 个 / 报告 4 份 / tests=14 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 4 份
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥14 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥4 | R6 skipped≤0
+[33m  本轮未生效：R7(源文件↔报告一一对应)——别把这句读成"那几条也绿了"[0m
+[32m  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0[0m
+[secondhand-open-loop] secondhand reads (list/filter/detail/quote 50/20/20/10) | target=50 rps offered=1000 completed=1000 dropped=0 timeouts=0 arrival=50.0 rps completion=50.0 rps dispatchP95=14.5ms queueP95=0.1ms RTTP95=38.8ms RTTp99=81.6ms outcomes={200=1000}
+[INFO] Tests run: 14, Failures: 0, Errors: 0, Skipped: 0
+@feige/api-core:test:       Tests  57 passed (57)
+@feige/api-contract:test:       Tests  300 passed (300)
+@feige/ui:test:       Tests  58 passed (58)
+@feige/mini-program:test:       Tests  3128 passed (3128)
+@feige/admin:test:       Tests  1924 passed (1924)
+@feige/mini-program:build: 主包: 2,071,669 bytes (2023.1 KiB)
+@feige/mini-program:build: 全部分包: 1,582,174 bytes / 30 MiB
+ Tasks:    15 successful, 15 total
+Cached:    0 cached, 15 total
+PC Chromium with local API stub: 10-minute default, 25-minute save, version + reason payload, persisted at reload. Page errors: 0.
+PC 编辑器资源 gzip 365.6 KB / 500 KB。V267/U267 配对、四语 2,923 个字面量键、606 契约操作与 500 路径对账通过。
+本轮范围为本地 V267 候选的单测、定向集成、浏览器替身和静态门禁。全量 Docker 集成、目标多副本、微信真机及发布验收待完成。真实资金闭环按负责人决定延期。

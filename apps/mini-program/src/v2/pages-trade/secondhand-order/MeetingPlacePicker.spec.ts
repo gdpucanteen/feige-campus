@@ -171,6 +171,20 @@ describe('公共面交点预约', () => {
     wrapper.unmount()
   })
 
+  it('hides accepting a private proposal when private rescheduling is disabled and keeps rejection available', async () => {
+    const pending = { version: 2, eventId: 'proposal-1', actorId: 'seller-id', action: 'PROPOSE', status: 'PENDING',
+      at: date, intent: { placeCode: null, campus: '北校区', name: '公用集合点', location: '两人可见的位置',
+        timeZone: 'Asia/Shanghai', at: date, policyVersion: 0, privateLocation: true } }
+    api.negotiations.mockResolvedValue({ current: snapshot, revision: 2, available: false, canReschedule: true,
+      privateReschedulingAllowed: false, events: [pending] })
+    api.me.mockResolvedValue({ userId: 'buyer-id' })
+    const wrapper = mount(OrderMeetingDetails, { props: { orderId: 'order-1' } })
+    await flushPromises()
+    expect(wrapper.findAll('button').some(button => button.text() === 'mini.secondhandMeeting.accept')).toBe(false)
+    expect(wrapper.text()).toContain('mini.secondhandMeeting.reject')
+    wrapper.unmount()
+  })
+
   it('submits a private proposal with the school form revision and preserves the same form values during conflict feedback', async () => {
     api.negotiations.mockResolvedValue({ current: snapshot, revision: 1, available: false, canReschedule: true,
       events: [{ version: 1, eventId: 'baseline-1', actorId: 'buyer-id', action: 'BASELINE', status: 'ACCEPTED', at: date }] })

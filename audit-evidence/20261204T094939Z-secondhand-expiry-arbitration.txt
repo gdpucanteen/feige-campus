@@ -1,0 +1,48 @@
+校园二手 V2 商品到期隐藏与历史订单立案的并发证据
+HEAD: 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+证据整理时间（UTC） 2026-12-04T09:51:10.7588630+00:00
+隔离快照取自未提交候选，迁移 V247。Docker Engine 29.8.0，Testcontainers MySQL 8.4，连接使用 READ COMMITTED。
+日志仅采样 Maven 结果、复现断言和本轮 Surefire 数量。Docker 日志和测试夹具明细省略。
+
+修复前，server-v2 下执行
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT#saleExpiryAndHistoricalArbitrationSerialize' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+Expecting code to raise a throwable.
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Finished at: 2026-12-04T17:45:06+08:00
+
+修复后，server-v2 下执行
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT,SecondhandArbitrationChainIT,SecondhandArbitrationSettlementIT,ImRetentionScopeIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+该命令显式跳过模块覆盖率检查，证据范围为点名套件。
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v247-arbitration-185c9a5f090d41098528f4570399e3b4\server-v2 --only=feige-bootstrap --min-tests=40 --max-skipped=0 --require-suffix=IT --since=2026-12-04T09:45:46.0058211Z
+[INFO] Tests run: 40, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T17:49:39+08:00
+  ✓ feige-bootstrap  tests=40 failures=0 errors=0 skipped=0 (4 份报告)
+  合计：模块 1 个 / 报告 4 份 / tests=40 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 4 份
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥40 | R4 报告晚于本轮起点 | R6 skipped≤0
+
+后端全量单测，server-v2 下执行
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-arbitration-unit-67ef3a2cb4dc4c4991597067e353b75f\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-04T09:45:45.9858224Z
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T17:48:43+08:00
+  ✓ feige-bootstrap  tests=336 failures=0 errors=0 skipped=0 (67 份报告)
+  ✓ feige-commerce  tests=710 failures=0 errors=0 skipped=0 (87 份报告)
+  ✓ feige-content  tests=230 failures=0 errors=0 skipped=0 (31 份报告)
+  ✓ feige-contracts  tests=13 failures=0 errors=0 skipped=0 (3 份报告)
+  ✓ feige-identity  tests=294 failures=0 errors=0 skipped=0 (42 份报告)
+  ✓ feige-infrastructure  tests=1171 failures=0 errors=0 skipped=0 (175 份报告)
+  ✓ feige-kernel  tests=36 failures=0 errors=0 skipped=0 (8 份报告)
+  ✓ feige-money  tests=145 failures=0 errors=0 skipped=0 (29 份报告)
+  ✓ feige-platform  tests=541 failures=0 errors=0 skipped=0 (44 份报告)
+  ✓ feige-social  tests=281 failures=0 errors=0 skipped=0 (45 份报告)
+  ✓ feige-web  tests=1345 failures=0 errors=0 skipped=0 (125 份报告)
+  合计：模块 11 个 / 报告 656 份 / tests=5102 failures=0 errors=0 skipped=0
+  生效判据：R1 模块=feige-bootstrap,feige-commerce,feige-content,feige-contracts,feige-identity,feige-infrastructure,feige-kernel,feige-money,feige-platform,feige-social,feige-web | R3 failures+errors=0 | R2 tests≥1500 | R4 报告晚于本轮起点 | R6 skipped≤0
+
+本轮变更与契约的 SHA-256，分别对定向集成快照和全量单测快照核对
+C9198C70D11F9A6659FE5ED43DF43383859AE24B6662DDBDA38F5B855CE14D72 server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/CommercePlaceOrderAtomicityIT.java
+18BFDC7BF56FA1CD01023302495A7A6FD52948300B2844F49BB76EA5AFDE4D10 server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandArbitrationService.java
+D0F84B2F9FB1E42325613B49D5049EB0BB08B43BA5D97F6333BCC5E3A0F7D116 server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandOrderService.java
+ED3ED8E8086AF77D28A6ABA96B2D3E1EC53AE16F70BD0151A021CEECB131C210 packages/api-contract/openapi.yaml

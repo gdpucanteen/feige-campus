@@ -126,6 +126,16 @@ public final class JooqChannelStatementRepository implements ReconciliationPort 
                 .and(STATEMENT_DATE.eq(statementDate)));
     }
 
+    @Override
+    public boolean statementImported(long tenantId, PaymentChannel channel, String merchantId,
+            LocalDate statementDate) {
+        if (statementImported(channel, merchantId, statementDate)) return true;
+        return Boolean.TRUE.equals(dsl.fetchSingle("""
+                SELECT EXISTS (SELECT 1 FROM merchant_statement_snapshot
+                    WHERE tenant_id=? AND channel=? AND merchant_id=? AND statement_date=? AND accepted_once=1)
+                """, tenantId, channel.name(), merchantId, statementDate).get(0, Boolean.class));
+    }
+
     private ChannelStatementLine map(Record row) {
         String channel = requireColumn(row.get(CHANNEL), "channel", "渠道账单行", null);
         String outTradeNo = requireColumn(row.get(OUT_TRADE_NO), "out_trade_no", "渠道账单行", null);
@@ -134,11 +144,12 @@ public final class JooqChannelStatementRepository implements ReconciliationPort 
                 outTradeNo);
         // V2 契约：out_trade_no 即本地订单号字符串；非订单号形态的行保留渠道交易号定位。
         PublicId orderId = PublicId.isValid(outTradeNo) ? PublicId.parse(outTradeNo) : null;
+        String channelTransactionId = row.get(CHANNEL_TXN_ID);
         return new ChannelStatementLine(PaymentChannel.valueOf(channel),
                 row.get(MERCHANT),
                 statementDate,
                 orderId,
-                row.get(CHANNEL_TXN_ID),
+                channelTransactionId == null || channelTransactionId.isEmpty() ? null : channelTransactionId,
                 Money.ofMinor(requireColumn(row.get(AMOUNT_MINOR), "amount_minor", "渠道账单行", outTradeNo),
                         currency),
                 Boolean.TRUE.equals(row.get(PAID)),

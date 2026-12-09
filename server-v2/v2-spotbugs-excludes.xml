@@ -101,12 +101,14 @@
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqErrandRiskSignalRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandChannelComplaintRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampaignReminderRepository"/>
+            <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampusRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandHandoffRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandMeetingRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandPriceDropSubscriptionRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandRestockSubscriptionRepository"/>
             <Class name="com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampaignSubsidyRepository"/>
             <Class name="com.feige.v2.infrastructure.db.content.JooqContentEngagementStatsQuery"/>
+            <Class name="com.feige.v2.infrastructure.db.money.JooqMerchantStatementCalendar"/>
             <Class name="com.feige.v2.infrastructure.db.social.JooqCommentPinRepository"/>
             <Class name="com.feige.v2.infrastructure.db.social.JooqCommentReactionStatsQuery"/>
             <Class name="com.feige.v2.infrastructure.db.social.JooqConsultationFirstContactRepository"/>

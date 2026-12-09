@@ -1,0 +1,371 @@
+[mvn-lock] acquired pid=84520; running: mvn -B -ntp -pl feige-infrastructure -am -Dtest=JooqAdminReadGatewayTest,JooqFeedbackTicketRepositoryTest -Dsurefire.failIfNoSpecifiedTests=false test
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/10]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\target\\jacoco.exec
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/10]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-kernel\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-kernel\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-kernel' with 20 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/10]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-contracts\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-contracts\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-contracts' with 30 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/10]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-identity\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-identity\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-identity' with 273 classes
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/10]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-content\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-content\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-content' with 103 classes
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/10]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-social\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-social\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-social' with 144 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/10]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-commerce\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 105 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-commerce\src\test\java\com\feige\v2\commerce\application\SecondhandLegacyPolicyApprovalServiceTest.javaʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-commerce\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-commerce' with 670 classes
+[WARNING] Classes in bundle 'feige-commerce' do not match with execution data. For report generation the same class files must be used as at runtime.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$GraduationSeason does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$NotificationTemplates does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$SaleExpiryAction does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$Membership does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$ExpiryHandling$Strategy does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$SaleReminder does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$Plan does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$CategoryDisclosureTemplate does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$ExpiryHandling does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$SellerCountPolicy does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$PlanCode does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$OperationalSettings does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$ImRetention does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$DisclosureFieldType does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$Moderation does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$DisclosureOption does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$CreditRewards does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$SaleReminderRule does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$ReviewSla does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$Quota does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$DisclosureField does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$FreeGiftPolicy does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$CategoryDisclosureTemplates does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$HandoffPolicy does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$WantControls does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$TemplateOverride does not match.
+[WARNING] Execution data for class com/feige/v2/commerce/domain/policy/SecondhandGlobalSettings$PublishBounds does not match.
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/10]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-money\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-money\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-money' with 136 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/10]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-platform\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-platform\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-platform' with 309 classes
+[WARNING] Classes in bundle 'feige-platform' do not match with execution data. For report generation the same class files must be used as at runtime.
+[WARNING] Execution data for class com/feige/v2/platform/operation/OperationApplicationService does not match.
+[WARNING] Execution data for class com/feige/v2/platform/operation/FeedbackTicket does not match.
+[WARNING] Execution data for class com/feige/v2/platform/operation/OperationApplicationService$AnnouncementPublished does not match.
+[WARNING] Execution data for class com/feige/v2/platform/port/AdminReadGateway$AdminFilter does not match.
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/10]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\\server-v2\\feige-infrastructure\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 190 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapterTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapterTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest
+20:12:46.323 [main] INFO org.jooq.Constants -- 
+                                      
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@  @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@  @@  @@    @@@@@@@@@@
+@@@@@@@@@@  @@@@  @@  @@    @@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@    @@  @@  @@@@  @@@@@@@@@@
+@@@@@@@@@@    @@  @@  @@@@  @@@@@@@@@@
+@@@@@@@@@@        @@  @  @  @@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@  @@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@  Thank you for using jOOQ 3.21.9 (Build date: 2026-09-24T13:35:23Z)
+                                      
+20:12:46.327 [main] INFO org.jooq.Constants -- 
+
+jOOQ tip of the day: There's no easier way to nest collections directly in SQL than using MULTISET, e.g. to collect your to-many relationships: https://www.jooq.org/doc/latest/manual/sql-building/column-expressions/multiset-value-constructor/
+
+20:12:46.395 [main] INFO org.jooq.impl.DefaultExecuteContext.logVersionSupport -- Version                  : Database version cannot be read: Unsupported Operation
+[INFO] Tests run: 23, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.884 s -- in com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest
+[INFO] Running com.feige.v2.infrastructure.db.platform.JooqFeedbackTicketRepositoryTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.178 s -- in com.feige.v2.infrastructure.db.platform.JooqFeedbackTicketRepositoryTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 33, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v285-87588bce00a448c5a546f1673e2253ae\server-v2\feige-infrastructure\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-infrastructure' with 403 classes
+[WARNING] Classes in bundle 'feige-infrastructure' do not match with execution data. For report generation the same class files must be used as at runtime.
+[WARNING] Execution data for class com/feige/v2/infrastructure/db/commerce/JooqSecondhandGlobalSettingRepository does not match.
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.508 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.725 s]
+[INFO] feige-contracts .................................... SUCCESS [  0.294 s]
+[INFO] feige-identity ..................................... SUCCESS [  1.108 s]
+[INFO] feige-content ...................................... SUCCESS [  0.568 s]
+[INFO] feige-social ....................................... SUCCESS [  0.676 s]
+[INFO] feige-commerce ..................................... SUCCESS [  7.923 s]
+[INFO] feige-money ........................................ SUCCESS [  0.602 s]
+[INFO] feige-platform ..................................... SUCCESS [  1.502 s]
+[INFO] feige-infrastructure ............................... SUCCESS [ 12.525 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  26.880 s
+[INFO] Finished at: 2026-12-08T20:12:49+08:00
+[INFO] ------------------------------------------------------------------------
+mavenExitCode=0

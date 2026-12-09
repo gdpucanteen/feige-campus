@@ -21,6 +21,9 @@ const mockAdminApi = {
   replyFeedback: vi.fn(),
   getFeedbackDetail: vi.fn(),
   getFeedbackFollowUp: vi.fn(),
+  getFeedbackHandling: vi.fn(),
+  listFeedbackAssignees: vi.fn(),
+  updateFeedbackHandling: vi.fn(),
   linkFeedbackDmEvidence: vi.fn(),
   getFeedbackDmEvidence: vi.fn(),
 }
@@ -63,6 +66,8 @@ beforeEach(() => {
   mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'HANDLING' }))
   mockAdminApi.getFeedbackDetail.mockResolvedValue(row({ content: '支付页白屏', reply: '已修复，请更新到最新版本' }))
   mockAdminApi.getFeedbackFollowUp.mockResolvedValue({ supplements: [], canSupplement: true })
+  mockAdminApi.getFeedbackHandling.mockResolvedValue({ version: 2, overdue: false })
+  mockAdminApi.listFeedbackAssignees.mockResolvedValue({ items: [] })
   mockAdminApi.linkFeedbackDmEvidence.mockResolvedValue({ feedbackId: ID, reportId: ID, auditLogId: ID })
   mockAdminApi.getFeedbackDmEvidence.mockResolvedValue({
     feedbackId: ID, sourceMessageId: ID, senderId: ID, body: '退款协商消息', sentAt: '2026-11-30T00:00:00Z',
@@ -71,6 +76,41 @@ beforeEach(() => {
 })
 
 describe('反馈工单页（V2）', () => {
+  it('仅在关联二手客服工单中加载处理人，按当前版本升级逾期工单', async () => {
+    mockAdminApi.getFeedbackFollowUp.mockResolvedValueOnce({
+      source: { id: 'trade-order-id', type: 'SECONDHAND_ORDER' }, supplements: [], canSupplement: true,
+    })
+    mockAdminApi.getFeedbackHandling.mockResolvedValueOnce({ version: 2, overdue: true })
+    mockAdminApi.updateFeedbackHandling.mockResolvedValueOnce({ assigneeId: ID, version: 3, overdue: true })
+    const wrapper = await mountPage()
+    await wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(mockAdminApi.getFeedbackHandling).toHaveBeenCalledWith(ID)
+    await wrapper.vm.searchHandlingAssignees('  同校客服  ')
+    expect(mockAdminApi.listFeedbackAssignees).toHaveBeenCalledWith('同校客服')
+    wrapper.vm.handlingReason = '  逾期，需接续处理  '
+    wrapper.vm.handlingAssignee = ID
+    await wrapper.vm.saveHandling('ESCALATE')
+    expect(mockAdminApi.updateFeedbackHandling).toHaveBeenCalledWith(ID, {
+      expectedVersion: 2, action: 'ESCALATE', assigneeId: ID, reason: '逾期，需接续处理',
+    })
+    expect(wrapper.vm.handling.version).toBe(3)
+    await wrapper.vm.openDetail(row())
+    await flushPromises()
+    expect(mockAdminApi.getFeedbackHandling).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+  it('切换首次响应逾期筛选时重新查询服务端', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.responseOverdueOnly = true
+    await flushPromises()
+    expect(mockAdminApi.listFeedback).toHaveBeenLastCalledWith(expect.objectContaining({ responseOverdueOnly: true }))
+    wrapper.vm.responseOverdueOnly = false
+    wrapper.vm.resolutionOverdueOnly = true
+    await flushPromises()
+    expect(mockAdminApi.listFeedback).toHaveBeenLastCalledWith(expect.objectContaining({ resolutionOverdueOnly: true }))
+    wrapper.unmount()
+  })
   it('在普通工单详情读取关联来源和提交人说明', async () => {
     mockAdminApi.getFeedbackFollowUp.mockResolvedValueOnce({ source: { id: 'trade-order-id', type: 'SECONDHAND_ORDER' },
       supplements: [{ id: 'note-1', body: '提交人添加的说明', createdAt: '2026-12-07T04:00:00Z' }], canSupplement: false })
@@ -166,14 +206,26 @@ describe('反馈工单页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('状态守卫：受理只对 OPEN，结单/驳回对 OPEN/HANDLING', async () => {
-    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'HANDLING' })]))
+  it('已受理且未回复的工单可以先回复，已回复的工单不能重复首响', async () => {
+    const unanswered = row({ state: 'HANDLING' })
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([unanswered]))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(unanswered, 'IN_PROGRESS')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    wrapper.vm.reply = '已收到，正在核实'
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.replyFeedback).toHaveBeenCalledWith({ feedbackId: ID, reply: '已收到，正在核实', state: 'IN_PROGRESS' })
+    wrapper.vm.openAction(row({ state: 'HANDLING', repliedAt: '2026-09-18T03:30:00Z' }), 'IN_PROGRESS')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    expect(mockElMessage.warning).toHaveBeenCalledWith('当前状态下不可执行该操作')
+    wrapper.unmount()
+  })
+
+  it('结单和驳回覆盖开放与已受理工单', async () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.closable(row({ state: 'HANDLING' }))).toBe(true)
     expect(wrapper.vm.closable(row({ state: 'OPEN' }))).toBe(true)
-    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
-    expect(wrapper.vm.dialogVisible).toBe(false)
-    expect(mockElMessage.warning).toHaveBeenCalledWith('当前状态下不可执行该操作')
+    expect(wrapper.vm.closable(row({ state: 'CLOSED' }))).toBe(false)
     wrapper.unmount()
   })
 

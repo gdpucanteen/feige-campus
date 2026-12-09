@@ -1,0 +1,40 @@
+校园二手 V2 学校与类目赠送准入
+生成时间（UTC） 2026-12-04T14:37:13Z
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+未提交工作树候选，Flyway V253，新增准入存于已有设置 JSON。Docker Engine 29.8.0，Testcontainers MySQL 8.4。
+采样保留命令、测试计数与浏览器动作。后端及 OpenAPI 2707 个文件 SHA-256 核对，单测快照与工作树一致。定向快照唯一差异是未执行的商品生命周期单测夹具，其假仓储初始化由 save 改为 put。
+OpenAPI SHA-256 decb203f10b95b4090332e6f44a493499ee66610610c43654f7b1d570a7f29c1
+
+后端
+mvn -B -ntp '-Dtest=SecondhandListingLifecycleTest#disabledGiftCategoryBlocksNewGiftsButAllowsPaidListings' '-Dsurefire.failIfNoSpecifiedTests=false' -pl feige-commerce -am test
+实现前不存在 FreeGiftPolicy，测试编译失败。实施后首轮完整单测失败于商品生命周期夹具，假仓储初始化要求版本 0，而测试传 null。按现有夹具约定用 put 写入学校设置后复跑。
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=<unit快照>/server-v2 --since=2026-12-04T14:30:50.1688434Z --min-tests=1500 --max-skipped=0
+11 个模块 / 657 份报告 / tests=5110 failures=0 errors=0 skipped=0。
+BUILD SUCCESS，2026-12-04T22:33:37+08:00。回归包含停用类目的赠品发布被拒而付费商品可发布、旧配置读回、坏 JSON 拒绝、旧 PUT 兼容。
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT#giftPolicyStopsNewClaimsWithoutInvalidatingAnExistingOrder+concurrentFreeGiftClaimsAllowOnlyOneBuyer' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=<it快照>/server-v2 --since=2026-12-04T14:27:11.8711173Z --only=feige-bootstrap --min-tests=2 --min-suffix=1 --require-suffix=IT --max-skipped=0
+2/2，0 失败、错误或跳过。BUILD SUCCESS，2026-12-04T22:29:13+08:00。真库存储类目停用策略，拦截已有赠品的新报价和新领取，先前已成立订单仍能回放，库存未因拒绝而减少，恢复设置后同键重新领取成功。两人抢领单件仍只有一单成功。定向跳过 bootstrap 模块覆盖率闸。
+
+前端与门禁
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm -C apps/admin exec vitest run src/v2/views/secondhand/settings.spec.ts
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+pnpm --filter @feige/admin build
+37/37 管理端专项，类型检查 9/9、测试 7/7、构建 3/3。后续补充类目加载状态后，独立管理端构建成功并复验浏览器。
+node <临时目录>/feige-free-gift-pc-smoke.cjs
+PC Chromium 使用构建产物与 API 替身，从旧响应验证默认开放，选择教材、关闭学校开关、提交版本 8。重载后两项保存值均回显。
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-setting-consumers.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-editor-budget.mjs
+node scripts/v2/check-docs-index.mjs
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/secondhand/settings.vue apps/admin/src/v2/views/secondhand/settings.spec.ts
+全部通过，契约未登记差异 0。
+
+范围
+学校可停用赠送，学校开放时可排除指定类目。当前在售赠品保留原展示及历史。在校启用状态改变后，已有赠送订单继续按原状态履约，开启新领取时再次校验规则。小程序使用现有错误处理提示提交时的拒绝原因。最新真机、全量 Docker 集成与目标环境仍未放行。真实资金验收按负责人决定延期。

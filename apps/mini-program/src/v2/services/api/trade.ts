@@ -9,6 +9,7 @@ import type { components, operations } from '@api-schema'
 
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
+export type SecondhandCampus = Schemas['SecondhandCampus']
 export type SecondhandOrder = Schemas['SecondhandOrder']
 export type SecondhandOrderAgreementTerm = Schemas['SecondhandOrderAgreementTerm']
 export type SecondhandOrderTermsResponse = Schemas['SecondhandOrderTermsResponse']
@@ -253,10 +254,14 @@ export function getExpiryPreview(options?: RequestOptions): Promise<SecondhandEx
  * keyword 按标题子串匹配，category 子串、conditionLevel 精确、价格区间为可选交集筛选，超过 64 字符服务端 400。
  */
 export function listListings(query: { cursor?: string; limit?: number; keyword?: string; home?: boolean;
-  category?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
+  category?: string; campusId?: string; conditionLevel?: Schemas['SecondhandListing']['conditionLevel'];
   minPriceMinor?: number; maxPriceMinor?: number; sort?: SecondhandSort } = {}): Promise<CursorPage<SecondhandListing>> {
   return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams,
     query.keyword?.trim() || query.home ? { skipCache: true } : undefined)
+}
+
+export function listSecondhandCampuses(): Promise<Schemas['SecondhandCampusDirectory']> {
+  return apiClient.get('/api/v2/secondhand/campuses', undefined, { skipCache: true })
 }
 
 export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string;

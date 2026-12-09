@@ -1,0 +1,13 @@
+2026-12-08 CST | Secondhand support entry points
+
+Payment and refund failure states now offer a route to the existing order-scoped support form with the PAYMENT category preselected. Error payloads, payment data and channel identifiers are not transferred.
+
+The action sheet for an incoming message in an authorized product conversation offers a separate contact-support action and retains message reporting. The support action rechecks the current conversation and passes only the authorized listing as the feedback source with category ABUSE. Forum conversations, legacy mixed conversations and denied history access cannot use this action.
+
+- Red tests found missing payment and refund actions and missing chat support action.
+- pnpm --filter @feige/mini-program exec vitest run src/v2/pages/chat/index.spec.ts src/v2/pages-trade/secondhand-order/index.spec.ts src/v2/pages/feedback/index.spec.ts
+  213/213 passed. Coverage includes two order views, a listing ID from the server in place of a URL-supplied candidate, history access being revoked between menu display and selection, and independent message reporting.
+- pnpm --filter @feige/mini-program type-check passed.
+- pnpm --filter @feige/mini-program build:weapp passed. Main 2,089,207 bytes (7,945 bytes below 2 MiB). Trade 981,551 bytes, chat 100,621 bytes, feedback 19,441 bytes. All subpackages total 1,612,383 bytes. Webpack emitted existing size guidance for common.js and lack of async chunks.
+- pnpm --filter @feige/i18n test, check-i18n-keys.mjs, assert-v2-only.mjs and diff checks passed.
+- This slice reused the existing HTTP submit and admin follow-up paths verified for V285. No actual payment provider transaction or device run was performed.

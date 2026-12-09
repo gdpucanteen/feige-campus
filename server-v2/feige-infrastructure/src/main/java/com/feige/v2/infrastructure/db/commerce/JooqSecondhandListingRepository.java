@@ -74,6 +74,9 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<String> CONDITION_LEVEL =
             field(name("secondhand_listing", "condition_level"), String.class);
     private static final Field<String> CATEGORY = field(name("secondhand_listing", "category"), String.class);
+    private static final Field<byte[]> CAMPUS_ID = field(name("secondhand_listing", "campus_id"), byte[].class);
+    private static final Field<byte[]> FIRST_ON_SALE_CAMPUS_ID =
+            field(name("secondhand_listing", "first_on_sale_campus_id"), byte[].class);
     /** V76：卖家声明的校内交易/自提地点（选填；历史行 NULL）。 */
     private static final Field<String> TRADE_LOCATION =
             field(name("secondhand_listing", "trade_location"), String.class);
@@ -140,6 +143,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
             MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, ORIGINAL_PRICE_MINOR, TRADE_MODE,
             CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION, TRADE_LOCATION, WEIGHT_GRAMS, LAST_CONFIRMED_ON_SALE_AT,
+            CAMPUS_ID,
             SOLD_OFFLINE_AT, SALE_EXPIRED_AT, TAKEDOWN_AT};
     private static final Field<?>[] DETAIL_COLUMNS = java.util.stream.Stream.concat(
             java.util.Arrays.stream(COLUMNS), java.util.stream.Stream.of(DISCLOSURE)).toArray(Field<?>[]::new);
@@ -318,6 +322,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                             aad(listing.listingId())))
                     .set(CONDITION_LEVEL, listing.conditionLevel().name())
                     .set(CATEGORY, listing.category())
+                    .set(CAMPUS_ID, CommerceValues.bytes(listing.campusId()))
                     .set(TRADE_LOCATION, listing.tradeLocation())
                     .set(MEDIA_IDS, mediaCsv)
                     .set(CONTACT_POLICY, listing.contactPolicy().name())
@@ -332,6 +337,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                     .set(FIRST_ON_SALE_AT, publicSale ? utc(listing.createdAt()) : null)
                     .set(FIRST_ON_SALE_PRICE, publicSale ? listing.price().minor() : null)
                     .set(FIRST_ON_SALE_CATEGORY, publicSale ? listing.category() : null)
+                    .set(FIRST_ON_SALE_CAMPUS_ID, publicSale ? CommerceValues.bytes(listing.campusId()) : null)
                     .set(FIRST_ON_SALE_TRADE_MODE, publicSale && listing.tradeMode() != null ? listing.tradeMode().name() : null)
                     .set(CREATED_AT, utc(listing.createdAt()))
                     .set(UPDATED_AT, utc(listing.updatedAt()))
@@ -393,6 +399,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                         .otherwise(FIRST_ON_SALE_PRICE))
                 .set(FIRST_ON_SALE_CATEGORY, org.jooq.impl.DSL.when(firstPublicSale, next.category())
                         .otherwise(FIRST_ON_SALE_CATEGORY))
+                .set(FIRST_ON_SALE_CAMPUS_ID, org.jooq.impl.DSL.when(firstPublicSale, CAMPUS_ID)
+                        .otherwise(FIRST_ON_SALE_CAMPUS_ID))
                 .set(FIRST_ON_SALE_TRADE_MODE,
                         org.jooq.impl.DSL.when(firstPublicSale, next.tradeMode() == null ? null : next.tradeMode().name())
                                 .otherwise(FIRST_ON_SALE_TRADE_MODE))
@@ -552,6 +560,9 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         Condition predicate = TENANT_ID.eq(tenantId)
                 .and(STATE.eq(SecondhandListing.State.ON_SALE.name()))
                 .and(ANONYMOUS.isFalse());
+        if (effective.campusId() != null) {
+            predicate = predicate.and(CAMPUS_ID.eq(CommerceValues.bytes(effective.campusId())));
+        }
         if (effective.keyword() != null && !effective.keyword().isBlank()) {
             predicate = predicate.and(SecondhandSearchPredicate.matches(dsl, tenantId, effective.keyword(), TITLE, CATEGORY));
         }
@@ -756,6 +767,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(CATEGORY, next.category())
                 .set(TRADE_LOCATION, next.tradeLocation())
                 .set(MEDIA_IDS, mediaCsv)
+                .set(CAMPUS_ID, CommerceValues.bytes(next.campusId()))
                 .set(CONTACT_POLICY, next.contactPolicy().name())
                 .set(ANONYMOUS, next.anonymous())
                 .set(ORIGINAL_PRICE_MINOR, next.originalPrice() == null ? null : next.originalPrice().minor())
@@ -765,6 +777,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 .set(UPDATED_AT, utc(next.updatedAt()))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.listingId().uuid())))
+                .and(TENANT_ID.eq(next.tenantId()))
                 .and(STATE.eq(expectedState.name()))
                 .and(VERSION.eq(expectVersion))
                 .and(DELETED_AT.isNull())
@@ -1063,7 +1076,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 instant(soldOffline), instant(row.get(SALE_EXPIRED_AT)), instant(row.get(TAKEDOWN_AT)),
                 row.field(DISCLOSURE) == null ? SecondhandListing.CategoryDisclosure.empty()
                         : ListingDisclosureCodec.decrypt(row.get(DISCLOSURE), cipher,
-                                disclosureAad(row.get(TENANT_ID), listingId)));
+                                disclosureAad(row.get(TENANT_ID), listingId)),
+                row.field(CAMPUS_ID) == null ? null : id(row.get(CAMPUS_ID)));
     }
 
     private static String disclosureAad(long tenantId, PublicId listingId) {

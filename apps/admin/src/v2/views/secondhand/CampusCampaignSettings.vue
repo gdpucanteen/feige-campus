@@ -47,6 +47,14 @@
             <el-option value="FREE_GIFT" :label="t('admin.v2.secondhandCampaigns.giftItems')" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="campuses?.length || campaign.campusId" :label="t('admin.v2.secondhandCampuses.title')">
+          <el-select :model-value="campaign.campusId" filterable clearable style="width: 280px"
+                     :placeholder="t('admin.v2.secondhandCampuses.all')"
+                     @update:model-value="campaign.campusId = $event || undefined">
+            <el-option v-for="campus in campaignCampusOptions(campaign.campusId)" :key="campus.id"
+                       :value="campus.id" :label="campus.name" :disabled="!campus.enabled" />
+          </el-select>
+        </el-form-item>
         <el-divider content-position="left">{{ t('admin.v2.secondhandCampaigns.subsidyTitle') }}</el-divider>
         <el-form-item :label="t('admin.v2.secondhandCampaigns.subsidyEnabled')">
           <el-switch v-model="subsidyOf(campaign).enabled" />
@@ -71,6 +79,8 @@
           <el-form-item :label="t('admin.v2.secondhandCampaigns.subsidyPerBuyerCapMinor')">
             <el-input-number v-model="subsidyOf(campaign).perBuyerCapMinor" :min="1" :max="9007199254740991" />
           </el-form-item>
+          <CampaignSubsidyPreview v-if="feePolicy" :campaign-key="campaign.key"
+                                  :subsidy="subsidyOf(campaign)" :fee-policy="feePolicy" />
         </template>
         <el-form-item :label="t('admin.v2.secondhandCampaigns.listings')">
           <el-button :disabled="campaign.listingIds.length >= 30" data-test="open-campaign-picker" @click="openPicker(campaign)">
@@ -171,18 +181,23 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AdminCatalogItem } from '@/v2/api/admin'
+import type { SecondhandChannelFeePreviewRequest } from '@/v2/api/admin'
+import type { SecondhandCampus } from '@/v2/api/secondhandCampuses'
 import {
   listCampaignListingCandidates, previewSecondhandCampaigns, type CampaignListingCandidate,
   type SecondhandCampaign, type SecondhandCampaignConfig, type SecondhandCampaignSubsidyBudgetSummary,
 } from '@/v2/api/secondhandCampaigns'
 import { presentError } from '@/v2/views/shared/errors'
 import { useDialogFocusReturn } from '@/v2/shared/dialog-focus'
+import CampaignSubsidyPreview from './CampaignSubsidyPreview.vue'
 
 const campaigns = defineModel<SecondhandCampaignConfig[]>({ required: true })
 const props = defineProps<{
   categories: AdminCatalogItem[]
+  campuses?: SecondhandCampus[]
   disabled: boolean
   budgetSummaries?: SecondhandCampaignSubsidyBudgetSummary[]
+  feePolicy?: SecondhandChannelFeePreviewRequest['feePolicy']
 }>()
 const { t } = useI18n()
 const previewAt = ref<string | null>(new Date().toISOString())
@@ -241,7 +256,8 @@ async function loadPickerPage(cursor?: string): Promise<void> {
   pickerError.value = ''
   pickerLoading.value = true
   try {
-    const response = await listCampaignListingCandidates({ cursor, keyword: pickerQuery.value || undefined, limit: 20 })
+    const response = await listCampaignListingCandidates({ cursor, keyword: pickerQuery.value || undefined,
+      campusId: pickerCampaign.value?.campusId, limit: 20 })
     if (request !== pickerGeneration || !pickerOpen.value) return
     const existing = new Set(pickerItems.value.map(row => row.id))
     pickerItems.value.push(...response.items.filter(item => !item.anonymous && !item.takedownAt
@@ -286,6 +302,14 @@ function categoryOptions(campaign: SecondhandCampaignConfig) {
     if (!categories.some(category => category.code === code)) categories.push({ code, label: code })
   }
   return categories
+}
+
+function campaignCampusOptions(selected?: string): SecondhandCampus[] {
+  const options = props.campuses?.filter(campus => campus.enabled || campus.id === selected) ?? []
+  if (selected && !options.some(campus => campus.id === selected)) {
+    options.push({ id: selected, name: selected, enabled: false })
+  }
+  return options
 }
 
 function addCampaign(): void {

@@ -1,0 +1,44 @@
+校园二手议价与披露版本验收（2026-12-08，本地 Windows / Java 21 / MySQL 8.4 / Redis 7.4）
+执行手册 §9.1。买家明确看到的商品版本随议价写入；卖家接受、买家试算和下单复核；换设备、重复请求或把下单请求的商品版本改为最新值均不能重新激活旧议价。
+旧客户端未提供 listingVersion 时返回 HTTP 426 CLIENT_UPGRADE_REQUIRED，沿用小程序已有升级处理。
+跨设备重新打开时显示商品已经更新，并要求查看最新披露后重新还价。同一页面仍保留上次资料时展示前后差异；离开页面后服务端可证明议价时的版本号，无法重建当时各字段原文。
+范围为本地后端、真实临时中间件、迁移和页面组件。真实手机、staging、支付渠道和生产环境均未在本项测试中验证。
+
+旧版复现。V2SecondhandOfferActionMatrixIT#editedListingRequiresFreshOfferFromBuyer，卖家更改描述后接受旧报价返回值如下。
+expected: 409
+ but was: 200
+
+修复后的真实 HTTP 验证及竞争库存回归。
+mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=V2SecondhandOfferActionMatrixIT,CommercePlaceOrderAtomicityIT#*xclusive*" -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 71.06 s -- in CommercePlaceOrderAtomicityIT
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 408.8 s -- in com.feige.v2.bootstrap.e2e.V2SecondhandOfferActionMatrixIT
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+最终旧客户端兼容检查与修改描述后重新出价、接受后再编辑、试算及下单拒绝。
+mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=V2SecondhandOfferActionMatrixIT#editedListingRequiresFreshOfferFromBuyer" -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 137.3 s -- in com.feige.v2.bootstrap.e2e.V2SecondhandOfferActionMatrixIT
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+领域、应用、持久化与 Web 层回归。
+mvn -B -ntp -pl feige-web,feige-infrastructure -am "-Dtest=SecondhandOfferApplicationServiceTest,SecondhandOfferTest,JooqSecondhandOfferRepositoryTest,V2SecondhandOfferControllerTest" -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+[INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+真实 MySQL 8.4 对历史 PENDING/ACCEPTED/CONSUMED/CANCELLED 行执行 V287 并执行 U287，使用 V131 原始建表结构。
+V287 legacy states, version, rows, non-null evidence, occupied active slots:
+CANCELLED	1	1	0	0
+CONSUMED	1	1	0	0
+EXPIRED	2	2	0	0
+U287 restored table shape and preserved both expired rows: passed.
+
+小程序页面与还价中心。pnpm --filter @feige/mini-program exec vitest run src/v2/pages-trade/secondhand-order/index.spec.ts src/v2/pages-trade/offers/index.spec.ts
+ Test Files  2 passed (2)
+      Tests  165 passed (165)
+pnpm --filter @feige/mini-program type-check -> exit 0
+node scripts/v2/check-contract-sync.mjs -> exit 0
+node scripts/v2/check-i18n-keys.mjs -> exit 0
+node scripts/v2/check-v2-migrations.mjs -> exit 0
+node scripts/v2/check-schema-catalog.mjs -> exit 0

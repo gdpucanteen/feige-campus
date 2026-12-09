@@ -288,12 +288,40 @@ describe('v2 私聊会话页', () => {
     }
     vm.onMessageLongPress(vm.messages[0]!)
     expect(vm.messageSheetActions.map(action => action.key)).toContain('reportMessage')
+    expect(vm.messageSheetActions.map(action => action.key)).not.toContain('tradeSupport')
     await vm.onMessageSheetSelect('reportMessage')
     expect(vm.reportSheetOpen).toBe(true)
     await vm.submitReport('HARASSMENT')
     expect(contentApi.reportDirectMessage).toHaveBeenCalledWith('m-report-1', { reason: 'HARASSMENT' },
       expect.objectContaining({ assertCurrent: expect.any(Function) }))
     expect(contentApi.reportUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('商品咨询中的骚扰消息可联系二手客服，跳转只带后端确认的商品来源', async () => {
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'c-1', listingId: 'different-listing' } } })
+    const detail = { id: 'c-1', peerUserId: 'u-other', listingId: 'listing-for-chat' }
+    contentApi.getDmConversation.mockResolvedValue(detail)
+    contentApi.dmMessagesPager.mockReturnValue(makePager([
+      { items: [message('message-private', 'u-other', '私密消息正文')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      messages: Array<Record<string, unknown>>
+      messageSheetActions: Array<{ key: string }>
+      onMessageLongPress: (message: Record<string, unknown>) => void
+      onMessageSheetSelect: (key: string) => Promise<void>
+    }
+    vm.onMessageLongPress(vm.messages[0]!)
+    expect(vm.messageSheetActions.map(action => action.key)).toEqual(expect.arrayContaining(['reportMessage', 'tradeSupport']))
+    await vm.onMessageSheetSelect('tradeSupport')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/feedback/index?sourceType=SECONDHAND_LISTING&sourceId=listing-for-chat&category=ABUSE&__lc=native',
+    })
+    expect(contentApi.reportDirectMessage).not.toHaveBeenCalled()
+    contentApi.getDmConversation.mockResolvedValueOnce({ ...detail, historyRestriction: { action: 'secondhand.dm.history' } })
+    await vm.onMessageSheetSelect('tradeSupport')
+    expect(taro.navigateTo).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

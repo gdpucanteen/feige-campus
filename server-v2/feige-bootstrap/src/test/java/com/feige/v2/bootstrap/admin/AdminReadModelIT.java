@@ -37,9 +37,11 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.domain.School;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
+import com.feige.v2.infrastructure.db.identity.JooqSchoolRepository;
 import com.feige.v2.infrastructure.db.platform.JooqAdminReadGateway;
 import com.feige.v2.infrastructure.db.platform.JooqOperationAuditGateway;
 import com.feige.v2.infrastructure.db.platform.JooqSecondhandOrderReportingGateway;
@@ -714,6 +716,55 @@ class AdminReadModelIT {
                 .isEqualTo(new AdminReadGateway.SecondhandEfficiency(10, 3, 2, 5, 604_800L, 2));
         assertThat(read.secondhandEfficiency(AdminReadGateway.TenantScoped.self(9997L, OPERATOR), from, asOf))
                 .isEqualTo(new AdminReadGateway.SecondhandEfficiency(0, 0, 0, 0, null, 0));
+    }
+
+    @Test
+    void campusReportsUseFirstPublicCampusEvenAfterListingsMove() {
+        long school = 7326L;
+        Instant from = Instant.parse("2026-10-01T00:00:00Z");
+        Instant first = from.plusSeconds(86_400);
+        Instant cutoff = from.plusSeconds(1_728_000);
+        var schools = new JooqSchoolRepository(DSL.using(jdbc.getDataSource(), SQLDialect.MYSQL),
+                new AesGcmCipher(CIPHER_KEY));
+        schools.insert(School.open(school, PublicId.random(), "首次上架校区学校", null,
+                School.MemberSwitchPolicy.ALLOWED, from));
+        PublicId north = PublicId.random();
+        PublicId south = PublicId.random();
+        jdbc.update("INSERT INTO secondhand_campus_directory (tenant_id, version) VALUES (?, 1)", school);
+        jdbc.update("INSERT INTO secondhand_campus (tenant_id, id, name, enabled) VALUES (?, ?, '北区', FALSE)",
+                school, bytes(north));
+        jdbc.update("INSERT INTO secondhand_campus (tenant_id, id, name, enabled) VALUES (?, ?, '南区', TRUE)",
+                school, bytes(south));
+        PublicId moved = efficiencyListing(school, first, 1000);
+        PublicId southListing = efficiencyListing(school, first, 1000);
+        PublicId legacy = efficiencyListing(school, first, 1000);
+        jdbc.update("""
+                UPDATE secondhand_listing SET campus_id=?, first_on_sale_campus_id=?
+                WHERE tenant_id=? AND id=?
+                """, bytes(south), bytes(north), school, bytes(moved));
+        jdbc.update("""
+                UPDATE secondhand_listing SET campus_id=?, first_on_sale_campus_id=?
+                WHERE tenant_id=? AND id=?
+                """, bytes(south), bytes(south), school, bytes(southListing));
+        reportOrder(school, moved, first, "IN_PERSON", false);
+        reportOrder(school, southListing, first, "ERRAND", false);
+        reportOrder(school, legacy, first, "EXPRESS", false);
+        reportOrder(OTHER_TENANT, moved, first, "IN_PERSON", false);
+
+        var scope = AdminReadGateway.TenantScoped.self(school, OPERATOR);
+        var northFilter = new AdminReadGateway.SecondhandEfficiencyFilter(null, null, north);
+        assertThat(read.secondhandEfficiency(scope, from, cutoff, northFilter))
+                .isEqualTo(new AdminReadGateway.SecondhandEfficiency(1, 0, 1, 1, 86_400L, 0));
+        assertThat(read.secondhandEfficiency(scope, from, cutoff).completedListingCount()).isEqualTo(3);
+        assertThat(read.secondhandCompletionGroups(scope, from, cutoff, north))
+                .containsExactly(new AdminReadGateway.SecondhandCompletionGroup("IN_PERSON", "UNKNOWN", 1, 0, 0));
+        assertThat(read.secondhandCompletionGroups(scope, from, cutoff, south))
+                .containsExactly(new AdminReadGateway.SecondhandCompletionGroup("ERRAND", "UNKNOWN", 1, 0, 0));
+        assertThat(read.secondhandCompletionGroups(scope, from, cutoff)).hasSize(3);
+        var foreignScope = AdminReadGateway.TenantScoped.self(OTHER_TENANT, OPERATOR);
+        assertThat(read.secondhandEfficiency(foreignScope, from, cutoff, northFilter).completedListingCount())
+                .isZero();
+        assertThat(read.secondhandCompletionGroups(foreignScope, from, cutoff, north)).isEmpty();
     }
 
     @Test

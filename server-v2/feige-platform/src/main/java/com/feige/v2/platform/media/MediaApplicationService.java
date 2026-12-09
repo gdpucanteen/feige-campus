@@ -1167,23 +1167,29 @@ public final class MediaApplicationService {
 
     /** IM 到期销毁已清空消息关联后调用；仍被其他业务引用的媒体不能回收。 */
     public boolean retireAfterMessageDestruction(long tenantId, PublicId mediaId) {
+        return prepareMessageAttachmentRetirement(tenantId, mediaId) == MessageAttachmentRetirement.RETIRED;
+    }
+
+    public enum MessageAttachmentRetirement { MISSING, RETIRED, DEFERRED }
+
+    public MessageAttachmentRetirement prepareMessageAttachmentRetirement(long tenantId, PublicId mediaId) {
         return unitOfWork.inTransaction(() -> retireAfterMessageDestructionInTransaction(tenantId, mediaId));
     }
 
-    private boolean retireAfterMessageDestructionInTransaction(long tenantId, PublicId mediaId) {
+    private MessageAttachmentRetirement retireAfterMessageDestructionInTransaction(long tenantId, PublicId mediaId) {
         MediaObject object = media.findByIdForUpdate(mediaId).orElse(null);
-        if (object == null) return false;
+        if (object == null) return MessageAttachmentRetirement.MISSING;
         if (object.tenantId() != tenantId) {
             throw ErrorCode.TENANT_MISMATCH.of("媒体不属于当前租户: " + mediaId);
         }
         if (object.deleted() || media.hasLiveReferences(mediaId, null)) {
-            return false;
+            return MessageAttachmentRetirement.DEFERRED;
         }
         Instant now = time.now();
         if (!media.update(object.markedDeleted(now, now), object.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 并发变更，请重读");
         }
-        return true;
+        return MessageAttachmentRetirement.RETIRED;
     }
 
     /**

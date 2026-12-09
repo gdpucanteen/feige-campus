@@ -1,0 +1,16 @@
+私信附件回收 本地 Docker 验收
+UTC 2026-12-08T11:06:53.4567431Z
+HEAD bc2c7c658e640f76689a40ec8f5e34e8381938ab
+test SHA256 922D4913FD0EE4531867C5EAEB3F01F0658EDA20C40A3A29CA2C484B10F3F786
+Docker server 29.8.0
+MySQL mysql:8.4；MinIO minio/minio:RELEASE.2025-09-07T16-13-09Z。使用新建 Testcontainers 与合成附件。
+工作树源码复制到独立的 server-v2 目录，排除 target。命令在副本执行。
+mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=ImAttachmentRetirementStorageIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+首次未跳过全模块覆盖率门禁的单用例运行，Surefire 通过，feige-bootstrap 0.00 低于 0.55。此处只验定向场景，重跑退出码 0。
+覆盖两个二手会话消息共享一个合成附件。第一条销毁后媒体与实际字节仍在。最后一条销毁后删除行和对象，延迟任务重放后完成。未启用生产自动调度。
+以下摘录 Maven、Flyway 和 Surefire 结果。省略其余编译、逐迁移与中间件日志。
+19:06:13.799 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 285 migrations to schema `feige_campus_v2`, now at version v285 (execution time 00:37.460s)
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 67.54 s -- in com.feige.v2.bootstrap.media.ImAttachmentRetirementStorageIT
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-08T19:06:21+08:00

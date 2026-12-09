@@ -217,6 +217,15 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 > `feige_v2_secondhand_listing_publish_total{outcome=ok/not_certified/quota_exceeded}`
 > 覆盖（见 §3 既有行），同一事件重复计数会制造两个真相源，故跳过并在此说明。
 
+### 3.10 二手客服工单时效
+
+| 指标 | 类型 | 标签 | 口径 |
+| --- | --- | --- | --- |
+| `feige_v2_secondhand_feedback_response_overdue_count` | Gauge | — | 全平台未结、尚未回复且已到冻结首响期限的二手客服工单数。 |
+| `feige_v2_secondhand_feedback_resolution_overdue_count` | Gauge | — | 全平台未结且已到冻结结案期限的二手客服工单数。 |
+
+探针默认每 15 秒刷新，与 PC 逾期筛选共用 SQL 条件。首次刷新前读数为 0，刷新失败记录错误并保留上一份快照。同库的应用副本观察同一批工单，告警按 `max` 去重。
+
 ## 4. 告警阈值 ↔ RPO/RTO 对应关系
 
 <a id="v2-alert-runbook"></a>
@@ -269,6 +278,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2AdapterFailureRatioHigh | 失败调用占全部调用 > 20% for 10m | warning | 否 | 外部依赖可用性 | 低流量场景用失败占比发现整体不可用，按组件检查网络、凭据和配额 |
 | V2AdapterLatencyHigh | 平均适配器时延 > 5s for 10m | warning | 否 | 外部依赖 RTO | 外部调用逼近超时预算，先查供应商限流/降速并评估降级 |
 | V2ContentReviewSlaBreached | `sum(feige_v2_content_review_overdue_count) > 0` for 5m | warning | 否（运营时效，不影响资金事实） | 运营时效：`Content.REVIEW_SLA` = 4h（**不是** RPO/RTO 灾备目标，`RPO-RTO.md` 里没有这一格） | 4 小时不是拍的：`Content.REVIEW_SLA` 就是产品对作者的承诺，`review_due_at` 在进入 UNDER_REVIEW 时按它固化，所以判据只能是"有没有一条已经破"（`> 0`），而不是"积压够多了再喊"。`for: 5m` 只要盖过两轮 15s 刷新，避开一次探针抖动；相对 4 小时可忽略。**注意出口是 severity=warning ⇒ 落入 `v2-default` 接收器，且后端 readiness 告警活跃期间会被抑制规则一起抑制（第 8 节那格 `equal: []`）** |
+| V2SecondhandFeedbackResponseOverdue | `max(feige_v2_secondhand_feedback_response_overdue_count) > 0` for 5m | warning | 否 | 二手客服首次响应 | 逾期持续 5 分钟后提醒值班人员回复。 |
+| V2SecondhandFeedbackResolutionOverdue | `max(feige_v2_secondhand_feedback_resolution_overdue_count) > 0` for 5m | warning | 否 | 二手客服结案 | 逾期持续 5 分钟后提醒值班人员跟进结案。 |
 | V2ErrandOrdersDisputed | `sum(feige_v2_errand_disputed_orders) > 0` for 30m | warning | 否（只阻断自动完结，不动资金写入；放款/退款两条命令各自兜住资金面） | 跑腿异常路径（P2-13）；同时是 P0-2/P1-12「阻断态订单」家族的可见面 | 判据是"有没有一条已经卡住"而不是"卡够多了再喊"：`DISPUTED`/`POST_COMPLETION_DISPUTE` 的唯一出口是人工裁决，**不会自愈**，所以第一条就该有人知道（`> 0`）。`for: 30m` 的出处是"客服正常上班节奏内能先看到"——短于一次排班交接，长于任一用户操作路径，避免单条新异议当天刷屏。**读数不减即说明裁决入口没被走通**（P0-2 的"无裁决入口"形态） |
 | V2ErrandReceiptCodeLocked | `sum(feige_v2_errand_receipt_locked_orders) > 0` for 5m | warning | 否（锁定本身即保护动作，停写不会解除锁定） | 跑腿安全信号（收货码暴力猜测）+ 该订单履约停摆 | 4 位码的暴力面是 `10^4`，V37 的 `attempts`/`max_attempts` 一到上限就 `locked_until`；**正常用户不会把自己锁住**，所以命中即意味着有人在做穷举或是客户端死循环重试。`for: 5m` 盖过两轮 15s 刷新即可——安全信号迟一分钟与迟五分钟没有区别，但假阴性有：漏报一次穷举等于这条防线不存在 |
 | V2TimeoutFailureDeadLetter | `sum(feige_v2_timeout_failure_backlog{state="DEAD_LETTER"}) > 0` for 30m | warning | 否（死信仍按 6 小时低频重放，不属永久丢失；本条判据不分资金类与其它类，粒度不足即停写属过度反应） | 超时任务失败账（P1-4）的**死信读数**；`aggregate_type="errand_order"` 且 `timeout_kind="SETTLEMENT_SUBMIT"` 即跑腿退款/结算失败终结的那一部分 | `> 0` 而不是"够多再喊"：进 `DEAD_LETTER` 意味着同一个单据已连续失败 `max-attempts`（默认 8）次，那是**确定性失败**而不是抖动——再等只会让僵尸多占几十轮页配额。`for: 30m` 的出处是死信后的重放间隔是 6 小时，30 分钟足够让人在"下次重放之前"看到它；且期间计数器不会再变，避免一次抖动刷出多条。**这条是唯一的死信告警面**：P1-4 之前同一件事只有一行日志 |
@@ -301,6 +312,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 * `V2AdapterFailureRatioHigh`：核对全部 outcome 的分母是否稳定，排除低流量假象后按组件执行失败率处置，不得把单次重试当作成功。
 * `V2AdapterLatencyHigh`：检查适配器 `_sum/_count` 平均时延、供应商限流与线程池占用，必要时收紧超时或切换降级路径。
 * `V2ContentReviewSlaBreached`：先看管理端运营概况的"已超时"数（与本告警同一 SQL 口径），点进队列逐条处置——条目可深链直达该帖正文；处置完这条 Gauge 会在下一轮刷新（15s 级）自己归零。若读数长期不减而队列是空的，先查 `feige-bootstrap` 的"人审超时探针失败"ERROR 日志：那说明 Gauge 冻在上一次快照上，不是"没有超时"。
+* `V2SecondhandFeedbackResponseOverdue` 与 `V2SecondhandFeedbackResolutionOverdue` 使用既有 warning 路由。值班人员在 PC 反馈工单页选择对应逾期筛选，再分派、接管或升级。工单回复后退出首响队列，结案后退出两个队列。
 * `V2ErrandOrdersDisputed`：按 `sum by ()` 之外的维度查不到，直接查订单表 `order_state IN ('DISPUTED','POST_COMPLETION_DISPUTE')` 取具体订单号（整表读数刻意不带租户 label，租户维度走 SQL 对账）。**这是 P0-2「无裁决入口」的告警面**：如果反复出现同一批订单，说明缺的不是告警而是裁决入口，按 P0-2 的处置推进；能出清的单据由客服裁决后，下一轮刷新（15s 级）自己归零。
 * `V2ErrandReceiptCodeLocked`：取 `errand_receipt_code` 中 `locked_until > now` 的 `order_id`，对同一发布者/骑手组合做关联排查（穷举通常表现为同一订单反复重置或同一 IP 打多个订单）。先确认是安全事件还是客户端死循环重试（看 `attempts` 增长节奏）；锁定期到点自动解除，**不要手工清 `locked_until` 来"消警"**——那正好把这条防线拆掉。
 * `V2TimeoutFailureDeadLetter`：查 `commerce_timeout_failure WHERE state='DEAD_LETTER'`，`last_error_class`/`last_error_code`/`last_error` 三列给出失败原因，`first_failed_at` 给出"坏了多久"。多数情形是数据损坏或领域永久拒绝，需要按 `aggregate_type` 找 owner 修数据；账户冻结/骑手封禁这类会在恢复后由低频重放（默认 6 小时）自愈，所以**先判因再决定要不要人工介入**，不要看到死信就删行——删行等于把"这个单据还没好"这件事抹掉，下一轮重扫会让它回到 `RETRY` 重新数 8 次。

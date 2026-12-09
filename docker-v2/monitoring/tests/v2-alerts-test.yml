@@ -299,6 +299,43 @@ tests:
         alertname: V2AdapterLatencyHigh
         exp_alerts: []
 
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_secondhand_feedback_response_overdue_count{job="backend",instance="a"}'
+        values: '0 2+0x6 0'
+      - series: 'feige_v2_secondhand_feedback_response_overdue_count{job="backend",instance="b"}'
+        values: '0 2+0x6 0'
+      - series: 'feige_v2_secondhand_feedback_resolution_overdue_count{job="backend",instance="a"}'
+        values: '0 1+0x6 0'
+      - series: 'feige_v2_secondhand_feedback_resolution_overdue_count{job="backend",instance="b"}'
+        values: '0 1+0x6 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: V2SecondhandFeedbackResponseOverdue
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: V2SecondhandFeedbackResponseOverdue
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: '2 条二手客服工单首次响应逾期'
+              description: '在 PC 反馈工单页筛选首次响应逾期，分派或接管后回复用户。'
+      - eval_time: 6m
+        alertname: V2SecondhandFeedbackResolutionOverdue
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: '1 条二手客服工单结案逾期'
+              description: '在 PC 反馈工单页筛选结案逾期，复核进度并推进结案。'
+      - eval_time: 8m
+        alertname: V2SecondhandFeedbackResponseOverdue
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: V2SecondhandFeedbackResolutionOverdue
+        exp_alerts: []
+
   # ---------- 内容运营：人审 4 小时 SLA（Gauge 每 15s 整表刷新，这里给静态值） ----------
   # 两条用例是真分叉：值从 0 跳到 3 之后必须"再等满 5 分钟才响"，且到点必须响。
   # 只有"会响"那一条的话，把 for 删掉也测不出来；只有"不会响"那一条的话，表达式写反也测不出来。

@@ -48,8 +48,11 @@ public class V2SecondhandOfferController {
                             HttpServletRequest request) {
         com.feige.v2.contracts.idempotency.IdempotencyKey key = requireIdempotencyKey(request);
         ActiveTenant buyer = V2Requests.tenant(request);
+        if (body.listingVersion() == null) {
+            throw ErrorCode.CLIENT_UPGRADE_REQUIRED.of("请升级客户端，查看当前商品信息后再发起还价");
+        }
         return view(offers.makeOffer(buyer, requireId(id), body.amountMinor(),
-                body.currency(), body.message(), key));
+                body.currency(), body.message(), body.listingVersion(), key));
     }
 
     @GetMapping("/offers/mine")
@@ -96,13 +99,13 @@ public class V2SecondhandOfferController {
     // ------------------------------------------------------------------ 视图
 
     public record OfferCreateRequest(@NotNull @Positive Long amountMinor, @Size(max = 3) String currency,
-                                     @Size(max = 200) String message) {
+                                     @Size(max = 200) String message, @Positive Long listingVersion) {
     }
 
     public record OfferView(String id, String listingId, String listingTitle, Long listingPriceMinor,
                             String buyerId, String sellerId, long amountMinor, String currency, String message,
                             String state, Instant createdAt, Instant expiresAt, Instant respondedAt,
-                            String orderId, boolean exclusiveReservation) {
+                            String orderId, boolean exclusiveReservation, Long listingVersion) {
     }
 
     public record OfferPageView(List<OfferView> items, String nextCursor, boolean hasMore) {
@@ -115,7 +118,7 @@ public class V2SecondhandOfferController {
                 offer.buyerId().value(), offer.sellerId().value(), offer.amount().minor(),
                 offer.amount().currency(), offer.message(), offer.state().name(), offer.createdAt(),
                 offer.expiresAt(), offer.respondedAt(),
-                offer.orderId() == null ? null : offer.orderId().value(), offer.exclusiveReservation());
+                offer.orderId() == null ? null : offer.orderId().value(), offer.exclusiveReservation(), offer.listingVersion());
     }
 
     private static OfferPageView pageView(SecondhandOfferApplicationService.OfferPage page) {

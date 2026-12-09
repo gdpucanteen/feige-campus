@@ -13,6 +13,10 @@ const api = {
   listPublicSecondhandCategories: vi.fn(),
 }
 vi.mock('../../api/admin', () => api)
+vi.mock('../../api/secondhandCampuses', () => ({
+  getSecondhandCampuses: vi.fn(async () => ({ version: 3,
+    campuses: [{ id: 'campus-a', name: '旧校区', enabled: false }] })),
+}))
 
 async function mountPage() {
   const mod = (await import('./index.vue')).default
@@ -251,6 +255,54 @@ describe('运营报表页', () => {
     expect(request).not.toHaveProperty('secondhandCategory')
     expect(request).not.toHaveProperty('secondhandTradeMode')
     expect(wrapper.get('[data-test="secondhand-sell-through"]').text()).toContain('30%')
+    wrapper.unmount()
+  })
+
+  it('校区筛选同时约束两个二手报表块，并允许统计已停用校区', async () => {
+    const efficiency = {
+      version: 2, asOf: '2026-12-04T00:00:00Z', matureListingCount: 10, immatureListingCount: 0,
+      soldWithinSevenDaysCount: 3, completedListingCount: 4, fullyRefundedOrderCount: 1,
+    }
+    const completions = { asOf: efficiency.asOf, groups: [{ deliveryMode: 'IN_PERSON', paymentChannel: 'NO_PAYMENT',
+      paidOrderCount: 0, giftOrderCount: 1, fullyRefundedOrderCount: 0 }] }
+    api.statsOverview.mockResolvedValueOnce({ secondhandEfficiency: efficiency, secondhandCompletions: completions })
+      .mockResolvedValueOnce({
+        secondhandEfficiency: { ...efficiency, campusId: 'campus-a' },
+        secondhandCompletions: { ...completions, campusId: 'campus-a' },
+      })
+      .mockResolvedValueOnce({ secondhandEfficiency: efficiency, secondhandCompletions: completions })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { draftCampusId?: string }
+    vm.draftCampusId = 'campus-a'
+    await wrapper.get('[data-test="apply-efficiency-filters"]').trigger('click')
+    await flushPromises()
+    expect(api.statsOverview).toHaveBeenLastCalledWith(expect.objectContaining({ campusId: 'campus-a',
+      includeSecondhandEfficiency: true, includeSecondhandCompletions: true }))
+    expect(wrapper.text().match(/当前校区：旧校区/g)).toHaveLength(2)
+
+    const capture = vi.fn<(blob: Blob) => string>().mockReturnValue('blob:completions')
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: capture, revokeObjectURL: vi.fn() }))
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    try {
+      await wrapper.get('[data-test="export-completions-csv"]').trigger('click')
+      const csv = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = reject
+        reader.readAsText(capture.mock.calls[0][0])
+      })
+      expect(csv).toContain('testOrderCount,campusId')
+      expect(csv).toContain('IN_PERSON,NO_PAYMENT,0,1,0,,campus-a')
+    } finally {
+      download.mockRestore()
+      vi.unstubAllGlobals()
+    }
+
+    vm.draftCampusId = undefined
+    await wrapper.get('[data-test="apply-efficiency-filters"]').trigger('click')
+    await flushPromises()
+    expect(api.statsOverview.mock.lastCall?.[0]).not.toHaveProperty('campusId')
     wrapper.unmount()
   })
 

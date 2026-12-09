@@ -169,7 +169,12 @@ public interface SecondhandListingRepository {
      * 价格/好评排序走 (排序键, id) 复合键游标，游标编码随排序方式变化，调用方不得跨排序方式混用游标。
      */
     record ListingFilter(String keyword, String category, SecondhandListing.ConditionLevel conditionLevel,
-                         Long minPriceMinor, Long maxPriceMinor, Sort sort) {
+                         Long minPriceMinor, Long maxPriceMinor, Sort sort, PublicId campusId) {
+
+        public ListingFilter(String keyword, String category, SecondhandListing.ConditionLevel conditionLevel,
+                Long minPriceMinor, Long maxPriceMinor, Sort sort) {
+            this(keyword, category, conditionLevel, minPriceMinor, maxPriceMinor, sort, null);
+        }
 
         public ListingFilter {
             if (minPriceMinor != null && maxPriceMinor != null && minPriceMinor > maxPriceMinor) {
@@ -181,7 +186,7 @@ public interface SecondhandListingRepository {
 
         public boolean isEmpty() {
             return keyword == null && category == null && conditionLevel == null
-                    && minPriceMinor == null && maxPriceMinor == null && sort == Sort.LATEST;
+                    && minPriceMinor == null && maxPriceMinor == null && sort == Sort.LATEST && campusId == null;
         }
     }
 

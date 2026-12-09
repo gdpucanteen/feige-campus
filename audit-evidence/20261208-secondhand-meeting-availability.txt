@@ -1,0 +1,10 @@
+面交预约失效通知和改约回归
+日期 2026-12-08
+
+以 V280 增加按预约记录的策略复核版本与通知状态。轮询只领取策略变化后待复核的未来公共预约，每次最多 100 项。交易订单锁与学校策略共享锁确保状态检查、两条站内订单通知及复核状态在同一事务执行。保持持续不可用时不会重复通知。原地信息留在已冻结的预约历史，订单状态允许时可另提或接受新预约。
+
+验证
+- 隔离副本未实现通知的 RED：V2SecondhandMeetingIT 的到期等待发现两位参与者均无临停通知。更早一次红测因夹具引用错误列名失效，未计为行为证据。
+- 当前工作区 GREEN，在 server-v2 运行 mvn -B -ntp -Pintegration '-Dtest=V2SecondhandMeetingIT,V2SchemaInstallIT,SecondhandCampaignSubsidyScheduledRestorationIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test。BUILD SUCCESS，面交 3/3、安装 23/23、补贴定时恢复 1/1，共 27 项，0 failures/errors/skips。Flyway 迁移到 V280。子集跳过 JaCoCo 模块阈值。
+- Mini MeetingPlacePicker.spec.ts 8/8，覆盖原地点不可用时接受和提出改约，以及处理完成后不再显示旧待确认操作。
+- 同一轮使用单实例 Spring Boot、MySQL、Redis 和本地支付替身。真实渠道支付/退款/出款/账单延期，目标多副本与真通知渠道未验。

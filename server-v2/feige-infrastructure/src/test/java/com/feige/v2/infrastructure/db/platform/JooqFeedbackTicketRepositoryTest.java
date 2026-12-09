@@ -48,11 +48,13 @@ class JooqFeedbackTicketRepositoryTest {
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
+    private static final Field<LocalDateTime> RESPONSE_DEADLINE = field(name("response_deadline"), LocalDateTime.class);
+    private static final Field<LocalDateTime> RESOLUTION_DEADLINE = field(name("resolution_deadline"), LocalDateTime.class);
 
     private static final Field<?>[] FULL_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT, REPLY,
-            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION, RESPONSE_DEADLINE, RESOLUTION_DEADLINE};
     private static final Field<?>[] LIST_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, REPLY,
-            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION, RESPONSE_DEADLINE, RESOLUTION_DEADLINE};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -99,17 +101,23 @@ class JooqFeedbackTicketRepositoryTest {
                 ticket.contact() == null ? null : cipher.encrypt(ticket.contact(), contactAad()),
                 ticket.reply() == null ? null : cipher.encrypt(ticket.reply(), replyAad()),
                 ticket.repliedAt() == null ? null : LocalDateTime.ofInstant(ticket.repliedAt(), ZoneOffset.UTC),
-                ticket.state(), ticket.outcome(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+                ticket.state(), ticket.outcome(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version(),
+                utc(ticket.responseDeadline()), utc(ticket.resolutionDeadline())};
     }
 
-    /** 列表投影没有 contact 列，行值必须按 LIST_COLUMNS 的 13 列序提供。 */
+    /** 列表投影没有 contact 列，行值按 LIST_COLUMNS 的顺序提供。 */
     private Object[] listRow(FeedbackTicket ticket) {
         return new Object[] {BYTES.apply(ticket.id().value()), ticket.tenantId(),
                 BYTES.apply(ticket.accountId().value()), ticket.kind(),
                 cipher.encrypt(ticket.detail(), detailAad()),
                 ticket.reply() == null ? null : cipher.encrypt(ticket.reply(), replyAad()),
                 ticket.repliedAt() == null ? null : LocalDateTime.ofInstant(ticket.repliedAt(), ZoneOffset.UTC),
-                ticket.state(), ticket.outcome(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+                ticket.state(), ticket.outcome(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version(),
+                utc(ticket.responseDeadline()), utc(ticket.resolutionDeadline())};
+    }
+
+    private static LocalDateTime utc(Instant instant) {
+        return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     private String replyAad() {

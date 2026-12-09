@@ -1,0 +1,35 @@
+2026-12-09 CST
+Feige Campus V2 同校实体校区的专题、补贴报价与统计专项
+
+环境：本机 Docker Desktop，Testcontainers MySQL 8.4、Redis 7.4，Java 21。使用独立源码副本及 Maven target。
+校区历史归属以首次公开上架时保存的校区为准。全校汇总包括无历史校区归属的商品。停用校区保留历史统计。外校与未知 UUIDv7 统一返回 404。专题当前商品按现有校区归属过滤。
+
+管理端统计控制器
+mvn -B -ntp -pl feige-web -am "-Dtest=V2AdminReadControllerTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+[INFO] Tests run: 69, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+覆盖：统计块按需启用、请求格式、可信学校及外校校区排除、二手两个统计块回显校区。
+
+默认 MySQL 与 Redis
+mvn -B -ntp -pl feige-bootstrap -am -Pintegration "-Dtest=V2SecondhandCampaignIT,AdminReadModelIT#campusReportsUseFirstPublicCampusEvenAfterListingsMove" "-Dsurefire.failIfNoSpecifiedTests=false" "-Djacoco.skip=true" test
+00:41:22.172 Successfully applied 289 migrations to schema feige_campus_v2, now at version v289.
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0 (AdminReadModelIT)
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0 (V2SecondhandCampaignIT)
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+覆盖：同校两校区、跨校专题预览、商品切换校区与退出专题、校园专题停用、库存状态过滤、订阅一次性触达。统计用例验证商品调校区后历史归属固定、无归属存量仍计入全校、两块 SQL 均收窄租户。
+
+增强的专题补贴 HTTP 用例
+mvn -B -ntp -pl feige-bootstrap -am -Pintegration "-Dtest=V2SecondhandCampaignIT#campusCampaignFiltersItemsAndHidesWhenItsCampusIsDisabled" "-Dsurefire.failIfNoSpecifiedTests=false" "-Djacoco.skip=true" test
+首次运行的 MySQL 容器初始化出现 InnoDB io_setup() EAGAIN，3 次启动失败。Docker Linux 当时 AIO 用量 61,710 / 65,536。复测仅在独立源码副本给测试容器追加 --innodb-use-native-aio=OFF，保留 MySQL 8.4、utf8mb4 及 UTC 时区。
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-09T00:53:32+08:00
+覆盖：已确认的测试平台收入经复式总账锁定为预算。适用校区商品获得补贴，同校其他校区和历史未归属商品优惠为 0。已上架商品换校区后按当前归属报价，停用校区后停止优惠并拒绝之前的优惠报价。
+
+当前共享工作树门禁
+node scripts/v2/check-v2-migrations.mjs      PASS, 289 migrations and 289 rollbacks, 0 problems
+node scripts/v2/check-schema-catalog.mjs    PASS, 244 live tables, 0 orphans, 0 problems
+node scripts/v2/assert-v2-only.mjs          PASS, 0 hits
+
+验收边界：定向集成按命令跳过 JaCoCo。校园多副本容量、真实支付渠道、真实通知送达和目标环境尚无本次证据。

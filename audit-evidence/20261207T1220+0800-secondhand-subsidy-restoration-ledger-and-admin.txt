@@ -1,0 +1,48 @@
+# 2026-12-07 专题补贴恢复真实总账与 PC 预算摘要补充验证
+
+## 变更
+
+- `CampusCampaignSettings.vue` 补齐专题预算已拨总额和已结算拨出两项状态。
+- 增加 `CampusCampaignSettings.spec.ts`，验证历史配置默认关闭补贴，以及六类预算余额在运营页面可见。
+- 四种语言增加相应预算摘要文案。
+- 新增 `SecondhandCampaignSubsidyRevenueRestorationLedgerIT`，以真实 MySQL 和复式总账验证收入余额不足、退款待拨、确认收入补入、恢复拨款及重放幂等。
+
+## 当前轮验证
+
+- PC 专题组件 Vitest：2 项通过，0 失败。通过临时 Vitest 配置运行，因为共享工作区缺少 Admin workspace manifest/config。测试输出含 Vue `resolveComponent` 警告。
+- PC 页面 ESLint：退出码 0。
+- i18n 测试与构建：退出码 0。`check-i18n-keys.mjs` 和 `--selftest`：通过。
+- OpenAPI 契约同步：退出码 0，620 operations / 510 paths，未登记差异 0。
+- 新的真实账本 MySQL 集成：在 `%TEMP%\\feige-subsidy-restoration-ledger-it-20261207041617` 隔离副本中 `test-compile` BUILD SUCCESS，Testcontainers/MySQL 集成 1/1，通过，0 failures、0 errors、0 skipped。验证分录余额及链完整。
+- 全量 Docker integration 仍由当前工作树启动进程执行。当前没有最终退出码或报告门禁结果，因此不能将其记为通过。
+
+## 复核结论与边界
+
+独立代码复审未发现退款待拨、可用预算隔离、重试恢复或 PC 预算余额展示的可复现实现缺陷。新的真实总账集成补上了收入补入后的账本资金事实验证。`@Scheduled` 真实定时触发器未由该测试覆盖，仍需按运行时验收确认。
+
+全量集成进程最新检查：Maven PID 70784、Surefire JVM PID 49316 仍在运行。feige-bootstrap 当前有 103 份 TEST-*.xml 报告。main 线程处于测试 HTTP/TOTP 路径，尚未生成最终退出码；该数字不是完整进度门禁结果。
+
+## 2026-12-07 前端工作区恢复及完整 workspace 复验追加
+
+在此轮继续核对发现，共享工作树缺少 `apps/admin/package.json`、管理端入口与 Vite/Vitest/TypeScript 配置，且 `packages/ui` 为空。根锁文件仍有 Admin/UI workspace importer。根据 `pnpm-lock.yaml` 恢复了 manifests，恢复 Admin 配置/入口 HTML，以及同机 V2 审计副本里的通用 UI 共享组件源。当前无 `.git` 元数据，无法验证这些恢复内容与当前工作树原始 blob 是否完全一致。冻结锁文件安装通过。
+
+- Admin 全套测试：1,933/1,933 通过；因默认 5 秒超时有 6 项超时，指定 15 秒后全套通过，因此恢复的 Vitest 配置现设默认 15 秒。
+- 二手全局设置页与专题组件：51/51 通过。
+- Admin type-check、build、packages/ui type-check 通过。Admin build 有 >500KB 原始 JS chunk 提示，编辑器 gzip 预算实测 365.7KB/500KB 通过。
+- `packages/ui` 常规测试 50/50 通过，但覆盖率模式 branch 为 92.72%，低于该包声明的 93% 门槛。注释登记的 4 个遗漏分支是无效 locale/map 回退、已停止传播的内部 click 和浏览器 localStorage 不存在的 defensive 分支。本轮未降低 coverage 阈值，也未制造非真实触发。
+- Turbo type-check 9/9 workspace 通过。全 workspace Turbo tests 除 `@feige/ui` coverage 目标外 6/6 workspace 通过。小程序包体、编辑器预算、V2-only、契约同步、设置消费者、deadline、四语、指标、文档索引、schema catalog 均通过。
+- 全量 Docker integration 当前树仍在运行。最新核对 147/164 个 IT report，PID 70784 / Surefire PID 49316 仍活跃，故未记完整通过。
+- 迁移门禁文件层 275/275 且问题 0，但因缺少 `.git` 无法验证 HEAD migration chain。
+
+## 后端清洁单测与二手专项复验
+
+- `mvn -B -ntp clean test`：BUILD SUCCESS，11 模块、676 Surefire XML、5,218 tests，0 failures/errors/skips；`node scripts/v2/assert-surefire-ran.mjs` 生效模块/失败数判据通过。
+- 为全量集成 10 项失败补齐 E2E seedSchool 的平台收入和补贴账户，并将二手 Settings GET→PUT 测试夹具剥离响应只读字段。真 MySQL/Surefire 重跑涉及二手专题、披露、私信 action matrix、面交核验、图片审核和改约的 18 项通过，0 failure/error/skip。
+- 图片复核同图断言现明确计入两个有效候选。改约过期通知核对 SQL 按订单内通知行筛选并检查两个参与者的稳定 `dedupe_key`。最新单测 Surefire 入口对改约 1/1 和图片复核 1/1 通过，具体结果位于 `server-v2/feige-bootstrap/target/surefire-reports`。
+- 新的全量 `mvn -B -ntp -Pintegration clean test` 正运行中，尚未得最终退出码和报告 gate，不计通过。
+
+## 修复结果更新（2026-12-07）
+
+前述设置/账户夹具导致的 10 个失败已逐项处理。最新完整后端 clean 单测报告为 5,218/5,218 通过。6 个二手领域 Surefire 类合计 18 项在当前源码下通过，0 failures/errors/skips。运行中完整集成命令的最新进度为 bootstrap 23 份 IT 报告，仍未退出，不能标完整集成门禁通过。
+
+本节先前记载的 147/164 报告数、旧进程 PID 和缺少最终退出码是较早轮次的历史快照；本次 `mvn -Pintegration clean test` 已重新 clean 并创建新报告，最终结论以后者为准。真实支付闭环继续按负责人要求延期。生产/staging、通知渠道、真机、目标容量/HA、跨故障域恢复与外部发布签收仍未验收。

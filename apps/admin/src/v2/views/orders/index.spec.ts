@@ -442,6 +442,8 @@ describe('订单管理页（V2）', () => {
       id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
       orderNo: 'NO-DETAIL-1',
       listingTitle: '九成新键盘',
+      campaignSubsidy: { campaignKey: 'winter-books', currency: 'CNY', netConsumedMinor: 600,
+        sellerDisbursedMinor: 1000, refundReversedMinor: 400, pendingRestorationMinor: 250, restoredMinor: 150 },
       buyerId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
       sellerId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b2',
       orderState: 'PAID',
@@ -473,6 +475,7 @@ describe('订单管理页（V2）', () => {
     // 详情抽屉：业务线取列表行（AdminOrderDetail 不带 bizType），商品标题有自己的标签，不再互冒
     expect(wrapper.vm.detailBizType).toBe('SECONDHAND')
     expect(wrapper.text()).toContain('九成新键盘')
+    expect(wrapper.text()).toContain('winter-books')
 
     await wrapper.vm.openDetail(row({ bizType: 'ERRAND' }))
     expect(mockAdminApi.getAdminOrderDetail).toHaveBeenCalledTimes(1)

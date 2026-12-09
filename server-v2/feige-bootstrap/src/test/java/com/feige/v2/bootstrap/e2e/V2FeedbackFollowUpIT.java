@@ -2,10 +2,15 @@ package com.feige.v2.bootstrap.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 
 import com.feige.v2.testutil.V2TestSchemas;
+import com.feige.v2.bootstrap.event.SecondhandFeedbackSlaGauges;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
@@ -13,8 +18,11 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 
 class V2FeedbackFollowUpIT extends V2EndToEndFixture {
+    @Autowired private SecondhandFeedbackSlaGauges feedbackSlaGauges;
+    @Autowired private MeterRegistry metrics;
     private static final String FEEDBACK = "/api/v2/feedback";
     private static final String ADMIN_FEEDBACK = "/api/v2/admin/feedback";
+    private static final String SETTINGS = "/api/v2/admin/secondhand/settings";
     private static final String LISTINGS = "/api/v2/secondhand/listings";
     private static final String ORDERS = "/api/v2/secondhand/orders";
 
@@ -65,10 +73,23 @@ class V2FeedbackFollowUpIT extends V2EndToEndFixture {
         var submitted = buyer.postWith(create, "support-order-create", linkedOrder);
         assertThat(submitted.status()).as("%s", submitted.body()).isEqualTo(201);
         String ticket = submitted.body().required("id").asText();
-        assertThat(buyer.postWith(create, "support-order-create", linkedOrder).body().path("id").asText())
-                .isEqualTo(ticket);
+        Instant deadline = Instant.parse(submitted.body().path("createdAt").asText()).plus(24, ChronoUnit.HOURS);
+        assertThat(submitted.body().path("responseDeadline").asText()).isEqualTo(deadline.toString());
+        assertThat(submitted.body().path("resolutionDeadline").asText())
+                .isEqualTo(deadline.plus(144, ChronoUnit.HOURS).toString());
+        var update = secondhandSettingsUpdate(admin, "验证二手客服响应窗口变更");
+        ((tools.jackson.databind.node.ObjectNode) update.required("operational")).put("supportResponseHours", 2);
+        ((tools.jackson.databind.node.ObjectNode) update.required("operational")).put("supportResolutionHours", 48);
+        var saved = admin.putWith(SETTINGS, "support-response-window", update);
+        assertThat(saved.status()).as("%s", saved.body()).isEqualTo(200);
+        assertThat(buyer.postWith(create, "support-order-create", linkedOrder).body()).isEqualTo(submitted.body());
         assertThat(buyer.postWith(create, "support-order-create", linkedListing).status()).isEqualTo(409);
-        assertThat(peer.post(create, linkedListing).status()).isEqualTo(201);
+        var newTicket = peer.post(create, linkedListing);
+        assertThat(newTicket.status()).as("%s", newTicket.body()).isEqualTo(201);
+        assertThat(Instant.parse(newTicket.body().path("responseDeadline").asText()))
+                .isEqualTo(Instant.parse(newTicket.body().path("createdAt").asText()).plus(2, ChronoUnit.HOURS));
+        assertThat(Instant.parse(newTicket.body().path("resolutionDeadline").asText()))
+                .isEqualTo(Instant.parse(newTicket.body().path("createdAt").asText()).plus(48, ChronoUnit.HOURS));
 
         String followUp = FEEDBACK + "/" + ticket + "/follow-up";
         String adminFollowUp = ADMIN_FEEDBACK + "/" + ticket + "/follow-up";
@@ -76,6 +97,28 @@ class V2FeedbackFollowUpIT extends V2EndToEndFixture {
         assertThat(seller.get(followUp).status()).isEqualTo(404);
         assertThat(foreignAdmin.get(adminFollowUp).status()).isEqualTo(404);
         assertThat(peer.get(adminFollowUp).status()).isEqualTo(403);
+        String overdue = ADMIN_FEEDBACK + "?responseOverdueOnly=true";
+        var initiallyOnTime = admin.get(overdue);
+        assertThat(initiallyOnTime.status()).as("%s", initiallyOnTime.body()).isEqualTo(200);
+        assertThat(initiallyOnTime.body().path("items").size()).isZero();
+        assertThat(jdbc.update("UPDATE feedback_ticket SET response_deadline = ? "
+                + "WHERE tenant_id = ? AND id = UUID_TO_BIN(?)",
+                java.time.LocalDateTime.ofInstant(Instant.now().minusSeconds(600), java.time.ZoneOffset.UTC),
+                SCHOOL_A, ticket)).isEqualTo(1);
+        var queue = admin.get(overdue);
+        assertThat(queue.status()).as("%s", queue.body()).isEqualTo(200);
+        assertThat(queue.body().path("items").size()).isEqualTo(1);
+        assertThat(queue.body().path("items").get(0).path("id").asText()).isEqualTo(ticket);
+        assertThat(foreignAdmin.get(overdue).body().path("items").size()).isZero();
+        String resolutionOverdue = ADMIN_FEEDBACK + "?resolutionOverdueOnly=true";
+        assertThat(admin.get(resolutionOverdue).body().path("items").size()).isZero();
+        assertThat(jdbc.update("UPDATE feedback_ticket SET resolution_deadline = ? "
+                + "WHERE tenant_id = ? AND id = UUID_TO_BIN(?)",
+                java.time.LocalDateTime.ofInstant(Instant.now().minusSeconds(600), java.time.ZoneOffset.UTC),
+                SCHOOL_A, ticket)).isEqualTo(1);
+        assertThat(admin.get(resolutionOverdue).body().path("items").get(0).path("id").asText()).isEqualTo(ticket);
+        assertThat(foreignAdmin.get(resolutionOverdue).body().path("items").size()).isZero();
+        assertOverdueGauges(1, 1);
         var text = body().put("body", "补充教材商品实物说明");
         assertThat(peer.post(followUp, text).status()).isEqualTo(404);
         var supplement = buyer.postWith(followUp, "support-add-evidence", text);
@@ -94,9 +137,20 @@ class V2FeedbackFollowUpIT extends V2EndToEndFixture {
 
         assertThat(admin.post(ADMIN_FEEDBACK, body().put("feedbackId", ticket)
                 .put("state", "RESOLVED").put("reply", "收到并完成处理")).status()).isEqualTo(200);
+        assertThat(admin.get(overdue).body().path("items").size()).isZero();
+        assertThat(admin.get(resolutionOverdue).body().path("items").size()).isZero();
+        assertOverdueGauges(0, 0);
         assertThat(buyer.post(followUp, text).status()).isEqualTo(409);
         assertThat(buyer.postWith(followUp, "support-add-evidence", text).status()).isEqualTo(201);
         assertThat(buyer.get(followUp).body().path("canSupplement").asBoolean()).isFalse();
+    }
+
+    private void assertOverdueGauges(int response, int resolution) {
+        feedbackSlaGauges.refresh();
+        assertThat(metrics.get("feige_v2_secondhand_feedback_response_overdue_count").gauge().value())
+                .isEqualTo(response);
+        assertThat(metrics.get("feige_v2_secondhand_feedback_resolution_overdue_count").gauge().value())
+                .isEqualTo(resolution);
     }
 
     private tools.jackson.databind.node.ObjectNode feedback(String type, String id) {

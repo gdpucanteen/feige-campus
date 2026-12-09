@@ -207,6 +207,13 @@ public final class ReportApplicationService {
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
 
+    public Report myReport(SocialCommandContext ctx, PublicId reportId) {
+        return reports.findById(reportId)
+                .filter(report -> report.tenantId() == ctx.tenantId())
+                .filter(report -> report.reporterId().equals(ctx.actorId()))
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报案件不存在"));
+    }
+
     /** 举报人结果行：不暴露裁决人账号（举报人只需要结果与理由）。 */
     public record MyReportView(PublicId reportId, PublicId targetId, ReactionTargetType targetType,
                                Report.Reason reason, String detail, Report.Status status,

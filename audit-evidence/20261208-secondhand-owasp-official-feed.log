@@ -1,0 +1,492 @@
+RetireJS official source SHA256=4C0DB3ECAA91CBD5A42E1422A2A3582900FCFB9DC41390F81C6F51F1831B5917
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\target\\jacoco.exec
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- dependency-check:10.0.4:aggregate (dependency-check-aggregate) @ feige-campus-v2 ---
+[INFO] Checking for updates
+[INFO] Skipping the NVD API Update as it was completed within the last 240 minutes
+[INFO] Skipping Known Exploited Vulnerabilities update check since last check was within 24 hours.
+[INFO] Check for updates complete (58 ms)
+[INFO] 
+
+Dependency-Check is an open source tool performing a best effort analysis of 3rd party dependencies; false positives and false negatives may exist in the analysis performed by the tool. Use of the tool and the reporting provided constitutes acceptance for use in an AS IS condition, and there are NO warranties, implied or otherwise, with regard to the analysis or its use. Any use of the tool and the reporting provided is at the user's risk. In no event shall the copyright holder or OWASP be held liable for any damages whatsoever arising out of or in connection with the use of this tool, the analysis performed, or the resulting report.
+
+
+   About ODC: https://jeremylong.github.io/DependencyCheck/general/internals.html
+   False Positives: https://jeremylong.github.io/DependencyCheck/general/suppression.html
+
+? Sponsor: https://github.com/sponsors/jeremylong
+
+
+[INFO] Analysis Started
+[INFO] Finished Archive Analyzer (0 seconds)
+[INFO] Finished File Name Analyzer (0 seconds)
+[INFO] Finished Jar Analyzer (0 seconds)
+[INFO] Finished Dependency Merging Analyzer (0 seconds)
+[INFO] Finished Hint Analyzer (0 seconds)
+[INFO] Finished Version Filter Analyzer (0 seconds)
+[INFO] Created CPE Index (1 seconds)
+[INFO] Finished CPE Analyzer (2 seconds)
+[INFO] Finished False Positive Analyzer (0 seconds)
+[INFO] Finished NVD CVE Analyzer (0 seconds)
+[INFO] Finished RetireJS Analyzer (0 seconds)
+[INFO] Finished Vulnerability Suppression Analyzer (0 seconds)
+[INFO] Finished Known Exploited Vulnerability Analyzer (0 seconds)
+[INFO] Finished Dependency Bundling Analyzer (0 seconds)
+[INFO] Suppression Rule had zero matches: SuppressionRule{until=2026-12-31T00:00:00+08:00,packageUrl=PropertyType{value=^pkg:maven/org\.jetbrains\.kotlin/kotlin-stdlib(?:-jdk7|-jdk8)?@1\.9\.25$, regex=true, caseSensitive=false},cve={CVE-2020-29582,}}
+[INFO] Suppression Rule had zero matches: SuppressionRule{until=2026-12-31T00:00:00+08:00,packageUrl=PropertyType{value=^pkg:maven/io\.prometheus/prometheus-metrics-(?:core|model|config|tracer-common|exposition-formats|exposition-textformats)@1\.3\.10$, regex=true, caseSensitive=false},cve={CVE-2019-3826,}}
+[INFO] Finished Unused Suppression Rule Analyzer (0 seconds)
+[INFO] Analysis Complete (5 seconds)
+[INFO] Writing SARIF report to: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\target\dependency-check\dependency-check-report.sarif
+[INFO] Writing HTML report to: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\target\dependency-check\dependency-check-report.html
+[INFO] Writing JSON report to: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\target\dependency-check\dependency-check-report.json
+[WARNING] 
+
+One or more dependencies were identified with known vulnerabilities in feige-campus-v2:
+
+hibernate-validator-9.1.6.Final.jar (pkg:maven/org.hibernate.validator/hibernate-validator@9.1.6.Final, cpe:2.3:a:hibernate:hibernate-validator:9.1.6:*:*:*:*:*:*:*, cpe:2.3:a:redhat:hibernate_validator:9.1.6:*:*:*:*:*:*:*, cpe:2.3:a:validator:validator:9.1.6:*:*:*:*:*:*:*) : CVE-2025-15104
+prometheus-metrics-core-1.7.0.jar (pkg:maven/io.prometheus/prometheus-metrics-core@1.7.0, cpe:2.3:a:prometheus:prometheus:1.7.0:*:*:*:*:*:*:*) : CVE-2019-3826
+
+
+See the dependency-check report for more details.
+
+
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-kernel\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 16 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 8 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-kernel ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-kernel\target\feige-kernel-2.0.0.jar
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-contracts\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 20 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 3 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-contracts ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-contracts\target\feige-contracts-2.0.0.jar
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-identity\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 127 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 51 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/FeatureSwitchCheckinTest.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-identity\src\test\java\com\feige\v2\identity\application\FeatureSwitchCheckinTest.javaʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-identity/src/test/java/com/feige/v2/identity/application/FeatureSwitchCheckinTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-identity ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-identity\target\feige-identity-2.0.0.jar
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-content\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 69 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 33 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-content ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-content\target\feige-content-2.0.0.jar
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-social\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 85 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 46 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-social/src/test/java/com/feige/v2/social/application/DirectMessageApplicationServiceTenantGateTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-social/src/test/java/com/feige/v2/social/application/DirectMessageApplicationServiceTenantGateTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-social ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-social\target\feige-social-2.0.0.jar
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-commerce\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 253 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 105 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-commerce\src\test\java\com\feige\v2\commerce\application\SecondhandLegacyPolicyApprovalServiceTest.javaʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-commerce ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-commerce\target\feige-commerce-2.0.0.jar
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-money\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 70 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 32 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-money ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-money\target\feige-money-2.0.0.jar
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-platform\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 161 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-platform/src/main/java/com/feige/v2/platform/lowcode/LowcodeSchemaPrecheck.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-platform/src/main/java/com/feige/v2/platform/lowcode/LowcodeSchemaPrecheck.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 46 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationIdempotencyTest.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-platform\src\test\java\com\feige\v2\platform\notification\NotificationIdempotencyTest.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationIdempotencyTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-platform ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-platform\target\feige-platform-2.0.0.jar
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-infrastructure\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 318 source files with javac [debug parameters release 21] to target\classes
+[WARNING] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqSettlementCommandQueue.java: δ֪��ö�ٳ��� jakarta.xml.bind.annotation.XmlAccessType.FIELD
+  ԭ��: �Ҳ���jakarta.xml.bind.annotation.XmlAccessType�����ļ�
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapter.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapter.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/channel/TianqueCodec.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/channel/TianqueCodec.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 190 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapterTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/ai/HttpAiGatewayAdapterTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-infrastructure ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-infrastructure\target\feige-infrastructure-2.0.0.jar
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-web\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 198 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-web\src\main\java\com\feige\v2\web\ws\ChatWebSocketHandler.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 145 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-web ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-web ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-web\target\feige-web-2.0.0.jar
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-bootstrap ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\\server-v2\\feige-bootstrap\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 577 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 87 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-bootstrap\src\main\java\com\feige\v2\bootstrap\event\EventPayloads.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 245 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-bootstrap ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-bootstrap ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-bootstrap\target\feige-campus-v2.jar
+[INFO] 
+[INFO] --- spring-boot:4.1.3:repackage (repackage) @ feige-bootstrap ---
+[INFO] Replacing main artifact C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-bootstrap\target\feige-campus-v2.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-bootstrap\target\feige-campus-v2.jar.original
+[INFO] 
+[INFO] --- spring-boot:4.1.3:repackage (default) @ feige-bootstrap ---
+[INFO] Replacing main artifact C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-bootstrap\target\feige-campus-v2.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to C:\Users\Admin\AppData\Local\Temp\feige-secondhand-security-e90c05e7ca2a46c4be6f80e6f6f90047\server-v2\feige-bootstrap\target\feige-campus-v2.jar.original
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [ 12.649 s]
+[INFO] feige-kernel ....................................... SUCCESS [  2.862 s]
+[INFO] feige-contracts .................................... SUCCESS [  1.328 s]
+[INFO] feige-identity ..................................... SUCCESS [  4.608 s]
+[INFO] feige-content ...................................... SUCCESS [  2.237 s]
+[INFO] feige-social ....................................... SUCCESS [  2.696 s]
+[INFO] feige-commerce ..................................... SUCCESS [  7.473 s]
+[INFO] feige-money ........................................ SUCCESS [  1.987 s]
+[INFO] feige-platform ..................................... SUCCESS [  4.616 s]
+[INFO] feige-infrastructure ............................... SUCCESS [ 10.768 s]
+[INFO] feige-web .......................................... SUCCESS [ 11.481 s]
+[INFO] feige-bootstrap .................................... SUCCESS [ 13.496 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  01:16 min
+[INFO] Finished at: 2026-12-08T20:45:38+08:00
+[INFO] ------------------------------------------------------------------------
+mavenExitCode=0

@@ -1,0 +1,11 @@
+{
+  "name": "com.feige.v2.bootstrap.e2e.V2SecondhandHandoffIT",
+  "tests": "1",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "timestamp": null,
+  "time": "105.508",
+  "reportModifiedUtc": "2026-12-09T10:43:32.403624+00:00",
+  "checkedUtc": "2026-12-09T10:48:07.557754+00:00"
+}

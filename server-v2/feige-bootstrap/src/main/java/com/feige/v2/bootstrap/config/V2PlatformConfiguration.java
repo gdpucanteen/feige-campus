@@ -805,8 +805,13 @@ public class V2PlatformConfiguration {
                                                             ContentAccessGateway access,
                                                             OperationAuditGateway audit,
                                                             com.feige.v2.platform.port.DomainEventPublisher events,
-                                                            TimeProvider time) {
-        return new OperationApplicationService(announcements, adSlots, feedback, access, audit, events, time);
+                                                            TimeProvider time, UnitOfWork unitOfWork,
+                                                            NotificationFactGateway notificationFacts,
+                                                            com.feige.v2.platform.port.FeedbackFollowUpRepository followUps,
+                                                            com.feige.v2.identity.application.AdminPermissionService permissions) {
+        return new OperationApplicationService(announcements, adSlots, feedback, access, audit, events, time,
+                unitOfWork, notificationFacts, followUps,
+                (school, member) -> !permissions.eligibleMembers(school, "feedback.manage", "", null, member, 1).isEmpty());
     }
 
     @Bean
@@ -1038,8 +1043,11 @@ public class V2PlatformConfiguration {
                                                                           TimeProvider time,
                                                                           List<NotificationChannelGateway> channels,
                                                                           ObjectProvider<com.feige.v2.social.application.NotificationApplicationService> social,
-                                                                          ObjectProvider<com.feige.v2.identity.application.StudentVerificationApplicationService> identities) {
-        var service = new NotificationApplicationService(facts, preferences, access, jobs, time, channels);
+                                                                          ObjectProvider<com.feige.v2.identity.application.StudentVerificationApplicationService> identities,
+                                                                          com.feige.v2.commerce.port.SecondhandGlobalSettingRepository secondhandSettings) {
+        var service = new NotificationApplicationService(facts, preferences, access, jobs, time, channels,
+                (tenantId, now) -> secondhandSettings.find(tenantId)
+                        .flatMap(saved -> saved.settings().operational().marketingQuietHours().resumeAt(now)));
         service.setReferenceProjection(fact -> {
             if (fact.kind() == null || !fact.kind().startsWith("SOCIAL")) return fact;
             if (com.feige.v2.kernel.id.PublicId.isValid(fact.sourceEventId())) {

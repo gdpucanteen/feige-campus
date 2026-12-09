@@ -1,0 +1,10 @@
+二手专题开场前商品可见性验收（运营 08、上线计划 §9.8）
+完成时间 2026-12-08 21:58:44 +08:00
+
+已启用且未开场的本校专题可在订阅目录查看并订阅开场提醒。学生端详情在开场前返回摘要和空商品列表，到达服务端排期时间后显示符合在售、库存、学校及入选条件的精选商品。结束或撤展后详情返回 404，小程序保留回市集入口。PC 运营仍可使用模拟时刻预览未来排期的精选商品。
+
+- 后端 RED。隔离源码副本运行真实 Docker MySQL/Redis HTTP 集成用例 scheduledCollectionHonorsSchoolVisibilityAndCurrentStockWithoutChangingListings。订阅已成功，随后开场前详情断言预期空列表但实际返回 1 件精选。退出码 1。
+- 后端 GREEN。隔离副本运行 mvn -B -ntp -pl feige-bootstrap -am -Pintegration test -Dtest=V2SecondhandCampaignIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true。退出码 0，BUILD SUCCESS。Surefire 4 项，0 failures、0 errors、0 skipped，耗时 246.4 秒。验证未来专题订阅和详情为空、活跃专题按配置顺序展示、库存不足后退出、未来模拟时刻 PC 预览、过期及撤展后 404、跨校拒绝、站内开场通知幂等。模块覆盖率阈值在该定向回归中跳过。服务源码和集成测试与当前工作区 SHA-256 一致。
+- 小程序 RED。原模板将订阅按钮放在非空商品分支，空商品专题无法订阅。GREEN。专题页面测试 5/5，无失败，覆盖开场前列表为空时订阅、取消提醒、在售商品跳转、撤展回市集及切校响应隔离。小程序类型检查、V2 契约同步和四语键门禁通过。
+
+本轮证据来自开发容器与组件测试。目标环境部署、真机界面和真实通知渠道的验证以目标环境记录为准。

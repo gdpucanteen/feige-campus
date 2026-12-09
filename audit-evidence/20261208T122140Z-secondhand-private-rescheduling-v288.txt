@@ -1,0 +1,23 @@
+学校级私人改约开关（运营 04、上线计划 §9.4）
+验证时间 2026-12-08 20:21:40 +08:00
+工作树基线 bc2c7c658e640f76689a40ec8f5e34e8381938ab + 未提交实现
+
+PC 二手设置的面交地点区提供学校级「允许私人改约」开关。保存时核验设置版本、在同一事务写入配置和审计，并记录开关前后值。缺少新字段的旧 PC 请求沿用当前值，过期版本返回 409。未设置的学校沿用原先允许私人改约的行为。关闭后，服务端在订单事务内拒绝发起或接受私人改约，当事人仍可拒绝、撤回待处理建议，也可继续公共地点改约。已确认的私人预约可继续履约。小程序基于订单协商响应隐藏私人改约表单和待处理私人建议的接受按钮。
+
+后端行为回归
+- 原实现 RED。V2SecondhandMeetingIT 的关闭开关请求预期 200，实际返回 400。早期 V288 整类初跑 2/3，通过兼容保存逻辑保留了另一用例已关闭的设置，导致依赖开启的用例失败。需要开启的用例现在在各自的设置步骤明确开启，旧值及旧客户端保存行为继续在专项用例验证。
+- 隔离源码副本执行 mvn -B -ntp -pl feige-bootstrap -am -Pintegration test -Dtest=V2SecondhandMeetingIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true。真实 Docker MySQL/Redis、单实例 Spring Boot HTTP、开发支付替身。退出 0，BUILD SUCCESS。Surefire 共 3 项，0 failures、0 errors、0 skipped，257.1 秒。命令为定向回归，跳过了模块覆盖率阈值。
+- 覆盖关闭后发起及接受分别返回 409、仓储版号与旧客户端行为、已生效私人预约继续可读、拒绝和撤回仍允许、公共地点建议及接受仍允许、重新开启后可以继续发起私人建议。整类另验证公共预约、跨校/旁观者隔离、临停站内通知、历史快照与协商加密。
+- 当前工作树和隔离测试副本的 Controller、协商及预约服务、策略值对象、jOOQ 仓储、HTTP 测试类和 V288/U288 共八项 SHA-256 一致。并行工作的其他功能由各自验收覆盖。
+
+迁移回退
+- 独立 MySQL 8.4.11 容器插入 V261 形状的历史数据。V288 后读到 places_json=ARRAY、private_rescheduling_allowed=NULL。
+- U288 遇到显式 FALSE 时返回 MySQL 3819，复查 places_json=ARRAY，列和值 FALSE 都保留。
+- 设置恢复为兼容默认值 NULL 后可执行 U288。原地点代码 LIBRARY 和 JSON 数组保留，新列数为 0。旧二进制读取地点的存储形状兼容，旧二进制无法执行新增开关。
+
+当前工作树前端和静态检查
+- PC MeetingPlaceSettings.spec.ts 与 settings.spec.ts 共 52/52，小程序 MeetingPlacePicker.spec.ts 9/9。
+- Admin 和 Mini vue-tsc --noEmit 均退出 0。契约同步、四语键检查、Schema catalog、工作树 V1..V288/V-U 配对、HEAD V1..V284/V-U 配对均通过。
+- 聚合 API 类型生成、全量 API 契约测试由跨专题汇总验收统一记录。
+
+此轮为本地验证。目标环境部署、真机扫码、真实通知渠道和多副本容量仍待目标环境证据。真实资金验收已按负责人决定延期。

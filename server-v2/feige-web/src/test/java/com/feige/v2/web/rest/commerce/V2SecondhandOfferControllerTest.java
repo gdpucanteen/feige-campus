@@ -45,7 +45,7 @@ class V2SecondhandOfferControllerTest {
     private static SecondhandOffer offer(SecondhandOffer.State state) {
         return new SecondhandOffer(OFFER, V2CommerceEndpointHarness.TENANT_A, LISTING,
                 V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.COUNTERPARTY,
-                Money.ofCnyMinor(9_900), "便宜点", state, T0, T0, T0.plusSeconds(3600), null, null, 1L);
+                Money.ofCnyMinor(9_900), "便宜点", state, T0, T0, T0.plusSeconds(3600), null, null, 1L, false, 7L);
     }
 
     private static SecondhandOfferApplicationService.OfferView view(SecondhandOffer.State state) {
@@ -56,24 +56,33 @@ class V2SecondhandOfferControllerTest {
     @Test
     @DisplayName("POST /listings/{id}/offers：201；金额/留言下传，缺幂等头 400")
     void createsOffer() throws Exception {
-        when(offers.makeOffer(any(), eq(LISTING), eq(9_900L), eq("CNY"), eq("便宜点"), any()))
+        when(offers.makeOffer(any(), eq(LISTING), eq(9_900L), eq("CNY"), eq("便宜点"), eq(7L), any()))
                 .thenReturn(view(SecondhandOffer.State.PENDING));
 
         mvc.perform(post("/api/v2/secondhand/listings/" + LISTING.value() + "/offers")
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"amountMinor\":9900,\"currency\":\"CNY\",\"message\":\"便宜点\"}"))
+                        .content("{\"amountMinor\":9900}"))
+                .andExpect(status().is(426))
+                .andExpect(jsonPath("$.code").value("CLIENT_UPGRADE_REQUIRED"));
+
+        mvc.perform(post("/api/v2/secondhand/listings/" + LISTING.value() + "/offers")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amountMinor\":9900,\"listingVersion\":7,\"currency\":\"CNY\",\"message\":\"便宜点\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(OFFER.value()))
                 .andExpect(jsonPath("$.state").value("PENDING"))
+                .andExpect(jsonPath("$.listingVersion").value(7))
                 .andExpect(jsonPath("$.amountMinor").value(9_900))
                 .andExpect(jsonPath("$.listingTitle").value("九成新的机械键盘"));
 
         mvc.perform(post("/api/v2/secondhand/listings/" + LISTING.value() + "/offers")
                         .header("Authorization", "Bearer student-token")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"amountMinor\":9900}"))
+                        .content("{\"amountMinor\":9900,\"listingVersion\":7}"))
                 .andExpect(status().isBadRequest());
     }
 

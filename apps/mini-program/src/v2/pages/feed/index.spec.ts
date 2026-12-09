@@ -1284,16 +1284,14 @@ describe('v2 首页瀑布流 · 卡片菜单（收藏选夹 / 没兴趣 / 删除
   })
 
   it('删除失败：提示服务端文案且条目留在列表', async () => {
-    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const owned = content('c-1', { ownedByViewer: true })
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [owned], hasMore: false }]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
-      selfUserId: string
       openCardMenu: (item: Record<string, unknown>) => void
       items: Array<{ id: string }>
     }
-    vm.selfUserId = 'u-1'
-    await flushPromises()
-    vm.openCardMenu(content('c-1'))
+    vm.openCardMenu(owned)
     await flushPromises()
     contentApi.deleteContent.mockRejectedValueOnce(new V2ApiError({
       code: 'FORBIDDEN', number: 10_403, httpStatus: 403,

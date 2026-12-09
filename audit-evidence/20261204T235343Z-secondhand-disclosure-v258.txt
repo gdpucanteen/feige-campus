@@ -1,0 +1,239 @@
+V258 校园二手品类披露本地验收
+记录 2026-12-05T07:54:33.6539080+08:00 / 2026-12-04T23:54:33.6566781Z
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6（未提交工作树候选）
+后端验证目录 C:\Users\Admin\AppData\Local\Temp\feige-disclosure-04728bca/server-v2
+浏览器替身覆盖 PC、H5。Testcontainers 使用本机 Docker Engine 29.8.0、MySQL 8.4、minio/minio:latest。
+下文仅摘录各命令的末尾状态和计数，省略容器业务流水和请求细节。
+
+> mvn -B -ntp clean test
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T07:39:56+08:00
+> node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=0 --since=<当轮开始时间> --root=<隔离 server-v2>
+11 个必测模块、660 份 Surefire 报告，5,131 项，0 failures、0 errors、0 skipped，退出码 0。
+
+> mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test
+[INFO] Tests run: 32, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 58.81 s -- in commerce �µ�����ԭ���ԣ����ع���
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 135.8 s -- in com.feige.v2.db.V2MigrationRehearsalIT
+[INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 53.80 s -- in com.feige.v2.db.V2SchemaInstallIT
+[INFO] Tests run: 63, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T07:34:19+08:00
+
+> mvn -B -ntp -Pintegration '-Dtest=S3BlobStorageIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 8.240 s -- in �� MinIO��S3 SigV4 �˵��� + ��֤���ϴ洢
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T07:40:53+08:00
+
+> mvn -B -ntp -Pci verify -DskipTests
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BugInstance size is 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T07:49:40+08:00
+
+> pnpm api:generate
+openapi.yaml → generated/typescript/schema.d.ts，退出码 0。
+> pnpm test
+7/7 workspace，覆盖 PC 1,911、小程序 3,102、API 契约 300、api-core 57、UI 58，共 5,428 项。另有 i18n 检查。Turbo 含缓存。
+> pnpm type-check
+9/9 workspace。Turbo 含缓存。
+> pnpm --filter @feige/admin build
+Vite 构建成功。存在既有单 chunk 建议阈值警告。
+> pnpm --filter @feige/mini-program build:h5
+Webpack 构建及 brotli 压缩成功。存在入口和资源体积建议警告。
+> pnpm exec turbo run build --filter=@feige/mini-program（连跑两次）
+第二次 @feige/mini-program:build cache hit。H5 index.html SHA-256 在构建和缓存命中后保持 99D7D7A5CA07C0E14EF4944BB6A7CE78D5E38487090E5266E38BBD1A303875DA。
+> node <临时目录>/feige-v258-pc-smoke.cjs
+PC Chromium: created and enabled a disclosure template, captured reason and received the new revision.
+PC Chromium: selected case, submitted audit reason, displayed snapshot and unavailable-photo state.
+> node <临时目录>/feige-v258-h5-publish-smoke.cjs
+H5 Chromium: a required category answer blocks the initial submit and is sent with the template version after completion.
+> node <临时目录>/feige-v258-h5-smoke.cjs
+H5 Chromium: authorized purchase archive opened frozen disclosure, original photo position 3, and unavailable-photo state.
+
+> pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment staging
+清单校验 62 PASS、1 INFO，退出码 0。
+> pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment production
+61 PASS、1 INFO、3 FAIL，退出码 1。缺生产环境变量，Kubernetes 仍有非敏感占位符，回调 Ingress 白名单仍为占位符。
+> kubectl kustomize k8s-v2/overlays/staging
+537 行，退出码 0。
+> kubectl kustomize k8s-v2/overlays/production
+577 行，退出码 0。
+> kubectl config current-context
+error: current-context is not set
+> curl.exe -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/ready
+{"status":"UP","writeFrozen":false}
+> curl.exe -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/migrations
+{"currentVersion":"221","migrationsApplied":221,"failed":false}
+> docker inspect --format '{{.Name}} {{.State.Health.Status}}' feige-v2-backend-2 feige-v2-alertbridge
+/feige-v2-backend-2 healthy
+/feige-v2-alertbridge unhealthy
+
+V258 完整 Docker 集成已在固定源码快照启动。待整轮 Maven 退出码和 Surefire 报告齐备后再确认结果。
+
+> pnpm build
+3/3 workspace，退出码 0。Turbo 含缓存。
+> node scripts/v2/check-mini-package-budget.mjs
+小程序主包 2,056,756 字节；交易分包 915,001 字节；分包合计 1,533,237 字节。均在上传硬预算内。
+> node scripts/v2/check-editor-budget.mjs
+管理后台编辑器依赖 gzip 约 365 KB，低于 500 KB。
+> node scripts/v2/check-docs-index.mjs
+154 份文档已登记，退出码 0。
+
+> V257: mvn -B -ntp -Pintegration clean test
+V257 reports=152 tests=760 failures=1 errors=0 skipped=0 reportGate=1
+System.Collections.Generic.List`1[System.String]
+[INFO] Finished at: 2026-12-05T07:57:43+08:00
+
+后续复核 2026-12-05T08:10:35.8405076+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+后端候选 22 个变更文件按 SHA-256 合入主工作区。
+> pnpm test
+最终 7/7 workspace，PC 1,912、小程序 3,102、API 契约 300、api-core 57、UI 58，共 5,429 项。另有 i18n 校验。
+> pnpm type-check
+最终 9/9，退出码 0。
+> pnpm build
+最终 3/3，退出码 0。
+> pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/catalog.spec.ts
+10/10，取消切换品类、取消刷新后仍有编辑值，确认切换后加载新模板。PC Chromium 同时验证取消刷新及后续保存。
+> node scripts/v2/assert-v2-only.mjs
+exit=0
+> node scripts/v2/check-contract-sync.mjs
+exit=0
+> node scripts/v2/check-i18n-keys.mjs
+exit=0
+> node scripts/v2/check-setting-consumers.mjs
+exit=0
+> node scripts/v2/check-deadline-honouring.mjs
+exit=0
+> node scripts/v2/check-docs-index.mjs
+exit=0
+> node scripts/v2/check-schema-catalog.mjs
+exit=0
+> node scripts/v2/check-v2-migrations.mjs
+exit=0
+> node scripts/v2/check-baseline-table.mjs
+exit=0
+> node scripts/v2/check-ledger-intact.mjs
+exit=0
+> node scripts/v2/check-metric-emission.mjs
+exit=0
+> node scripts/v2/check-metrics-contract.mjs
+exit=0
+> node scripts/v2/check-mini-package-budget.mjs
+exit=0
+> node scripts/v2/check-editor-budget.mjs
+exit=0
+> node scripts/v2/check-schema-catalog.mjs --selftest
+16 项通过，覆盖已存在表新增密文列未登记的情形。
+
+真实 HTTP 复验 2026-12-05T08:16:51.5868878+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+> mvn -B -ntp -Pintegration '-Dtest=V2SecondhandDisclosureIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test
+首轮 1 failure。学校管理员保存成功，随后 GET /api/v2/secondhand/category-disclosure-templates 返回 500。JooqSecondhandCatalogRepository.mapCategory 报 ClassCastException: java.sql.Timestamp cannot be cast to java.time.LocalDateTime。
+修复为显式类型字段的类目和成色投影后，同命令退出码 0。真实 HTTP 与 MySQL/Redis，dev profile，消息传输为测试台架 memory，未调用真实资金或通知。
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 124.6 s -- in com.feige.v2.bootstrap.e2e.V2SecondhandDisclosureIT
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T08:15:44+08:00
+> pnpm exec turbo run test --force
+7/7 workspace，缓存命中 0，5,429 项通过及 i18n 门禁通过。
+> node --test scripts/v2/run-closure-gates.spec.mjs scripts/v2/turbo-config.spec.mjs
+8/8，退出码 0。
+
+当前主工作区 2026-12-05T08:21:28.8765045+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+> mvn -B -ntp clean test
+主工作区使用显式目录查询字段修复后的 V258 源码。
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T08:19:59+08:00
+> node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=0 --since=<主工作区单测起点>
+  合计：模块 11 个 / 报告 660 份 / tests=5131 failures=0 errors=0 skipped=0
+  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0
+> node --test docker-v2/alertbridge/server.test.mjs
+8/8，本地替身验证桥接组件配置与失败恢复。运行中 feige-v2-alertbridge 的 /health 与 /ready 只读探测均返回 503 not_ready。环境启用标志为 true，webhook 配置存在。未发送通知、未修改部署。
+> pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/catalog.spec.ts
+10/10，包括切换品类、取消后台刷新和浏览器 beforeunload 保留未保存模板。
+
+最终候选 2026-12-05T08:24:33.3412107+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+> mvn -B -ntp -Pci verify -DskipTests
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T08:23:05+08:00
+> pnpm exec turbo run type-check --force
+9/9，缓存命中 0。
+> pnpm exec turbo run test --force
+7/7，缓存命中 0，5,429 项与 i18n 通过。
+随后对构建产物重跑 PC 配置和仲裁及 H5 发布与归档替身验证，均退出 0。
+> mvn -B -ntp -Pintegration clean test
+当前完整候选集成起点 2026-12-05T00:23:47.1633752Z。隔离候选 C:\Users\Admin\AppData\Local\Temp\feige-v258-final-55dee5d3。发布记录以本轮结束后的逐类报告和 Maven 退出码为准。
+
+恢复与依赖验证 2026-12-05T08:32:10.7895525+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+> node scripts/v2/recovery-drill.mjs --evidence-dir=audit-evidence/recovery/20261205T002531Z-v258
+D1–D4，45 项断言无失败，328.609 秒，退出码 0。本机隔离 Docker，不能证明生产 RPO。
+> pnpm install --frozen-lockfile
+初次退出 1，Vite override >=8.3.3 与三个 lock importer 的 ^8.4.0 不一致。更新 lockfile 后退出 0，Vite 实际版本保持 8.4.0。
+> pnpm audit --prod --audit-level=critical --json
+初次退出 1。2 critical、9 high、4 moderate、3 low。
+> pnpm audit --prod --audit-level=high --json
+四个传递依赖更新后退出 0。0 critical、0 high、2 moderate、0 low。
+
+审核补齐 2026-12-05T08:44:15.4742506+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+> pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/review.spec.ts
+先复现缺少披露面板及切换后显示旧图两项问题。最终 18/18。
+> mvn -B -ntp -pl feige-web -am '-Dtest=V2AdminSecondhandEndpointsTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+披露字段旧映射 RED 为 No value at JSON path "$.disclosure.fields[0].label"。修复后 44/44，BUILD SUCCESS。
+> mvn -B -ntp -Pintegration '-Dtest=V2SecondhandDisclosureIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 78.87 s -- in com.feige.v2.bootstrap.e2e.V2SecondhandDisclosureIT
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T08:42:33+08:00
+> pnpm exec turbo run type-check --force
+9/9，缓存命中 0。微信主包 2,060,462 字节，交易分包 915,001 字节。
+> pnpm exec turbo run test --force
+7/7，缓存命中 0，5,430 项与 i18n 键通过。
+> node <临时目录>/feige-v258-pc-review-smoke.cjs
+基于构建产物和 API 替身，验证品类配置、审核详情披露与第二张图位置、仲裁详情。退出码 0。
+> node <临时目录>/feige-v258-dev-deps-smoke.cjs
+本地跨进程启动及 SockJS WebSocket 回环稳定通过，已核对 cross-spawn 7.1.1、websocket-driver 0.8.3。
+
+独立复查修复 2026-12-05T09:00:54.3672893+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+PC 仲裁 DTO 先复现缺少冻结字段，修复后返回原披露和值。小程序同设备换号与更换商品图片均先复现旧行为，修复后定向全绿。
+> mvn -B -ntp clean test
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T09:00:15+08:00
+> node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=0 --since=<最新主工作区单测起点>
+660 份报告、5,132 项，0 失败、错误或跳过。退出 0。
+> pnpm exec turbo run type-check --force
+第一次 TS5033 无法写入 i18n 生成目录。单独编译 i18n 成功后整组复验 9/9，0 缓存。
+> pnpm exec turbo run test --force
+7/7，0 缓存。PC 1,913、小程序 3,105、契约 300、api-core 57、UI 58，共 5,433 项及 i18n。
+> pnpm --filter @feige/mini-program build:h5
+H5 构建成功，PC 和 H5 替身浏览器回归成功。微信主包 2,057,169 字节，交易分包 916,060 字节，全部分包 1,534,296 字节。
+
+> mvn -B -ntp -Pci verify -DskipTests
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T09:02:43+08:00
+隔离 V258 进度 2026-12-05T09:04:43.0987509+08:00，55/153 份报告，{"tests":294,"failures":0,"errors":0,"skipped":0}
+该隔离集成从目录修复与首版 HTTP 回归出发，早于随后审核详情 DTO 与仲裁披露修复。当前两处 DTO 均有定向控制器回归，审核页另外完成真实 HTTP 集成。
+
+后端依赖检查 2026-12-05T09:14:08.0322474+08:00 HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+> mvn -B -ntp -Psecurity -DskipTests verify
+初跑下载 RetireJS 数据失败，TLS Connection Reset。NVD 更新处理完毕。
+> curl.exe --fail --silent --show-error --location --max-time 25 --output <临时文件> https://raw.githubusercontent.com/Retirejs/retire.js/master/repository/jsrepository.json
+官方文件直连下载、JSON 读取成功。
+> mvn -B -ntp -Psecurity -DskipTests -DretireJsUrl=<本次官方 RetireJS 文件 URI> verify
+CVE-2026-42154 的 GitHub 维护方公告只登记 Go 模块 github.com/prometheus/prometheus。检查本地实际容器镜像 prom/prometheus:v3.13.0。
+按应用 JAR 内实际包名限定 Micrometer 指标注册器 1.17.3 和六个 Java prometheus-metrics 1.7.0 坐标。例外仅适用该 CVE，有效期限 2026-12-31。
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-05T09:13:12+08:00
+
+隔离 V258 集成进度 2026-12-05T09:14:59.2216911+08:00，58/153 份报告，{"tests":311,"failures":0,"errors":0,"skipped":0}
+本机默认 Maven RetireJS HTTPS 下载再次报 TLS Connection Reset。原检查器读取 curl 取得的官方数据文件后可完整校验。
+> node scripts/v2/check-contract-sync.mjs --selftest
+全部定向变异自验通过。

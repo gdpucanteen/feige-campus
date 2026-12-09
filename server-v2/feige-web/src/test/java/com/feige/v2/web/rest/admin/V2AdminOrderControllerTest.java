@@ -19,6 +19,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.SecondhandCampaignSubsidyService;
+import com.feige.v2.commerce.port.SecondhandCampaignSubsidyRepository.OrderSummary;
 import com.feige.v2.commerce.application.SettlementSubmission;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
@@ -58,6 +60,7 @@ class V2AdminOrderControllerTest {
             AdminOrderActions.SELF_APPROVED_PREFIX + V2AdminEndpointHarness.ADMIN.value();
 
     private TradeApplicationService trades;
+    private final SecondhandCampaignSubsidyService subsidies = mock(SecondhandCampaignSubsidyService.class);
     private ErrandApplicationService errands;
     private ScheduleApplicationService schedule;
     private DirectMessageApplicationService directMessages;
@@ -108,7 +111,7 @@ class V2AdminOrderControllerTest {
                         V2AdminEndpointHarness.adminAudit(audit),
                         denials, approvals, adminMfa,
                         com.feige.v2.kernel.time.TimeProvider.fixed(V2AdminEndpointHarness.T0), unitOfWork,
-                        V2AdminEndpointHarness.funds(approvals, adminMfa, denials)),
+                        V2AdminEndpointHarness.funds(approvals, adminMfa, denials), subsidies),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -612,6 +615,9 @@ class V2AdminOrderControllerTest {
         when(errands.sourceLink(org.mockito.ArgumentMatchers.anyLong(), any(), any())).thenReturn(Optional.of(
                 new ErrandApplicationService.ErrandSourceLink("E-2026-03-0001",
                         ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name(), V2AdminEndpointHarness.T0, true)));
+        when(subsidies.orderSummary(V2AdminEndpointHarness.TENANT_A, ORDER_ID)).thenReturn(Optional.of(
+                new OrderSummary("winter-books", Money.ofCnyMinor(600), Money.ofCnyMinor(1000),
+                        Money.ofCnyMinor(400), Money.ofCnyMinor(250), Money.ofCnyMinor(150))));
 
         mvc.perform(get("/api/v2/admin/orders/" + ORDER_ID.value())
                         .header("Authorization", "Bearer admin-token"))
@@ -619,6 +625,12 @@ class V2AdminOrderControllerTest {
                 .andExpect(jsonPath("$.orderState").value("SHIPPED"))
                 .andExpect(jsonPath("$.deliveryMode").value("IN_PERSON"))
                 .andExpect(jsonPath("$.pickupAddress").value("三食堂门口"))
+                .andExpect(jsonPath("$.campaignSubsidy.campaignKey").value("winter-books"))
+                .andExpect(jsonPath("$.campaignSubsidy.netConsumedMinor").value(600))
+                .andExpect(jsonPath("$.campaignSubsidy.sellerDisbursedMinor").value(1000))
+                .andExpect(jsonPath("$.campaignSubsidy.refundReversedMinor").value(400))
+                .andExpect(jsonPath("$.campaignSubsidy.pendingRestorationMinor").value(250))
+                .andExpect(jsonPath("$.campaignSubsidy.restoredMinor").value(150))
                 .andExpect(jsonPath("$.shipNote").value("带上学生证"))
                 .andExpect(jsonPath("$.arbitrationCaseId").value(caseId.value()))
                 .andExpect(jsonPath("$.refundableMinor").value(10_000))

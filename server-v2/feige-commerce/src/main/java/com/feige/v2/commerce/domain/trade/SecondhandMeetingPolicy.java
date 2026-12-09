@@ -14,7 +14,8 @@ import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.kernel.error.ErrorCode;
 
 /** School-maintained public locations with explicit weekly local opening windows. */
-public record SecondhandMeetingPolicy(long version, boolean enabled, String timeZone, List<Place> places) {
+public record SecondhandMeetingPolicy(long version, boolean enabled, String timeZone, List<Place> places,
+                                      boolean privateReschedulingAllowed) {
     public static final int MAX_PLACES = 24;
     public static final int MAX_WINDOWS = 14;
     public static final int SLOT_MINUTES = 30;
@@ -34,6 +35,10 @@ public record SecondhandMeetingPolicy(long version, boolean enabled, String time
 
     public static SecondhandMeetingPolicy disabled() {
         return new SecondhandMeetingPolicy(0, false, "Asia/Shanghai", List.of());
+    }
+
+    public SecondhandMeetingPolicy(long version, boolean enabled, String timeZone, List<Place> places) {
+        this(version, enabled, timeZone, places, true);
     }
 
     public List<Place> publicPlaces() {

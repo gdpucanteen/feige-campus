@@ -42,9 +42,10 @@ public final class SecondhandMeetingService {
     }
 
     public SecondhandMeetingPolicy savePolicy(ActiveTenant operator, long expectedVersion, boolean enabled,
-            String timeZone, List<SecondhandMeetingPolicy.Place> places) {
+            String timeZone, List<SecondhandMeetingPolicy.Place> places, boolean privateReschedulingAllowed) {
         Invariant.check(operator.role().schoolAdministrator(), ErrorCode.ACCESS_DENIED, "只有校级管理员可设置面交点");
-        var policy = new SecondhandMeetingPolicy(expectedVersion + 1, enabled, timeZone, places);
+        var policy = new SecondhandMeetingPolicy(expectedVersion + 1, enabled, timeZone, places,
+                privateReschedulingAllowed);
         Invariant.check(meetings.savePolicy(operator.tenantId(), policy, operator.actorId(), time.now()),
                 ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "面交点设置已更新，请刷新后重试");
         return policy;

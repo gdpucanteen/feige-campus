@@ -111,6 +111,7 @@ export const MENU_GROUPS: readonly MenuGroup[] = [
       { path: '/v2/funds-ledger', title: '资金流水', icon: 'Wallet', i18nKey: 'admin.menu.fundsLedger', permission: 'finance.ledger' },
       // 补偿/差异工单：资金人工出口（列表/裁决/红冲/退款重试与释放），与资金流水同权
       { path: '/v2/compensation-cases', title: '资金补偿工单', icon: 'Warning', i18nKey: 'admin.menu.compensationCases', permission: 'finance.ledger' },
+      { path: '/v2/merchant-statements', title: '商户账单日历', icon: 'Calendar', i18nKey: 'admin.v2.merchantStatements.title', permission: 'finance.ledger' },
       { path: '/v2/ratings', title: '评价申诉', icon: 'Star', i18nKey: 'admin.menu.ratings', permission: 'trade.ratings' },
       { path: '/v2/withdrawals', title: '提现队列', icon: 'Money', i18nKey: 'admin.menu.withdrawals', permission: 'finance.withdrawals' },
     ],

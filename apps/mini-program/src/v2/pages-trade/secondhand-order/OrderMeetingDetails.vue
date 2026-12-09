@@ -16,7 +16,8 @@
         <text>{{ formatChangeTime(change.intent.at, change.intent.timeZone) }} · {{ change.intent.timeZone }}</text>
       </template>
       <view v-if="detail.canReschedule && isCurrentProposal(change) && change.actorId !== myUserId" class="order-meeting__actions">
-        <button :disabled="busy" @tap="respond(change.version, 'ACCEPT')">{{ t('mini.secondhandMeeting.accept') }}</button>
+        <button v-if="!change.intent?.privateLocation || privateReschedulingAllowed" :disabled="busy"
+          @tap="respond(change.version, 'ACCEPT')">{{ t('mini.secondhandMeeting.accept') }}</button>
         <button :disabled="busy" @tap="respond(change.version, 'REJECT')">{{ t('mini.secondhandMeeting.reject') }}</button>
       </view>
       <view v-else-if="detail.canReschedule && isCurrentProposal(change) && change.actorId === myUserId" class="order-meeting__actions">
@@ -29,18 +30,21 @@
     <text v-if="error">{{ error }}</text>
     <view v-if="showProposalForm" class="order-meeting__proposal">
       <MeetingPlacePicker v-model="proposalSelection" :disabled="busy" />
-      <textarea v-if="!proposalSelection" v-model="privateCampus" maxlength="36" placeholder-class="feige-ph"
-        cursor-spacing="20" :placeholder="t('mini.secondhandMeeting.privateCampus')" />
-      <input v-if="!proposalSelection" v-model="privateName" maxlength="64" placeholder-class="feige-ph"
-        cursor-spacing="20" :placeholder="t('mini.secondhandMeeting.privateName')" />
-      <textarea v-if="!proposalSelection" v-model="privateLocation" maxlength="200" placeholder-class="feige-ph"
-        cursor-spacing="20" :placeholder="t('mini.secondhandMeeting.privateLocation')" />
-      <picker v-if="!proposalSelection" mode="date" :value="proposalDate" :start="minDate" :end="maxDate" @change="setDate">
-        <view>{{ proposalDate || t('mini.secondhandMeeting.date') }}</view>
-      </picker>
-      <picker v-if="!proposalSelection" mode="time" :value="proposalTime" @change="setTime">
-        <view>{{ proposalTime }}</view>
-      </picker>
+      <template v-if="privateReschedulingAllowed && !proposalSelection">
+        <textarea v-model="privateCampus" maxlength="36" placeholder-class="feige-ph"
+          cursor-spacing="20" :placeholder="t('mini.secondhandMeeting.privateCampus')" />
+        <input v-model="privateName" maxlength="64" placeholder-class="feige-ph"
+          cursor-spacing="20" :placeholder="t('mini.secondhandMeeting.privateName')" />
+        <textarea v-model="privateLocation" maxlength="200" placeholder-class="feige-ph"
+          cursor-spacing="20" :placeholder="t('mini.secondhandMeeting.privateLocation')" />
+        <picker mode="date" :value="proposalDate" :start="minDate" :end="maxDate" @change="setDate">
+          <view>{{ proposalDate || t('mini.secondhandMeeting.date') }}</view>
+        </picker>
+        <picker mode="time" :value="proposalTime" @change="setTime">
+          <view>{{ proposalTime }}</view>
+        </picker>
+      </template>
+      <text v-if="!privateReschedulingAllowed">{{ t('mini.secondhandMeeting.publicReschedulingOnly') }}</text>
       <button :disabled="busy || !canSubmit" @tap="propose">{{ t('mini.secondhandMeeting.propose') }}</button>
     </view>
   </view>
@@ -65,6 +69,7 @@ const localTime = computed(() => {
   return current ? formatChangeTime(current.at, current.timeZone) : ''
 })
 const hasPendingProposal = computed(() => detail.value?.events.at(-1)?.status === 'PENDING')
+const privateReschedulingAllowed = computed(() => detail.value?.privateReschedulingAllowed !== false)
 const busy = ref(false)
 const error = ref('')
 const showProposalForm = ref(false)
@@ -86,7 +91,8 @@ const privateProposalAt = computed(() => {
 })
 const proposalAt = computed(() => proposalSelection.value?.at ?? privateProposalAt.value)
 const canSubmit = computed(() => Boolean(detail.value?.canReschedule && proposalAt.value
-  && (proposalSelection.value || privateCampus.value.trim() && privateName.value.trim() && privateLocation.value.trim())))
+  && (proposalSelection.value || privateReschedulingAllowed.value
+    && privateCampus.value.trim() && privateName.value.trim() && privateLocation.value.trim())))
 const currentGeneration = currentIdentityGeneration()
 let active = true
 const current = () => active && currentIdentityGeneration() === currentGeneration

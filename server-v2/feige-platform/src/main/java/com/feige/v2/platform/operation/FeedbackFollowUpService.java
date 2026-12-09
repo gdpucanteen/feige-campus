@@ -1,7 +1,9 @@
 package com.feige.v2.platform.operation;
 
+import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.function.LongFunction;
 
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -27,27 +29,35 @@ public final class FeedbackFollowUpService {
         public FollowUp { supplements = List.copyOf(supplements); }
     }
 
+    public record SupportWindows(Duration response, Duration resolution) {
+    }
+
     private final OperationApplicationService operations;
     private final FeedbackTicketRepository tickets;
     private final FeedbackFollowUpRepository followUps;
     private final SourceAccess sources;
     private final UnitOfWork transactions;
     private final TimeProvider time;
+    private final LongFunction<SupportWindows> supportWindows;
 
     public FeedbackFollowUpService(OperationApplicationService operations, FeedbackTicketRepository tickets,
-            FeedbackFollowUpRepository followUps, SourceAccess sources, UnitOfWork transactions, TimeProvider time) {
+            FeedbackFollowUpRepository followUps, SourceAccess sources, UnitOfWork transactions, TimeProvider time,
+            LongFunction<SupportWindows> supportWindows) {
         this.operations = operations;
         this.tickets = tickets;
         this.followUps = followUps;
         this.sources = sources;
         this.transactions = transactions;
         this.time = time;
+        this.supportWindows = supportWindows;
     }
 
     public FeedbackTicket submit(ActiveTenant actor, String category, String body, Source source, IdempotencyKey key) {
         return transactions.inTransaction(() -> {
+            SupportWindows windows = supportWindows.apply(actor.tenantId());
             FeedbackTicket ticket = operations.submitFeedback(actor, category, body,
-                    key.scopedTo(actor.actorId(), "feedback.secondhand.submit"));
+                    key.scopedTo(actor.actorId(), "feedback.secondhand.submit"),
+                    windows.response(), windows.resolution());
             var existing = followUps.source(actor.tenantId(), ticket.id());
             if (existing.isPresent()) {
                 if (!existing.get().equals(source) || !ticket.kind().equals(category) || !ticket.detail().equals(body.trim())) {
@@ -66,7 +76,7 @@ public final class FeedbackFollowUpService {
     }
 
     public FollowUp forSupport(ActiveTenant actor, PublicId ticketId) {
-        if (!actor.role().administrative()) throw ErrorCode.ACCESS_DENIED.of("需要客服管理权限");
+        operations.requireFeedbackStaff(actor);
         return view(requireTicket(actor, ticketId, false, false));
     }
 

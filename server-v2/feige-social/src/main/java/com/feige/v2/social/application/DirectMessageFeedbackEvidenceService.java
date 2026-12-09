@@ -2,6 +2,7 @@ package com.feige.v2.social.application;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -42,6 +43,15 @@ public final class DirectMessageFeedbackEvidenceService {
         var winner = links.findReportId(tenantId, ticketId);
         if (winner.filter(report.reportId()::equals).isPresent()) return;
         throw ErrorCode.CONFLICT.of("工单私信证据关联发生并发冲突");
+    }
+
+    public Optional<PublicId> feedbackTicketOfReport(long tenantId, PublicId reporterId, PublicId reportId) {
+        reports.findById(reportId)
+                .filter(row -> row.tenantId() == tenantId)
+                .filter(row -> row.reporterId().equals(reporterId))
+                .filter(row -> row.targetType() == ReactionTargetType.DIRECT_MESSAGE)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("私信举报案件不存在"));
+        return links.findTicketIdByReport(tenantId, reportId);
     }
 
     public DirectMessageAdminReadPort.Message messageOf(long tenantId, PublicId ticketId) {

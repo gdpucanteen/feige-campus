@@ -1,0 +1,566 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-identity ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-content ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-social ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 105 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-commerce\src\test\java\com\feige\v2\commerce\application\SecondhandLegacyPolicyApprovalServiceTest.javaʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-commerce ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-money ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-platform ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-infrastructure ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-web ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-web ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-bootstrap ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 577 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+22:37:21.434 [main] INFO com.tngtech.archunit.ArchConfiguration -- Reading ArchUnit properties from file:/C:/Users/Admin/AppData/Local/Temp/feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b/server-v2/feige-bootstrap/target/test-classes/archunit.properties
+22:37:21.778 [main] INFO org.testcontainers.DockerClientFactory -- Testcontainers version: 2.0.5
+22:37:22.313 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Loaded org.testcontainers.dockerclient.NpipeSocketClientProviderStrategy from ~/.testcontainers.properties, will try it first
+22:37:23.031 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Found Docker environment with local Npipe socket (npipe:////./pipe/docker_engine)
+22:37:23.035 [main] INFO org.testcontainers.DockerClientFactory -- Docker host IP address is localhost
+22:37:23.058 [main] INFO org.testcontainers.DockerClientFactory -- Connected to docker: 
+  Server Version: 29.8.0
+  API Version: 1.56
+  Operating System: Docker Desktop
+  Total Memory: 31723 MB
+  Labels: 
+    com.docker.desktop.address=npipe://\\.\pipe\docker_cli
+22:37:23.084 [main] INFO org.testcontainers.images.PullPolicy -- Image pull policy will be performed by: DefaultPullPolicy()
+22:37:23.091 [main] INFO org.testcontainers.utility.ImageNameSubstitutor -- Image name substitution will be performed by: DefaultImageNameSubstitutor (composite of 'ConfigurationFileImageNameSubstitutor' and 'PrefixingImageNameSubstitutor')
+22:37:23.248 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Creating container for image: testcontainers/ryuk:0.14.0
+22:37:23.341 [main] INFO org.testcontainers.utility.RegistryAuthLocator -- Credential helper/store (docker-credential-desktop) does not have credentials for https://index.docker.io/v1/
+22:37:23.541 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Container testcontainers/ryuk:0.14.0 is starting: 058420195c989c4f2ef5d777169dc8ce2ad477f7c574c4a03ee8cfe2e66bd1d5
+22:37:23.838 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Container testcontainers/ryuk:0.14.0 started in PT0.589771S
+22:37:23.844 [main] INFO org.testcontainers.utility.RyukResourceReaper -- Ryuk started - will monitor and terminate Testcontainers containers on JVM exit
+22:37:23.844 [main] INFO org.testcontainers.DockerClientFactory -- Checking the system...
+22:37:23.845 [main] INFO org.testcontainers.DockerClientFactory -- ?? Docker server version should be at least 1.6.0
+[INFO] Running com.feige.v2.bootstrap.load.V2SecondhandReadCapacityIT
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.1.3)
+
+2026-12-08T14:37:34.721Z INFO  [] [t=] [a=] [e=] c.f.v.b.l.V2SecondhandReadCapacityIT - Starting V2SecondhandReadCapacityIT using Java 21.0.11 with PID 64896 (started by �ʸ�ʳ�� in C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-bootstrap)
+2026-12-08T14:37:34.723Z INFO  [] [t=] [a=] [e=] c.f.v.b.l.V2SecondhandReadCapacityIT - The following 1 profile is active: "dev"
+2026-12-08T14:37:45.439Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:45.502Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:45.780Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:45.781Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:45.877Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:45.930Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:46.296Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:46.332Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:46.389Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:46.678Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:47.253Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:47.444Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:47.595Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:47.664Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:47.830Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:47.830Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:48.466Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:49.799Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:49.989Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:50.306Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:50.480Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:52.067Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:52.910Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.212Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.212Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.384Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.514Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.514Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.514Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.515Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:53.515Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:56.091Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:56.091Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:56.140Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:56.401Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:56.585Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:56.744Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:59.187Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Duplicate index 'uk_topic_tenant_name' defined on the table 'feige_campus_v2.topic'. This is deprecated and will be disallowed in a future release. (SQL State: HY000 - Error Code: 1831)
+2026-12-08T14:37:59.331Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:59.332Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:59.495Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:37:59.762Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:01.262Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:01.579Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:01.580Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:01.964Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:04.446Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:04.446Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:04.447Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:04.447Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:04.447Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:05.596Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:05.701Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:06.095Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:06.138Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:09.958Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:12.303Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:13.116Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:13.285Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:13.770Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:15.635Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:15.636Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:15.671Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:15.672Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:15.672Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:15.672Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:18.627Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:19.181Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:20.176Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:20.296Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:25.924Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:25.987Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-12-08T14:38:28.285Z WARN  [] [t=] [a=] [e=] c.f.v.i.d.p.UnconfiguredNotificationChannelAdapter - NotificationChannelGateway ���ھܾ�ʽʵ��ע�᣺�ⲿͶ��һ�� CAPABILITY_NOT_CONFIGURED��������ʵ���� provider ��������ʵ�������滻��
+2026-12-08T14:38:28.415Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2MoneyConfiguration - ����ʱ����ע���Ϊ�գ�δ�����κ�֧��������feige.v2.payment.wechat/tianque.enabled ��δ�����������ڹ�����̨����ƾ�ݣ����չ񣩻����ò��𻷾������á�
+2026-12-08T14:38:29.074Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2ContentConfiguration - MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+2026-12-08T14:38:29.076Z WARN  [] [t=] [a=] [e=] c.f.v.i.s.UnconfiguredMediaAccessAdapter - MediaAccessPort ʹ�þܾ�ʽʵ�֣�requireUsable/signFor ���� CAPABILITY_NOT_CONFIGURED������ý�������������洢�����滻Ϊ��ʵ��������
+2026-12-08T14:38:29.392Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - BlobStorageGateway ʹ�þܾ�ʽʵ�֣�δ�������洢��ý���ϴ�/ǩ������һ�� CAPABILITY_NOT_CONFIGURED
+2026-12-08T14:38:29.394Z WARN  [] [t=] [a=] [e=] c.f.v.i.s.UnconfiguredBlobStorageAdapter - BlobStorageGateway ʹ�þܾ�ʽʵ�֣�ý���ϴ�/��ȡ/ǩ�������� CAPABILITY_NOT_CONFIGURED���������洢��������ʵ�������滻��
+2026-12-08T14:38:29.396Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - VirusScanGateway ʹ�þܾ�ʽʵ�֣�δ���벡��ɨ�裬ý����ɨ�軷����ʽʧ�ܶ���������
+2026-12-08T14:38:29.399Z WARN  [] [t=] [a=] [e=] c.f.v.i.m.UnconfiguredVirusScanAdapter - VirusScanGateway ʹ�þܾ�ʽʵ�֣�����ɨ�践�� ScannerUnavailableException��ý����󽫱��ָ���̬������ɨ�������������ʵ�������滻��
+2026-12-08T14:38:30.559Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2SocialConfiguration - feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+2026-12-08T14:38:30.603Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2ContentConfiguration - feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+2026-12-08T14:38:31.921Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - AiGatewayPort ʹ�þܾ�ʽʵ�֣�δ���� AI ��Ӧ�̣��غ��Կ����Թ��Ͼܾ���������Ȼز�
+2026-12-08T14:38:31.928Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2MoneyConfiguration - PayoutGateway ʹ�þܾ�ʽʵ�֣�δ������ʵ�������������ֳ�������һ�� CAPABILITY_NOT_CONFIGURED(503)�������ʽ𱣳ֶ��ᣬ����װ���������̻�/����ת�˺��滻�� Bean��
+2026-12-08T14:38:31.939Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - SearchPort ʹ�ý���ʵ�֣�δ���� Elasticsearch��������·���䵽 search_mirror��MySQL��
+2026-12-08T14:38:33.014Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2EventConsumerConfiguration - �¼����� [feige.v2.ai.queue, feige.v2.job.queue] �����˵�û��ҵ���������������������ģ��¼����� broker ��ɼ��������������ߺ��� V2EventBusinessHandlerConfiguration �Ǽ�һ��
+2026-12-08T14:38:33.111Z INFO  [] [t=] [a=] [e=] c.f.v.b.s.AdminIpWhitelistStartupCheck - ������̨ IP �������ձ�ǿУ��δ������feige.v2.admin.require-configured=false�����ձ��԰��ɿھ�����У�prod ���뿪��
+2026-12-08T14:38:33.113Z WARN  [] [t=] [a=] [e=] c.f.v.i.s.UnconfiguredVerificationEvidenceAdapter - VerificationEvidencePort ʹ�þܾ�ʽʵ�֣�ѧ����֤�����ϴ�/��ȡ������ CAPABILITY_NOT_CONFIGURED���������洢�����滻Ϊ��ʵ��������
+2026-12-08T14:38:33.163Z WARN  [] [t=] [a=] [e=] c.f.v.b.event.PlatformJobDispatcher - ƽ̨�������� [media.transcode, media.virusScanRetry] ���Ų�·����û��ҵ��������worker ����ȡ������ durable_job ������ɼ����������Ӧ����ǰ��Ҫָ�������Զ��ƽ�
+2026-12-08T14:38:33.375Z WARN  [] [t=] [a=] [e=] o.s.b.s.a.UserDetailsServiceAutoConfiguration - 
+
+Using generated security password: fbdcf1fe-116b-4aa6-b721-fa68da651cb0
+
+This generated password is for development use only. Your security configuration must be updated before running your application in production.
+
+2026-12-08T14:38:34.496Z INFO  [] [t=] [a=] [e=] c.f.v.b.c.V2ProductionCapabilityGuard - ������������δǿ�ƣ�dev ������̬����transport=memory��14 ��������׮װ��
+2026-12-08T14:38:34.632Z INFO  [] [t=] [a=] [e=] c.f.v.b.l.V2SecondhandReadCapacityIT - Started V2SecondhandReadCapacityIT in 69.936 seconds (process running for 73.858)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.17\byte-buddy-agent-1.18.17.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+2026-12-08T14:38:36.684Z WARN  [8dc387925521428eb96ed5df37e95d30] [t=] [a=] [e=] o.h.v.i.m.a.CascadingMetaDataBuilder - HV000271: Using `@Valid` on a container (java.util.List) is deprecated. You should apply the annotation on the type argument(s). Affected element: consents
+2026-12-08T14:38:36.691Z WARN  [8dc387925521428eb96ed5df37e95d30] [t=] [a=] [e=] o.h.v.i.m.a.CascadingMetaDataBuilder - HV000271: Using `@Valid` on a container (java.util.List) is deprecated. You should apply the annotation on the type argument(s). Affected element: RegisterRequest#com.feige.v2.web.rest.AuthController$RegisterRequest(String, String, String, String, List)
+2026-12-08T14:38:36.692Z WARN  [8dc387925521428eb96ed5df37e95d30] [t=] [a=] [e=] o.h.v.i.m.a.CascadingMetaDataBuilder - HV000271: Using `@Valid` on a container (java.util.List) is deprecated. You should apply the annotation on the type argument(s). Affected element: RegisterRequest#consents()
+2026-12-08T14:54:00.079Z WARN  [4200a469166b4db2849a55a53786a53f] [t=] [a=] [e=] c.f.v.w.s.V2AuthenticationFilter - ������ǩʧ�� code=AUTH_TOKEN_REVOKED path=/api/v2/admin/verifications/01a25625-3cb5-7000-98ac-594f87cf3ca1/approve
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 997.0 s <<< FAILURE! -- in com.feige.v2.bootstrap.load.V2SecondhandReadCapacityIT
+[ERROR] com.feige.v2.bootstrap.load.V2SecondhandReadCapacityIT.measuresMarketplaceReadsAtAFixedArrivalRate -- Time elapsed: 925.4 s <<< ERROR!
+java.lang.IllegalStateException: ��׼��֤ʧ��: 401 {"code":"AUTH_TOKEN_REVOKED","number":20003,"httpStatus":401,"message":"���������޷���ǩ���밴δ��¼����","traceId":"4200a469166b4db2849a55a53786a53f","retryable":false,"details":{}}
+	at com.feige.v2.bootstrap.e2e.V2EndToEndFixture.submitAndApproveVerification(V2EndToEndFixture.java:745)
+	at com.feige.v2.bootstrap.load.V2SecondhandReadCapacityIT.lambda$registerVerifiedBuyers$1(V2SecondhandReadCapacityIT.java:136)
+	at java.base/java.util.stream.IntPipeline$1$1.accept(IntPipeline.java:180)
+	at java.base/java.util.stream.Streams$RangeIntSpliterator.forEachRemaining(Streams.java:104)
+	at java.base/java.util.Spliterator$OfInt.forEachRemaining(Spliterator.java:712)
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:509)
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:499)
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:575)
+	at java.base/java.util.stream.AbstractPipeline.evaluateToArrayNode(AbstractPipeline.java:260)
+	at java.base/java.util.stream.ReferencePipeline.toArray(ReferencePipeline.java:616)
+	at java.base/java.util.stream.ReferencePipeline.toArray(ReferencePipeline.java:622)
+	at java.base/java.util.stream.ReferencePipeline.toList(ReferencePipeline.java:627)
+	at com.feige.v2.bootstrap.load.V2SecondhandReadCapacityIT.registerVerifiedBuyers(V2SecondhandReadCapacityIT.java:138)
+	at com.feige.v2.bootstrap.load.V2SecondhandReadCapacityIT.measuresMarketplaceReadsAtAFixedArrivalRate(V2SecondhandReadCapacityIT.java:69)
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Errors: 
+[ERROR]   V2SecondhandReadCapacityIT.measuresMarketplaceReadsAtAFixedArrivalRate:69->registerVerifiedBuyers:138->lambda$registerVerifiedBuyers$1:136->V2EndToEndFixture.submitAndApproveVerification:745 ? IllegalState ��׼��֤ʧ��: 401 {"code":"AUTH_TOKEN_REVOKED","number":20003,"httpStatus":401,"message":"���������޷���ǩ���밴δ��¼����","traceId":"4200a469166b4db2849a55a53786a53f","retryable":false,"details":{}}
+[INFO] 
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.511 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.628 s]
+[INFO] feige-contracts .................................... SUCCESS [  0.157 s]
+[INFO] feige-identity ..................................... SUCCESS [  0.351 s]
+[INFO] feige-content ...................................... SUCCESS [  0.303 s]
+[INFO] feige-social ....................................... SUCCESS [  0.303 s]
+[INFO] feige-commerce ..................................... SUCCESS [  6.888 s]
+[INFO] feige-money ........................................ SUCCESS [  0.260 s]
+[INFO] feige-platform ..................................... SUCCESS [  0.415 s]
+[INFO] feige-infrastructure ............................... SUCCESS [  1.593 s]
+[INFO] feige-web .......................................... SUCCESS [  1.659 s]
+[INFO] feige-bootstrap .................................... FAILURE [16:44 min]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  16:57 min
+[INFO] Finished at: 2026-12-08T22:54:01+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test (default-test) on project feige-bootstrap: 
+[ERROR] 
+[ERROR] See C:\Users\Admin\AppData\Local\Temp\feige-secondhand-final-ab47089f495e41a5aeb9dffebb26a38b\server-v2\feige-bootstrap\target\surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :feige-bootstrap
+mavenExitCode=1

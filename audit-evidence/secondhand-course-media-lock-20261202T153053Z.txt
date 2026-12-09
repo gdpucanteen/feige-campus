@@ -1,0 +1,748 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-kernel\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-contracts\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-identity\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-identity ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-content\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-content ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-social\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-social ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-commerce\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-commerce ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-money\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-money ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-platform\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-platform ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-infrastructure\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-infrastructure ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-web\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-web ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-web ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-bootstrap ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-bootstrap\\target\\jacoco-it.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 465 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+23:31:18.508 [main] INFO com.tngtech.archunit.ArchConfiguration -- Reading ArchUnit properties from file:/C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/target/test-classes/archunit.properties
+[INFO] Running ý��ɾ��������⣩��ɾ������д������ / ����ǰ������ / ���ں������ֽ�ͬɾ
+23:31:18.937 [main] INFO org.testcontainers.images.PullPolicy -- Image pull policy will be performed by: DefaultPullPolicy()
+23:31:18.943 [main] INFO org.testcontainers.utility.ImageNameSubstitutor -- Image name substitution will be performed by: DefaultImageNameSubstitutor (composite of 'ConfigurationFileImageNameSubstitutor' and 'PrefixingImageNameSubstitutor')
+23:31:19.000 [main] INFO org.testcontainers.DockerClientFactory -- Testcontainers version: 2.0.5
+23:31:19.499 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Loaded org.testcontainers.dockerclient.NpipeSocketClientProviderStrategy from ~/.testcontainers.properties, will try it first
+23:31:20.097 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Found Docker environment with local Npipe socket (npipe:////./pipe/docker_engine)
+23:31:20.099 [main] INFO org.testcontainers.DockerClientFactory -- Docker host IP address is localhost
+23:31:20.119 [main] INFO org.testcontainers.DockerClientFactory -- Connected to docker: 
+  Server Version: 29.8.0
+  API Version: 1.56
+  Operating System: Docker Desktop
+  Total Memory: 31723 MB
+  Labels: 
+    com.docker.desktop.address=npipe://\\.\pipe\docker_cli
+23:31:20.267 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Creating container for image: testcontainers/ryuk:0.14.0
+23:31:20.387 [main] INFO org.testcontainers.utility.RegistryAuthLocator -- Credential helper/store (docker-credential-desktop) does not have credentials for https://index.docker.io/v1/
+23:31:20.563 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Container testcontainers/ryuk:0.14.0 is starting: 1174b6e24c26223bc176037f28de5dded2136d4d2d8b6875699b9af4572fbf7b
+23:31:20.829 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Container testcontainers/ryuk:0.14.0 started in PT0.5622526S
+23:31:20.835 [main] INFO org.testcontainers.utility.RyukResourceReaper -- Ryuk started - will monitor and terminate Testcontainers containers on JVM exit
+23:31:20.835 [main] INFO org.testcontainers.DockerClientFactory -- Checking the system...
+23:31:20.835 [main] INFO org.testcontainers.DockerClientFactory -- ?? Docker server version should be at least 1.6.0
+23:31:20.839 [main] INFO tc.mysql:8.4 -- Creating container for image: mysql:8.4
+23:31:20.946 [main] INFO tc.mysql:8.4 -- Container mysql:8.4 is starting: 3834343ac0991fb3c1a9f8a4ad4f7dc15792f361f3c3939af4f9bc4dff880946
+23:31:21.078 [main] INFO tc.mysql:8.4 -- Waiting for database connection to become available at jdbc:mysql://localhost:54646/feige_campus_v2 using query 'SELECT 1'
+23:31:29.153 [main] INFO tc.mysql:8.4 -- Container mysql:8.4 started in PT8.3140459S
+23:31:29.153 [main] INFO tc.mysql:8.4 -- Container is started (JDBC URL: jdbc:mysql://localhost:54646/feige_campus_v2)
+23:31:29.870 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:mysql://localhost:54646/feige_campus_v2 (MySQL 8.4)
+23:31:29.936 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- 232 SQL migrations were detected but not run because they did not follow the filename convention.
+23:31:29.937 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- Set 'validateMigrationNaming' to true to fail fast and see a list of the invalid file names.
+23:31:30.384 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table `feige_campus_v2`.`flyway_schema_history` does not exist yet
+23:31:30.391 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 232 migrations (execution time 00:00.344s)
+23:31:30.415 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table `feige_campus_v2`.`flyway_schema_history` ...
+23:31:30.512 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema `feige_campus_v2`: << Empty Schema >>
+23:31:30.540 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "1 - v2 baseline"
+23:31:30.585 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:30.629 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:30.857 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:30.857 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:30.925 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:30.958 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:31.290 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:31.324 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:31.359 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:31.540 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "2 - v2 money and audit"
+23:31:31.610 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:32.026 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "3 - schema catalog"
+23:31:32.055 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:32.078 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "4 - etl bookkeeping withheld"
+23:31:32.101 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "5 - outbox inbox jobs"
+23:31:32.214 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:32.309 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "6 - search and read models"
+23:31:32.343 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:32.404 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:32.509 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "7 - community operation course ai"
+23:31:32.540 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:32.540 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:33.093 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:33.213 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "8 - identity runtime facts"
+23:31:33.320 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "9 - identity persistence columns"
+23:31:33.649 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:33.823 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:33.850 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "10 - school domain suffix"
+23:31:33.932 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "11 - school version column"
+23:31:34.021 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "12 - content facts shares mirror"
+23:31:34.065 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:34.250 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:34.333 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "13 - social port alignment"
+23:31:34.506 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "14 - commerce state machine persistence"
+23:31:35.037 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "15 - money adapter columns"
+23:31:35.633 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:35.742 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "16 - platform adapter cas columns"
+23:31:35.996 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "17 - platform adapter fact columns"
+23:31:36.122 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.291 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.291 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.310 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "18 - commerce listing and rider self service"
+23:31:36.437 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.485 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "19 - profile privacy settings"
+23:31:36.515 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.516 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.516 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.516 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.516 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:36.534 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "20 - money job params and checkout params"
+23:31:36.729 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "21 - errand order paid at"
+23:31:36.821 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "22 - content submitted at"
+23:31:36.903 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "23 - payment biz ref"
+23:31:36.999 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "24 - ai conversation scene usage conversation"
+23:31:37.283 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "25 - errand rider income nullable"
+23:31:37.374 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "26 - secondhand pending refund ticket"
+23:31:37.468 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "27 - errand pending refund ticket"
+23:31:37.572 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "28 - operation audit outcome"
+23:31:37.668 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "29 - admin export running lease"
+23:31:37.758 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "30 - admin export attempt isolation"
+23:31:37.834 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "31 - ai usage assistant message"
+23:31:37.927 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "32 - ai turn claim identity"
+23:31:38.011 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "33 - ai usage recovery lease"
+23:31:38.178 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "34 - ai message usage unique"
+23:31:38.221 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "35 - ai citation message content unique"
+23:31:38.265 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "36 - feedback reply and submission idempotency"
+23:31:38.350 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "37 - errand v4 fulfillment"
+23:31:38.459 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:38.460 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:38.504 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:38.734 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "38 - errand fulfillment config"
+23:31:38.770 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:38.789 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "39 - errand sla and appeal"
+23:31:38.879 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "40 - errand zone and handoff"
+23:31:38.920 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:38.977 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "41 - secondhand quota membership credit"
+23:31:39.050 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:39.390 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "42 - comment root index"
+23:31:39.432 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "43 - secondhand listing review"
+23:31:39.482 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "44 - page release active guard"
+23:31:39.596 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "45 - secondhand user profile access"
+23:31:39.655 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "46 - notification dedupe message dimension"
+23:31:39.690 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "47 - favorite item target dimension"
+23:31:39.830 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "48 - secondhand conversation listing history"
+23:31:39.886 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "49 - secondhand transaction ratings"
+23:31:39.954 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "50 - secondhand fee snapshots"
+23:31:40.005 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "51 - forum read path indexes"
+23:31:40.044 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "52 - forum settings"
+23:31:40.092 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "53 - refund inflight unique"
+23:31:40.200 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "54 - content scheduled publish"
+23:31:40.288 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "55 - user block"
+23:31:40.341 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "56 - wechat binding"
+23:31:40.404 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "57 - content poll"
+23:31:40.494 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "58 - schema catalog reclassify"
+23:31:40.512 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "59 - account phone aggregate"
+23:31:40.741 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "60 - content thread"
+23:31:40.847 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "61 - settlement command lease"
+23:31:40.952 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "62 - wechat binding pii catalog sync"
+23:31:40.973 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "63 - topic name unique"
+23:31:40.993 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Duplicate index 'uk_topic_tenant_name' defined on the table 'feige_campus_v2.topic'. This is deprecated and will be disallowed in a future release. (SQL State: HY000 - Error Code: 1831)
+23:31:41.011 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "64 - comment media"
+23:31:41.063 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "65 - dm request state"
+23:31:41.125 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:41.125 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:41.168 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "66 - secondhand listing want"
+23:31:41.225 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "67 - secondhand listing comment"
+23:31:41.257 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:41.275 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "68 - user restrict"
+23:31:41.329 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "69 - moderation sla campus policy"
+23:31:41.491 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "70 - address book entry"
+23:31:41.524 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:41.662 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "71 - auth captcha and security question"
+23:31:41.790 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "72 - admin rbac roles"
+23:31:41.914 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "73 - secondhand order shipment"
+23:31:42.017 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "74 - errand order item facts"
+23:31:42.148 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "75 - search mirror visibility"
+23:31:42.239 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "76 - secondhand listing trade location"
+23:31:42.318 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "77 - withdrawal admin queue index"
+23:31:42.357 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "78 - school coordinates"
+23:31:42.426 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "79 - secondhand scan indexes"
+23:31:42.523 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "80 - secondhand order notes"
+23:31:42.679 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "81 - errand rider denial"
+23:31:42.751 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "82 - sensitive word"
+23:31:42.785 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:42.803 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "83 - content party"
+23:31:42.882 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "84 - errand scan indexes"
+23:31:42.974 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "85 - commerce timeout failure"
+23:31:43.025 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "86 - login audit"
+23:31:43.073 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:43.073 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:43.093 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "87 - handoff open unique"
+23:31:43.203 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "88 - security policy and ip whitelist"
+23:31:43.297 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "89 - secondhand pending refund amount"
+23:31:43.426 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "90 - media object strip exif"
+23:31:43.494 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:43.515 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "91 - security alert thresholds and rider training"
+23:31:43.738 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "92 - account mute columns"
+23:31:43.852 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "93 - content featured at"
+23:31:43.972 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "94 - activity signup"
+23:31:44.093 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "95 - settlement ticket scope"
+23:31:44.209 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "96 - payment escrow live unique"
+23:31:44.342 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "97 - seed platform revenue account"
+23:31:44.362 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "98 - errand config fee bounds and schedule"
+23:31:44.452 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "99 - ledger account tenant owned metadata"
+23:31:44.488 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "100 - errand config quote coefficients"
+23:31:44.603 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "101 - errand rating"
+23:31:44.661 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "102 - errand urge"
+23:31:44.875 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "103 - ledger account tenant unique"
+23:31:44.972 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "104 - payment order payer channel"
+23:31:45.089 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "105 - conversation participant side index"
+23:31:45.141 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "106 - ledger account nature in unique key"
+23:31:45.180 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "107 - nav config"
+23:31:45.223 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "108 - user notification settings columns"
+23:31:45.280 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:45.280 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:45.280 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:45.280 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:45.281 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:45.298 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "109 - agreement document"
+23:31:45.347 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "110 - secondhand rating comment ciphertext"
+23:31:45.429 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "111 - notification channel config"
+23:31:45.541 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "112 - user growth"
+23:31:45.695 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "113 - dm search and forward"
+23:31:45.811 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "114 - commerce claim request fingerprint"
+23:31:45.886 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "115 - drop user credit and review positive"
+23:31:45.973 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:46.039 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:46.058 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "116 - secondhand listing original price trade mode"
+23:31:46.143 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "117 - secondhand social follow browse"
+23:31:46.234 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "118 - secondhand category condition"
+23:31:46.258 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:46.282 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:46.304 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "119 - payment channel config vault"
+23:31:46.349 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "120 - client error report"
+23:31:46.402 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "121 - admin export format"
+23:31:46.583 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "122 - settlement failure reason"
+23:31:46.669 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "123 - content hot window index"
+23:31:46.722 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "124 - search log"
+23:31:46.777 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "125 - conversation participant pref"
+23:31:46.827 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "126 - admin push task"
+23:31:46.874 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "127 - secondhand refund rejection"
+23:31:46.993 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "128 - content report decision reason"
+23:31:47.085 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "129 - operation approval"
+23:31:47.173 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "130 - dm reply to message"
+23:31:47.255 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "131 - secondhand offer"
+23:31:47.316 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "132 - activity ticket payment"
+23:31:47.409 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "133 - invite code"
+23:31:47.504 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "134 - growth task claim"
+23:31:47.569 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "135 - growth reward redemption"
+23:31:47.689 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "136 - invite tier award"
+23:31:47.740 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "137 - platform contact config"
+23:31:47.779 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "138 - anonymous persona"
+23:31:47.944 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "139 - notification actor alias"
+23:31:48.022 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "140 - invite leaderboard index"
+23:31:48.060 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "141 - settlement channel acceptance"
+23:31:48.140 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "142 - privacy media retention clause"
+23:31:48.158 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "143 - media reference lookup indexes"
+23:31:48.284 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "144 - user consent"
+23:31:48.342 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "145 - content party close"
+23:31:48.439 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "146 - payment live unique vip"
+23:31:48.617 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "147 - errand config operations expansion"
+23:31:48.674 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:48.809 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "148 - content view user"
+23:31:48.856 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "149 - secondhand listing view user"
+23:31:48.902 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "150 - points business event unique"
+23:31:48.976 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "151 - account anonymize scan index"
+23:31:49.019 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "152 - favorite folder active name unique"
+23:31:49.104 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "153 - secondhand listing rank"
+23:31:49.211 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "154 - errand source link"
+23:31:49.370 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "155 - activity location"
+23:31:49.442 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "156 - board description"
+23:31:49.518 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "157 - activity cancelled notification"
+23:31:49.537 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "158 - activity cover media"
+23:31:49.653 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "159 - errand fee sharing settings"
+23:31:49.671 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "160 - page skin config"
+23:31:49.716 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "161 - activity settlement"
+23:31:49.793 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "162 - account ban until"
+23:31:49.900 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "163 - announcement audience"
+23:31:49.981 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "164 - errand secondhand weight pricing"
+23:31:50.041 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:50.061 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "165 - rules documents"
+23:31:50.083 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "166 - feedback close outcome"
+23:31:50.165 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "167 - trade confirm seller side"
+23:31:50.290 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "168 - secondhand listing errand bearer"
+23:31:50.341 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "169 - secondhand listing weight"
+23:31:50.440 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "170 - secondhand errand fee merged payment"
+23:31:50.508 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "171 - errand order covered by source"
+23:31:50.651 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:50.670 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "172 - errand seller payout advance"
+23:31:50.798 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:50.817 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "173 - secondhand payout hold"
+23:31:50.904 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "174 - page template page key"
+23:31:51.063 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "175 - errand rider invite"
+23:31:51.129 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "176 - errand rider invite notify config"
+23:31:51.150 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "177 - secondhand seller debt"
+23:31:51.210 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:51.228 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "178 - secondhand seller debt ticket"
+23:31:51.303 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "179 - secondhand trade and dispute rules text"
+23:31:51.324 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "180 - publish secondhand rules"
+23:31:51.344 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "181 - drop secondhand risk reserve"
+23:31:51.445 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "182 - secondhand trade timing"
+23:31:51.490 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "183 - secondhand trade node setting"
+23:31:51.540 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "184 - rules pickup line and rider compensation"
+23:31:51.560 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "185 - content appeal"
+23:31:51.654 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "186 - secondhand follow tenant guard"
+23:31:51.730 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "187 - secondhand integrity indexes"
+23:31:51.828 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "188 - secondhand listing want rate"
+23:31:51.878 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "189 - page template applied binding"
+23:31:51.997 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "190 - page revision retention"
+23:31:52.016 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "191 - versioned rider training attempt"
+23:31:52.086 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "192 - comment reply target"
+23:31:52.171 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "193 - errand rider invite event history"
+23:31:52.226 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "194 - verification evidence versions"
+23:31:52.396 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "195 - errand handoff location facts"
+23:31:52.450 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "196 - school policy workflow"
+23:31:52.636 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "197 - errand school policy timezone"
+23:31:52.666 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:52.666 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:52.699 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:52.699 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:52.700 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:52.700 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:52.726 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "198 - media upload purpose"
+23:31:52.803 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "199 - errand secondhand pricing revision snapshots"
+23:31:53.053 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "200 - errand sla task rounds"
+23:31:53.148 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "201 - growth ref type capacity"
+23:31:53.235 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "202 - secondhand arbitration projection"
+23:31:53.307 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "203 - school user sanctions"
+23:31:53.520 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "204 - settlement first rejection"
+23:31:53.642 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "205 - errand refund clock"
+23:31:53.690 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "206 - errand finance payment history"
+23:31:53.739 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "207 - conversation listing scope"
+23:31:53.853 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "208 - direct message evidence page index"
+23:31:53.891 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "209 - school sanction expiry notice"
+23:31:53.976 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "210 - media delete lease"
+23:31:54.059 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "211 - media logical dedupe key"
+23:31:54.207 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "212 - im attachment retirement"
+23:31:54.260 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "213 - errand approval commitment"
+23:31:54.312 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "214 - activity cover media lookup"
+23:31:54.350 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "215 - secondhand order listing hold lookup"
+23:31:54.394 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "216 - secondhand arbitration unexecuted projection"
+23:31:54.466 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "217 - remove dm plaintext search copy"
+23:31:54.564 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "218 - secondhand order conversation link"
+23:31:54.650 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "219 - forum engagement controls"
+23:31:54.771 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "220 - errand action receipt"
+23:31:54.822 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "221 - secondhand order message link"
+23:31:54.868 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "222 - errand urge receipt"
+23:31:54.919 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "223 - feedback ticket direct message report link"
+23:31:54.981 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "224 - secondhand gift claim hours"
+23:31:55.131 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:55.173 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "225 - secondhand gift claim deadline snapshot"
+23:31:55.328 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "226 - errand party order page indexes"
+23:31:55.377 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "227 - secondhand legacy republish consent"
+23:31:55.430 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "228 - secondhand legacy comment author index"
+23:31:55.467 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "229 - secondhand legacy notice policy"
+23:31:55.495 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+23:31:55.515 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "230 - legacy content overdue audit"
+23:31:55.590 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "231 - secondhand arbitration evidence media"
+23:31:55.644 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "232 - secondhand arbitration evidence index gate"
+23:31:55.716 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 232 migrations to schema `feige_campus_v2`, now at version v232 (execution time 00:21.107s)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.17\byte-buddy-agent-1.18.17.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+23:31:57.749 [main] INFO org.jooq.Constants -- 
+                                      
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@  @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@  @@  @@    @@@@@@@@@@
+@@@@@@@@@@  @@@@  @@  @@    @@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@    @@  @@  @@@@  @@@@@@@@@@
+@@@@@@@@@@    @@  @@  @@@@  @@@@@@@@@@
+@@@@@@@@@@        @@  @  @  @@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@  @@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@  Thank you for using jOOQ 3.21.9 (Build date: 2026-09-24T13:35:23Z)
+                                      
+23:31:57.751 [main] INFO org.jooq.Constants -- 
+
+jOOQ tip of the day: The most common jOOQ types like Field, Condition, Table are summarised in this blog post: https://blog.jooq.org/a-brief-overview-over-the-most-common-jooq-types/
+
+23:31:57.842 [main] INFO org.jooq.impl.DefaultExecuteContext.logVersionSupport -- Version                  : Database version is supported by dialect SQLDialect.MYSQL: 8.4.11
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 47.24 s -- in ý��ɾ��������⣩��ɾ������д������ / ����ǰ������ / ���ں������ֽ�ͬɾ
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-bootstrap ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-bootstrap\target\jacoco-it.exec
+[INFO] Analyzed bundle 'feige-bootstrap' with 119 classes
+[INFO] 
+[INFO] --- jacoco:0.8.12:check (coverage-check) @ feige-bootstrap ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.382 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.454 s]
+[INFO] feige-contracts .................................... SUCCESS [  0.111 s]
+[INFO] feige-identity ..................................... SUCCESS [  0.198 s]
+[INFO] feige-content ...................................... SUCCESS [  0.160 s]
+[INFO] feige-social ....................................... SUCCESS [  0.178 s]
+[INFO] feige-commerce ..................................... SUCCESS [  0.269 s]
+[INFO] feige-money ........................................ SUCCESS [  0.157 s]
+[INFO] feige-platform ..................................... SUCCESS [  0.211 s]
+[INFO] feige-infrastructure ............................... SUCCESS [  0.831 s]
+[INFO] feige-web .......................................... SUCCESS [  0.765 s]
+[INFO] feige-bootstrap .................................... SUCCESS [ 51.262 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  55.299 s
+[INFO] Finished at: 2026-12-02T23:32:07+08:00
+[INFO] ------------------------------------------------------------------------

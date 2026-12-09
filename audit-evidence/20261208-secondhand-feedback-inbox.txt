@@ -1,0 +1,10 @@
+2026-12-08 CST | Secondhand support reply and closure inbox test
+
+- Test V2SecondhandFeedbackNoticeIT ran against MySQL 8.4 and Redis in an isolated Maven source snapshot.
+- Baseline after correction of an expected access-denial status: a valid staff reply succeeded; the ticket submitter's system inbox returned zero matching items.
+- Final run: mvn -B -ntp -Pintegration -Dtest=V2SecondhandFeedbackNoticeIT -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true test
+  Finished 2026-12-08T20:08:13+08:00. BUILD SUCCESS. Tests 1, failures 0, errors 0, skipped 0.
+- Staff reply and closure each produced one persisted notification, delivered only to the ticket submitter. The generic copy omitted ticket text and administrator replies, and the route targeted the existing native feedback page.
+- Replayed request keys produced no additional records. A real MySQL trigger injected a notification persistence failure, and the ticket remained in HANDLING with its prior notification intact. Retrying after the trigger was removed closed the ticket and persisted the second notification.
+- Students and out-of-school administrators were denied. General feedback without a secondhand response deadline produced no secondhand notification.
+- Aggregate JaCoCo enforcement was bypassed for this focused integration run. Staging and device delivery were outside this run.

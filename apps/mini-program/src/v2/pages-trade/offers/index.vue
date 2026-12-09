@@ -71,7 +71,7 @@ import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
 import Taro from '@tarojs/taro'
 import {
-  acceptSecondhandOffer, cancelSecondhandOffer, listMySecondhandOffers, listReceivedSecondhandOffers,
+  acceptSecondhandOffer, cancelSecondhandOffer, getListing, listMySecondhandOffers, listReceivedSecondhandOffers,
   rejectSecondhandOffer, type SecondhandOffer,
 } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatYuanMinor } from '../../pages/shared/page-utils'
@@ -219,7 +219,24 @@ async function accept(offer: SecondhandOffer): Promise<void> {
   if (busyId.value !== '') return
   busyId.value = offer.id
   try {
+    const generation = loadGeneration
+    const listing = await getListing(offer.listingId, { skipCache: true })
+    if (generation !== loadGeneration) return
+    if (offer.listingVersion == null || listing.version !== offer.listingVersion) {
+      feigeToast(t('mini.secondhandOrder.offerListingChanged'))
+      return
+    }
+    const fields = listing.disclosure?.fields.map(field => [field.label, field.displayValue,
+      ...field.photoPositions.map(position => t('mini.listingPublish.disclosurePhotoPosition', { position: position + 1 })),
+    ].filter(Boolean).join(' · ')) ?? []
+    const confirmed = await Taro.showModal({
+      title: t('mini.secondhandV2.offerAccept'),
+      content: [listing.title, listing.description, ...fields,
+        t('mini.offers.offerAmount') + ' ¥' + priceText(offer.amountMinor)].filter(Boolean).join('\n'),
+    })
+    if (!confirmed.confirm || generation !== loadGeneration) return
     const updated = await acceptSecondhandOffer(offer.id)
+    if (generation !== loadGeneration) return
     rows.value = rows.value.map((item) => item.id === updated.id ? updated : item)
     feigeToast(t('mini.secondhandV2.offerAcceptedToast'))
   } catch (cause) {

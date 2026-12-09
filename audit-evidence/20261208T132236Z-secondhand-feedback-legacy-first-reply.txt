@@ -1,0 +1,14 @@
+二手客服存量工单、首响与租户边界验收
+完成时间 2026-12-08 21:22:36 +08:00
+
+已有可信二手商品或订单来源的工单在回复和结案时为提交人写入站内通知。新工单保存冻结期限，历史工单继续显示原有数据和实际处理记录，沿用迁移后的空期限，避免补造历史承诺。客服可接管历史工单，对已受理但未回复的工单发送首响并保持 HANDLING。已分派工单仍需由当前处理人回复或结案。详情和回复/结案查询在数据库使用可信租户条件，其他学校无法区分不存在的工单和外校工单。
+
+回归证据
+- Docker MySQL/Redis 的旧实现测试中，历史 HANDLING 工单首次回复返回 500，预期为 200。该工单结案后站内通知为 0 条，预期为 2 条。PC 旧实现的新增测试也复现了首次回复弹窗不能打开。
+- V2SecondhandFeedbackNoticeIT 完成 1/1，0 failures、0 errors、0 skipped，耗时 92.15 秒。覆盖跨校详情和处置返回 404、无权限 403、未接管禁止回复、接管后首响和结案、旧工单空期限以及发送通知。MySQL 触发器注入收件箱写入失败时，工单及通知写入一并回滚。删除触发器后重试正常完成，重复回复或结案返回 409 且通知不重复。
+- V2FeedbackFollowUpIT 1/1 通过，0 failures、0 errors、0 skipped。OperationAuditTrailTest 9/9 通过，0 failures、0 errors、0 skipped。
+- PC feedback/index.spec.ts 16/16，Admin type-check、V2 契约同步和四语键门禁通过。运营手册同步概况页历史预警口径以及值守操作。
+
+执行边界
+- 隔离副本 `mvn -B -ntp -pl feige-bootstrap -am -Pintegration test -Dtest=V2SecondhandFeedbackNoticeIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true` 退出 0。同类测试中另在共享工作区增加了分派同键回放断言。专项复验使用分派幂等实现前的快照，因此仅在隔离副本移除该并行新增的回放断言。共享工作区完整断言由分派幂等专项验证。前期两次合并尝试因快照缺少并行分派幂等实现而失败，历史工单与通知断言均已执行到通过。
+- 本轮为单实例、本地容器和站内通知验证。目标环境的权限撤销传播、告警真实轮值送达和多副本性能继续依赖外部环境验收。

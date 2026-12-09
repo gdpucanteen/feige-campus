@@ -48,20 +48,31 @@ public class V2AdminSecondhandMeetingController {
             throw ErrorCode.VALIDATION_FAILED.of("更新面交地点需要 Idempotency-Key");
         }
         return unitOfWork.inTransaction(() -> {
+            var previous = meetings.policy(operator);
+            if (previous.version() != body.expectedVersion()) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("面交点设置已更新，请刷新后重试");
+            }
+            boolean privateReschedulingAllowed = body.privateReschedulingAllowed() == null
+                    ? previous.privateReschedulingAllowed() : body.privateReschedulingAllowed();
             var saved = meetings.savePolicy(operator, body.expectedVersion(), body.enabled(), body.timeZone(),
-                    body.places().stream().map(MeetingPlaceRequest::toDomain).toList());
+                    body.places().stream().map(MeetingPlaceRequest::toDomain).toList(), privateReschedulingAllowed);
             audit.record(operator, AdminAuditService.SensitiveAction.SECONDHAND_SETTINGS_UPDATE,
-                    "secondhand_meetup_policy", null, body.reason(), null, "version=" + body.expectedVersion(),
-                    "version=" + saved.version() + ",enabled=" + saved.enabled() + ",count=" + saved.places().size(),
+                    "secondhand_meetup_policy", null, body.reason(), null, summary(previous), summary(saved),
                     V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
             return saved;
         });
     }
 
+    private static String summary(SecondhandMeetingPolicy policy) {
+        return "version=" + policy.version() + ",enabled=" + policy.enabled() + ",count=" + policy.places().size()
+                + ",privateReschedulingAllowed=" + policy.privateReschedulingAllowed();
+    }
+
     public record MeetingPolicyRequest(@NotNull @Min(0) Long expectedVersion,
             @NotBlank @Size(min = 4, max = 200) String reason, @NotNull Boolean enabled,
             @NotBlank @Size(max = 64) String timeZone,
-            @NotNull @Size(max = SecondhandMeetingPolicy.MAX_PLACES) List<@NotNull @Valid MeetingPlaceRequest> places) { }
+            @NotNull @Size(max = SecondhandMeetingPolicy.MAX_PLACES) List<@NotNull @Valid MeetingPlaceRequest> places,
+            Boolean privateReschedulingAllowed) { }
 
     public record MeetingPlaceRequest(@NotBlank @jakarta.validation.constraints.Pattern(regexp = "[A-Z][A-Z0-9_-]{0,31}")
             String code, @NotBlank @Size(max = 36) String campus, @NotBlank @Size(max = 64) String name,

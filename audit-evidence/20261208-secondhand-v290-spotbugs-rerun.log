@@ -1,0 +1,576 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\target\\jacoco.exec
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-campus-v2 >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-campus-v2 ---
+[INFO] No files found to run spotbugs; check compile phase has been run.
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-campus-v2 <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-campus-v2 ---
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-kernel\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-kernel\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-kernel' with 20 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-kernel ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-kernel >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-kernel ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-kernel <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-kernel ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-contracts\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-contracts\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-contracts' with 30 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-contracts ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-contracts >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-contracts ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-contracts <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-contracts ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-identity\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-identity\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-identity' with 273 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-identity ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-identity >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-identity ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-identity <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-identity ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-content\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-content\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-content' with 103 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-content ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-content >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-content ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-content <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-content ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-social\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-social\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-social' with 144 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-social ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-social >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-social ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-social <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-social ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-commerce\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 106 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-commerce\src\test\java\com\feige\v2\commerce\application\SecondhandLegacyPolicyApprovalServiceTest.javaʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-commerce\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-commerce' with 675 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-commerce ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-commerce >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-commerce ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-commerce <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-commerce ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-money\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-money\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-money' with 144 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-money ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-money >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-money ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-money <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-money ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-platform\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-platform\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-platform' with 312 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-platform ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-platform >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-platform ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-platform <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-platform ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-infrastructure\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-infrastructure\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-infrastructure' with 407 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-infrastructure ---
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-infrastructure >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-infrastructure ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-infrastructure <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-infrastructure ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-web\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-web ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-web\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-web' with 1163 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-web ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-web\target\feige-web-2.0.0.jar
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-web >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-web ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-web <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-web ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-bootstrap ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\\server-v2\\feige-bootstrap\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 580 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 88 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\src\main\java\com\feige\v2\bootstrap\event\EventPayloads.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 248 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Tests are skipped.
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-bootstrap ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-bootstrap' with 138 classes
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ feige-bootstrap ---
+[INFO] Building jar: C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\target\feige-campus-v2.jar
+[INFO] 
+[INFO] --- spring-boot:4.1.3:repackage (repackage) @ feige-bootstrap ---
+[INFO] Replacing main artifact C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\target\feige-campus-v2.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\target\feige-campus-v2.jar.original
+[INFO] 
+[INFO] --- spring-boot:4.1.3:repackage (default) @ feige-bootstrap ---
+[INFO] Replacing main artifact C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\target\feige-campus-v2.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v290-candidate-b10daff5604e4d35ac26f354a1cb27da\server-v2\feige-bootstrap\target\feige-campus-v2.jar.original
+[INFO] 
+[INFO] >>> spotbugs:4.9.8.5:check (spotbugs-check) > :spotbugs @ feige-bootstrap >>>
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:spotbugs (spotbugs) @ feige-bootstrap ---
+[INFO] Fork Value is true
+[INFO] Done SpotBugs Analysis....
+[INFO] Skipping com.github.spotbugs:spotbugs-maven-plugin:4.9.8.5:spotbugs report goal
+[INFO] 
+[INFO] <<< spotbugs:4.9.8.5:check (spotbugs-check) < :spotbugs @ feige-bootstrap <<<
+[INFO] 
+[INFO] 
+[INFO] --- spotbugs:4.9.8.5:check (spotbugs-check) @ feige-bootstrap ---
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  2.326 s]
+[INFO] feige-kernel ....................................... SUCCESS [  5.144 s]
+[INFO] feige-contracts .................................... SUCCESS [  4.003 s]
+[INFO] feige-identity ..................................... SUCCESS [  8.299 s]
+[INFO] feige-content ...................................... SUCCESS [  5.695 s]
+[INFO] feige-social ....................................... SUCCESS [  6.334 s]
+[INFO] feige-commerce ..................................... SUCCESS [ 21.048 s]
+[INFO] feige-money ........................................ SUCCESS [  8.109 s]
+[INFO] feige-platform ..................................... SUCCESS [ 11.526 s]
+[INFO] feige-infrastructure ............................... SUCCESS [ 22.069 s]
+[INFO] feige-web .......................................... SUCCESS [ 22.390 s]
+[INFO] feige-bootstrap .................................... SUCCESS [ 24.493 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  02:21 min
+[INFO] Finished at: 2026-12-09T02:53:49+08:00
+[INFO] ------------------------------------------------------------------------
+spotbugs_exit=0

@@ -82,6 +82,9 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     private static final Field<Long> F_TENANT = field(name("tenant_id"), Long.class);
     private static final Field<String> F_STATE = field(name("state"), String.class);
     private static final Field<LocalDateTime> F_CREATED = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> FEEDBACK_RESPONSE_DEADLINE = FeedbackSlaSql.RESPONSE_DEADLINE;
+    private static final Field<LocalDateTime> FEEDBACK_RESOLUTION_DEADLINE = FeedbackSlaSql.RESOLUTION_DEADLINE;
+    private static final Field<LocalDateTime> FEEDBACK_REPLIED_AT = FeedbackSlaSql.REPLIED_AT;
     private static final Field<String> F_KIND = field(name("kind"), String.class);
     private static final Field<String> F_OUTCOME = field(name("outcome"), String.class);
     private static final Field<String> F_TITLE = field(name("title"), String.class);
@@ -278,7 +281,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 Map.entry("feedback", new SubjectSpec(table(name("feedback_ticket")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_KIND, "category", false),
                                 new FieldProjection(field(name("account_id"), byte[].class),
-                                        "submitterUserId", false)))),
+                                        "submitterUserId", false),
+                                new FieldProjection(FEEDBACK_REPLIED_AT, "repliedAt", false),
+                                new FieldProjection(FEEDBACK_RESPONSE_DEADLINE, "responseDeadline", false),
+                                new FieldProjection(FEEDBACK_RESOLUTION_DEADLINE, "resolutionDeadline", false)))),
                 // 订单 = 二手 ⋃ 跑腿 ⋃ 会员支付（bizType 区分来源）；列名与契约 AdminOrderRecord 对齐。
                 // 会员支付来自 payment_order（business_type='VIP'）：它的原生状态词表
                 // （CREATED/AUTHORIZED/PAID/FAILED/CLOSED/REFUNDED_PARTIAL/REFUNDED_FULL）与订单态域不同源，
@@ -603,14 +609,16 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 // 固定加 deleted_at IS NULL，这里不加就是"卡片数字 > 点进去的条数"
                 inScope.and(text("state").eq("REVIEWING"))
                         .and(field(name("deleted_at"), LocalDateTime.class).isNull()));
-        long openFeedback = count(table(name("feedback_ticket")), inScope.and(text("state").eq("OPEN")));
-        // 客诉预警：未结工单里"已经过了 24 小时还没人回"的那一批。口径只认 OPEN + created_at，
-        // 不去猜分类（ABUSE/PAYMENT/APPEAL 都是问题工单，但 SLA 是时间事实，与分类无关）。
-        long staleFeedback = count(table(name("feedback_ticket")),
-                inScope.and(text("state").eq("OPEN"))
-                        .and(field(name("created_at"), LocalDateTime.class)
-                                .lt(LocalDateTime.ofInstant(now.minusSeconds(FEEDBACK_SLA_SECONDS),
-                                        ZoneOffset.UTC))));
+        Condition unresolvedFeedback = inScope.and(F_STATE.in("OPEN", "HANDLING"));
+        long openFeedback = count(table(name("feedback_ticket")), unresolvedFeedback);
+        LocalDateTime utcNow = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        Condition legacyDeadline = FEEDBACK_RESPONSE_DEADLINE.isNull()
+                .and(F_STATE.eq("OPEN"))
+                .and(field(name("created_at"), LocalDateTime.class)
+                        .lt(utcNow.minusSeconds(FEEDBACK_SLA_SECONDS)));
+        long staleFeedback = count(table(name("feedback_ticket")), unresolvedFeedback
+                .and(FEEDBACK_REPLIED_AT.isNull())
+                .and(FEEDBACK_RESPONSE_DEADLINE.le(utcNow).or(legacyDeadline)));
         // 救援任务存量（异常订单卡片的事实地基）：OPEN 即尚未处置，DONE/CANCELLED 是终态。
         long openRescueTasks = count(table(name("errand_sla_task")), inScope.and(text("status").eq("OPEN")));
         // 审批待办（V129）：只数 PENDING 且未过期；APPROVED 是"待执行"而不是"待复核"。
@@ -709,6 +717,12 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                                      SecondhandEfficiencyFilter filter) {
         // The order movement and its payment transition commit together. The immutable movement time
         // lets an earlier cutoff retain a completion that was fully refunded afterwards.
+        String campusPredicate = filter.campusId() == null ? ""
+                : "AND l.first_on_sale_campus_id = UUID_TO_BIN(?)";
+        var binds = new ArrayList<Object>(java.util.Arrays.asList(
+                LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(asOf, ZoneOffset.UTC),
+                scope.tenantId(), filter.category(), filter.category(), filter.tradeMode(), filter.tradeMode()));
+        if (filter.campusId() != null) binds.add(filter.campusId().value());
         var row = dsl.fetchSingle("""
                 WITH report_window AS (
                     SELECT CAST(? AS DATETIME(6)) AS starts_at, CAST(? AS DATETIME(6)) AS cutoff
@@ -722,6 +736,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                       AND l.first_on_sale_price_minor > 0
                       AND (? IS NULL OR l.first_on_sale_category = ?)
                       AND (? IS NULL OR l.first_on_sale_trade_mode = ?)
+                      __CAMPUS__
                 ),
                 completions AS (
                     SELECT c.*, o.completed_at,
@@ -761,9 +776,8 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         WHERE rn BETWEEN FLOOR((sample_count + 1) / 2) AND FLOOR((sample_count + 2) / 2)) AS median_seconds,
                        COALESCE(SUM(refunded_orders), 0) AS fully_refunded_count
                 FROM first_completions
-                """.replace("__ZERO_PAY__", ZERO_PAY_SUBSIDY_SETTLED_BEFORE.replace("__CUTOFF__", "c.cutoff")),
-                LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(asOf, ZoneOffset.UTC),
-                scope.tenantId(), filter.category(), filter.category(), filter.tradeMode(), filter.tradeMode());
+                """.replace("__ZERO_PAY__", ZERO_PAY_SUBSIDY_SETTLED_BEFORE.replace("__CUTOFF__", "c.cutoff"))
+                        .replace("__CAMPUS__", campusPredicate), binds.toArray());
         return new SecondhandEfficiency(row.get("mature_count", Long.class), row.get("immature_count", Long.class),
                 row.get("seven_day_count", Long.class), row.get("completed_count", Long.class),
                 row.get("median_seconds", Long.class), row.get("fully_refunded_count", Long.class));
@@ -771,8 +785,24 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     @Override
     public List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope, Instant from, Instant asOf) {
+        return secondhandCompletionGroups(scope, from, asOf, null);
+    }
+
+    @Override
+    public List<SecondhandCompletionGroup> secondhandCompletionGroups(
+            TenantScoped scope, Instant from, Instant asOf, PublicId campusId) {
         // The completed payment-consumed claim links the trade order (result_id) to the
         // accepted payment (actor_id). An orphan receipt or a checkout estimate carries no attribution.
+        String campusPredicate = campusId == null ? "" : """
+                AND EXISTS (
+                    SELECT 1 FROM secondhand_listing l
+                    WHERE l.tenant_id = o.tenant_id AND l.id = o.listing_id
+                      AND l.first_on_sale_campus_id = UUID_TO_BIN(?)
+                )
+                """;
+        var binds = new ArrayList<Object>(List.of(LocalDateTime.ofInstant(from, ZoneOffset.UTC),
+                LocalDateTime.ofInstant(asOf, ZoneOffset.UTC), scope.tenantId()));
+        if (campusId != null) binds.add(campusId.value());
         return dsl.fetch("""
                 WITH report_window AS (
                     SELECT CAST(? AS DATETIME(6)) AS starts_at, CAST(? AS DATETIME(6)) AS cutoff
@@ -803,6 +833,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                     FROM secondhand_order o CROSS JOIN report_window w
                     WHERE o.tenant_id = ? AND o.completed_at >= w.starts_at AND o.completed_at < w.cutoff
                       AND (o.free_gift = 1 OR (o.paid_minor > 0 AND o.paid_at <= o.completed_at) OR (__ZERO_PAY__))
+                      __CAMPUS__
                 )
                 SELECT delivery_mode, payment_channel,
                        COUNT(CASE WHEN NOT reporting_test_order AND free_gift = 0 THEN 1 END) AS paid_count,
@@ -812,9 +843,8 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 FROM classified
                 GROUP BY delivery_mode, payment_channel
                 ORDER BY delivery_mode, payment_channel
-                """.replace("__ZERO_PAY__", ZERO_PAY_SUBSIDY_SETTLED_BEFORE.replace("__CUTOFF__", "w.cutoff")),
-                LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(asOf, ZoneOffset.UTC),
-                scope.tenantId()).map(row -> new SecondhandCompletionGroup(
+                """.replace("__ZERO_PAY__", ZERO_PAY_SUBSIDY_SETTLED_BEFORE.replace("__CUTOFF__", "w.cutoff"))
+                        .replace("__CAMPUS__", campusPredicate), binds.toArray()).map(row -> new SecondhandCompletionGroup(
                 row.get("delivery_mode", String.class), row.get("payment_channel", String.class),
                 row.get("paid_count", Long.class), row.get("gift_count", Long.class),
                 row.get("refunded_count", Long.class), row.get("test_count", Long.class)));
@@ -1179,6 +1209,18 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             // 过滤与投影用的是同一枚表达式：读到的值就是筛得中的值
             condition = condition.and(capable.verificationColumn().eq(filter.verification().trim()));
         }
+        if (filter.feedbackOverdueAt() != null) {
+            if (!"feedback".equals(subjectType)) {
+                throw ErrorCode.VALIDATION_FAILED.of("首次响应逾期筛选仅适用于反馈工单");
+            }
+            condition = condition.and(FeedbackSlaSql.responseOverdue(filter.feedbackOverdueAt()));
+        }
+        if (filter.resolutionOverdueAt() != null) {
+            if (!"feedback".equals(subjectType)) {
+                throw ErrorCode.VALIDATION_FAILED.of("结案逾期筛选仅适用于反馈工单");
+            }
+            condition = condition.and(FeedbackSlaSql.resolutionOverdue(filter.resolutionOverdueAt()));
+        }
         return condition;
     }
 
@@ -1244,6 +1286,11 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             if (value instanceof byte[] bytes) {
                 // BINARY(16) 主键列投影为 UUID 字符串（PublicId 线格式），而不是 JDBC 的字节串
                 value = com.feige.v2.infrastructure.db.UuidBytes.fromBytes(bytes).toString();
+            }
+            if (value instanceof LocalDateTime dateTime
+                    && (projection.field() == FEEDBACK_RESPONSE_DEADLINE
+                        || projection.field() == FEEDBACK_RESOLUTION_DEADLINE || projection.field() == FEEDBACK_REPLIED_AT)) {
+                value = toInstant(dateTime);
             }
             fields.add(new AdminField(projection.name(), value == null ? null : String.valueOf(value),
                     false));

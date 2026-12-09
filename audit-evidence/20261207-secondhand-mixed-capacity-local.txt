@@ -1,0 +1,30 @@
+二手交易混合读写容量本地验证
+日期：2026-12-07
+
+范围
+- 扩展 `V2SecondhandReadCapacityIT`，使用真 HTTP、单个 Spring Boot 测试应用、MySQL 8.4 与 Redis 7.4 Testcontainers。
+- 固定到达率工作负载为列表 40%、筛选 20%、详情 10%、报价 10%、创建订单 20%。
+- 每个下单写请求使用预先注册并完成学生认证的独立买家、唯一合成商品和独立幂等键。订单不付款，保留待付款状态，避免引入外部渠道和清理竞态。
+- 负载结束检查压测端丢弃/超时为 0、状态码分布、订单增量等于成功下单数、预约增量等于下单数、所有新预约仍为 ACTIVE、孤儿预约为 0，且库存减少量等于订单增量。
+
+执行命令
+在 `server-v2` 目录执行：
+
+```powershell
+mvn -B -ntp -Pintegration '-Dtest=V2SecondhandReadCapacityIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' '-Dv2.load.secondhand.rows=100' '-Dv2.load.secondhand.rps=10' '-Dv2.load.secondhand.duration=PT5S' clean test
+```
+
+结果
+- Maven `BUILD SUCCESS`，`V2SecondhandReadCapacityIT` 1/1，0 failures、0 errors、0 skipped。
+- 开环样本：目标 10 RPS，50 次到达，50 次完成，0 client drops，0 timeouts，实际到达 10.0 RPS、完成 10.1 RPS。
+- 状态码 `{200=40, 201=10}`，与请求比例一致。客户端端到端 P95 75.3 ms、P99 140.6 ms。
+- 数据库事实不变量断言全部通过，包括 10 张订单、10 条新增 ACTIVE 预约、无孤儿预约，以及库存余量减少 10。
+- 本次最终命令包含 `clean`，从干净模块输出执行，排除了 stale class 影响。定向 IT 使用 `-Dv2.coverage.module.skip=true`，不构成 JaCoCo 覆盖率门禁或全量集成结论。
+- Maven 运行期间，测试上下文关闭时有一个后台定时任务记录了 MySQL `Communications link failure`/连接池验证告警；定向 IT 报告仍为 1/1、0 failures/errors/skips，Maven `BUILD SUCCESS`。该告警不属于压测请求结果，已保留为运行环境观测。
+
+限制
+- 被测应用、负载器和 Testcontainers 中间件位于同一台开发机，应用为单实例；Hikari 测试池上限为 32，HTTP rate limiter 在公共测试夹具中关闭。
+- 订单写模型使用每笔订单一个已认证买家，因此没有把一个账户同时持有多张待付款订单的产品限制混入该压测结果；该结果不代表同账号连续下单容量。
+- 数据为 100 件合成商品，负载运行 5 秒。该测试验证给定本机条件下的混合路径可完成且库存/订单/预约事实一致，不代表生产吞吐、双副本 HA、跨校规模或真实峰值容量。
+- 生产容量仍需基于业务峰值预测，在独立压测机、目标 staging 多副本和实际中间件拓扑上进行开环验收。
+- 当前工作区没有 `.git` 元数据，无法执行 `git diff --check` 或 `git status`；文件状态通过本轮测试输出与直接读取确认。

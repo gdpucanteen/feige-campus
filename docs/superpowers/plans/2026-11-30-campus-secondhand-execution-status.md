@@ -1,5 +1,104 @@
 # 校园二手交易 V2 执行状态
 
+## 2026-12-09 当前工作树验收
+
+本轮核验基于 HEAD `4dfa717001858979a45d3e2369cd2c2aaf9ca930` 及现有未提交工作树，实际候选包含下述修复。按日期保留的早期记录对应各自时点，当前结论以本节和需求追踪表为准。[工程手册](./2026-11-30-campus-secondhand-engineering-runbook.md) · [逐项需求](../specs/2026-11-30-campus-secondhand-traceability.md)
+
+- 私信举报转客服已从正常小程序入口贯通。并发回归先复现同一举报、不同 HTTP 幂等键导致 409，现改为账号与举报编号生成稳定业务幂等键。真 MySQL/Redis HTTP 测试验证 12 请求全部 201、同一工单编号、工单和证据关联各一行，同时覆盖跨用户/跨校拒绝与逐次敏感审计。定向命令跳过模块覆盖率闸。[红色日志](../../../audit-evidence/20261209-secondhand-dm-support-concurrency-red.log) · [绿色日志](../../../audit-evidence/20261209-secondhand-dm-support-concurrency-green.log) · [实施报告](../../../audit-evidence/dm-report-ticket-handoff-agent-report.md)
+- 赠送当前开放校内自取、当面交付，服务层拒绝其他交付方式，小程序两处交付选择同步限制。后端状态机 46/46、订单页面 150/150、真 MySQL/Redis HTTP `V2SecondhandHandoffIT` 1/1 通过，均零失败、错误或跳过。真库同时核对非法交付后订单状态保持原值、合法面交及并发核销事实唯一。HTTP 的 ERRAND 沿用已付跑腿单前置条件，缺少条件先返回 409，契约已登记；赠送服务层仍拒绝该方式。免费赠送与付费商品补贴全免采用不同事实判定，后者内部卖家应收、预算核销和账本已有实现。收费配送及运费实收实退随真实资金后续接入验收。[后端红测](../../../audit-evidence/20261209-secondhand-gift-handoff-red.log) · [后端绿测](../../../audit-evidence/20261209-secondhand-gift-handoff-green.log)
+- 当前后端 `clean test` 与新鲜报告门禁通过，11 模块、684 份报告、5,282 项，0 failures/errors/skipped。`-Pci verify -DskipTests` 退出 0，赠送真库 HTTP 1/1 退出 0；定向集成命令显式跳过模块 JaCoCo 闸。[当轮后端日志](../../../audit-evidence/20261209-secondhand-final-backend.log)
+- 前端完整测试 7/7，Mini 3,175 项、PC 1,965 项、契约 306 项。类型检查 9/9，构建 3/3。契约说明最终同步后，完整测试、类型检查与构建再次退出 0；Turbo 依赖指纹命中的任务使用缓存。[前端日志](../../../audit-evidence/20261209-secondhand-final-frontend.log)
+- 共享门禁及自测通过，覆盖 V2-only、契约、迁移与基线、账本、设置消费者、超时同源、i18n、指标、文档索引及低代码样式。编辑器路由 JS/CSS 合计 gzip 366.2KB，预算 500KB。当前微信构建主包 2,089,269 字节，距 2 MiB 上限 7,883 字节，单分包及分包总量均在上限内。[门禁日志](../../../audit-evidence/20261209-secondhand-final-gates.log) · [包体明细](../../../audit-evidence/20261209-secondhand-final-weapp-size.json)
+
+V290 的全量 Docker 集成对应启动时两个隔离源码快照，85/86 互斥分片逐类覆盖 171/171、829 项、0 failures/errors/skipped，报告门禁与该快照合并 JaCoCo 原 55% 门槛通过。新增工单及之后的并发、赠送修复另按当前源码定向验收。149 份 bootstrap 字节码一致性检查只覆盖该模块，整仓后续源码以对应定向测试为证。[快照全量汇总](../../../audit-evidence/20261209-secondhand-v290-full-integration-aggregate.log) · [第一分片](../../../audit-evidence/20261208-secondhand-v290-integration-parallel.log) · [第二分片](../../../audit-evidence/20261208-secondhand-v290-integration-complement.log)
+
+### 当前剩余交付条件
+
+| 范围 | 当前状态与完成条件 |
+|---|---|
+| 真实渠道资金 | `DEFERRED_BY_OWNER`。真实支付、退款、出款、渠道账单与财务签收延期，PC 费率、费用试算和内部补贴账本保留。 |
+| 历史 IM 附件自动实体回收 | 持久任务、重试及合成 MySQL/MinIO 验证已有记录，生产调度尚未装配。历史对象可能被导航/装修等隐式共用，须先在目标数据核对来源、共享引用与保全范围。现有 DM 图片/音频发送入口明确返回 `CAPABILITY_NOT_CONFIGURED`。 |
+| 目标环境与签收 | 本轮 strict 预检 staging 62 PASS/1 FAIL，production 61 PASS/3 FAIL。缺运行秘密、生产占位替换和真实回调 CIDR，目标 kube context 未配置。真机、目标角色、实际对象存储/通知、双副本、容量/HA、跨故障域恢复与发布责任人签收待外部完成。 |
+
+生产放行保持 **no-go**。本地自动化、模拟渠道和单机容量证据分别按其范围登记。整份执行文档的目标环境及上线观察要求仍待完成。[最新部署预检](../../../audit-evidence/20261209-secondhand-current-deploy-preflight.log) · [发布清单](../../operations/V2-RELEASE-CHECKLIST.md)
+
+## 2026-12-08 历史验收汇总
+
+本节保留 2026-12-08 的验收时点。该轮以 V2 工作树为范围，从 `bc2c7c658` 开始核验，当时源码对照 HEAD 为 `f01382c02`。当前生产放行为 **no-go**。原计划 Task 0～13 与运营 01～13 分别以工程手册和需求追踪表为准。表内本地结果对应注明的版本与环境，发布责任人、镜像 digest 和目标配置版本按正式交接单登记。[工程手册](./2026-11-30-campus-secondhand-engineering-runbook.md) · [需求追踪](../specs/2026-11-30-campus-secondhand-traceability.md)
+
+| 工程任务 | 本地证据与剩余验收 |
+|---|---|
+| Task 0 现状与差距 | 工程手册、需求追踪和现行报告已建立。首校范围、目标峰值和责任人签收待登记。 |
+| Task 1 契约 | V290 契约生成、调用端覆盖及 306 项契约测试通过，涵盖校区、商户账单日历及运营策略。 |
+| Task 2 身份与准入 | 现有用户 ID 叠加订单角色，市场、商品写、咨询、评价、报价、下单、支付和会员有 HTTP 动作矩阵。本地通过范围见具名报告。生产重复身份及认证材料生命周期需使用目标数据和存储核验。 |
+| Task 3 匿名 | 本地交付实名写入闸、旧内容作者提醒、自主处置、审批和软删除审计。目标匿名数据、索引、缓存和通知历史待复核。 |
+| Task 4 商品咨询 | 商品会话与论坛私信分开，订单按可核实的消息归属取证。MySQL/MinIO 合成附件回收已通过。历史对象的来源与跨功能共享引用待目标数据核验。 |
+| Task 5 商品与学生端 | 发布、发现、咨询、面交及售后已有小程序流程和专项回归。V289 新增商品所在地校区选填、浏览筛选与详情展示。已排除校园需求画像和搜索无结果统计。真实学生旅程、旧客户端、弱网及真机待验。 |
+| Task 6 订单 | 本地库存、报价、费用快照、订单超时、售后和补贴账本有定向验证。正式渠道晚付及结算退款沿用 Task 7 的延期决定。 |
+| Task 7 真实资金 | `DEFERRED_BY_OWNER`。PC 可维护费率、费用分摊与试算规则，真实支付、退款、出款、渠道账单及财务签收延期。 |
+| Task 8 PC 运营 | 学校动作和认证、交易设置、规则中心、费用、补贴、投诉和争议均有相应入口。V289 接通 PC 校区目录、同校专题与成交分析。目标学校的角色权限、操作走查和生效回执待验。 |
+| Task 9 迁移 | V290/U290 工作树和 HEAD 基线通过链检查。MySQL 8.4 校区与商户账单日历专项通过。生产脱敏副本重放、目标环境升级和恢复需另取证。 |
+| Task 10 客服、安全与观测 | 普通客服、商品申诉、交易仲裁和渠道投诉已分流。普通客服支持首响、结案、接管、逾期升级与告警。目标环境仍须验证撤权传播、告警接收、队列 SLO 及独立安全验收。 |
+| Task 11 并发与容量 | 真 MySQL 上分别对库存 1 和 3 的同件商品同步发起 100 笔下单，分别只成立 1 和 3 笔订单及预占，其余请求均收到库存不足。专题预算另有真库守恒验证。最终本机混合负载覆盖列表、筛选、详情、报价和下单，共 200/200。目标多副本容量、故障演练及恢复时间待实测。[并发用例](../../../server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/CommercePlaceOrderAtomicityIT.java#L1238) · [负载复测](../../../audit-evidence/20261208-secondhand-final-capacity-rerun.log) |
+| Task 12 候选总验 | V290 隔离快照全量 Docker 集成 171/171 类、829 项零失败/错误/跳过，报告门禁与对应快照合并 JaCoCo 原 55% 门槛通过。后续举报工单与赠送修复按页首当前源码定向证据验收。最新单测、前端及静态结果见页首，目标环境业务签收与发布验收待完成。[全量合并](../../../audit-evidence/20261209-secondhand-v290-full-integration-aggregate.log) · [V289 汇总](../../../audit-evidence/20261208-secondhand-v289-aggregate.log) · [DM 工单 IT](../../../audit-evidence/dm-report-ticket-handoff-agent-report.md) |
+| Task 13 切换及运行观察 | 2026-12-09 staging 静态清单检查 62 PASS、0 FAIL；严格运行环境检查因本机未注入运行密钥为 62 PASS、1 FAIL。production 为 61 PASS、3 FAIL，阻断项为生产秘密、清单占位及真实回调 CIDR。目标 kube context 未设置。staging/production 运行时演练、恢复、告警和正式签核待验。[staging 静态](../../../audit-evidence/20261209-secondhand-v290-staging-static-preflight.log) · [staging strict](../../../audit-evidence/20261209-secondhand-v290-staging-preflight.log) · [production strict](../../../audit-evidence/20261209-secondhand-v290-production-preflight.log) |
+
+| 尚未关闭的范围 | 关闭所需条件 |
+|---|---|
+| 同校多个实体校区 | 本地实现采用 PC 按校登记的稳定 ID，发布时可选一个商品所在地校区。存量保留未归属，面交标签照常显示。专题按当前校区选品，报表按首次公开上架校区统计。试点学校实际目录、运营配置及历史数据走查待验。 |
+| 目标环境验收 | 提供已配置的 staging/production context、候选镜像和受管配置，在目标环境验证真机、权限、对象存储、通知与告警送达、双副本策略生效、容量及跨故障域恢复，取得业务和发布签收。 |
+| 真实资金 | `DEFERRED_BY_OWNER`。渠道实收实退、卖家出款和账单核验待渠道接入后执行。依赖实际账单的退款后真实净收益复算沿用该延期，PC 费率试算与冻结报价已有本地证据。 |
+
+### V290 运营设置补充
+
+- 专题草稿试算使用现有费用规则、已确认收入余额和预算计算，返回优惠、买家应付、卖家预计到手、平台预估净收益及预算校验结果。后端 52 项及 PC 55 项定向通过。[专项](../../../audit-evidence/20261208T183327Z-secondhand-campaign-subsidy-preview.txt)
+- 商户账单日历接入版本化时区、次日出账时刻、补拉范围、重试和缺单判定，保留重复与修订账单的原始入账事实。真 MySQL 合成账单专项通过，真实渠道收付与账单继续依负责人决定延期。[专项](../../../audit-evidence/20261209-merchant-statement-calendar.txt)
+- 学校级营销提醒静默时段默认关闭，支持北京时间跨午夜，外部可选提醒按学校及个人时段推迟，站内事实即时可查。定向后端 96 项，PC 141 项通过。[验证](../../../audit-evidence/20261208-secondhand-marketing-quiet-hours.log)
+- 同图人工复核支持按类目选择展示明细所需的匹配件数和合售标题排除词。旧配置默认匹配 1 件且无排除词，规则不直接处罚。领域回归 13/13。[回归](../../../audit-evidence/20261208-secondhand-photo-threshold-green.log)
+- V290 最新本地全量单测新鲜报告 683 份，5,276 项，零失败、错误或跳过。SpotBugs 复验退出 0，新增 jOOQ 账单日历仓储按同类规则登记共享 DSLContext。完整前端测试 7/7、类型检查 9/9、构建 3/3，契约 306/306。首次前端失败由繁体文案、账单日历有界清单契约登记及动态 i18n 键导致，已修复并复跑。[后端单测](../../../audit-evidence/20261208-secondhand-v290-final.log) · [SpotBugs](../../../audit-evidence/20261208-secondhand-v290-spotbugs-rerun.log) · [前端](../../../audit-evidence/20261208-secondhand-v290-frontend-verified.log)
+- V289 两份互斥分片 80 类和 90 类均 Maven 退出 0，逐类覆盖 170/170，828 项零失败、错误或跳过。合并前比较 149 份 bootstrap class 文件内容一致，合并 JaCoCo 原始数据后按原 55% 阈值执行 coverage-check，退出 0。V290 后续变更另有五类真库专项共 9/9，退出 0。最新候选未再完成一轮全量集成。[V289 全量及覆盖率](../../../audit-evidence/20261208-secondhand-v289-aggregate.log) · [V290 定向](../../../audit-evidence/20261208-secondhand-v290-targeted-integration.log)
+
+### V289 实体校区及前端候选
+
+- PC 可按学校维护 32 个实体校区。保存校验目录版本并写操作审计，旧校区可停用并保留其稳定 ID。小程序按当前学校读取启用项，校区筛选与列表游标绑定。更新其他商品字段时，已停用的旧校区仍可原样保留。选「不选校区」可清除当前归属。首次上架校区保存后保持原值。[产品操作](../../用户使用手册.md#62-逛与搜发现页签) · [PC 操作](../../管理员使用手册.md#62-交易设置v2secondhand-settings)
+- PC 专题可限定校区，按当前商品校区选品，停用校区后隐藏对应专题。成交效率与已完成订单筛选使用首次公开上架校区，全校汇总包含未归属的历史商品。面交地点可从目录填公开校区标签。已停用校区仍可用于历史报表筛选。
+- V289 前端完整验证退出均为 0。测试任务 7/7，其中小程序 3,172 项、PC 1,962 项、契约 305 项。类型检查 9/9，构建 3/3。最终微信主包 2,077,867 字节，距 2 MiB 上限 19,285 字节。638 个 OpenAPI 操作、523 条路径，未登记契约漂移 0。H5 生产构建及 Chromium 390×844 验证按校区筛选、全校包含未归属商品、详情显示校区。浏览器通过本地 HTTP 夹具加载构建产物。[前端全量](../../../audit-evidence/20261208-secondhand-v289-frontend-final.log) · [H5 构建](../../../audit-evidence/20261208-secondhand-v289-h5-build.log) · [浏览器用例](../../../audit-evidence/20261208-secondhand-v289-browser.txt)
+- V289 的目录 HTTP 1/1、仓储 16/16，MySQL 8.4.11 验证 U289 迁移往返、历史商品保留 NULL、当前及首次上架校区的两道跨学校外键限制。含时间、校区选择、首次上架归属的专题及报表用例在默认 MySQL/Redis 下 6/6。独立增强用例 1/1，使用已确认收入的账本事实验证本校校区之间的补贴资格及停用后旧报价失效。增强用例首次遇本机 Docker Linux 原生 AIO 限额，复测在独立测试容器关闭原生 AIO。各定向用例均零失败、错误或跳过。[目录和迁移专项](../../../audit-evidence/20261208T165057Z-secondhand-campus-v289.txt) · [专题、补贴与报表](../../../audit-evidence/20261209-secondhand-campus-campaign-report.txt)
+- V289 `mvn -B -ntp clean test` 退出 0。Surefire 逐份核对 11 个模块、681 份新报告、5,268 项，零失败、错误或跳过。首次跑库仓储夹具对 INSERT 列数仍使用 V288 口径，加入两列当前与首次上架校区断言后复验通过。[原运行](../../../audit-evidence/20261208-secondhand-v289-backend.log) · [单元复跑](../../../audit-evidence/20261208-secondhand-v289-backend-rerun.log) · [报告核验](../../../audit-evidence/20261208-secondhand-v289-backend-verified.log)
+- V289 `mvn -B -ntp -Pci verify -DskipTests` 退出 0。首次扫描报告新仓储注入的共享 `DSLContext`，已按同类仓储收录该类的 `EI_EXPOSE_REP2`，保留事务与连接管理。同一候选的库存、实体校区、专题、卖家条款、空库安装和迁移回滚六个 Docker 套件共 75 项，零失败、错误或跳过，Maven 退出 0。定向集成命令跳过模块 JaCoCo 门槛。隔离候选和工作树的 2,906 份业务及测试源码和迁移内容哈希一致。[静态检查与定向集成](../../../audit-evidence/20261208-secondhand-v289-final-backend.log)
+- V288 候选全量首次运行 812 项，唯一错误为隔离副本缺少 RabbitMQ 拓扑文件，Maven 退出 1。向同一快照补齐经哈希核对的文件，保留原失败报告，重跑事件测试 14/14，JaCoCo 覆盖率通过且 Maven 退出 0。逐类核对该快照的 169 份 IT 报告，825 项，零失败、错误或跳过。另有后续源码的 66 类分片，328 项，Maven 退出 0。[初次全量](../../../audit-evidence/20261208-secondhand-v288-full-integration.log) · [复测和覆盖率](../../../audit-evidence/20261208-secondhand-v288-integration-replay.log) · [逐类报告](../../../audit-evidence/20261208-secondhand-v288-surefire-gate.log) · [后续分片](../../../audit-evidence/20261208-secondhand-final-integration-shard.log)
+
+### V285 仓库验证
+
+- 隔离源码快照 `mvn -B -ntp -Pci verify` 退出 0，12 个模块通过。单元测试 5,263 项，0 失败、0 错误、0 跳过，11 个 Java 模块的 SpotBugs 均为 0 项。[后端原始日志](../../../audit-evidence/20261208-secondhand-v285-unit-ci.log)
+- `pnpm test --concurrency=1` 最终复跑通过 7/7 个任务，其中 Mini 3,164 项、PC 1,954 项、契约 303 项、api-core 57 项和 ui 51 项。首次全量测试有一个论坛菜单渲染用例失败，该用例单跑和全量复跑均通过，用例源码未改。`pnpm type-check --concurrency=1` 通过 9/9 个任务。小程序主包 2,089,663 字节，距 2 MiB 上限 7,489 字节。
+- 本轮重跑 V2 边界、契约、数据库目录、迁移链、台账基线、设置消费、时限、四语文案、低代码样式、管理端编辑器包体、指标和 CI 入口检查，退出码均为 0。台账完整性门禁只对基线已登记的标题层级有覆盖。
+- V285 集成在 V288 全量运行期间主动终止以释放本机资源。终止前有 76 份报告、395 项通过，尚缺反应堆汇总和覆盖率结论。终止后的外层退出码为无效读数。[中止日志](../../../audit-evidence/20261208-secondhand-v285-full-integration.log)
+
+### 后续验收
+
+- V286 由 PC 按学校设定结案时限，默认 168 小时，范围 1～1440 小时。新二手关联工单独立冻结首响与结案截止，PC 支持结案逾期筛选，小程序回执和工单历史展示期限。先在旧版真 HTTP 重现缺少结案期限，再在候选快照中验证新旧设置、重放、跨校隔离、逾期与结案过滤。客服集成 1/1、迁移演练 11/11，Maven 退出 0。定向测试跳过全模块覆盖率门槛。[旧版复现](../../../audit-evidence/20261208-secondhand-feedback-resolution-red.log) · [本地复验](../../../audit-evidence/20261208-secondhand-feedback-resolution-green.log)
+- 客服回复和结案在同一事务内保存工单、操作记录和给提交人的站内提醒。消息使用固定文案，打开后可到反馈页看详情。MySQL 与 Redis 的真 HTTP 专项通过，覆盖跨校拒绝、重复处置和提醒存储失败回滚。[站内提醒验证](../../../audit-evidence/20261208-secondhand-feedback-inbox.txt)
+- 值班查看工单、回复、人工接管、渠道投诉分派及补贴逐单核对的入口已补入使用手册。真实告警、轮值接收和业务签收由目标学校验收。[管理员手册](../../管理员使用手册.md#6-二手闲置) · [学生手册](../../用户使用手册.md#103-帮助与客服)
+- V288 学校级「允许私人改约」默认为允许。关闭后服务端拒绝发起或接受私人改约，原已确认预约、公共地点改约及拒绝/撤回仍可使用。迁移保留既有地点数组，显式关闭时 U288 拒绝丢弃配置。真 MySQL/Redis HTTP 3/3、PC 52/52、Mini 9/9，双端类型检查通过。[面交专项](../../../audit-evidence/20261208T122140Z-secondhand-private-rescheduling-v288.txt)
+- 客诉总览改为按已冻结的首响时限计数，旧待受理工单继续按 24 小时判断。反馈仓储和管理查询专项 33/33，零失败、错误和跳过。[仓储复验](../../../audit-evidence/20261208-secondhand-feedback-dashboard-verified.log)
+- V287 服务端在发起、接受、试算和下单各入口核对买家确认的商品修订。旧版小程序缺版本时返回 426，历史无版本的未完结报价在迁移中到期并释放。已成交与已取消记录保留。换设备可识别旧报价并要求看新资料重新出价，旧字段原文的逐项比较依赖页面仍留有原资料。真库回归 6/6，加入 426 后定向复验 1/1，后端定向 28/28、小程序两页 165/165。[议价专项](../../../audit-evidence/20261208T2026+0800-secondhand-offer-disclosure-version.txt)
+- V288 隔离快照 `mvn -B -ntp -Pci verify` 退出 0，测试 5,265 项，零失败、错误和跳过，12 个模块通过。该快照截取于客服分派完成前，最终候选使用后续合并结果。[后端日志](../../../audit-evidence/20261208-secondhand-v288-unit-ci.log)
+- 普通二手客服支持有审计的分派、接管和逾期升级。校内有效成员权限、首次响应与结案时限、工单版本、未结案状态由服务端核对。已有负责人时，其他客服先接管再回复或结案。MySQL/Redis 真 HTTP 1/1，覆盖跨校拒绝、版本竞争及审计；PC 专项 15/15。[客服分派](../../../audit-evidence/20261208-secondhand-feedback-assignment.txt)
+- 合并前端复跑 7/7 个测试任务通过，Mini 3,167 项、PC 1,956 项、契约 303 项、api-core 57 项和 ui 51 项。类型检查 9/9，主包 2,087,585 字节，距 2 MiB 上限 9,567 字节。正式发布仍须用拟上线的小程序版本完成真机回归。[前端日志](../../../audit-evidence/20261208-secondhand-frontend-final.log)
+- 本地 Prometheus、40 条规则与表达式夹具、Alertmanager 配置校验退出 0。生产依赖审计的前端门禁退出 0，报告有 2 项 moderate、0 项 high 或 critical。[观测门禁](../../../audit-evidence/20261208-secondhand-observability-gates.log) · [前端依赖审计](../../../audit-evidence/20261208-secondhand-npm-audit.json)
+- 客服逾期监控新增首次响应与结案两项计数。两者与 PC 筛选共用条件，不附带学校或用户标签。Compose 和 Kubernetes 配置经 Promtool 验证，多副本取最大值，逾期持续 5 分钟后进入现有告警路由。定向单测 24/24，MySQL/Redis 的 HTTP 队列与实际 Gauge 对照 1/1。目标端采集和接收仍待验证。[客服时限监控](../../../audit-evidence/20261208-secondhand-feedback-sla-monitoring.txt)
+- OWASP 依赖门禁首次遇 RetireJS 下载 TLS 重置。使用同一官方源由 curl 下载并记录 SHA-256，再将文件作为 RetireJS 输入，NVD 及其他分析保持启用，`mvn -B -ntp -Psecurity verify -DskipTests` 退出 0。报告仍列出两个低于配置阻断阈值的发现。[依赖扫描](../../../audit-evidence/20261208-secondhand-owasp-official-feed.log)
+- 最终工作树 closure 退出 1。契约、指标与本地隔离容器恢复通过。配置预检失败，目标告警接收、支付沙箱及产品验收依赖缺失。恢复通过范围为本机 MySQL、Redis 和 RabbitMQ。当前已有本地 Compose 实例回报 V221，版本与 V288 候选不同。[综合门禁](../../../audit-evidence/closure/2026-12-08T143538799Z/closure-summary.json)
+- 历史二手关联工单可以保持处理中并补发首响，回复及结案均有站内提醒。数据库读取使用学校与工单 ID 条件，跨校访问返回 404。历史工单保留创建时实际存在的期限。分派、接管和逾期升级的同键重试校验当前访问权限，再返回同事务内保存的原回执。真 MySQL/Redis 定向已验证历史首响、通知回滚、结案后重放和审计唯一。[历史客服](../../../audit-evidence/20261208T132236Z-secondhand-feedback-legacy-first-reply.txt) · [工单回执](../../../audit-evidence/20261208-secondhand-feedback-assignment-receipt.txt)
+- 客服与观测的后续修复合入后，隔离快照全量单测及 SpotBugs 通过，5,266 项，0 失败、0 错误、0 跳过。全量前端复跑通过 7/7，其中 Mini 3,170 项、PC 1,957 项、契约 303 项。类型检查 9/9，小程序主包 2,071,850 字节。论坛删帖测试使用契约的本人标志作为夹具，消除异步个人资料覆盖测试状态导致的间歇失败。[后端单元](../../../audit-evidence/20261208-secondhand-v288-complete-backend.log) · [前端复跑](../../../audit-evidence/20261208-secondhand-frontend-rerun.log) · [后端全量集成](../../../audit-evidence/20261208-secondhand-v288-full-integration.log)
+- 运营 04、06、08 的校区口径以可信学校租户为准。同一学校下缺少实体校区目录和商品归属，所以同校分区专题及成交报表尚未交付。公共面交点的校区文字仅代表预约地点。若试点要求同校分区，需要确认新商品是否必选校区、历史商品如何归档，以及报表采用首次上架或成交时的校区归属。
+- 完成专题开场限制。学生可在开场前查看摘要和订阅提醒，服务器到排期时刻才返回精选商品。PC 仍可模拟未来时刻预览。真 MySQL/Redis HTTP 4/4，Mini 5/5。最终前端复跑测试 7/7 个任务，Mini 3,171、PC 1,957、契约 303，类型检查 9/9。主包 2,071,124 字节。对照在跑的 V288 全量快照与工作树 2,911 份后端 Java、SQL、YAML 和 Maven 配置文件，仅有专题服务和对应 HTTP 测试两处变化，两者已按当前源码定向验收。[专题验收](../../../audit-evidence/20261208T135844Z-secondhand-campaign-launch-gate.txt) · [源码对照](../../../audit-evidence/20261208-secondhand-snapshot-source-diff.txt) · [前端日志](../../../audit-evidence/20261208-secondhand-final-frontend-verification.log)
+- 含专题修复的最终本地快照重新执行了全量单测及 SpotBugs，5,266 项通过，零失败、错误或跳过。三个 MySQL/Redis HTTP 测试类共 7 项通过，覆盖普通客服、历史工单、分派重放、响应和结案期限及专题排期。该定向集成命令跳过模块覆盖率门槛。前端根构建 3/3，退出 0。[最终候选日志](../../../audit-evidence/20261208-secondhand-final-candidate.log) · [前端构建](../../../audit-evidence/20261208-secondhand-root-build.log)
+- H5 生产构建退出 0。Chromium 390×844 以本地 HTTP 夹具验证匿名规则目录、摘要、点击标题进入富文本及从新标签页直达正文。首轮在已有标签页上将相同 hash 地址作为冷访问，断言超时；复测使用新标签页独立打开分享地址。[H5 构建](../../../audit-evidence/20261208-secondhand-h5-build.log) · [浏览器验证](../../../audit-evidence/20261208-secondhand-rules-h5-rerun.txt)
+- 扩展本地二手混合压测为 1,000 件合成商品、20 RPS 开环持续 10 秒。首轮准备 40 个已认证买家耗时超过管理员 access token 的 15 分钟有效期，流量尚未发出。测试夹具改用已有刷新 API，候选复跑 200/200，40 笔写入，0 丢弃、0 超时，P95 83.7ms、P99 110.6ms，库存、订单和占用守恒。同机单副本，HTTP 限流关闭。[失败记录](../../../audit-evidence/20261208-secondhand-final-capacity.log) · [复测结果](../../../audit-evidence/20261208-secondhand-final-capacity-rerun.log)
+- V288 全量运行先发现隔离副本缺 RabbitMQ 拓扑文件，事件测试在初始化报错。补齐对照过哈希的仓库拓扑文件，当前源码在本地真 RabbitMQ 的定向复测 14/14，0 失败、错误或跳过。全量运行继续收集其他报告，保留原初始化错误。[事件定向复测](../../../audit-evidence/20261208-secondhand-final-rabbit-e2e.log)
+
 ## 2026-12-07 订单图片保全闭环
 
 - V271/U271 新增本校订单图片保留策略，`retentionDays=0` 默认永久保留，1～3650 天只冻结到之后新建订单的 `image_release_after`，修改设置不追溯改变既有订单。订单创建事务将当前策略写入图片快照。
@@ -1464,3 +1563,11 @@ Task 0 已新增[需求追踪与缺口登记](../specs/2026-11-30-campus-secondh
 - PC 策略弹窗只在当前学校、渠道或商户作用域读取成功后允许保存。失败或切换作用域时禁止提交旧配置。弹窗使用标准表单宽度，关闭后把键盘焦点归还给打开按钮。投诉页 8/8、Admin 类型检查及 `pnpm test --concurrency=1` 7/7 任务通过，包含 Admin 1,953 项及 Mini 3,163 项。
 - 修复后 `mvn -B -ntp test` 全模块共 5,259 项，0 失败、0 错误、0 跳过。`mvn -B -ntp -Pci verify -DskipTests` 通过，SpotBugs 无发现项。整套 820 项 Docker 集成的结果对应本次修复前的源码，修复后的 Docker 证据为上述 3 项定向回归。[静态验证](../../../audit-evidence/20261208-v284-spotbugs.log)
 - 策略 PUT 要求 `Idempotency-Key`，策略更新的重复提交由版本校验拒绝。实测使用旧版本再次提交返回 409，审计只追加一次。此处更正先前将策略更新描述为幂等回执的口径。
+
+## 2026-12-08 V285 客服工单与附件回收复验
+
+- PC 支持按学校配置二手客服首次响应时限，范围 1–720 小时，默认 24 小时。新工单冻结截止时间，小程序回执和待回复工单可查看，PC 可筛选已过期且尚未回复、未关闭的工单。修改配置仅影响新工单。MySQL/Redis HTTP 1/1、后端专项 170/170、PC 65/65、Mini 15/15。历史没有截止字段的工单保持可读。[客服时限验收](../../../audit-evidence/20261208-secondhand-feedback-response-sla-v285.txt)
+- 支付发起失败、宿主支付未完成及退款操作失败提示提供订单普通客服入口。商品咨询在打开普通客服前通过服务端重新读取会话权限，只带商品标识和骚扰分类。消息举报仍有独立操作。Mini 定向 213/213、类型检查和 weapp 包体检查通过。[客服入口验收](../../../audit-evidence/20261208-secondhand-feedback-entry-points.txt)
+- PC 订单详情展示专题实耗、卖家累计拨付、累计退款冲回、待补与已补，沿用订单学校范围和查看权限。MySQL 复式账本 1/1、Web 31/31、PC 57/57，验证跨校隔离、收入到账后补回与重试不重复写入。[补贴逐单核对](../../../audit-evidence/20261208T1850+0800-secondhand-order-subsidy-reconciliation.txt)
+- IM 附件任务遇到媒体退休校验拒绝时延期，遇到已清除对象时确认任务。单测 59/59。真 MySQL 8.4 与 MinIO 联合验证两个消息共用的合成附件在最后一条引用解除前保留，解除后删除媒体行和存储对象，延迟任务重放只确认一次。历史附件可能被导航和装修复用且无可靠来源登记，自动物理处置仍待核验目标数据中的共享引用和保全范围。当前私信发送接口仅存储文字和已有卡片类型。[存储专项 1/1](../../../audit-evidence/secondhand-im-attachment-storage-20261208T110653Z.txt)
+- Git 基线可读，工作树 V/U 285/285、HEAD V/U 284/284、台账基线门禁通过。V284 后续运行在 V285 集成候选就绪后主动停止，其阶段报告不计入通过。V285 后续结果见最新一轮集成日志。真实资金闭环及目标环境仍沿用既定发布边界。[集成日志](../../../audit-evidence/20261208-secondhand-v285-full-integration.log)

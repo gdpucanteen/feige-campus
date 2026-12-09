@@ -1,0 +1,28 @@
+校园二手专题本地验收，2026-12-05 09:44 Asia/Shanghai
+
+范围与行为
+
+- PC 二手闲置设置按当前学校维护专题名称、编码、启用开关、展示位、带偏移量的起止时间、类目、付费或赠品条件和精选顺序。保存走现有版本检查及操作审计。存量行省略 campaigns 时视为尚未配置，旧请求省略此字段时保留已保存专题。
+- 两个展示位分别用于二手市场发现页和低代码导航。低代码发布校验允许 campaignKey。学生无参数时打开正在展出的专题目录，旧专题链接返回市场。
+- 展出区间包含起点、排除终点。请求时读取服务端时间，避免后台重复任务形成多条展出事实。学生商品查询复用同学校、在售、非匿名、未下架和可售库存的批量读口，按配置顺序输出。PC 预览只模拟排期，库存与商品是否符合入选条件仍按当前事实。
+- PC 支持分页搜索和选品，复用学校市场读口及其权限。已有精选 ID 支持调整顺序和移除，预览会标示当前条件下被过滤的精选。专题操作只涉及展示设置。
+
+隔离后端候选 `C:\Users\Admin\AppData\Local\Temp\feige-campaign-0382598b`
+
+`mvn -B -ntp -pl feige-web,feige-infrastructure -am -Dtest=SecondhandCampaignScheduleTest,V2AdminSecondhandEndpointsTest,JooqSecondhandGlobalSettingRepositoryTest -Dsurefire.failIfNoSpecifiedTests=false test`
+
+- 规则 3、设置仓储 11、管理端点 44。58 项全部通过，失败 0、错误 0、跳过 0，BUILD SUCCESS。日志 campaign-unit-final.log。
+- 排期单测覆盖跨午夜、相邻窗口、同位重叠、不同位置同时展示、相同键、重复精选和给定顺序。
+
+`mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=SecondhandCampaignScheduleTest,V2AdminSecondhandSettingsControllerTest,JooqSecondhandGlobalSettingRepositoryTest,V2SecondhandCampaignIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test`
+
+- `integration` 配置执行 V2SecondhandCampaignIT，MySQL 8.4 与 Redis 7.4 容器中通过 1 项，失败 0、错误 0、跳过 0，BUILD SUCCESS。日志 campaign-focused.log。定向轮显式跳过模块覆盖率门槛。
+- 真 HTTP 验证 PC 保存并回读学校配置、学生无法预览草稿、同校可读及异校 404、有效期和精选顺序、排除异校及不匹配类目、模拟历史时点、冲突草稿不写库、真实订单预占最后库存后退出专题、既有客户端保存不覆盖专题、旧配置版本拒绝、撤展后的商品与订单继续可读。
+
+前端和静态门禁
+
+- `pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/settings.spec.ts src/v2/views/page-editor-v3/registry-labels.spec.ts src/v2/views/page-editor-v3/registry-descs.spec.ts`，48 项通过。专题设置测试覆盖精选调序、预览排除提示、过滤已售罄候选、选品并保存。
+- `pnpm --filter @feige/mini-program exec vitest run src/v2/pages-trade/secondhand-campaign/index.spec.ts src/v2/lowcode/route-entry-matrix.spec.ts src/config-build-manifest.spec.ts src/v2/pages-trade/secondhand-order/index.spec.ts`，155 项通过。专题页定向覆盖排序、普通商品跳转、过期旧链接回市场和切校后丢弃旧请求。
+- `pnpm --filter @feige/api-contract exec vitest run tests/route-registry.spec.ts tests/route-registry-java-parity.spec.ts`，22 项通过。
+- `node scripts/v2/check-i18n-keys.mjs` 通过，2,890 个字面量键四语均可解析。`node scripts/v2/check-contract-sync.mjs` 通过，未登记差异 0。
+- 专题按当前认证学校展示。二手商品缺少同一学校下物理校区的权威归属，无法按物理校区投放。目标环境、微信真机和目标并发容量须以相应环境的验收为准。

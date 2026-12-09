@@ -159,6 +159,8 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             new Rule("POST", "/api/v2/admin/secondhand/settings/channel-fee-preview", "secondhand.settings"),
             new Rule("POST", "/api/v2/admin/secondhand/campaigns/preview", "secondhand.settings"),
             new Rule(null, "/api/v2/admin/secondhand/meeting-places", "secondhand.settings"),
+            new Rule("GET", "/api/v2/admin/secondhand/campuses", "secondhand.settings", "overview.read"),
+            new Rule("PUT", "/api/v2/admin/secondhand/campuses", "secondhand.settings"),
         // V173 售后冻结天数：与全局设置共用一枚权限，运营自己配
         new Rule(null, "/api/v2/admin/secondhand/payout-hold", "secondhand.settings"),
         new Rule(null, "/api/v2/admin/secondhand/order-image-retention/settings", "secondhand.settings"),
@@ -202,6 +204,7 @@ public final class AdminPermissionInterceptor implements HandlerInterceptor {
             // 提现队列与裁决（V77）：资金面单列，财务运营/校级/平台按目录授权
             new Rule(null, "/api/v2/admin/withdrawals**", "finance.withdrawals"),
             // 资金流水（本校全账本分录，只读）：与提现同组不同权，按租户读当前校区账
+            new Rule("PUT", "/api/v2/admin/funds/merchant-statements/*/policy", "finance.statement.manage"),
             new Rule(null, "/api/v2/admin/funds/**", "finance.ledger"),
 
             // ---- 小程序运营（drafts/revisions 是装修面，发布面单列）

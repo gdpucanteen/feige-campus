@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.feige.v2.commerce.application.SecondhandCampusService;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.anon.AnonymousPersona;
 import com.feige.v2.kernel.anon.AnonymousPersonaCatalog;
@@ -60,12 +61,15 @@ public class V2AdminReadController {
     private final AdminQueryService adminQueries;
     private final AdminAuditService adminAudit;
     private final com.feige.v2.content.port.AuthorQueryPort authorQuery;
+    private final SecondhandCampusService campuses;
 
     public V2AdminReadController(AdminQueryService adminQueries, AdminAuditService adminAudit,
-                                 com.feige.v2.content.port.AuthorQueryPort authorQuery) {
+                                 com.feige.v2.content.port.AuthorQueryPort authorQuery,
+                                 SecondhandCampusService campuses) {
         this.adminQueries = adminQueries;
         this.adminAudit = adminAudit;
         this.authorQuery = authorQuery;
+        this.campuses = campuses;
     }
 
     // ------------------------------------------------------------------ 队列列表
@@ -357,8 +361,15 @@ public class V2AdminReadController {
     public FeedbackListView feedback(@RequestParam(required = false) String cursor,
                                      @RequestParam(defaultValue = "20") int limit,
                                      @RequestParam(required = false) String state,
+                                     @RequestParam(defaultValue = "false") boolean responseOverdueOnly,
+                                     @RequestParam(defaultValue = "false") boolean resolutionOverdueOnly,
                                      HttpServletRequest request) {
-        return feedbacksView("feedback", cursor, limit, state, request);
+        Instant now = Instant.now();
+        var filter = new AdminFilter(state, null, null, null, null, null, null,
+                responseOverdueOnly ? now : null, resolutionOverdueOnly ? now : null);
+        CursorPage<AdminRow> page = page("feedback", cursor, limit, filter, request);
+        return new FeedbackListView(page.items().stream().map(this::feedbackView).toList(),
+                page.nextCursor(), page.hasMore());
     }
 
     /**
@@ -381,7 +392,8 @@ public class V2AdminReadController {
         return new AdminFilter(AdminStateVocabulary.requireState(subjectType, filter.state()),
                 requireKeyword(filter.keyword()),
                 AdminStateVocabulary.requireBizType(filter.bizType()), filter.reviewOnly(),
-                filter.verification(), filter.authorId(), filter.freeGift());
+                filter.verification(), filter.authorId(), filter.freeGift(), filter.feedbackOverdueAt(),
+                filter.resolutionOverdueAt());
     }
 
     /** 契约给 keyword 定了 maxLength: 64；Spring 不校验查询参数长度，所以在这里收口成 400。 */
@@ -568,14 +580,8 @@ public class V2AdminReadController {
     }
 
     public record FeedbackView(String id, String tenantId, String category, String state, String outcome,
-                               Instant createdAt, String submitterUserId) {
-    }
-
-    private FeedbackListView feedbacksView(String subjectType, String cursor, int limit,
-                                           String state, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, new AdminFilter(state), request);
-        return new FeedbackListView(page.items().stream().map(this::feedbackView).toList(),
-                page.nextCursor(), page.hasMore());
+                               Instant createdAt, String submitterUserId, String repliedAt,
+                               String responseDeadline, String resolutionDeadline) {
     }
 
     private FeedbackView feedbackView(AdminRow row) {
@@ -585,7 +591,8 @@ public class V2AdminReadController {
                 AdminStateVocabulary.emitOrOmit("Feedback.category", field(row, "category")),
                 AdminStateVocabulary.requireEmitted("Feedback.state", row.state(), row.recordId()),
                 AdminStateVocabulary.emitOrOmit("Feedback.outcome", field(row, "outcome")),
-                row.createdAt(), field(row, "submitterUserId"));
+                row.createdAt(), field(row, "submitterUserId"), field(row, "repliedAt"),
+                field(row, "responseDeadline"), field(row, "resolutionDeadline"));
     }
 
     // ------------------------------------------------------------------ 字段表访问
@@ -685,6 +692,7 @@ public class V2AdminReadController {
                                            @RequestParam(required = false) Instant to,
                                            @RequestParam(defaultValue = "false") boolean includeSecondhandEfficiency,
                                            @RequestParam(defaultValue = "false") boolean includeSecondhandCompletions,
+                                           @RequestParam(required = false) String campusId,
                                            @RequestParam(required = false) String secondhandCategory,
                                            @RequestParam(required = false)
                                            com.feige.v2.commerce.domain.trade.SecondhandListing.TradeMode secondhandTradeMode,
@@ -700,6 +708,13 @@ public class V2AdminReadController {
         if (!includeSecondhandEfficiency && (category != null || secondhandTradeMode != null)) {
             throw ErrorCode.VALIDATION_FAILED.of("二手筛选要求 includeSecondhandEfficiency=true");
         }
+        if (campusId != null && (!includeSecondhandEfficiency && !includeSecondhandCompletions
+                || !PublicId.isValid(campusId))) {
+            throw ErrorCode.VALIDATION_FAILED.of("campusId 必须为合法校区 ID，且需启用二手统计");
+        }
+        PublicId campus = campusId == null ? null : PublicId.parse(campusId);
+        if (campus != null) campuses.requireKnown(actor.tenantId(), campus);
+        String campusValue = campus == null ? null : campus.value();
         Instant resolvedTo = to != null ? to : Instant.now();
         Instant resolvedFrom;
         int effectiveRangeDays;
@@ -743,18 +758,19 @@ public class V2AdminReadController {
         SecondhandEfficiencyView efficiency = null;
         if (includeSecondhandEfficiency && resolvedFrom.isBefore(asOf)) {
             String tradeMode = secondhandTradeMode == null ? null : secondhandTradeMode.name();
-            var filter = new AdminReadGateway.SecondhandEfficiencyFilter(category, tradeMode);
+            var filter = new AdminReadGateway.SecondhandEfficiencyFilter(category, tradeMode, campus);
             var measurement = adminQueries.secondhandEfficiencyWithinTenant(actor, resolvedFrom, asOf, filter);
             efficiency = new SecondhandEfficiencyView(2, asOf, measurement.matureListingCount(),
                     measurement.immatureListingCount(), measurement.soldWithinSevenDaysCount(),
                     measurement.completedListingCount(), measurement.medianCompletionSeconds(),
                     measurement.fullyRefundedOrderCount(), category,
-                    AdminStateVocabulary.emitOrOmit("AdminSecondhandEfficiency.tradeMode", tradeMode));
+                    AdminStateVocabulary.emitOrOmit("AdminSecondhandEfficiency.tradeMode", tradeMode), campusValue);
         }
         SecondhandCompletionView completions = null;
         if (includeSecondhandCompletions && resolvedFrom.isBefore(asOf)) {
-            var groups = adminQueries.secondhandCompletionGroupsWithinTenant(actor, resolvedFrom, asOf);
-            completions = new SecondhandCompletionView(asOf, groups.stream()
+            var groups = campus == null ? adminQueries.secondhandCompletionGroupsWithinTenant(actor, resolvedFrom, asOf)
+                    : adminQueries.secondhandCompletionGroupsWithinTenant(actor, resolvedFrom, asOf, campus);
+            completions = new SecondhandCompletionView(asOf, campusValue, groups.stream()
                     .map(group -> new SecondhandCompletionGroupView(
                             AdminStateVocabulary.requireEmitted("AdminSecondhandCompletionGroup.deliveryMode",
                                     group.deliveryMode()),
@@ -943,7 +959,7 @@ public class V2AdminReadController {
                                     SecondhandCompletionView secondhandCompletions) {
     }
 
-    public record SecondhandCompletionView(Instant asOf, List<SecondhandCompletionGroupView> groups) {
+    public record SecondhandCompletionView(Instant asOf, String campusId, List<SecondhandCompletionGroupView> groups) {
     }
 
     public record SecondhandCompletionGroupView(String deliveryMode, String paymentChannel, long paidOrderCount,
@@ -953,7 +969,8 @@ public class V2AdminReadController {
     public record SecondhandEfficiencyView(int version, Instant asOf, long matureListingCount,
                                            long immatureListingCount, long soldWithinSevenDaysCount,
                                            long completedListingCount, Long medianCompletionSeconds,
-                                           long fullyRefundedOrderCount, String category, String tradeMode) {
+                                           long fullyRefundedOrderCount, String category, String tradeMode,
+                                           String campusId) {
     }
 
     /**
@@ -974,7 +991,7 @@ public class V2AdminReadController {
     /**
      * 待办队列的存量计数（存量口径不看时间窗）。
      * pendingContentCount 与 overdueContentCount 是包含关系（超时 ⊆ 待审核）；
-     * staleFeedbackCount ⊆ openFeedbackCount（未结工单中超过 24h 未回复的那一批）。
+     * staleFeedbackCount ⊆ openFeedbackCount（未结工单中首次响应逾期的子集）。
      */
     public record QueuesView(long pendingContentCount, long overdueContentCount, long pendingReportCount,
                              long pendingVerificationCount, long pendingSecondhandReviewCount,

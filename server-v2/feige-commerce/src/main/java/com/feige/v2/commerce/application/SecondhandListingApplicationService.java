@@ -88,6 +88,8 @@ public class SecondhandListingApplicationService {
 
     private SecondhandOfferRepository offers;
     private SecondhandHomeFeed homeFeed;
+    private SecondhandCampusService campuses;
+    private com.feige.v2.kernel.pagination.CursorCodec browseCursors;
     private com.feige.v2.commerce.port.SecondhandListingReviewRepository listingReviews;
 
     public void setListingReviews(
@@ -134,7 +136,12 @@ public class SecondhandListingApplicationService {
     }
 
     public void setHomeCursor(com.feige.v2.kernel.pagination.CursorCodec cursors) {
+        browseCursors = cursors;
         homeFeed = new SecondhandHomeFeed(listings, Objects.requireNonNull(cursors, "cursors"));
+    }
+
+    public void setCampuses(SecondhandCampusService campuses) {
+        this.campuses = Objects.requireNonNull(campuses);
     }
 
     public void setExpiryRelistCategoryEnabled(java.util.function.Predicate<String> categoryEnabled) {
@@ -241,13 +248,25 @@ public class SecondhandListingApplicationService {
                                  boolean anonymous, String tradeLocation, Long originalPriceMinor,
                                  SecondhandListing.TradeMode tradeMode, Integer weightGrams, Integer stockQuantity,
                                  DisclosureSubmission disclosure,
-                                 com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation terms) {
+                                 com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation terms,
+                                 PublicId campusId) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
             if (stockQuantity == null) {
                 stockQuantity = DEFAULT_STOCK_QUANTITY;
             }
+        }
+
+        public PublishListing(long tenantId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
+                List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy, boolean anonymous,
+                String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode,
+                Integer weightGrams, Integer stockQuantity, DisclosureSubmission disclosure,
+                com.feige.v2.commerce.port.SecondhandSellerTermsPort.Confirmation terms) {
+            this(tenantId, title, description, conditionLevel, price, category, mediaIds, contactPolicy,
+                    anonymous, tradeLocation, originalPriceMinor, tradeMode, weightGrams, stockQuantity,
+                    disclosure, terms, null);
         }
 
         public PublishListing(long tenantId, String title, String description,
@@ -338,7 +357,19 @@ public class SecondhandListingApplicationService {
                                 SecondhandListing.ContactPolicy contactPolicy, Boolean anonymous,
                                 String tradeLocation, Long originalPriceMinor,
                                 SecondhandListing.TradeMode tradeMode, Integer weightGrams, Boolean clearOriginalPrice,
-                                StockAdjustment stockAdjustment, DisclosureSubmission disclosure) {
+                                StockAdjustment stockAdjustment, DisclosureSubmission disclosure,
+                                PublicId campusId, Boolean clearCampus) {
+
+        public UpdateListing(long tenantId, PublicId listingId, String title, String description,
+                SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor, String currency,
+                String category, List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
+                Boolean anonymous, String tradeLocation, Long originalPriceMinor, SecondhandListing.TradeMode tradeMode,
+                Integer weightGrams, Boolean clearOriginalPrice, StockAdjustment stockAdjustment,
+                DisclosureSubmission disclosure) {
+            this(tenantId, listingId, title, description, conditionLevel, priceAmountMinor, currency, category,
+                    mediaIds, contactPolicy, anonymous, tradeLocation, originalPriceMinor, tradeMode, weightGrams,
+                    clearOriginalPrice, stockAdjustment, disclosure, null, null);
+        }
 
         public UpdateListing(long tenantId, PublicId listingId, String title, String description,
                 SecondhandListing.ConditionLevel conditionLevel, Long priceAmountMinor, String currency,
@@ -518,13 +549,14 @@ public class SecondhandListingApplicationService {
         boolean reviewRequired = global.moderation().reviewEnabled();
         requirePublishBounds(global.operational().publishBounds(), command.price(),
                 command.originalPriceMinor(), command.mediaIds().size(), command.weightGramsOrZero());
+        if (command.campusId() != null) requireCampusService().requireEnabled(actor.tenantId(), command.campusId());
         SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(listingId,
                 command.tenantId(), actor.actorId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
                 command.contactPolicy(), command.anonymous(), reviewRequired, now, command.tradeLocation(),
                 command.originalPriceMinor() == null ? null
                         : Money.ofMinor(command.originalPriceMinor(), Money.CNY),
-                command.tradeMode(), command.weightGramsOrZero()), disclosure);
+                command.tradeMode(), command.weightGramsOrZero(), command.campusId()), disclosure);
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
@@ -580,6 +612,7 @@ public class SecondhandListingApplicationService {
             originalFields[originalFields.length - 1] = command.stockQuantityOrDefault();
         }
         String base = RequestFingerprint.of(originalFields);
+        if (command.campusId() != null) base = RequestFingerprint.of(base, "campus", command.campusId());
         return termsFingerprint(command.disclosure() == null ? base : RequestFingerprint.of(base, command.disclosure()),
                 command.terms());
     }
@@ -971,6 +1004,9 @@ public class SecondhandListingApplicationService {
                     "历史匿名商品不能直接编辑，请下架后以平台账号重新发布");
             requireAction(actor, current.listingId(),
                     com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_EDIT);
+            if (command.campusId() != null && !command.campusId().equals(current.campusId())) {
+                requireCampusService().requireEnabled(actor.tenantId(), command.campusId());
+            }
             var stock = command.stockAdjustment();
             if (stock != null) {
                 Invariant.check(stock.listingVersion() == current.version(), ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
@@ -1085,7 +1121,8 @@ public class SecondhandListingApplicationService {
         SecondhandListing.EditSpec spec = new SecondhandListing.EditSpec(command.title(), command.description(),
                 command.conditionLevel(), price, command.category(), command.mediaIds(), command.contactPolicy(),
                 command.anonymous(), nextState, command.tradeLocation(), originalPrice, command.tradeMode(),
-                command.weightGrams(), Boolean.TRUE.equals(command.clearOriginalPrice()));
+                command.weightGrams(), Boolean.TRUE.equals(command.clearOriginalPrice()), command.campusId(),
+                Boolean.TRUE.equals(command.clearCampus()));
         Invariant.check(command.stockAdjustment() != null || command.disclosure() != null || !spec.changesNothing(),
                 ErrorCode.VALIDATION_FAILED,
                 "编辑商品至少携带一个待修改字段");
@@ -1121,7 +1158,38 @@ public class SecondhandListingApplicationService {
         requireAction(actor, null, filter.keyword() == null || filter.keyword().isBlank()
                 ? com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE
                 : com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_SEARCH);
-        return listings.findPageByTenantForBrowse(actor.tenantId(), filter, page.cursor(), page.limit());
+        if (filter.campusId() == null) {
+            return listings.findPageByTenantForBrowse(actor.tenantId(), filter, page.cursor(), page.limit());
+        }
+        requireCampusService().requireKnown(actor.tenantId(), filter.campusId());
+        String scope = RequestFingerprint.of("secondhand-campus-browse", actor.tenantId(), filter.campusId(),
+                filter.keyword(), filter.category(), filter.conditionLevel(), filter.minPriceMinor(),
+                filter.maxPriceMinor(), filter.sort()) + "|";
+        Instant now = time.now();
+        String anchor = page.cursor() == null ? null : decodeCampusBrowseCursor(page.cursor(), scope, now);
+        var result = listings.findPageByTenantForBrowse(actor.tenantId(), filter, anchor, page.limit());
+        String next = result.nextCursor();
+        return new CursorPage<>(result.items(), next == null ? null : browseCursors.encode(scope + next, now),
+                result.hasMore());
+    }
+
+    public SecondhandCampusService.Directory campusDirectory(ActiveTenant actor) {
+        requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE);
+        return requireCampusService().directory(actor.tenantId(), true);
+    }
+
+    private SecondhandCampusService requireCampusService() {
+        return Invariant.requireNonNull(campuses, ErrorCode.CAPABILITY_NOT_CONFIGURED, "二手校区目录未配置");
+    }
+
+    private String decodeCampusBrowseCursor(String cursor, String scope, Instant now) {
+        try {
+            String decoded = browseCursors.decode(cursor, now);
+            Invariant.check(decoded.startsWith(scope), ErrorCode.VALIDATION_FAILED, "请使用当前筛选条件的游标");
+            return decoded.substring(scope.length());
+        } catch (IllegalArgumentException | IllegalStateException malformed) {
+            throw ErrorCode.VALIDATION_FAILED.of("校区筛选游标已失效，请重新加载", malformed);
+        }
     }
 
     public record HomePage(CursorPage<SecondhandListing> page, java.util.Map<PublicId, String> badges) {
@@ -1146,17 +1214,21 @@ public class SecondhandListingApplicationService {
     public List<Campaign> activeCampaigns(ActiveTenant actor) {
         Objects.requireNonNull(actor, "actor");
         requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE);
-        return policy.settings(actor.tenantId()).campaignSchedule().activeAt(time.now());
+        return visibleCampaigns(actor.tenantId(), policy.settings(actor.tenantId()).campaignSchedule().activeAt(time.now()));
     }
 
     /** Enabled campaigns that have not ended, including windows students may subscribe to before launch. */
     public List<Campaign> subscribableCampaigns(ActiveTenant actor) {
+        return subscribableCampaigns(actor, time.now());
+    }
+
+    private List<Campaign> subscribableCampaigns(ActiveTenant actor, Instant now) {
         Objects.requireNonNull(actor, "actor");
         requireAction(actor, null, com.feige.v2.contracts.access.BusinessAction.SECONDHAND_LISTING_BROWSE);
-        Instant now = time.now();
-        return policy.settings(actor.tenantId()).campaignSchedule().campaigns().stream()
+        var candidates = policy.settings(actor.tenantId()).campaignSchedule().campaigns().stream()
                 .filter(campaign -> campaign.enabled() && now.isBefore(campaign.endsAt()))
                 .sorted(java.util.Comparator.comparing(Campaign::startsAt).thenComparing(Campaign::key)).toList();
+        return visibleCampaigns(actor.tenantId(), candidates);
     }
 
     public record CampaignPage(Campaign campaign, List<SecondhandListing> items) {
@@ -1172,17 +1244,33 @@ public class SecondhandListingApplicationService {
     }
 
     public CampaignPage browseSubscribableCampaign(ActiveTenant actor, String key) {
-        Campaign campaign = subscribableCampaigns(actor).stream().filter(item -> item.key().equals(key)).findFirst()
+        Instant now = time.now();
+        Campaign campaign = subscribableCampaigns(actor, now).stream().filter(item -> item.key().equals(key)).findFirst()
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("该校园专题当前不可查看"));
+        if (now.isBefore(campaign.startsAt())) return new CampaignPage(campaign, List.of());
         return campaignPage(actor.tenantId(), campaign);
     }
 
     public List<CampaignPage> previewCampaigns(ActiveTenant operator, SecondhandCampaignSchedule draft, Instant at) {
-        return draft.activeAt(at).stream().map(campaign -> campaignPage(operator.tenantId(), campaign)).toList();
+        long tenantId = operator.tenantId();
+        draft.campaigns().stream().map(Campaign::campusId).filter(Objects::nonNull).distinct()
+                .forEach(id -> requireCampusService().requireKnown(tenantId, id));
+        return visibleCampaigns(tenantId, draft.activeAt(at)).stream()
+                .map(campaign -> campaignPage(tenantId, campaign)).toList();
+    }
+
+    private List<Campaign> visibleCampaigns(long tenantId, List<Campaign> candidates) {
+        if (candidates.stream().allMatch(campaign -> campaign.campusId() == null)) return candidates;
+        var enabledIds = requireCampusService().directory(tenantId, true).campuses().stream()
+                .map(SecondhandCampusService.Campus::id).collect(java.util.stream.Collectors.toSet());
+        return candidates.stream()
+                .filter(campaign -> campaign.campusId() == null || enabledIds.contains(campaign.campusId()))
+                .toList();
     }
 
     private CampaignPage campaignPage(long tenantId, Campaign campaign) {
         var items = listings.homeListings(tenantId, campaign.listingIds()).stream()
+                .filter(listing -> campaign.acceptsCampus(listing.campusId()))
                 .filter(listing -> campaign.acceptsKind(listing.price().minor() == 0))
                 .filter(listing -> matchesCampaignCategory(campaign, listing.category()))
                 .toList();

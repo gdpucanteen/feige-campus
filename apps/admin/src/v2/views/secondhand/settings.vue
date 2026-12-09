@@ -24,6 +24,7 @@
         <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
       <template v-else>
+        <CampusDirectorySettings @change="campusOptions = $event" />
         <h4>{{ t('admin.v2.secondhandSettings.quotaTitle') }}</h4>
         <el-form label-width="208px">
           <el-form-item :label="t('admin.v2.secondhandSettings.labelFreeQuota')">
@@ -221,8 +222,8 @@
                   :title="t('admin.v2.secondhandCampaigns.platformRevenueAvailableMinor', {
                     amount: confirmedPlatformRevenueAvailableMinor,
                   })" />
-        <CampusCampaignSettings v-model="form.campaigns" :categories="saleCategories" :disabled="busy"
-                                :budget-summaries="campaignSubsidyBudgets" />
+        <CampusCampaignSettings v-model="form.campaigns" :categories="saleCategories" :campuses="campusOptions" :disabled="busy"
+                                :budget-summaries="campaignSubsidyBudgets" :fee-policy="form.feePolicy" />
 
         <h4>{{ t('admin.v2.secondhandSettings.reviewTitle') }}</h4>
         <el-form label-width="208px">
@@ -298,6 +299,13 @@
             <el-form-item :label="t('admin.v2.secondhandSettings.photoReviewSample')">
               <el-input-number v-model="entry.rule.sampleLimit" :min="1" :max="100" :precision="0" />
             </el-form-item>
+            <el-form-item :label="t('admin.v2.secondhandSettings.photoReviewMinMatches')">
+              <el-input-number v-model="entry.rule.minimumMatches" :min="1" :max="entry.rule.sampleLimit" :precision="0" />
+            </el-form-item>
+            <el-form-item :label="t('admin.v2.secondhandSettings.photoReviewBundleExclusions')">
+              <el-select v-model="entry.rule.bundleExclusionPhrases" multiple filterable allow-create
+                         default-first-option :multiple-limit="10" />
+            </el-form-item>
           </fieldset>
         </el-form>
 
@@ -350,6 +358,12 @@
           <el-form-item :label="t('admin.v2.secondhandSettings.labelPriceMin')">
             <el-input-number v-model="form.operational.publishBounds.priceMinAmountMinor" :min="0" />
           </el-form-item>
+          <el-form-item :label="t('admin.v2.secondhandSettings.supportResponseHours')">
+            <el-input-number v-model="form.operational.supportResponseHours" :min="1" :max="720" :precision="0" />
+          </el-form-item>
+          <el-form-item :label="t('admin.v2.secondhandSettings.supportResolutionHours')">
+            <el-input-number v-model="form.operational.supportResolutionHours" :min="1" :max="1440" :precision="0" />
+          </el-form-item>
           <el-form-item :label="t('admin.v2.secondhandSettings.labelPriceMax')">
             <el-input-number v-model="form.operational.publishBounds.priceMaxAmountMinor" :min="0" clearable />
           </el-form-item>
@@ -394,6 +408,20 @@
             <el-switch v-model="form.operational.priceDropNoticeEnabled" />
             <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhandSettings.priceDropNoticeHint') }}</span>
           </el-form-item>
+          <el-form-item :label="t('admin.v2.secondhandSettings.marketingQuietHours')" data-test="marketing-quiet-hours">
+            <el-switch v-model="form.operational.marketingQuietHours.enabled" />
+            <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhandSettings.marketingQuietHoursHint') }}</span>
+          </el-form-item>
+          <template v-if="form.operational.marketingQuietHours.enabled">
+            <el-form-item :label="t('admin.v2.secondhandSettings.marketingQuietHoursStart')">
+              <el-time-picker v-model="form.operational.marketingQuietHours.startsAt" format="HH:mm"
+                              value-format="HH:mm" :clearable="false" />
+            </el-form-item>
+            <el-form-item :label="t('admin.v2.secondhandSettings.marketingQuietHoursEnd')">
+              <el-time-picker v-model="form.operational.marketingQuietHours.endsAt" format="HH:mm"
+                              value-format="HH:mm" :clearable="false" />
+            </el-form-item>
+          </template>
         </el-form>
         <h4>{{ t('admin.v2.secondhandSettings.freeGiftPolicyTitle') }}</h4>
         <el-form label-width="208px" data-test="free-gift-policy-settings">
@@ -425,7 +453,7 @@
               <span class="v2-sh-settings__hint">{{ t('admin.v2.secondhandSettings.handoffHint') }}</span>
             </el-form-item>
           </el-form>
-          <MeetingPlaceSettings />
+          <MeetingPlaceSettings :campuses="campusOptions" />
         </section>
         <section data-test="home-display-settings">
           <h4>{{ t('admin.v2.secondhandSettings.homeDisplayTitle') }}</h4>
@@ -893,13 +921,16 @@ import type {
 } from '@/v2/api/admin'
 import { presentError } from '@/v2/views/shared/errors'
 import type { SecondhandCampaignConfig, SecondhandCampaignSubsidyBudgetSummary } from '@/v2/api/secondhandCampaigns'
+import type { SecondhandCampus } from '@/v2/api/secondhandCampuses'
 import CampusCampaignSettings from './CampusCampaignSettings.vue'
+import CampusDirectorySettings from './CampusDirectorySettings.vue'
 import MeetingPlaceSettings from './MeetingPlaceSettings.vue'
 import { V2ApiError } from '@/v2/api/client'
 import { formatMoneyMinor, listJoin } from '../shared/format'
 import ErrandPricingCard from './ErrandPricingCard.vue'
 
 const { t } = useI18n()
+const campusOptions = ref<SecondhandCampus[]>([])
 
 /** 统一错误文案：信封 message 优先，兜底按错误类别。 */
 function errorTextOf(cause: unknown, fallback: string): string {
@@ -1039,7 +1070,9 @@ type SaleCategory = NonNullable<SaleReminder['categories']>[number]
 type SearchAliases = NonNullable<SecondhandGlobalSettings['operational']['searchAliases']>
 type PhotoReviewPolicy = SecondhandGlobalSettings['moderation']['photoReview']
 type LowPriceReviewPolicy = NonNullable<SecondhandGlobalSettings['moderation']['lowPriceReview']>
-const DEFAULT_PHOTO_REVIEW_RULE: PhotoReviewPolicy['defaults'] = { enabled: true, windowHours: 24, sampleLimit: 100 }
+const DEFAULT_PHOTO_REVIEW_RULE: PhotoReviewPolicy['defaults'] = {
+  enabled: true, windowHours: 24, sampleLimit: 100, minimumMatches: 1, bundleExclusionPhrases: [],
+}
 const DEFAULT_LOW_PRICE_REVIEW_RULE: LowPriceReviewPolicy['defaults'] = {
   lowPriceEnabled: false, thresholdMinor: 1000, fullSetPhrases: [], currency: 'CNY',
 }
@@ -1099,6 +1132,9 @@ const form = ref({
   operational: {
     restockNoticeEnabled: true,
     priceDropNoticeEnabled: true,
+    marketingQuietHours: { enabled: false, startsAt: '22:00', endsAt: '08:00' },
+    supportResponseHours: 24,
+    supportResolutionHours: 168,
     exclusiveOffersEnabled: false,
     searchAliases: { enabled: false, rules: [] } as SearchAliases,
     homeDisplay: { ...DEFAULT_HOME_DISPLAY },
@@ -1146,7 +1182,7 @@ const unusedPhotoReviewCategories = computed(() => saleCategories.value.filter((
 function addPhotoReviewCategory(categoryCode: string): void {
   const { defaults, categoryOverrides } = form.value.photoReview
   if (categoryOverrides.length >= 50 || !unusedPhotoReviewCategories.value.some((row) => row.code === categoryCode)) return
-  categoryOverrides.push({ categoryCode, rule: { ...defaults } })
+  categoryOverrides.push({ categoryCode, rule: { ...defaults, bundleExclusionPhrases: [...(defaults.bundleExclusionPhrases ?? [])] } })
 }
 
 const unusedSaleCategories = computed(() => saleCategories.value.filter((row) => row.enabled
@@ -1299,9 +1335,11 @@ function applyView(view: SecondhandGlobalSettings): void {
   form.value.reviewEnabled = view.moderation.reviewEnabled
   const photoReview = view.moderation.photoReview
   form.value.photoReview = {
-    defaults: { ...(photoReview?.defaults ?? DEFAULT_PHOTO_REVIEW_RULE) },
+    defaults: { ...DEFAULT_PHOTO_REVIEW_RULE, ...photoReview?.defaults,
+      bundleExclusionPhrases: [...(photoReview?.defaults.bundleExclusionPhrases ?? [])] },
     categoryOverrides: (photoReview?.categoryOverrides ?? []).map((row) => ({
-      categoryCode: row.categoryCode, rule: { ...row.rule },
+      categoryCode: row.categoryCode, rule: { ...DEFAULT_PHOTO_REVIEW_RULE, ...row.rule,
+        bundleExclusionPhrases: [...(row.rule.bundleExclusionPhrases ?? [])] },
     })),
   }
   const lowPriceReview = view.moderation.lowPriceReview
@@ -1316,6 +1354,9 @@ function applyView(view: SecondhandGlobalSettings): void {
   form.value.operational = {
     restockNoticeEnabled: view.operational.restockNoticeEnabled ?? true,
     priceDropNoticeEnabled: view.operational.priceDropNoticeEnabled ?? true,
+    marketingQuietHours: { ...(view.operational.marketingQuietHours ?? { enabled: false, startsAt: '22:00', endsAt: '08:00' }) },
+    supportResponseHours: view.operational.supportResponseHours ?? 24,
+    supportResolutionHours: view.operational.supportResolutionHours ?? 168,
     exclusiveOffersEnabled: view.operational.exclusiveOffersEnabled ?? false,
     searchAliases: {
       enabled: view.operational.searchAliases?.enabled ?? false,
@@ -1803,7 +1844,10 @@ async function save(): Promise<void> {
   const photoReview = form.value.photoReview
   if (photoReviewRows.value.some(({ rule }) => !Number.isInteger(rule.windowHours)
       || rule.windowHours < 1 || rule.windowHours > 168
-      || !Number.isInteger(rule.sampleLimit) || rule.sampleLimit < 1 || rule.sampleLimit > 100)) {
+      || !Number.isInteger(rule.sampleLimit) || rule.sampleLimit < 1 || rule.sampleLimit > 100
+      || !Number.isInteger(rule.minimumMatches ?? 1) || (rule.minimumMatches ?? 1) < 1
+      || (rule.minimumMatches ?? 1) > rule.sampleLimit
+      || rule.bundleExclusionPhrases?.some(phrase => !phrase.trim() || phrase.length > 20 || phrase !== phrase.trim()))) {
     await ElMessageBox.alert(t('admin.v2.secondhandSettings.photoReviewInvalid'))
     return
   }
@@ -1816,6 +1860,13 @@ async function save(): Promise<void> {
     return
   }
   const op = form.value.operational
+  const quietHours = op.marketingQuietHours
+  const timeOfDay = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
+  if (!timeOfDay.test(quietHours.startsAt) || !timeOfDay.test(quietHours.endsAt)
+      || (quietHours.enabled && quietHours.startsAt === quietHours.endsAt)) {
+    await ElMessageBox.alert(t('admin.v2.secondhandSettings.marketingQuietHoursInvalid'))
+    return
+  }
   const { featuredCount, sellerWindow, sellerCap } = op.homeDisplay
   if (!Number.isInteger(featuredCount) || featuredCount < 0 || featuredCount > 20
       || !Number.isInteger(sellerWindow) || sellerWindow < 1 || sellerWindow > 50
@@ -1837,6 +1888,8 @@ async function save(): Promise<void> {
   const cancellationCooldown = op.buyerCancellationCooldownMinutes
   const daily = op.wantControls.dailyLimit
   const priceMax = op.publishBounds.priceMaxAmountMinor
+  const supportResponseHours = op.supportResponseHours
+  const supportResolutionHours = op.supportResolutionHours
   const invalidReminder = [op.saleReminder, ...op.saleReminder.categories.map((entry) => entry.rule)]
     .some((rule) => reminderFields.some(({ key, max }) => !Number.isInteger(rule[key]) || rule[key] < 1 || rule[key] > max))
   if ((!op.wantControls.unlimited && (daily === null || daily === undefined || !Number.isInteger(daily) || daily < 1 || daily > 1000))
@@ -1846,6 +1899,14 @@ async function save(): Promise<void> {
       || invalidReminder) {
     await ElMessageBox.alert(t('admin.v2.secondhandSettings.operationalInvalid'),
       t('admin.v2.secondhandSettings.operationalInvalidTitle'))
+    return
+  }
+  if (!Number.isInteger(supportResponseHours) || supportResponseHours < 1 || supportResponseHours > 720) {
+    await ElMessageBox.alert(t('admin.v2.secondhandSettings.supportResponseHoursInvalid'))
+    return
+  }
+  if (!Number.isInteger(supportResolutionHours) || supportResolutionHours < 1 || supportResolutionHours > 1440) {
+    await ElMessageBox.alert(t('admin.v2.secondhandSettings.supportResolutionHoursInvalid'))
     return
   }
   // 模板键必须在真实发送清单里，否则保存成功也不会被任何通知读到——本地先拦，服务端再拦一道。
@@ -1925,6 +1986,9 @@ async function save(): Promise<void> {
       operational: {
         restockNoticeEnabled: op.restockNoticeEnabled,
         priceDropNoticeEnabled: op.priceDropNoticeEnabled,
+        marketingQuietHours: { ...op.marketingQuietHours },
+        supportResponseHours: op.supportResponseHours,
+        supportResolutionHours: op.supportResolutionHours,
         exclusiveOffersEnabled: op.exclusiveOffersEnabled,
         homeDisplay: { ...op.homeDisplay },
         searchAliases: {

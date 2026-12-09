@@ -150,13 +150,16 @@ class V2SecondhandMeetingIT extends V2EndToEndFixture {
 
         long currentPolicyVersion = admin.get(ADMIN).body().required("version").asLong();
         var place = body().put("expectedVersion", currentPolicyVersion).put("enabled", true).put("timeZone", "Asia/Shanghai")
-                .put("reason", "开放图书馆面交点");
+                .put("privateReschedulingAllowed", true).put("reason", "开放图书馆面交点和私人改约");
         place.putArray("places").addObject().put("code", "LIBRARY").put("campus", "主校区")
                 .put("name", "图书馆").put("location", "南门服务台").put("enabled", true)
                 .putArray("windows").addObject().put("dayOfWeek", 1).put("openMinute", 480).put("closeMinute", 1320);
         Response configured = admin.put(ADMIN, place);
         assertThat(configured.status()).as("configure library: %s", configured.body()).isEqualTo(200);
         long policyVersion = configured.body().required("version").asLong();
+        assertThat(configured.body().required("privateReschedulingAllowed").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT JSON_TYPE(places_json) FROM secondhand_meetup_policy WHERE tenant_id = ?",
+                String.class, SCHOOL_A)).isEqualTo("ARRAY");
         var available = buyer.get(DIRECTORY + "/LIBRARY/slots").body().required("slots");
         assertThat(available.size()).isPositive();
         String initialAt = available.required(0).required("at").asText();
@@ -291,6 +294,8 @@ class V2SecondhandMeetingIT extends V2EndToEndFixture {
         Response configured = admin.put(ADMIN, policy);
         assertThat(configured.status()).as("configure library: %s", configured.body()).isEqualTo(200);
         long policyVersion = configured.body().required("version").asLong();
+        jdbc.update("UPDATE secondhand_meetup_policy SET private_rescheduling_allowed = NULL WHERE tenant_id = ?", SCHOOL_A);
+        assertThat(admin.get(ADMIN).body().required("privateReschedulingAllowed").asBoolean()).isTrue();
         String slotAt = buyer.get(DIRECTORY + "/LIBRARY/slots").body().required("slots").required(0)
                 .required("at").asText();
         Response listing = seller.post("/api/v2/secondhand/listings", body().put("title", "双人改约流程用教材")
@@ -350,12 +355,63 @@ class V2SecondhandMeetingIT extends V2EndToEndFixture {
                         .plusSeconds(86_400).toString());
         Response secondPending = buyer.postWith(order + "/meeting/proposals", newKey("meet-private-2"), secondProposal);
         assertThat(secondPending.status()).isEqualTo(200);
+        long currentVersion = admin.get(ADMIN).body().required("version").asLong();
+        policy.put("expectedVersion", currentVersion).put("enabled", true).put("privateReschedulingAllowed", false)
+                .put("reason", "关闭私人改约并开放公共地点");
+        Response changed = admin.put(ADMIN, policy);
+        assertThat(changed.status()).as("disable private rescheduling: %s", changed.body()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT JSON_TYPE(places_json) FROM secondhand_meetup_policy WHERE tenant_id = ?",
+                String.class, SCHOOL_A)).isEqualTo("ARRAY");
+        assertThat(buyer.get(negotiations).body().required("privateReschedulingAllowed").asBoolean()).isFalse();
+        assertThat(seller.postWith(order + "/meeting/decision", newKey("meet-private-disabled-accept"),
+                body().put("expectedRevision", 4).put("decision", "ACCEPT")).status()).isEqualTo(409);
+        assertThat(buyer.get(negotiations).body().required("revision").asLong()).isEqualTo(4);
+        assertThat(seller.get(order + "/meeting").body().required("meeting").required("location").asText())
+                .isEqualTo(secretMeetingPlace);
+        assertThat(seller.get(order + "/meeting").body().required("available").asBoolean()).isTrue();
+
+        // Old PC clients resave the remaining fields without enabling private rescheduling again.
+        policy.remove("privateReschedulingAllowed");
+        assertThat(admin.put(ADMIN, policy).status()).isEqualTo(409);
+        policy.put("expectedVersion", changed.body().required("version").asLong());
+        Response legacySave = admin.put(ADMIN, policy);
+        assertThat(legacySave.status()).as("legacy save: %s", legacySave.body()).isEqualTo(200);
+        assertThat(legacySave.body().required("privateReschedulingAllowed").asBoolean()).isFalse();
         Response rejected = seller.postWith(order + "/meeting/decision", newKey("meet-private-reject"),
                 body().put("expectedRevision", 4).put("decision", "REJECT"));
         assertThat(rejected.status()).as("reject private proposal: %s", rejected.body()).isEqualTo(200);
         assertThat(rejected.body().required("current").required("location").asText()).isEqualTo(secretMeetingPlace);
         assertThat(rejected.body().required("current")).isEqualTo(accepted.body().required("current"));
         assertThat(rejected.body().required("events").size()).isEqualTo(5);
+
+        secondProposal.put("expectedRevision", 5);
+        assertThat(seller.postWith(order + "/meeting/proposals", newKey("meet-private-disabled-propose"),
+                secondProposal).status()).isEqualTo(409);
+        String publicSlot = buyer.get(DIRECTORY + "/LIBRARY/slots").body().required("slots").required(0)
+                .required("at").asText();
+        var publicProposal = body().put("expectedRevision", 5).put("placeCode", "LIBRARY")
+                .put("policyVersion", legacySave.body().required("version").asLong()).put("at", publicSlot);
+        assertThat(seller.postWith(order + "/meeting/proposals", newKey("meet-public-still-open"),
+                publicProposal).status()).isEqualTo(200);
+        var publicAcceptance = buyer.postWith(order + "/meeting/decision", newKey("meet-public-accept"),
+                body().put("expectedRevision", 6).put("decision", "ACCEPT"));
+        assertThat(publicAcceptance.status()).as("accept public proposal: %s", publicAcceptance.body()).isEqualTo(200);
+        assertThat(publicAcceptance.body().required("current").required("placeCode").asText()).isEqualTo("LIBRARY");
+
+        policy.put("expectedVersion", legacySave.body().required("version").asLong())
+                .put("privateReschedulingAllowed", true);
+        Response reinstated = admin.put(ADMIN, policy);
+        assertThat(reinstated.status()).isEqualTo(200);
+        secondProposal.put("expectedRevision", 7);
+        assertThat(seller.postWith(order + "/meeting/proposals", newKey("meet-private-reinstated"),
+                secondProposal).status()).isEqualTo(200);
+        policy.put("expectedVersion", reinstated.body().required("version").asLong())
+                .put("privateReschedulingAllowed", false);
+        assertThat(admin.put(ADMIN, policy).status()).isEqualTo(200);
+        var withdrew = seller.postWith(order + "/meeting/decision", newKey("meet-private-disabled-withdraw"),
+                body().put("expectedRevision", 8).put("decision", "WITHDRAW"));
+        assertThat(withdrew.status()).isEqualTo(200);
+        assertThat(withdrew.body().required("current")).isEqualTo(publicAcceptance.body().required("current"));
     }
 
     private void markPaid(Session buyer, String orderId, long amountMinor) {

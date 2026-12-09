@@ -1,0 +1,13 @@
+V290 latest-candidate full Docker integration aggregation
+Shard 1: 85 classes, Maven exit 0, BUILD SUCCESS
+Shard 2: 86 classes, Maven exit 0, BUILD SUCCESS
+Shard class lists: disjoint; 171/171 reports fresh and matched to class lists
+Bootstrap bytecode: 149 class files match between snapshots and current worktree
+Shard integration reports: 829 tests, 0 failures, 0 errors, 0 skipped
+Additional standalone V2DirectMessageReportSupportTicketIT: 1 test, 0 failures, 0 errors, 0 skipped
+Current source inventory and combined reports: 172 *IT.java / 172 reports, 830 tests, 0 failures, 0 errors, 0 skipped
+assert-surefire-ran R1/R2/R4/R5/R6/R7: PASS
+Merged JaCoCo execution data from 85/86 snapshots; original feige-bootstrap 55% coverage-check: BUILD SUCCESS, All coverage checks have been met.
+Coverage command: mvn -B -ntp -f <verification_root>\feige-bootstrap\pom.xml -Pintegration org.jacoco:jacoco-maven-plugin:0.8.12:check@coverage-check
+Evidence logs: 20261208-secondhand-v290-integration-parallel.log, 20261208-secondhand-v290-integration-complement.log
+Standalone HTTP IT evidence: dm-report-ticket-handoff-agent-report.md

@@ -202,9 +202,14 @@ final class SecondhandOrderService {
     volatile SecondhandTradeNodeSettingsService nodeSettings;
     private volatile SecondhandCheckoutQuoteSigner checkoutQuoteSigner;
     private volatile SecondhandCampaignSubsidyService campaignSubsidies;
+    private volatile SecondhandCampusService campaignCampuses;
 
     void setCampaignSubsidies(SecondhandCampaignSubsidyService service) {
         this.campaignSubsidies = Objects.requireNonNull(service, "service");
+    }
+
+    void setCampaignCampuses(SecondhandCampusService campuses) {
+        this.campaignCampuses = Objects.requireNonNull(campuses, "campuses");
     }
 
     void setCheckoutQuoteSigner(SecondhandCheckoutQuoteSigner signer) {
@@ -400,6 +405,7 @@ final class SecondhandOrderService {
             Invariant.check(offer.tenantId() == buyer.tenantId() && offer.listingId().equals(listing.listingId())
                             && offer.buyerId().equals(buyer.actorId()) && offer.sellerId().equals(listing.sellerId()),
                     ErrorCode.VALIDATION_FAILED, "还价与本次下单的商品/买家不一致");
+            offer.requireListingVersion(listing.version());
             Invariant.check(offer.state() == SecondhandOffer.State.ACCEPTED && !offer.expired(now),
                     ErrorCode.CONFLICT, "还价当前不可用于下单，请刷新");
         }
@@ -415,7 +421,7 @@ final class SecondhandOrderService {
                     listing.listingId(), policy.buyerCancellationCooldownMinutes(), now);
         }
         var pricing = withCampaignSubsidy(checkoutPricing(price, buyer.tenantId(), buyer.actorId(), now,
-                errandFee, paymentRoute, config), listing, buyer.tenantId(), buyer.actorId(), now, config);
+                errandFee, paymentRoute, config), listing, buyer.tenantId(), buyer.actorId(), now, config, false);
         var fees = pricing.fees();
         String facts = checkoutFacts(buyer.tenantId(), buyer.actorId(), listing.listingId(),
                 listing.version(), offer == null ? null : offer.id(), errandPricingRevision, pricing, paymentRoute);
@@ -500,6 +506,7 @@ final class SecondhandOrderService {
                 if (command.quoteFingerprint() != null && selected.expired(now)) {
                     throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下单报价已过期，请重新确认");
                 }
+                selected.requireListingVersion(listing.version());
                 Invariant.check(selected.state() == SecondhandOffer.State.ACCEPTED && !selected.expired(now),
                         ErrorCode.CONFLICT, "还价当前不可用于下单，请刷新");
             }
@@ -521,7 +528,7 @@ final class SecondhandOrderService {
         var pricing = checkoutPricing(command.price(), command.tenantId(), command.buyerId(), now,
                 command.errandFee(), command.paymentRoute(), config);
         if (listing != null) {
-            pricing = withCampaignSubsidy(pricing, listing, command.tenantId(), command.buyerId(), now, config);
+            pricing = withCampaignSubsidy(pricing, listing, command.tenantId(), command.buyerId(), now, config, true);
         }
         var fees = pricing.fees();
         if (pricing.subsidyDiscount().isPositive()) {
@@ -747,11 +754,15 @@ final class SecondhandOrderService {
     SecondhandOrder shipInTx(ShipOrder command, ActiveTenant actor) {
         // 模式判据（EXPRESS 必须有运单号；当面交付/校内自取允许无单号）是交易域的交付口径，
         // 留在应用服务：领域 ShipmentProof 只认"方式必有、单号可选"，不认识模式词表。
+        SecondhandOrder order = load(command.tenantId(), command.orderId());
+        if (order.freeGift() && !"CAMPUS_PICKUP".equals(command.carrierCode())
+                && !"IN_PERSON".equals(command.carrierCode())) {
+            throw ErrorCode.VALIDATION_FAILED.of("免费赠送订单仅支持校内自取或当面交付");
+        }
         if ("EXPRESS".equals(command.carrierCode())
                 && (command.trackingNo() == null || command.trackingNo().isBlank())) {
             throw ErrorCode.VALIDATION_FAILED.of("EXPRESS 发货必须提供运单号（快递单号）");
         }
-        SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, "卖家发货", command.approvalRef());
         SecondhandOrder shipped = order.markShipped(new SecondhandOrder.ShipmentProof(command.carrierCode(),
                 command.trackingNo(), command.note(), time.now()), supervision, order.orderState(), order.version());
@@ -1427,10 +1438,11 @@ final class SecondhandOrderService {
 
     private CheckoutPricing withCampaignSubsidy(CheckoutPricing pricing, SecondhandListing listing,
             long tenantId, PublicId buyerId, Instant at,
-            Optional<SecondhandGlobalSettingRepository.Saved> saved) {
+            Optional<SecondhandGlobalSettingRepository.Saved> saved, boolean forShare) {
         if (saved.isEmpty()) return pricing;
         var campaign = saved.orElseThrow().settings().campaignSchedule().activeAt(at).stream()
                 .filter(row -> row.subsidy().enabled())
+                .filter(row -> row.acceptsCampus(listing.campusId()))
                 .filter(row -> row.acceptsKind(pricing.fees().itemAmount().isZero()))
                 .filter(row -> row.listingIds().contains(listing.listingId())
                         || listing.category() != null && row.categoryCodes().contains(listing.category()))
@@ -1438,6 +1450,8 @@ final class SecondhandOrderService {
                         .comparing((com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign row) ->
                                 !row.listingIds().contains(listing.listingId()))
                         .thenComparing(com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign::key))
+                .filter(row -> row.campusId() == null || campaignCampuses != null
+                        && campaignCampuses.isEnabled(tenantId, row.campusId(), forShare))
                 .findFirst().orElse(null);
         if (campaign == null) return pricing;
 

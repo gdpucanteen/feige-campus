@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 import com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Campaign;
+import com.feige.v2.commerce.application.SecondhandCampusService;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.policy.SecondhandNotificationKeys;
 import com.feige.v2.commerce.port.NotificationPort;
@@ -39,17 +40,19 @@ public final class SecondhandCampaignReminderService implements SecondhandCampai
     private final IdempotentCommandRepository commands;
     private final UnitOfWork transactions;
     private final TimeProvider time;
+    private final SecondhandCampusService campuses;
 
     public SecondhandCampaignReminderService(SecondhandCampaignReminderRepository reminders,
             SecondhandGlobalSettingRepository settings, NotificationPort notifications,
             IdempotentCommandRepository commands,
-            UnitOfWork transactions, TimeProvider time) {
+            UnitOfWork transactions, TimeProvider time, SecondhandCampusService campuses) {
         this.reminders = Objects.requireNonNull(reminders);
         this.settings = Objects.requireNonNull(settings);
         this.notifications = Objects.requireNonNull(notifications);
         this.commands = Objects.requireNonNull(commands);
         this.transactions = Objects.requireNonNull(transactions);
         this.time = Objects.requireNonNull(time);
+        this.campuses = Objects.requireNonNull(campuses);
     }
 
     @Override
@@ -101,7 +104,7 @@ public final class SecondhandCampaignReminderService implements SecondhandCampai
                 if (!original.completed()) throw ErrorCode.CONFLICT.of("专题提醒变更正在处理");
                 return currentState(actor, campaignKey, subscribed, now);
             }
-            Campaign campaign = findCampaign(actor.tenantId(), campaignKey, !subscribed);
+            Campaign campaign = findCampaign(actor.tenantId(), campaignKey, true);
             if (subscribed) {
                 if (campaign == null) throw ErrorCode.RESOURCE_NOT_FOUND.of("校园专题不存在或已下线");
                 if (!campaign.enabled() || !now.isBefore(campaign.startsAt())) {
@@ -201,7 +204,9 @@ public final class SecondhandCampaignReminderService implements SecondhandCampai
         var saved = (forShare ? settings.findForShare(tenantId) : settings.find(tenantId)).orElse(null);
         if (saved == null) return null;
         return saved.settings().campaignSchedule().campaigns().stream()
-                .filter(row -> row.key().equals(campaignKey)).findFirst().orElse(null);
+                .filter(row -> row.key().equals(campaignKey))
+                .filter(row -> row.campusId() == null || campuses.isEnabled(tenantId, row.campusId(), forShare))
+                .findFirst().orElse(null);
     }
 
     private static void requireCampaignKey(String key) {

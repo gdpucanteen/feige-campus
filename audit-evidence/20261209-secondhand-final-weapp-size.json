@@ -1,0 +1,90 @@
+{
+  "totalBytes": 3712654,
+  "mainBytes": 2089269,
+  "mainLimitBytes": 2097152,
+  "remainingBytes": 7883,
+  "subpackagesBytes": 1623385,
+  "packages": [
+    {
+      "root": "v2/pages-trade",
+      "bytes": 990458
+    },
+    {
+      "root": "v2/pages/content-detail",
+      "bytes": 171325
+    },
+    {
+      "root": "v2/pages/publish",
+      "bytes": 79554
+    },
+    {
+      "root": "v2/pages/chat",
+      "bytes": 100621
+    },
+    {
+      "root": "v2/pages/user-profile",
+      "bytes": 52185
+    },
+    {
+      "root": "v2/pages/settings",
+      "bytes": 36117
+    },
+    {
+      "root": "v2/pages/my-posts",
+      "bytes": 26610
+    },
+    {
+      "root": "v2/pages/topics",
+      "bytes": 8669
+    },
+    {
+      "root": "v2/pages/topic-feed",
+      "bytes": 18858
+    },
+    {
+      "root": "v2/pages/notification-settings",
+      "bytes": 9456
+    },
+    {
+      "root": "v2/pages/feedback",
+      "bytes": 20091
+    },
+    {
+      "root": "v2/pages/help",
+      "bytes": 14014
+    },
+    {
+      "root": "v2/pages/reports",
+      "bytes": 15425
+    },
+    {
+      "root": "v2/pages/rewards",
+      "bytes": 16599
+    },
+    {
+      "root": "v2/pages/growth",
+      "bytes": 12430
+    },
+    {
+      "root": "v2/pages/tasks",
+      "bytes": 9920
+    },
+    {
+      "root": "v2/pages/school-switch",
+      "bytes": 7354
+    },
+    {
+      "root": "v2/pages/sanctions",
+      "bytes": 13038
+    },
+    {
+      "root": "v2/pages/appeal",
+      "bytes": 12226
+    },
+    {
+      "root": "v2/pages/subscribe-manage",
+      "bytes": 8435
+    }
+  ],
+  "passed": true
+}

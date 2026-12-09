@@ -1,0 +1,25 @@
+二手商品审核详情同图组本地验收，2026-12-05 10:01 Asia/Shanghai
+
+范围与行为
+
+- PC 商品详情首屏在持有商品审核及媒体审核权限时提供同图组提示。后端在当前学校按卖家商品 ID 倒序读取最多 101 条，用前 100 条判定，额外一条用来报告截断。24 小时范围内、类目字段相同的实名付费商品进入候选，排除当前商品、赠品和软删除记录。
+- 媒体按可比商品的图片 ID 批量读取，只采用本校、同卖家、已审核、未隔离和未删除的图片 SHA-256。比较忽略图片排列顺序，任一图无法核验时整组视为未能验证。实际响应仅有统计、可比状态和最多 10 条同图商品的摘要。
+- 误用同一套相同照片仍可能对应合法合售或者不同版次。管理页提示核对描述、照片与披露，审核人可打开原商品。信号只读取当前样本，不写审核、发布、信用、库存与订单状态。
+
+隔离后端候选 `C:\Users\Admin\AppData\Local\Temp\feige-campaign-0382598b`
+
+`mvn -B -ntp -pl feige-web,feige-infrastructure -am -Dtest=SecondhandListingReviewApplicationServiceTest,V2AdminSecondhandEndpointsTest,JooqSecondhandListingRepositoryTest -Dsurefire.failIfNoSpecifiedTests=false test`
+
+- 审核应用 11、商品仓储 15、管理端点 44，70 项通过，失败 0、错误 0、跳过 0，BUILD SUCCESS。日志 photo-signal-unit.log。
+
+`mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandPhotoReviewIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test`
+
+- MySQL 8.4 和 Redis 7.4 容器中的真实 HTTP 通过 1 项，失败 0、错误 0、跳过 0，BUILD SUCCESS。日志 photo-signal-http-final.log。定向轮显式跳过模块覆盖率门槛。
+- 真库验证样本上限和确切整图组匹配。命中含顺序颠倒、不同媒体 ID 但内容相同的照片。验证异校、他人、免费赠送商品、不同类目、超期、部分不同版照片和待校验照片不产生匹配。验证无原始摘要泄露、跨校详情 404、缺少媒体审核权限的校级自定义角色仅得原详情、留言续页不会重算信号。
+- 首轮权限用例使用基础角色为 STUDENT 的委派账号，既有商品详情内嵌留言服务对该角色返回 403。最终用例改为限制媒体权限的校级管理员角色，验证原详情成功时的字段裁剪。单独的学生基础角色委派详情口径待处理。
+
+前端和静态验证
+
+- `pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/review.spec.ts` 19 项通过，覆盖样本边界文案、关联商品跳转和现有审核路径。
+- `pnpm --filter @feige/admin exec vue-tsc --noEmit` 退出 0。四语字面量键、翻译占位和 `check-contract-sync.mjs` 通过。
+- 仍待运营 09 完整验收：学校和品类配置窗口及次数、持久化发布修订信号、低价引流处置、合法合售的审核排除事实、卖家申诉及同一商品恢复。样本截断和无法校验属于保留的结果状态，真实目标环境的审核量与时延仍需实测。

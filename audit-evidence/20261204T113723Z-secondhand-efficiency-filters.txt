@@ -1,0 +1,58 @@
+校园二手 V2 成交效率筛选验收
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+整理时间（UTC） 2026-12-04T11:37:23.9161057Z
+未提交候选，Flyway V251。Docker Engine 29.8.0，Testcontainers MySQL 8.4。采样命令、计数和关键结果。
+工作树与完整单测快照的 2701 个 Git 可见后端及 OpenAPI 文件 SHA-256 一致。与定向集成快照对比，仅 Web 层 AdminStateVocabulary.java 和 V2AdminReadController.java 的出参枚举注册及发射校验更新晚于集成快照。定向集成覆盖真实数据库与商品写入，更新后的 Web 代码经最终完整单测验证。排除 .env 与本地 classpath 文件 cp-test.txt。
+
+旧行为复现
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts -t '类目和发布时声明'
+旧页面找不到筛选入口，1 项失败。
+mvn -B -ntp -Pintegration '-Dtest=SecondhandWriteAtomicityIT#firstPublicSaleIsRecordedOnInsertOrApprovalAndPreservedAcrossRelist' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+V250 读取首上架类目时 MySQL 返回 Unknown column 'first_on_sale_category'，1 项错误。
+
+后端完整单测，在隔离快照 server-v2
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v251-unit-23e57d4d95e54a848073745b4ea583fb\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-04T11:33:11.7752740Z
+  合计：模块 11 个 / 报告 656 份 / tests=5104 failures=0 errors=0 skipped=0
+V2AdminReadControllerTest 67/67，覆盖筛选条件回显、可信学校、类目长度和无效交付枚举。
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T19:36:00+08:00
+
+MySQL 定向集成，在另一份隔离快照 server-v2
+mvn -B -ntp -Pintegration '-Dtest=SecondhandWriteAtomicityIT,AdminReadModelIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v251-it-f9227cc9b3e84bcdba363c5318162db0\server-v2 --only=feige-bootstrap --min-tests=77 --min-suffix=4 --max-skipped=0 --require-suffix=IT --since=2026-12-04T11:29:36.7338886Z
+  合计：模块 1 个 / 报告 4 份 / tests=77 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 4 份
+运营读模型 39、商品原子性 7、迁移往返 10、空库安装 21。验证组合谓词、仅选交付方式、无匹配类目、当前类目与首次类目不同、重上架保留快照、审核确认写入、跨学校保护。
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T19:35:42+08:00
+
+前端
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+node scripts/v2/check-editor-budget.mjs
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts
+node <临时目录>/feige-v251-pc-smoke.cjs
+类型检查 9/9、测试 7/7、构建 3/3，0 缓存。PC 报表 9/9，API 契约 299/299。
+Chromium 使用实际 PC 构建产物和 API 替身。图书与面交一起上送，七天售出率从 30% 变为 50%，清空后回到 30%。赠送、线下与交易 CSV 原口径保持。浏览器脚本首次误点了透明占位内部的输入元素，改用可见控件元素后验证通过。
+
+静态门禁
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-docs-index.mjs
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/operational-reports/index.vue apps/admin/src/v2/views/operational-reports/index.spec.ts apps/admin/src/v2/api/admin.ts
+全部通过。初次契约检查定位到新增响应枚举缺值域登记，使用已有 TradeMode 枚举注册并在发射前验证，复跑 0 未登记差异。
+
+部署边界
+docker exec feige-v2-backend-2 curl -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/migrations
+{"currentVersion":"221","migrationsApplied":221,"failed":false}
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' feige-v2-alertbridge
+/feige-v2-alertbridge unhealthy
+kubectl config current-context
+error: current-context is not set
+未验收目标环境、全量 Docker 集成、微信真机、真实支付渠道。筛选项中的交付方式来自商品首次声明。

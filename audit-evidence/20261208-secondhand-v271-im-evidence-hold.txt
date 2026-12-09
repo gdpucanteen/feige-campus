@@ -1,0 +1,13 @@
+V271 订单保全与二手私信留存专项验收
+2026-12-08 02:39 Asia/Shanghai，隔离后端源码快照迁移到 V281。
+
+V271 法律和争议保全复用现有数据事实。到期扫描和销毁事务均核对订单、会话及消息所在学校，匹配会话的两位参与者与订单买卖双方。商品咨询按商品绑定识别，旧论坛混合会话按存续的历史商品映射识别，已归属另一笔订单的独立消息保留其原有归属。混合会话没有逐条历史商品归属时，保全仍按匹配的会话范围生效。
+
+保全新增和解除、到期图片引用释放与 IM 销毁先锁同一订单行。IM 在消息写入销毁事实前用 MySQL 当前读核对有效保全。最后一种有效保全解除后恢复按现有期限处理。受保护的密文、附件关联和历史映射保留，也不会生成销毁审计或附件回收任务。PC 订单详情显示生效中的保全还会暂停关联私信的自动销毁。
+
+- 旧实现 MySQL 两项回归失败，分别复现仍选中已保全消息，以及旧销毁批次绕过未提交保全。原始 `C:/Users/Admin/AppData/Local/Temp/feige-im-evidence-f85c8260/true-red.log`，SHA-256 `3461D9ADBEBF712E566B9B46260E9CD2015353819558A5B16751DD7428101FA3`。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=ImRetentionScopeIT,MediaRetirementReclaimIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test` 退出 0。MySQL 8.4 Testcontainers 下 IM 13/13、媒体 26/26，失败、错误和跳过均 0。覆盖两种保全并存、单项释放仍保护、最后一项释放后恢复、跨校隔离、同商品不同人员、同会话不同订单、历史映射、事务争用和附件关联留存。原始 `C:/Users/Admin/AppData/Local/Temp/feige-im-evidence-green-6c2bd0d8/it-green.log`，SHA-256 `C173F21BC7B7A9642C8042EDE01723F29B1BBD07930D8653A36CCA7B6B1F7508`。
+- `mvn -B -ntp -pl feige-infrastructure -am -Dtest=JooqImRetentionPortTest -Dsurefire.failIfNoSpecifiedTests=false test` 退出 0，4/4，失败、错误和跳过均 0。原始 `C:/Users/Admin/AppData/Local/Temp/feige-im-evidence-green-6c2bd0d8/unit-green.log`，SHA-256 `5DB4B754564D2904376E2AB45623A1EDD5F54B550F40030C81BDDDA7C3B43667`。
+- PC 订单页 Vitest 57/57，管理端 `vue-tsc --noEmit`、四语字面键、V2-only 门禁通过。全仓契约同步当次有 6 项反馈跟进路由消费和出参值域差异，归入同期反馈跟进验证。本专项未改共享 API 契约、数据库迁移或设置开关。
+
+定向集成跳过 JaCoCo 模块门槛。附件回收 worker 当前没有注册自动调度。此次验证的是现存消息及其存储引用，实际对象存储、缓存、历史备份、副本、目标部署以及已经销毁的消息字节未在本专项验收。

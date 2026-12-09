@@ -10,6 +10,12 @@
             <el-option v-for="value in FEEDBACK_STATE_DOMAIN" :key="value" :value="value"
                        :label="feedbackStateText(value)" />
           </el-select>
+          <el-checkbox v-model="responseOverdueOnly" data-test="response-overdue-only">
+            {{ t('admin.v2.feedback.responseOverdueOnly') }}
+          </el-checkbox>
+          <el-checkbox v-model="resolutionOverdueOnly" data-test="resolution-overdue-only">
+            {{ t('admin.v2.feedback.resolutionOverdueOnly') }}
+          </el-checkbox>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
@@ -64,6 +70,12 @@
           <el-table-column :label="t('admin.v2.feedback.colRepliedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).repliedAt) || t('admin.v2.feedback.notReplied') }}</template>
           </el-table-column>
+          <el-table-column :label="t('admin.v2.feedback.responseDeadline')" min-width="165">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).responseDeadline) || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.feedback.resolutionDeadline')" min-width="165">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).resolutionDeadline) || '—' }}</template>
+          </el-table-column>
           <el-table-column :label="t('admin.v2.common.colActions')" width="210" fixed="right"
                            class-name="v2-feedback__actions-col">
             <template #default="{ row }">
@@ -74,9 +86,9 @@
               >{{ t('admin.v2.feedback.view') }}</el-button>
               <el-button
                 size="small"
-                :disabled="list.busy.value || asRow(row).state !== 'OPEN'"
+                :disabled="list.busy.value || !canSendFirstReply(asRow(row))"
                 @click="openAction(asRow(row), 'IN_PROGRESS')"
-              >{{ t('admin.v2.feedback.accept') }}</el-button>
+              >{{ asRow(row).state === 'HANDLING' ? t('admin.v2.feedback.firstReply') : t('admin.v2.feedback.accept') }}</el-button>
               <!-- 关闭/驳回是终态，收进下拉：一是 360px 固定列会盖住创建/回复时间，
                    二是终态动作多一步确认，避免误点。 -->
               <el-dropdown trigger="click" :disabled="list.busy.value" @command="rowCommand(asRow(row))">
@@ -116,6 +128,12 @@
           </template>
         </p>
         <el-descriptions :column="1" border>
+          <el-descriptions-item v-if="detailRow.responseDeadline" :label="t('admin.v2.feedback.responseDeadline')">
+            {{ formatRfc3339(detailRow.responseDeadline) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detailRow.resolutionDeadline" :label="t('admin.v2.feedback.resolutionDeadline')">
+            {{ formatRfc3339(detailRow.resolutionDeadline) }}
+          </el-descriptions-item>
           <el-descriptions-item :label="t('admin.v2.feedback.colContent')">
             <span v-if="detailRow.content">{{ detailRow.content }}</span>
             <span v-else class="v2-feedback__absent">{{ t('admin.v2.feedback.contentAbsent') }}</span>
@@ -136,6 +154,34 @@
             <small>{{ formatRfc3339(entry.createdAt) }}</small>
           </el-descriptions-item>
         </el-descriptions>
+        <template v-if="followUp?.source && closable(detailRow)">
+          <el-divider>{{ t('admin.v2.feedback.handlingTitle') }}</el-divider>
+          <p v-if="handlingError" class="v2-feedback__phase--error">{{ handlingError }}</p>
+            <el-button v-if="!handling || handlingError" :loading="handlingBusy" @click="loadHandling(detailRow.id, detailRequest)">
+            {{ t('admin.v2.common.refresh') }}
+          </el-button>
+          <template v-if="handling">
+            <p>{{ t('admin.v2.feedback.currentAssignee') }} {{ handling.assigneeId ?? '—' }}</p>
+            <el-form-item :label="t('admin.v2.feedback.chooseAssignee')">
+              <el-select v-model="handlingAssignee" filterable remote reserve-keyword
+                         :remote-method="searchHandlingAssignees" :loading="assigneeLoading"
+                         :disabled="handlingBusy" @visible-change="onAssigneeSelectVisible">
+                <el-option v-for="member in assignees" :key="member.id" :label="member.displayName" :value="member.id" />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('admin.v2.feedback.handlingReason')">
+              <el-input v-model="handlingReason" :disabled="handlingBusy" maxlength="200" />
+            </el-form-item>
+            <el-button :disabled="!canSaveHandling || !handlingAssignee" @click="saveHandling('ASSIGN')">
+              {{ t('admin.v2.feedback.assign') }}
+            </el-button>
+            <el-button :disabled="!canSaveHandling" @click="saveHandling('TAKE_OVER')">
+              {{ t('admin.v2.feedback.takeOver') }}
+            </el-button>
+            <el-button v-if="handling.overdue" type="warning" :disabled="!canSaveHandling || !handlingAssignee"
+                       @click="saveHandling('ESCALATE')">{{ t('admin.v2.feedback.escalate') }}</el-button>
+          </template>
+        </template>
         <el-divider>{{ t('admin.v2.feedback.dmEvidenceTitle') }}</el-divider>
         <p class="v2-feedback__note">{{ t('admin.v2.feedback.dmEvidenceScope') }}</p>
         <el-form label-position="top">
@@ -201,7 +247,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { listFeedback, getFeedbackDetail, getFeedbackFollowUp, replyFeedback, linkFeedbackDmEvidence, getFeedbackDmEvidence } from '../../api/admin'
+import {
+  listFeedback, getFeedbackDetail, getFeedbackFollowUp, replyFeedback, linkFeedbackDmEvidence, getFeedbackDmEvidence,
+  getFeedbackHandling, listFeedbackAssignees, updateFeedbackHandling,
+} from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   FEEDBACK_STATE_DOMAIN,
@@ -226,14 +275,24 @@ const REPLY_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#reply') ?? ''
 // 这里保留唯一事实源查询：登记若复活，警告条才重新出现。
 
 const stateFilter = ref<'' | Schemas['Feedback']['state']>('')
+const responseOverdueOnly = ref(false)
+const resolutionOverdueOnly = ref(false)
 
-const list = useCursorList<FeedbackRow, { state?: Schemas['Feedback']['state'] }>({
+const list = useCursorList<FeedbackRow, {
+  state?: Schemas['Feedback']['state']
+  responseOverdueOnly?: boolean
+  resolutionOverdueOnly?: boolean
+}>({
   fetchPage: (query) => listFeedback(query),
-  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
+  filter: () => ({
+    state: stateFilter.value === '' ? undefined : stateFilter.value,
+    ...(responseOverdueOnly.value ? { responseOverdueOnly: true } : {}),
+    ...(resolutionOverdueOnly.value ? { resolutionOverdueOnly: true } : {}),
+  }),
 })
 
 /** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
-watch(stateFilter, () => void list.reload())
+watch([stateFilter, responseOverdueOnly, resolutionOverdueOnly], () => void list.reload())
 
 function asRow(row: unknown): FeedbackRow {
   return row as FeedbackRow
@@ -259,6 +318,10 @@ function closable(row: FeedbackRow): boolean {
   return row.state === 'OPEN' || row.state === 'HANDLING'
 }
 
+function canSendFirstReply(row: FeedbackRow): boolean {
+  return row.state === 'OPEN' || (row.state === 'HANDLING' && !row.repliedAt)
+}
+
 const dialogVisible = ref(false)
 const activeRow = ref<FeedbackRow | null>(null)
 const activeState = ref<FeedbackState | null>(null)
@@ -272,6 +335,15 @@ const detailError = ref('')
 const followUpError = ref('')
 const followUp = ref<Schemas['FeedbackFollowUp'] | null>(null)
 let detailRequest = 0
+const handling = ref<Schemas['FeedbackHandling'] | null>(null)
+const handlingError = ref('')
+const handlingAssignee = ref('')
+const handlingReason = ref('')
+const handlingBusy = ref(false)
+const assignees = ref<Schemas['FeedbackAssigneeList']['items']>([])
+const assigneeLoading = ref(false)
+let assigneeRequest = 0
+const canSaveHandling = computed(() => !handlingBusy.value && !!handlingReason.value.trim())
 const dmReportId = ref('')
 const dmReason = ref('')
 const evidenceBusy = ref(false)
@@ -285,6 +357,14 @@ async function openDetail(row: FeedbackRow): Promise<void> {
   detailError.value = ''
   followUp.value = null
   followUpError.value = ''
+  handling.value = null
+  handlingError.value = ''
+  handlingAssignee.value = ''
+  handlingReason.value = ''
+  handlingBusy.value = false
+  assignees.value = []
+  assigneeLoading.value = false
+  ++assigneeRequest
   dmReportId.value = ''
   dmReason.value = ''
   evidenceError.value = ''
@@ -307,9 +387,67 @@ async function openDetail(row: FeedbackRow): Promise<void> {
 async function loadFollowUp(id: string, request: number): Promise<void> {
   try {
     const result = await getFeedbackFollowUp(id)
-    if (request === detailRequest && detailVisible.value) followUp.value = result
+    if (request === detailRequest && detailVisible.value) {
+      followUp.value = result
+      if (result.source && detailRow.value && closable(detailRow.value)) void loadHandling(id, request)
+    }
   } catch (cause) {
     if (request === detailRequest && detailVisible.value) followUpError.value = describeLoadFailure(cause)
+  }
+}
+
+async function loadHandling(id: string, request: number): Promise<void> {
+  handlingBusy.value = true
+  handlingError.value = ''
+  try {
+    const result = await getFeedbackHandling(id)
+    if (request === detailRequest && detailVisible.value) handling.value = result
+  } catch (cause) {
+    if (request === detailRequest) handlingError.value = describeLoadFailure(cause)
+  } finally {
+    if (request === detailRequest) handlingBusy.value = false
+  }
+}
+
+async function searchHandlingAssignees(query: string): Promise<void> {
+  const request = ++assigneeRequest
+  assigneeLoading.value = true
+  handlingError.value = ''
+  try {
+    const result = await listFeedbackAssignees(query.trim().slice(0, 80))
+    if (request === assigneeRequest && detailVisible.value) assignees.value = result.items
+  } catch (cause) {
+    if (request === assigneeRequest) handlingError.value = describeLoadFailure(cause)
+  } finally {
+    if (request === assigneeRequest) assigneeLoading.value = false
+  }
+}
+
+function onAssigneeSelectVisible(visible: boolean): void {
+  if (visible) void searchHandlingAssignees('')
+}
+
+async function saveHandling(action: Schemas['FeedbackHandlingRequest']['action']): Promise<void> {
+  const ticket = detailRow.value
+  if (!ticket || !handling.value || !canSaveHandling.value || (action !== 'TAKE_OVER' && !handlingAssignee.value)) return
+  const request = detailRequest
+  handlingBusy.value = true
+  handlingError.value = ''
+  try {
+    const result = await updateFeedbackHandling(ticket.id, {
+      action,
+      expectedVersion: handling.value.version,
+      reason: handlingReason.value.trim(),
+      ...(action === 'TAKE_OVER' ? {} : { assigneeId: handlingAssignee.value }),
+    })
+    if (request !== detailRequest || !detailVisible.value) return
+    handling.value = result
+    handlingReason.value = ''
+    handlingAssignee.value = ''
+  } catch (cause) {
+    if (request === detailRequest) handlingError.value = describeLoadFailure(cause)
+  } finally {
+    if (request === detailRequest) handlingBusy.value = false
   }
 }
 
@@ -357,13 +495,15 @@ async function readEvidence(): Promise<void> {
 }
 
 const dialogTitle = computed(() => {
-  if (activeState.value === 'IN_PROGRESS') return t('admin.v2.feedback.acceptTicket')
+  if (activeState.value === 'IN_PROGRESS') {
+    return activeRow.value?.state === 'HANDLING' ? t('admin.v2.feedback.firstReply') : t('admin.v2.feedback.acceptTicket')
+  }
   if (activeState.value === 'REJECTED') return t('admin.v2.feedback.rejectTicket')
   return t('admin.v2.feedback.closeTicket')
 })
 
 function openAction(row: FeedbackRow, state: FeedbackState): void {
-  const allowed = state === 'IN_PROGRESS' ? row.state === 'OPEN' : closable(row)
+  const allowed = state === 'IN_PROGRESS' ? canSendFirstReply(row) : closable(row)
   if (!allowed) {
     ElMessage.warning(t('admin.v2.feedback.stateNotActionable'))
     return
@@ -409,13 +549,17 @@ async function confirm(): Promise<void> {
   const label = state === 'IN_PROGRESS'
     ? feedbackStateText(result.value.state)
     : feedbackOutcomeText(result.value.outcome)
-  ElMessage.success(t('admin.v2.feedback.advanced', { state: label }))
+  ElMessage.success(state === 'IN_PROGRESS' && row.state === 'HANDLING'
+    ? t('admin.v2.feedback.firstReplySaved')
+    : t('admin.v2.feedback.advanced', { state: label }))
   await list.reload()
 }
 
 defineExpose({
   list,
   stateFilter,
+  responseOverdueOnly,
+  resolutionOverdueOnly,
   dialogVisible,
   activeRow,
   activeState,
@@ -432,6 +576,11 @@ defineExpose({
   detailLoading,
   detailError,
   openDetail,
+  handling,
+  handlingAssignee,
+  handlingReason,
+  searchHandlingAssignees,
+  saveHandling,
   dmReportId,
   dmReason,
   evidenceError,

@@ -1,0 +1,41 @@
+校园二手订单面交改约 V265/V266 定向验证
+> SUPERSEDED: 被 [20261205T041007Z-secondhand-meeting-negotiation-v265-v266.txt](20261205T041007Z-secondhand-meeting-negotiation-v265-v266.txt)（2026-12-05）取代。
+生成时间 2026-12-05 03:54:52 UTC（2026-12-05 11:54:52 Asia/Shanghai）
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6。验证改动在该 HEAD 的未提交工作树中。
+Docker Desktop Engine 29.8.0；Testcontainers 使用 MySQL 8.4 与 Redis 7.4。
+Maven 候选目录 C:\Users\Admin\AppData\Local\Temp\feige-v265-compile-final-845b1506\server-v2，与共享工作树逐文件同步本报告所述后端实现、迁移与 IT 源码。候选仅运行 V265 指定 HTTP/MySQL 集成类，没有运行全量 Maven integration。
+
+> mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandMeetingIT -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true test
+BUILD SUCCESS，退出码 0。V2SecondhandMeetingIT 3/3，failures 0，errors 0，skipped 0。Maven reactor 12/12 模块成功，测试类耗时 143.8 秒，命令总耗时 2:51。
+覆盖本校地点和时段、版本 CAS、订单预约快照、越权及跨校访问、付费履约下的订单改约、私有地点密文、仅对方接受或拒绝、发起方撤回、已过期建议记录为 EXPIRED、拒绝/撤回/过期后预约快照不变，以及过期后重新协商。
+Surefire 报告：C:\Users\Admin\AppData\Local\Temp\feige-v265-compile-final-845b1506\server-v2\feige-bootstrap\target\surefire-reports\com.feige.v2.bootstrap.e2e.V2SecondhandMeetingIT.txt 与 TEST-com.feige.v2.bootstrap.e2e.V2SecondhandMeetingIT.xml。
+该命令显式设置 -Djacoco.skip=true，不提供 JaCoCo 覆盖率验收证据。
+
+> pnpm api:generate
+退出码 0，openapi-typescript 7.13.0 生成 packages/api-contract/generated/typescript/schema.d.ts。
+> pnpm -C packages/api-contract api:check
+退出码 0，OpenAPI 与生成的 TypeScript 类型一致。
+> pnpm -C packages/api-contract test
+23 个测试文件通过，300 项通过。
+> node scripts/v2/check-contract-sync.mjs
+退出码 0，契约 606 个操作/500 条路径，A 侧无断链，未登记差异 0，backend=OK、shape=OK、B2 无处理器缺口。
+
+> pnpm -C apps/mini-program exec vitest run src/v2/pages-trade/secondhand-order/MeetingPlacePicker.spec.ts
+退出码 0，1 个文件、8 项通过。涵盖提议、对方回复、撤回及会话切换后的隔离。
+> pnpm -C apps/mini-program type-check
+退出码 0。
+> pnpm -C apps/admin type-check
+退出码 0。PC 未新增订单改约操作。面交改约为订单当事人权限，PC 继续管理学校公共地点与开放时段，不代替买卖双方接受、拒绝或撤回。
+
+> pnpm -C packages/i18n test
+退出码 0。四语 key/module/占位符/来源键/注册表标签/发布校验检查全部通过。首次检查定位到繁体中文面交模块存在简体残留，本轮已统一修正该模块并复验通过。
+> pnpm -C packages/i18n build
+退出码 0。
+> node scripts/v2/check-i18n-keys.mjs
+退出码 0，2,920 个字面量 key 在 zh-CN/en-US/zh-TW/ja-JP 全部可解析。
+> node scripts/v2/check-v2-migrations.mjs
+退出码 0，工作树 V1..V266 连续、266 个迁移均有回滚、无迁移问题；HEAD 链 V1..V232 连续。
+> node scripts/v2/check-setting-consumers.mjs
+退出码 0，登记键 53 个，未登记 ENTRIES 0 个。
+
+V266 扩展改约历史事件状态和私人地点订单快照，包含回滚数据保护。V265 预约/改约相关代码、合同、Mini UI 与 V266 尚未进入 HEAD，以上均是本机工作树证据。未验证 staging/生产发布、真实微信回调、真机/弱网、容量、多副本并发、外部通知送达。全量 Maven clean test 与全量 integration 等待根代理统一串行验证。

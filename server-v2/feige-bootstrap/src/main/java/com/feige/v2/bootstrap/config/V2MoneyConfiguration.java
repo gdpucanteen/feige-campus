@@ -48,6 +48,7 @@ import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.PaymentCallbackApplicationService;
 import com.feige.v2.money.application.ReconciliationApplicationService;
+import com.feige.v2.money.application.MerchantStatementCalendar;
 import com.feige.v2.money.application.RefundApplicationService;
 import com.feige.v2.money.application.SettlementApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
@@ -200,8 +201,8 @@ public class V2MoneyConfiguration {
 
     /** 账单导入写半区：幂等导入，同键不同内容 CONFLICT 转人工（对账可复核性的根基）。 */
     @Bean
-    ChannelStatementStore channelStatementStore(DSLContext dsl) {
-        return new JooqChannelStatementStore(dsl);
+    ChannelStatementStore channelStatementStore(DSLContext dsl, TimeProvider time) {
+        return new JooqChannelStatementStore(dsl, time);
     }
 
     /** 资金审计：security_event（append-only，与业务写同事务），映射理由见适配器 javadoc。 */
@@ -687,6 +688,20 @@ public class V2MoneyConfiguration {
     }
 
     @Bean
+    MerchantStatementCalendar.Repository merchantStatementCalendarRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.money.JooqMerchantStatementCalendar(dsl);
+    }
+
+    @Bean
+    MerchantStatementCalendar merchantStatementCalendar(MoneyConfiguration configuration,
+            MoneyConfiguration.PortBundle ports, MerchantStatementCalendar.Repository repository,
+            UnitOfWork transactions, TimeProvider time,
+            @Value("${feige.v2.events.jobs.statement-import:true}") boolean statementImport) {
+        return new MerchantStatementCalendar(configuration.merchantRouting(), repository, ports.gateway(),
+                statementImport, ports.audit(), transactions, time);
+    }
+
+    @Bean
     PaymentCallbackApplicationService paymentCallbackApplicationService(MoneyConfiguration.MoneyServices services) {
         return services.callbacks();
     }
@@ -702,7 +717,10 @@ public class V2MoneyConfiguration {
     @Bean
     MoneyDurableJobWorker moneyDurableJobWorker(MoneyConfiguration.MoneyServices services,
                                                 MoneyConfiguration.PortBundle ports,
-                                                MoneyConfiguration configuration, TimeProvider time) {
+                                                MoneyConfiguration configuration, TimeProvider time,
+                                                MerchantStatementCalendar calendar,
+                                                MerchantStatementCalendar.Repository repository) {
+        services.statements().setStatementCalendar(calendar, repository);
         return new MoneyDurableJobWorker(ports.jobs(), services.payments(), services.refunds(),
                 services.statements(), services.reconciliations(), services.wallets(),
                 configuration.policy(), time);
@@ -718,6 +736,7 @@ public class V2MoneyConfiguration {
     MoneyJobDispatcher moneyJobDispatcher(MoneyDurableJobWorker worker,
                                           MoneyConfiguration configuration,
                                           MoneyConfiguration.PortBundle ports,
+                                          MerchantStatementCalendar calendar,
                                           TimeProvider time,
                                           @Value("${feige.v2.events.jobs.batch-size:20}") int batchSize,
                                           @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
@@ -727,7 +746,7 @@ public class V2MoneyConfiguration {
                 ? "money-job-" + UUID.randomUUID().toString().substring(0, 8)
                 : configuredWorkerId.trim();
         return new MoneyJobDispatcher(worker, workerId, batchSize, lease, configuration.merchantRouting(),
-                ports.gateway(), ports.jobs(), statementImport, time);
+                ports.gateway(), ports.jobs(), statementImport, time, calendar);
     }
 
     // ---------------------------------------------------------------- 私有构造辅助

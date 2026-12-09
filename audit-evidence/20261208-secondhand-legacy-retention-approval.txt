@@ -1,0 +1,19 @@
+历史匿名内容逾期处置审批与审计本地验证
+日期：2026-12-08
+
+实现范围
+- 学校管理员对当前已启用的 `SOFT_DELETE` 策略修订提出审批申请，申请绑定学校、策略版本、申请人、理由和过期时间。同校策略设置行锁串行化同键检查。相同申请键与请求指纹重放返回原申请，不同请求体冲突。
+- 审批人与申请人必须不同。批准再次验证当前学校策略版本和开关，并设置有限有效期。处置分发前检查审批，最终内容状态变更事务里再次检查学校、策略修订、启用状态、处置动作、审批有效期及通知期限，降低配置并发变更导致旧策略继续执行的风险。
+- 新增按学校隔离、可分页的处置元数据审计查询。响应只含内容类型/ID、来源状态、通知/截止/处置时间、策略修订与系统执行主体，不含内容正文、作者或联系方式。后台查询需提交理由，并写管理员操作审计。审批及审计页面、OpenAPI、生成 TS 类型、权限、四语文案已接通。
+- V276/U276 为审批表提供租户、版本、状态、有效期、唯一申请幂等键约束；V277/U277 为审批决定增加独立幂等键与请求指纹，防止决定重放改变已记录事实。两个回滚均在存在业务记录时 fail closed。原逾期处置审计表继续追加写入并支持分页查询。
+
+验证
+- 在 `server-v2` 执行 `mvn -B -ntp -Pintegration -pl feige-bootstrap -am '-Dtest=V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test`，`BUILD SUCCESS`，V2SchemaInstallIT 23 项通过，0 failures/errors/skips。覆盖申请/决定同键重放和指纹冲突、策略修订/学校隔离、批准有效期边界、处置时最终授权复核、审计分页租户隔离。该定向子集跳过 JaCoCo 门槛。
+- 在 `server-v2` 执行 `mvn -B -ntp -pl feige-commerce,feige-web -am '-Dtest=SecondhandLegacyPolicyApprovalServiceTest,V2AdminSecondhandLegacyRetentionControllerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`，`BUILD SUCCESS`。服务测试 4/4，Controller MockMvc 测试 3/3，通过可信学校范围、访问理由必填、查询留痕、响应不暴露正文/作者字段和决定重放。
+- `apps/admin` 中 `pnpm exec vitest run src/v2/views/secondhand/legacy-retention.spec.ts` 2/2 通过。覆盖过期申请不显示审批操作、审计理由校验、筛选和续页。
+- `pnpm api:generate`、Admin `pnpm type-check`、`node scripts/v2/check-contract-sync.mjs`、`node scripts/v2/check-i18n-keys.mjs`、`node scripts/v2/check-docs-index.mjs`、`node scripts/v2/check-schema-catalog.mjs` 通过。契约同步为 624 operations / 513 paths，未登记差异 0。schema catalog 276 migrations、0 问题。
+- `check-v2-migrations.mjs` 显示 277/277 V/U 文件级配对无问题，但无法读取 Git `HEAD` migration chain，因为当前工作区没有 `.git` 元数据。
+
+未验证边界
+- 这些是本机源码、MockMvc 和 Testcontainers/MySQL 验证，不代表 staging/production 已处置存量匿名内容、真实站内通知已送达或搜索/Redis/外部对象副本已清理。部署、数据盘点、目标环境副本清理和外部签收仍需另行验收。
+- 真实支付/退款/出款和渠道账单闭环仍为 `DEFERRED_BY_OWNER`。整体生产放行保持 no-go。

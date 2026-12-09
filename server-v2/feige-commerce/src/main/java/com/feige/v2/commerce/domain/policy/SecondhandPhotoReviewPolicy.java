@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.domain.policy;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import com.feige.v2.commerce.domain.support.Invariant;
@@ -37,12 +38,32 @@ public record SecondhandPhotoReviewPolicy(Rule defaults, List<CategoryOverride> 
         }
     }
 
-    public record Rule(boolean enabled, int windowHours, int sampleLimit) {
+    public record Rule(boolean enabled, int windowHours, int sampleLimit, int minimumMatches,
+                       List<String> bundleExclusionPhrases) {
+        public Rule(boolean enabled, int windowHours, int sampleLimit) {
+            this(enabled, windowHours, sampleLimit, 1, List.of());
+        }
+
         public Rule {
             Invariant.check(windowHours >= 1 && windowHours <= MAX_WINDOW_HOURS,
                     ErrorCode.VALIDATION_FAILED, "同图组复核回看时长须为 1～168 小时");
             Invariant.check(sampleLimit >= 1 && sampleLimit <= MAX_SAMPLE_LIMIT,
                     ErrorCode.VALIDATION_FAILED, "同图组复核样本上限须为 1～100 件");
+            Invariant.check(minimumMatches >= 1 && minimumMatches <= sampleLimit,
+                    ErrorCode.VALIDATION_FAILED, "触发复核的匹配件数须在样本上限内");
+            Invariant.check(bundleExclusionPhrases.size() <= 10 && bundleExclusionPhrases.stream()
+                            .allMatch(phrase -> phrase != null && !phrase.isBlank() && phrase.length() <= 20
+                                    && phrase.equals(phrase.strip()) && phrase.codePoints().noneMatch(Character::isISOControl)),
+                    ErrorCode.VALIDATION_FAILED, "合售排除词最多 10 条，每条 1～20 字");
+            bundleExclusionPhrases = List.copyOf(bundleExclusionPhrases);
+            Invariant.check(bundleExclusionPhrases.stream().map(phrase -> phrase.toLowerCase(Locale.ROOT)).distinct()
+                            .count() == bundleExclusionPhrases.size(), ErrorCode.VALIDATION_FAILED, "合售排除词不得重复");
+        }
+
+        public boolean excludesTitle(String title) {
+            if (bundleExclusionPhrases.isEmpty()) return false;
+            String lowerTitle = title.toLowerCase(Locale.ROOT);
+            return bundleExclusionPhrases.stream().anyMatch(phrase -> lowerTitle.contains(phrase.toLowerCase(Locale.ROOT)));
         }
     }
 }

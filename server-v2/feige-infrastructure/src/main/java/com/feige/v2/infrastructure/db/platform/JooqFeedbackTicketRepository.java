@@ -71,15 +71,17 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
+    private static final Field<LocalDateTime> RESPONSE_DEADLINE = field(name("response_deadline"), LocalDateTime.class);
+    private static final Field<LocalDateTime> RESOLUTION_DEADLINE = field(name("resolution_deadline"), LocalDateTime.class);
 
     private static final Field<?>[] FULL_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT, REPLY,
-            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION, RESPONSE_DEADLINE, RESOLUTION_DEADLINE};
     /**
      * 列表投影：不含 contact_ciphertext（端口契约：列表不回传联系方式）；
      * reply 是回显事实，与 detail 同样进投影。
      */
     private static final Field<?>[] LIST_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, REPLY,
-            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+            REPLIED_AT, STATE, OUTCOME, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION, RESPONSE_DEADLINE, RESOLUTION_DEADLINE};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -110,6 +112,8 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                     .set(CREATED_AT, utc(ticket.createdAt()))
                     .set(CLOSED_AT, utc(ticket.closedAt()))
                     .set(VERSION, ticket.version())
+                    .set(RESPONSE_DEADLINE, utc(ticket.responseDeadline()))
+                    .set(RESOLUTION_DEADLINE, utc(ticket.resolutionDeadline()))
                     .execute();
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
@@ -134,6 +138,8 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                     .set(TENANT_ID, ticket.tenantId())
                     .set(ACCOUNT_ID, bytes(ticket.accountId()))
                     .set(IDEMPOTENCY_KEY, idempotencyKey)
+                    .set(RESPONSE_DEADLINE, utc(ticket.responseDeadline()))
+                    .set(RESOLUTION_DEADLINE, utc(ticket.resolutionDeadline()))
                     .set(KIND, ticket.kind())
                     .set(DETAIL, cipher.encrypt(ticket.detail(), aad(ticket.id(), "detail")))
                     .set(CONTACT, ticket.contact() == null ? null
@@ -280,7 +286,8 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                 id(row.get(HANDLER_ID)),
                 requireInstant(row.get(CREATED_AT), "created_at", "FeedbackTicket", ticketId),
                 instant(row.get(CLOSED_AT)),
-                requireColumn(row.get(VERSION), "version", "FeedbackTicket", ticketId));
+                requireColumn(row.get(VERSION), "version", "FeedbackTicket", ticketId),
+                instant(row.get(RESPONSE_DEADLINE)), instant(row.get(RESOLUTION_DEADLINE)));
     }
 
     private static String aad(PublicId id, String column) {

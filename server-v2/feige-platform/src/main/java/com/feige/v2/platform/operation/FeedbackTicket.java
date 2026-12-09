@@ -3,6 +3,7 @@ package com.feige.v2.platform.operation;
 import java.time.Instant;
 import java.util.Objects;
 
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
@@ -35,7 +36,16 @@ public record FeedbackTicket(
         PublicId handlerId,
         Instant createdAt,
         Instant closedAt,
-        long version) {
+        long version,
+        Instant responseDeadline,
+        Instant resolutionDeadline) {
+
+    public FeedbackTicket(PublicId id, long tenantId, PublicId accountId, String kind, String detail,
+                          String contact, String reply, Instant repliedAt, String state, String outcome,
+                          PublicId handlerId, Instant createdAt, Instant closedAt, long version) {
+        this(id, tenantId, accountId, kind, detail, contact, reply, repliedAt, state, outcome, handlerId,
+                createdAt, closedAt, version, null, null);
+    }
 
     public static final String OPEN = "OPEN";
     public static final String HANDLING = "HANDLING";
@@ -63,11 +73,17 @@ public record FeedbackTicket(
 
     public static FeedbackTicket open(PublicId id, long tenantId, PublicId accountId, String kind, String detail,
                                       String contact, Instant createdAt) {
-        return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact, null, null, OPEN, null, null,
-                createdAt, null, 1L);
+        return open(id, tenantId, accountId, kind, detail, contact, createdAt, null, null);
     }
 
-    /** 受理只能将 OPEN 推进到 HANDLING。 */
+    public static FeedbackTicket open(PublicId id, long tenantId, PublicId accountId, String kind, String detail,
+                                      String contact, Instant createdAt, Instant responseDeadline,
+                                      Instant resolutionDeadline) {
+        return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact, null, null, OPEN, null, null,
+                createdAt, null, 1L, responseDeadline, resolutionDeadline);
+    }
+
+    /** 无回复受理只能将 OPEN 推进到 HANDLING。 */
     public FeedbackTicket startHandling(PublicId handler, Instant now) {
         return startHandling(handler, now, null);
     }
@@ -75,15 +91,17 @@ public record FeedbackTicket(
     /**
      * 受理并可选地携带回复文本。{@code replyText} 为空白时按"只受理不回复"处理，
      * 不产生一条"回复了空字符串"的假事实；非空时 {@code repliedAt} 固化为本次动作时刻。
+     * 已受理且尚未回复的工单可以补发首响，并保持 HANDLING。
      */
     public FeedbackTicket startHandling(PublicId handler, Instant now, String replyText) {
-        if (!OPEN.equals(state)) {
-            throw new IllegalStateException("只有 OPEN 可以受理，当前 " + state);
-        }
         boolean replied = replyText != null && !replyText.isBlank();
+        boolean awaitingFirstReply = HANDLING.equals(state) && repliedAt == null;
+        if (!OPEN.equals(state) && !(awaitingFirstReply && replied)) {
+            throw ErrorCode.CONFLICT.of("当前工单已回复或不可受理");
+        }
         return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact,
                 replied ? replyText.trim() : null, replied ? now : null,
-                HANDLING, null, handler, createdAt, null, version + 1);
+                HANDLING, null, handler, createdAt, null, version + 1, responseDeadline, resolutionDeadline);
     }
 
     public FeedbackTicket close(PublicId handler, Instant now) {
@@ -101,7 +119,7 @@ public record FeedbackTicket(
      */
     public FeedbackTicket close(PublicId handler, Instant now, String replyText, String outcome) {
         if (!OPEN.equals(state) && !HANDLING.equals(state)) {
-            throw new IllegalStateException("只有 OPEN/HANDLING 可以结单，当前 " + state);
+            throw ErrorCode.CONFLICT.of("当前工单不可结案");
         }
         String normalized = outcome == null || outcome.isBlank() ? OUTCOME_RESOLVED : outcome.trim();
         if (!OUTCOME_RESOLVED.equals(normalized) && !OUTCOME_REJECTED.equals(normalized)) {
@@ -111,16 +129,26 @@ public record FeedbackTicket(
         return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact,
                 replied ? replyText.trim() : this.reply,
                 replied ? now : this.repliedAt,
-                CLOSED, normalized, handler, createdAt, now, version + 1);
+                CLOSED, normalized, handler, createdAt, now, version + 1, responseDeadline, resolutionDeadline);
     }
 
     /** 列表/导出安全视图：抹掉联系方式；reply 是要回显给用户的事实，保留。 */
     public FeedbackTicket redacted() {
         return new FeedbackTicket(id, tenantId, accountId, kind, detail, null, reply, repliedAt, state, outcome,
-                handlerId, createdAt, closedAt, version);
+                handlerId, createdAt, closedAt, version, responseDeadline, resolutionDeadline);
     }
 
     public boolean closed() {
         return CLOSED.equals(state);
+    }
+
+    public boolean overdueAt(Instant now) {
+        return !closed() && ((repliedAt == null && responseDeadline != null && !now.isBefore(responseDeadline))
+                || (resolutionDeadline != null && !now.isBefore(resolutionDeadline)));
+    }
+
+    public FeedbackTicket assignTo(PublicId handler) {
+        return new FeedbackTicket(id, tenantId, accountId, kind, detail, contact, reply, repliedAt, state, outcome,
+                handler, createdAt, closedAt, version + 1, responseDeadline, resolutionDeadline);
     }
 }

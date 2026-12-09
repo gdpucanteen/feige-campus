@@ -59,10 +59,10 @@ class JooqSecondhandListingRepositoryTest {
                 .contains("`contact_policy`").contains("`description_ciphertext`");
         Object[] bindings = db.lastBindings();
         // 绑定顺序 = insert 的 .set() 顺序：id, tenant, seller, title, description, condition, category,
-        // trade_location, media, contact, anonymous, price, original_price, trade_mode, weight,
-        // currency, state, 首次上架的观察标记、时间、价格、类目、交付方式, created, updated, version, disclosure.
+        // campus, trade_location, media, contact, anonymous, price, original_price, trade_mode, weight,
+        // currency, state, 首次上架的观察标记、时间、价格、类目、校区、交付方式, created, updated, version, disclosure.
         // 位置本身不是要测的语义，要测的是"哪一列拿到哪个值"——错位一次就会把标题写进密文列、把价格写进币种。
-        assertThat(bindings).hasSize(26);
+        assertThat(bindings).hasSize(28);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat((byte[]) bindings[2]).isEqualTo(UuidBytes.toBytes(SELLER.uuid()));
@@ -75,25 +75,42 @@ class JooqSecondhandListingRepositoryTest {
                 () -> cipher.decrypt(ciphertext, JooqSecondhandListingRepository.aad(PublicId.random())));
         assertThat(bindings[5]).isEqualTo("LIKE_NEW");
         assertThat(bindings[6]).isEqualTo("教材");
-        assertThat(bindings[7]).as("交易地点随 V73 落库；夹具未填即 NULL").isNull();
-        assertThat(bindings[8]).isEqualTo(media.value() + "," + media.value());
-        assertThat(bindings[9]).isEqualTo("DM_OR_VERIFY");
-        assertThat(bindings[10]).as("V41 起匿名标记随发布落库（默认 false）").isEqualTo(false);
-        assertThat(bindings[11]).isEqualTo(1_990L);
-        assertThat(bindings[12]).as("原价未填即 NULL").isNull();
-        assertThat(bindings[13]).as("交易方式未填即 NULL").isNull();
-        assertThat(bindings[14]).as("重量夹具未填 = 0（V169）").isEqualTo(0);
-        assertThat(bindings[15]).isEqualTo("CNY");
-        assertThat(bindings[16]).isEqualTo("ON_SALE");
-        assertThat(bindings[17]).isEqualTo(true);
-        assertThat(bindings[18]).as("即时发布的首次上架时间").isEqualTo(UTC_T0);
-        assertThat(bindings[19]).as("首次上架价格快照").isEqualTo(1_990L);
-        assertThat(bindings[20]).as("首次上架类目").isEqualTo("教材");
-        assertThat(bindings[21]).as("未声明交付方式").isNull();
-        assertThat(bindings[22]).isEqualTo(UTC_T0);
-        assertThat(bindings[23]).isEqualTo(UTC_T0);
-        assertThat(bindings[24]).as("首建版本必须是 1").isEqualTo(1L);
-        assertThat(bindings[25]).as("未提交披露的商品使用 NULL").isNull();
+        assertThat(bindings[7]).as("未选择校区时保持 NULL").isNull();
+        assertThat(bindings[8]).as("交易地点随 V73 落库；夹具未填即 NULL").isNull();
+        assertThat(bindings[9]).isEqualTo(media.value() + "," + media.value());
+        assertThat(bindings[10]).isEqualTo("DM_OR_VERIFY");
+        assertThat(bindings[11]).as("V41 起匿名标记随发布落库（默认 false）").isEqualTo(false);
+        assertThat(bindings[12]).isEqualTo(1_990L);
+        assertThat(bindings[13]).as("原价未填即 NULL").isNull();
+        assertThat(bindings[14]).as("交易方式未填即 NULL").isNull();
+        assertThat(bindings[15]).as("重量夹具未填 = 0（V169）").isEqualTo(0);
+        assertThat(bindings[16]).isEqualTo("CNY");
+        assertThat(bindings[17]).isEqualTo("ON_SALE");
+        assertThat(bindings[18]).isEqualTo(true);
+        assertThat(bindings[19]).as("即时发布的首次上架时间").isEqualTo(UTC_T0);
+        assertThat(bindings[20]).as("首次上架价格快照").isEqualTo(1_990L);
+        assertThat(bindings[21]).as("首次上架类目").isEqualTo("教材");
+        assertThat(bindings[22]).as("未声明首次上架校区").isNull();
+        assertThat(bindings[23]).as("未声明交付方式").isNull();
+        assertThat(bindings[24]).isEqualTo(UTC_T0);
+        assertThat(bindings[25]).isEqualTo(UTC_T0);
+        assertThat(bindings[26]).as("首建版本必须是 1").isEqualTo(1L);
+        assertThat(bindings[27]).as("未提交披露的商品使用 NULL").isNull();
+    }
+
+    @Test
+    void recordsCurrentCampusAtPublishAndFreezesItOnlyWhenFirstPublic() {
+        PublicId campus = PublicId.random();
+        for (boolean reviewRequired : List.of(false, true)) {
+            SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(
+                    PublicId.random(), 1001L, SELLER, "二手商品标题", "无笔记", ConditionLevel.LIKE_NEW,
+                    Money.ofCnyMinor(1_990L), "教材", List.of(), ContactPolicy.DM_OR_VERIFY, false,
+                    reviewRequired, T0, null, null, null, 0, campus));
+
+            assertThat(repository.insert(published)).isTrue();
+            assertThat(db.lastBindings()[7]).isEqualTo(UuidBytes.toBytes(campus.uuid()));
+            assertThat(db.lastBindings()[22]).isEqualTo(reviewRequired ? null : UuidBytes.toBytes(campus.uuid()));
+        }
     }
 
     @Test

@@ -218,7 +218,14 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
                                       FreeGiftPolicy freeGiftPolicy, int buyerReservationLimit,
                                       int buyerCancellationCooldownMinutes, boolean restockNoticeEnabled,
                                       boolean exclusiveOffersEnabled, SecondhandSearchAliases searchAliases,
-                                      SecondhandHomeDisplay homeDisplay, boolean priceDropNoticeEnabled) {
+                                      SecondhandHomeDisplay homeDisplay, boolean priceDropNoticeEnabled,
+                                      int supportResponseHours, int supportResolutionHours,
+                                      SecondhandMarketingQuietHours marketingQuietHours) {
+        public static final int DEFAULT_SUPPORT_RESPONSE_HOURS = 24;
+        public static final int MAX_SUPPORT_RESPONSE_HOURS = 720;
+        public static final int DEFAULT_SUPPORT_RESOLUTION_HOURS = 168;
+        public static final int MAX_SUPPORT_RESOLUTION_HOURS = 1440;
+
         public OperationalSettings {
             Objects.requireNonNull(creditRewards, "creditRewards");
             Objects.requireNonNull(wantControls, "wantControls");
@@ -229,14 +236,46 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
             Objects.requireNonNull(freeGiftPolicy, "freeGiftPolicy");
             Objects.requireNonNull(searchAliases, "searchAliases");
             Objects.requireNonNull(homeDisplay, "homeDisplay");
+            Objects.requireNonNull(marketingQuietHours, "marketingQuietHours");
             Invariant.check(buyerReservationLimit >= 0 && buyerReservationLimit <= 1000,
                     ErrorCode.VALIDATION_FAILED, "买家同时占用上限须为 0～1000 件");
             Invariant.check(buyerCancellationCooldownMinutes >= 0 && buyerCancellationCooldownMinutes <= 1440,
                     ErrorCode.VALIDATION_FAILED, "买家取消后重新占用的间隔须为 0～1440 分钟");
+            Invariant.check(supportResponseHours >= 1 && supportResponseHours <= MAX_SUPPORT_RESPONSE_HOURS,
+                    ErrorCode.VALIDATION_FAILED, "二手客服首次响应时限须为 1～720 小时");
+            Invariant.check(supportResolutionHours >= 1 && supportResolutionHours <= MAX_SUPPORT_RESOLUTION_HOURS,
+                    ErrorCode.VALIDATION_FAILED, "二手客服结案时限须为 1～1440 小时");
             creditRewards.validate();
             wantControls.validate();
             reviewSla.validate();
             publishBounds.validate();
+        }
+
+        public OperationalSettings(CreditRewards creditRewards, WantControls wantControls,
+                                   ReviewSla reviewSla, PublishBounds publishBounds,
+                                   SellerCountPolicy sellerCountPolicy, SaleReminder saleReminder,
+                                   FreeGiftPolicy freeGiftPolicy, int buyerReservationLimit,
+                                   int buyerCancellationCooldownMinutes, boolean restockNoticeEnabled,
+                                   boolean exclusiveOffersEnabled, SecondhandSearchAliases searchAliases,
+                                   SecondhandHomeDisplay homeDisplay, boolean priceDropNoticeEnabled,
+                                   int supportResponseHours, int supportResolutionHours) {
+            this(creditRewards, wantControls, reviewSla, publishBounds, sellerCountPolicy, saleReminder,
+                    freeGiftPolicy, buyerReservationLimit, buyerCancellationCooldownMinutes, restockNoticeEnabled,
+                    exclusiveOffersEnabled, searchAliases, homeDisplay, priceDropNoticeEnabled,
+                    supportResponseHours, supportResolutionHours, SecondhandMarketingQuietHours.defaults());
+        }
+
+        public OperationalSettings(CreditRewards creditRewards, WantControls wantControls,
+                                   ReviewSla reviewSla, PublishBounds publishBounds,
+                                   SellerCountPolicy sellerCountPolicy, SaleReminder saleReminder,
+                                   FreeGiftPolicy freeGiftPolicy, int buyerReservationLimit,
+                                   int buyerCancellationCooldownMinutes, boolean restockNoticeEnabled,
+                                   boolean exclusiveOffersEnabled, SecondhandSearchAliases searchAliases,
+                                   SecondhandHomeDisplay homeDisplay, boolean priceDropNoticeEnabled) {
+            this(creditRewards, wantControls, reviewSla, publishBounds, sellerCountPolicy, saleReminder,
+                    freeGiftPolicy, buyerReservationLimit, buyerCancellationCooldownMinutes, restockNoticeEnabled,
+                    exclusiveOffersEnabled, searchAliases, homeDisplay, priceDropNoticeEnabled,
+                    DEFAULT_SUPPORT_RESPONSE_HOURS, DEFAULT_SUPPORT_RESOLUTION_HOURS);
         }
 
         public OperationalSettings(CreditRewards creditRewards, WantControls wantControls,

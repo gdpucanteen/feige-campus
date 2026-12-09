@@ -32,7 +32,7 @@
 | 概况页「集群」格显示「未接入」 | §8（`PROMETHEUS_URL` 没配或容器网络不通；单查 600ms 超时就降级，不代表集群挂了）|
 | 概况页「图片存储」没有百分比/写满天数 | §8（解码顺序是 `OSS_CAPACITY_BYTES` → MinIO 卷探测；两个都拿不到才只报已用字节与增速。探测链路看 §8.4）|
 | 概况页二手仲裁数字带「+」 | §8（案件状态在 `arbitrations_ciphertext` 里，SQL 数不出总数，按 50 条取样给下界）|
-| 概况页客诉预警比「未结工单」少 | §8（`staleFeedbackCount ⊆ openFeedbackCount`，只数超过 24 小时的）|
+| 概况页客诉预警比「未结工单」少 | §8（`staleFeedbackCount ⊆ openFeedbackCount`，只统计首响逾期且未回复的工单）|
 
 ## 1. 请求进得来吗（网关链，不是业务链）
 
@@ -553,10 +553,12 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 | 二手发布 / 成交额 / 平台佣金 | 订单、`secondhand_fee_snapshot` | 佣金按 `paid_at` 归日，取 `platform_revenue_minor` | 0 |
 | 跑腿待接单 | `errand_order` | `order_state IN (CREATED,PAID) AND rider_id IS NULL` | 0 |
 | 跑腿完成 / 成交额 / 平台抽成 | `errand_order` | 抽成取 `platform_fee_minor`，按 `paid_at` 归日 | 0 |
-| 客诉预警 | `feedback_ticket` | `state='OPEN' AND created_at < now-24h`；SLA 24h 常量在 `JooqAdminReadGateway` | 0；恒 ⊆ 未结工单数 |
+| 客诉预警 | `feedback_ticket` | `OPEN` 或 `HANDLING` 未回复工单使用冻结的首响期限。没有冻结期限的 `OPEN` 工单，概况页沿用创建后 24 小时的预警 | 0。始终是未结工单数的子集 |
 | 二手仲裁 | `secondhand_order_arbitration` | 取样 50 条 `state=FILED`，`hasMore` 时显示 `N+` | 请求失败显示「—」 |
 | 集群 | Prometheus | `100*avg(1-rate(node_cpu_seconds_total{mode="idle"}[5m]))`、`100*(1-sum(node_memory_MemAvailable_bytes)/sum(node_memory_MemTotal_bytes))`、`sum(up)`、`count(up)` | 未配 URL 或查询失败 → `available=false` + 原因 |
 | 图片存储 | `media_object` + Prometheus | `SUM(byte_size)`、`COUNT(*)`、`mime_type LIKE 'image/%'` 张数；分母 = `OSS_CAPACITY_BYTES`＞0 用它（`capacitySource=CONFIG`），否则取 `minio_cluster_capacity_usable_total_bytes`（`capacitySource=MINIO`）；剩余优先 `minio_cluster_capacity_usable_free_bytes`；写满天 = 剩余 ÷ 近 7 天日均新增 | 两个来源都没有 → `capacityBytes=0`、`capacitySource=null`，百分比与写满天数均为 `null` |
+
+二手客服值守使用 PC「反馈工单」的「仅看响应逾期」或「仅看结案逾期」筛选，打开工单详情可分派、接管或升级。历史关联工单没有冻结期限，仍可在默认队列中接管，并为已受理但未回复的工单发送首次回复。回复和结案后，提交人可在站内系统通知及「我的反馈」查看进度。
 
 ### 8.3 两处「看起来像缺口」的设计，不是漏做
 

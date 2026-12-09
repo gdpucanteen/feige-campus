@@ -109,6 +109,9 @@ class SecondhandCampaignSubsidyRevenueRestorationLedgerIT {
         PublicId order = PublicId.random();
         var reservation = subsidies.reserve(TENANT, CAMPAIGN, 1, order, buyer, SUBSIDY, SUBSIDY,
                 "reserve:" + CAMPAIGN);
+        assertThat(subsidies.orderSummary(TENANT + 1, order)).isEmpty();
+        assertThat(subsidies.orderSummary(TENANT, PublicId.random())).isEmpty();
+        assertThat(subsidies.orderSummary(TENANT, order).orElseThrow().netConsumed()).isEqualTo(Money.ZERO_CNY);
         subsidies.redeem(TENANT, reservation.id(), "redeem:" + CAMPAIGN);
         subsidies.disburseToSeller(TENANT, reservation.id(), sellerWallet.accountId(), SUBSIDY,
                 "settlement:" + CAMPAIGN);
@@ -118,6 +121,12 @@ class SecondhandCampaignSubsidyRevenueRestorationLedgerIT {
         int ledgerEntriesBeforeRefund = ledgerEntryCount();
 
         subsidies.reverseRefund(TENANT, reservation.id(), REFUNDED_SUBSIDY, "refund-receipt:" + CAMPAIGN);
+        var waiting = subsidies.orderSummary(TENANT, order).orElseThrow();
+        assertThat(waiting.netConsumed()).isEqualTo(SUBSIDY.subtract(REFUNDED_SUBSIDY));
+        assertThat(waiting.sellerDisbursed()).isEqualTo(SUBSIDY);
+        assertThat(waiting.refundReversed()).isEqualTo(REFUNDED_SUBSIDY);
+        assertThat(waiting.pendingRestoration()).isEqualTo(REFUNDED_SUBSIDY);
+        assertThat(waiting.restored()).isEqualTo(Money.ZERO_CNY);
 
         assertThat(subsidies.budgetSummary(TENANT, CAMPAIGN).pendingRestoration())
                 .isEqualTo(REFUNDED_SUBSIDY);
@@ -148,6 +157,10 @@ class SecondhandCampaignSubsidyRevenueRestorationLedgerIT {
         assertThat(successfulAttempt.claimed()).isEqualTo(1);
         assertThat(successfulAttempt.completed()).isEqualTo(1);
         assertThat(successfulAttempt.retried()).isZero();
+        var restored = subsidies.orderSummary(TENANT, order).orElseThrow();
+        assertThat(restored.sellerDisbursed()).isEqualTo(SUBSIDY);
+        assertThat(restored.pendingRestoration()).isEqualTo(Money.ZERO_CNY);
+        assertThat(restored.restored()).isEqualTo(REFUNDED_SUBSIDY);
         assertThat(subsidies.budgetSummary(TENANT, CAMPAIGN).available()).isEqualTo(REFUNDED_SUBSIDY);
         assertThat(subsidies.budgetSummary(TENANT, CAMPAIGN).pendingRestoration()).isEqualTo(Money.ZERO_CNY);
         assertThat(subsidies.quoteBudget(TENANT, CAMPAIGN, buyer).budget().available())

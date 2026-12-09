@@ -81,6 +81,17 @@ describe('校园专题页', () => {
     wrapper.unmount()
   })
 
+  it('预告没有精选商品时仍可订阅开场提醒', async () => {
+    mocks.get.mockResolvedValueOnce({ campaign: active.campaign, items: [] })
+    const wrapper = await openPage()
+    expect(wrapper.findAll('.campaign-page__item')).toHaveLength(0)
+    await wrapper.get('[data-test="campaign-reminder"]').trigger('tap')
+    await flushPromises()
+    expect(mocks.subscribe).toHaveBeenCalledWith('dorm-sale')
+    expect(wrapper.get('[data-test="campaign-reminder"]').text()).toContain('取消开售提醒')
+    wrapper.unmount()
+  })
+
   it('按给定顺序显示精选，并进入普通商品详情', async () => {
     const wrapper = await openPage()
     const cards = wrapper.findAll('.campaign-page__item')

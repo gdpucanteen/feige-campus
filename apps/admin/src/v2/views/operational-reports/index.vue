@@ -99,9 +99,22 @@
                        :placeholder="t('admin.v2.operationalReports.efficiencyTradeMode')">
               <el-option v-for="mode in tradeModes" :key="mode.value" :label="mode.label" :value="mode.value" />
             </el-select>
+            <el-select v-if="reportCampuses.length" v-model="draftCampusId" filterable clearable :disabled="busy"
+                       :aria-label="t('admin.v2.secondhandCampuses.reportFilter')"
+                       :placeholder="t('admin.v2.secondhandCampuses.reportFilter')">
+              <el-option v-for="campus in reportCampuses" :key="campus.id" :value="campus.id"
+                         :label="campus.enabled ? campus.name : t('admin.v2.secondhandCampuses.inactive', { name: campus.name })" />
+            </el-select>
             <el-button size="small" data-test="apply-efficiency-filters" :disabled="busy"
                        @click="applyEfficiencyFilters">{{ t('admin.v2.operationalReports.efficiencyApply') }}</el-button>
           </div>
+          <p v-if="campusLoadError" class="v2-reports__note">
+            {{ campusLoadError }}
+            <el-button text :loading="campusLoading" @click="loadReportCampuses">{{ t('admin.v2.common.retry') }}</el-button>
+          </p>
+          <p v-if="filteredEfficiency?.campusId" class="v2-reports__note">
+            {{ t('admin.v2.secondhandCampuses.applied', { name: campusName(filteredEfficiency.campusId) }) }}
+          </p>
           <p v-if="filtersApplied && !filteredEfficiency" class="v2-reports__note">
             {{ t('admin.v2.operationalReports.efficiencyFilterUnavailable') }}
           </p>
@@ -140,6 +153,9 @@
           <p class="v2-reports__note">{{ t('admin.v2.operationalReports.completionsNote', {
             asOf: formatRfc3339(secondhandCompletions.asOf),
           }) }}</p>
+          <p v-if="secondhandCompletions.campusId" class="v2-reports__note">
+            {{ t('admin.v2.secondhandCampuses.applied', { name: campusName(secondhandCompletions.campusId) }) }}
+          </p>
           <div class="v2-reports__filters">
             <label>
               <span id="secondhand-completion-delivery-label">{{ t('admin.v2.operationalReports.completionsDelivery') }}</span>
@@ -297,6 +313,8 @@ import { describeLoadFailure } from '../shared/errors'
 import { deliveryModeText, formatRfc3339 } from '../shared/format'
 import type { components } from '@api-schema'
 import type { AdminStatsOverview } from '../../api/admin'
+import { getSecondhandCampuses, type SecondhandCampus } from '../../api/secondhandCampuses'
+import { verificationSession } from '../../api/session'
 
 type Schemas = components['schemas']
 type AdminDailySeriesPoint = Schemas['AdminDailySeriesPoint']
@@ -316,8 +334,14 @@ const retentionError = ref('')
 const categoryOptions = ref<Schemas['CatalogList']['items']>([])
 const draftCategory = ref<string>()
 const draftTradeMode = ref<EfficiencyTradeMode>()
-const efficiencyFilters = ref<{ category?: string; tradeMode?: EfficiencyTradeMode }>({})
-const filtersApplied = computed(() => Boolean(efficiencyFilters.value.category || efficiencyFilters.value.tradeMode))
+const draftCampusId = ref<string>()
+const reportCampuses = ref<SecondhandCampus[]>([])
+const campusLoading = ref(false)
+const campusLoadError = ref('')
+const efficiencyFilters = ref<{ category?: string; tradeMode?: EfficiencyTradeMode; campusId?: string }>({})
+const filtersApplied = computed(() => Boolean(
+  efficiencyFilters.value.category || efficiencyFilters.value.tradeMode || efficiencyFilters.value.campusId,
+))
 const tradeModes = computed(() => [
   { value: 'F2F', label: t('admin.v2.secondhandReview.tradeModeF2F') },
   { value: 'EXPRESS', label: t('admin.v2.secondhandReview.tradeModeExpress') },
@@ -340,7 +364,7 @@ const completionPaymentChannel = ref<CompletionGroup['paymentChannel'] | ''>('')
 
 async function reloadOverview(): Promise<void> {
   overviewError.value = ''
-  const { category, tradeMode } = efficiencyFilters.value
+  const { category, tradeMode, campusId } = efficiencyFilters.value
   try {
     overview.value = await statsOverview({
       ...reportWindow.value,
@@ -348,6 +372,7 @@ async function reloadOverview(): Promise<void> {
       includeSecondhandCompletions: true,
       ...(category ? { secondhandCategory: category } : {}),
       ...(tradeMode ? { secondhandTradeMode: tradeMode } : {}),
+      ...(campusId ? { campusId } : {}),
     })
   } catch (error) {
     overview.value = null
@@ -363,7 +388,8 @@ async function applyEfficiencyFilters(): Promise<void> {
     return
   }
   busy.value = true
-  efficiencyFilters.value = { category: category || undefined, tradeMode: draftTradeMode.value || undefined }
+  efficiencyFilters.value = { category: category || undefined, tradeMode: draftTradeMode.value || undefined,
+    campusId: draftCampusId.value || undefined }
   try {
     await reloadOverview()
   } finally {
@@ -392,8 +418,28 @@ async function reloadAll(): Promise<void> {
   }
 }
 
+async function loadReportCampuses(): Promise<void> {
+  if (campusLoading.value) return
+  const session = verificationSession()
+  campusLoading.value = true
+  campusLoadError.value = ''
+  try {
+    const result = await getSecondhandCampuses()
+    if (session === verificationSession()) reportCampuses.value = result.campuses
+  } catch (error) {
+    if (session === verificationSession()) campusLoadError.value = describeLoadFailure(error)
+  } finally {
+    campusLoading.value = false
+  }
+}
+
+function campusName(id: string): string {
+  return reportCampuses.value.find(campus => campus.id === id)?.name ?? id
+}
+
 onMounted(() => {
   void reloadAll()
+  void loadReportCampuses()
   void listPublicSecondhandCategories()
     .then(result => { categoryOptions.value = result.items })
     .catch(() => undefined)
@@ -527,8 +573,9 @@ const secondhandActivity = computed(() => [
 const secondhandEfficiency = computed(() => overview.value?.secondhandEfficiency)
 const filteredEfficiency = computed(() => {
   const stats = secondhandEfficiency.value
-  const { category, tradeMode } = efficiencyFilters.value
-  return stats?.category === category && stats?.tradeMode === tradeMode ? stats : undefined
+  const { category, tradeMode, campusId } = efficiencyFilters.value
+  return stats?.category === category && stats?.tradeMode === tradeMode
+    && stats?.campusId === campusId ? stats : undefined
 })
 const sellThroughRate = computed(() => {
   const stats = filteredEfficiency.value
@@ -546,7 +593,10 @@ const medianCompletion = computed(() => {
   return new Intl.NumberFormat(locale.value, { ...style, unit: 'hour' }).format(seconds / 3600)
 })
 
-const secondhandCompletions = computed(() => overview.value?.secondhandCompletions)
+const secondhandCompletions = computed(() => {
+  const stats = overview.value?.secondhandCompletions
+  return stats?.campusId === efficiencyFilters.value.campusId ? stats : undefined
+})
 const hasTestOrderCounts = computed(() =>
   secondhandCompletions.value?.groups.some(group => group.testOrderCount !== undefined) ?? false)
 const completionDeliveryOptions: CompletionGroup['deliveryMode'][] =
@@ -623,11 +673,13 @@ function exportCompletionsCsv(): void {
   const report = secondhandCompletions.value
   if (busy.value || !report || !completionGroups.value.length) return
   const from = overview.value?.from ?? reportWindow.value.from
+  const campusId = report.campusId
   downloadCsv(`secondhand-completions-${days.value}d.csv`,
     ['from', 'asOf', 'deliveryMode', 'paymentChannel', 'paidOrderCount', 'giftOrderCount',
-      'fullyRefundedOrderCount', 'testOrderCount'],
+      'fullyRefundedOrderCount', 'testOrderCount', ...(campusId ? ['campusId'] : [])],
     completionGroups.value.map(group => [from, report.asOf, group.deliveryMode, group.paymentChannel,
-      group.paidOrderCount, group.giftOrderCount, group.fullyRefundedOrderCount, group.testOrderCount ?? '']))
+      group.paidOrderCount, group.giftOrderCount, group.fullyRefundedOrderCount, group.testOrderCount ?? '',
+      ...(campusId ? [campusId] : [])]))
 }
 function exportRetentionCsv(): void {
   // cohorts 缺失时导出空表头，不要让 .map 抛 TypeError

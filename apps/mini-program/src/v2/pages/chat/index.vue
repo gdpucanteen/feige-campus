@@ -661,6 +661,30 @@ async function openListing(): Promise<void> {
   }
 }
 
+async function openTradeSupport(): Promise<void> {
+  const context = listingContext.value
+  const id = conversationId.value
+  if (!context || !id || legacyMixedContext.value) return
+  const current = pageGuard()
+  try {
+    const detail = await getDmConversation(id, { skipCache: true })
+    if (!current() || conversationId.value !== id || listingContext.value !== context) return
+    if (detail.historyRestriction?.action) {
+      showReadDenied(t('mini.chat.accessDenied'))
+      return
+    }
+    if (detail.legacyMixedContext || detail.listingId !== context.listingId) {
+      listingContext.value = null
+      feigeToast(t('mini.secondhandOrder.unavailable'))
+      return
+    }
+    const sourceId = encodeURIComponent(context.listingId)
+    await Taro.navigateTo({ url: `/v2/pages/feedback/index?sourceType=SECONDHAND_LISTING&sourceId=${sourceId}&category=ABUSE&__lc=native` })
+  } catch (cause) {
+    if (current() && !clearDenied(cause)) feigeToast(t('mini.secondhandOrder.unavailable'))
+  }
+}
+
 /** 分 → 元字符串（与 secondhand-order 同一闲鱼式简洁价签口径：整数元省略小数）。 */
 function priceYuanOfMinor(minor: number): string {
   const yuan = Math.floor(minor / 100)
@@ -1488,6 +1512,9 @@ const messageSheetActions = computed(() => {
   }
   if (!msg.recalled && !msg.failed && !isSelf(msg)) {
     actions.push({ key: 'reportMessage', label: t('mini.chat.actionReportMessage'), icon: 'feige-i-flag-red', danger: true })
+    if (listingContext.value && !legacyMixedContext.value) {
+      actions.push({ key: 'tradeSupport', label: t('mini.chat.tradeSupport') })
+    }
   }
   // 撤回：只有自己发的未撤回消息可撤回
   if (!msg.recalled && !msg.failed && isSelf(msg)) {
@@ -1509,6 +1536,7 @@ async function onMessageSheetSelect(key: string): Promise<void> {
   else if (key === 'forward') await openForwardPicker(msg)
   else if (key === 'quote') replyTarget.value = msg
   else if (key === 'recall') await onRecall(msg)
+  else if (key === 'tradeSupport' && !msg.recalled && !msg.failed && !isSelf(msg)) await openTradeSupport()
   else if (key === 'reportMessage') {
     if (isReportInCooldown()) {
       feigeToast(t('mini.feed.reportCooldownHint'))

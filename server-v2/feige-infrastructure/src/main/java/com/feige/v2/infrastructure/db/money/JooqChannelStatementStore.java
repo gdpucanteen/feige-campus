@@ -1,7 +1,6 @@
 package com.feige.v2.infrastructure.db.money;
 
 import static com.feige.v2.infrastructure.db.money.MoneyValues.isDuplicateKey;
-import static com.feige.v2.infrastructure.db.money.MoneyValues.truncate;
 import static com.feige.v2.infrastructure.db.money.MoneyValues.utc;
 
 import static org.jooq.impl.DSL.field;
@@ -14,6 +13,8 @@ import java.util.Objects;
 
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.port.ChannelStatementStore;
 import com.feige.v2.money.port.ReconciliationPort;
 import org.jooq.DSLContext;
@@ -33,6 +34,7 @@ public final class JooqChannelStatementStore implements ChannelStatementStore {
 
     private static final Table<?> ROW = table(name("channel_statement_row"));
 
+    private static final Field<byte[]> ID = field(name("channel_statement_row", "id"), byte[].class);
     private static final Field<String> CHANNEL = field(name("channel_statement_row", "channel"), String.class);
     private static final Field<LocalDate> STATEMENT_DATE =
             field(name("channel_statement_row", "statement_date"), LocalDate.class);
@@ -46,14 +48,22 @@ public final class JooqChannelStatementStore implements ChannelStatementStore {
     private static final Field<Boolean> PAID = field(name("channel_statement_row", "paid"), boolean.class);
     private static final Field<java.time.LocalDateTime> CHANNEL_NOTIFIED_AT =
             field(name("channel_statement_row", "channel_notified_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> IMPORTED_AT =
+            field(name("channel_statement_row", "imported_at"), java.time.LocalDateTime.class);
 
     private static final Field<?>[] COLUMNS = {CHANNEL, MERCHANT, STATEMENT_DATE, OUT_TRADE_NO, CHANNEL_TXN_ID,
             AMOUNT_MINOR, CURRENCY, PAID, CHANNEL_NOTIFIED_AT};
 
     private final DSLContext dsl;
+    private final TimeProvider time;
 
     public JooqChannelStatementStore(DSLContext dsl) {
+        this(dsl, TimeProvider.system());
+    }
+
+    public JooqChannelStatementStore(DSLContext dsl, TimeProvider time) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.time = Objects.requireNonNull(time, "time");
     }
 
     @Override
@@ -67,14 +77,16 @@ public final class JooqChannelStatementStore implements ChannelStatementStore {
     private void insertOne(ReconciliationPort.ChannelStatementLine line) {
         try {
             dsl.insertInto(ROW)
+                    .set(ID, UuidBytes.toBytes(PublicId.random().uuid()))
                     .set(CHANNEL, line.channel().name())
                     .set(MERCHANT, line.merchantId())
                     .set(STATEMENT_DATE, line.statementDate())
                     .set(OUT_TRADE_NO, outTradeNoOf(line))
-                    .set(CHANNEL_TXN_ID, line.channelTransactionId())
+                    .set(CHANNEL_TXN_ID, channelTransactionValue(line))
                     .set(AMOUNT_MINOR, line.billedAmount().minor())
                     .set(CURRENCY, line.billedAmount().currency())
                     .set(PAID, line.paid())
+                    .set(IMPORTED_AT, utc(time.now()))
                     .set(CHANNEL_NOTIFIED_AT, line.channelNotifiedAt() == null ? null
                             : utc(line.channelNotifiedAt()))
                     .execute();
@@ -103,7 +115,7 @@ public final class JooqChannelStatementStore implements ChannelStatementStore {
         boolean same = Objects.equals(MoneyValues.requireColumn(existing.get(AMOUNT_MINOR), "amount_minor",
                 "渠道账单行", outTradeNoOf(line)), line.billedAmount().minor())
                 && Objects.equals(existing.get(CURRENCY), line.billedAmount().currency())
-                && Objects.equals(existing.get(CHANNEL_TXN_ID), line.channelTransactionId())
+                && Objects.equals(existing.get(CHANNEL_TXN_ID), channelTransactionValue(line))
                 && Boolean.TRUE.equals(existing.get(PAID)) == line.paid();
         if (!same) {
             throw ErrorCode.CONFLICT.of("账单行 " + outTradeNoOf(line) + " 已存在且内容不一致（金额/状态/交易号），"
@@ -111,12 +123,23 @@ public final class JooqChannelStatementStore implements ChannelStatementStore {
         }
     }
 
+    private static String channelTransactionValue(ReconciliationPort.ChannelStatementLine line) {
+        String value = line.channelTransactionId();
+        if (value != null && value.length() > 128) {
+            throw ErrorCode.VALIDATION_FAILED.of("账单渠道交易号长度超限");
+        }
+        return value == null ? "" : value;
+    }
+
     private static String outTradeNoOf(ReconciliationPort.ChannelStatementLine line) {
         if (line.paymentOrderId() != null) {
             return line.paymentOrderId().value();
         }
         if (line.channelTransactionId() != null && !line.channelTransactionId().isBlank()) {
-            return truncate(line.channelTransactionId(), 190);
+            String transactionId = line.channelTransactionId();
+            if (transactionId.length() <= 64) return transactionId;
+            return java.util.UUID.nameUUIDFromBytes(transactionId.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    .toString();
         }
         throw ErrorCode.VALIDATION_FAILED.of("账单行（渠道 " + line.channel() + "，账单日 " + line.statementDate()
                 + "）既无订单号也无渠道交易号，无法落库");

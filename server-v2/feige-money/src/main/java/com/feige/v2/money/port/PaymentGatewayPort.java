@@ -79,6 +79,10 @@ public interface PaymentGatewayPort {
         return false;
     }
 
+    default boolean canImportStatements(PaymentChannel channel) {
+        return supports(channel) && canImportStatements();
+    }
+
     /**
      * 晚付原路退款的商户退款号约定：由订单号确定性派生。实现方提交、应用层审计与
      * 查询对齐共用这一个派生式——两侧各写一份迟早漂移。

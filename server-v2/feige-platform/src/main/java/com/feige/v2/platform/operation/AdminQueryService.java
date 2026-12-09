@@ -153,6 +153,14 @@ public final class AdminQueryService {
                 from, asOf);
     }
 
+    public List<AdminReadGateway.SecondhandCompletionGroup> secondhandCompletionGroupsWithinTenant(
+            ActiveTenant tenant, Instant from, Instant asOf, PublicId campusId) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, asOf);
+        return read.secondhandCompletionGroups(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
+                from, asOf, campusId);
+    }
+
     /** 留存队列（运营报表扩展）：窗口上限 92 天（足够覆盖次日 + 第 7 日判定）。 */
     public List<AdminReadGateway.RetentionCohortRow> retentionCohortsWithinTenant(ActiveTenant tenant,
                                                                                   Instant from, Instant to) {

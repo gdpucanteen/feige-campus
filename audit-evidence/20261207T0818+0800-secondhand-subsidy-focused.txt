@@ -1,0 +1,31 @@
+# Secondhand subsidy focused verification evidence
+
+Timestamp: 2026-12-07 08:18 Asia/Shanghai
+Candidate: isolated fresh copy of current `server-v2` source at `%TEMP%\feige-subsidy-final-current-20261207`
+
+## Commands and results
+
+- `mvn -B -ntp -pl feige-bootstrap -am -DskipTests test-compile` — BUILD SUCCESS.
+- `mvn -B -ntp -pl feige-commerce,feige-infrastructure -am -Dtest=SecondhandCampaignSubsidyBudgetTest,SecondhandCampaignSubsidyQuoteTest,SecondhandFeeBreakdownSubsidyTest,SecondhandFeeSnapshotPayoutTest,SecondhandFeeSnapshotApplicationTest,JooqSecondhandGlobalSettingRepositoryTest,LedgerSecondhandCampaignSubsidyAccountingTest -Dsurefire.failIfNoSpecifiedTests=false test` — BUILD SUCCESS; domain budget 9/9, quote 5/5, fee breakdown 1/1, fee snapshot application 9/9, payout 9/9, settings codec 14/14, ledger subsidy adapter 5/5. 80 tests, zero failures/errors/skips.
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=SecondhandCampaignSubsidyBudgetIT,SecondhandCampaignSubsidyRestorationIT,LedgerSecondhandCampaignSubsidyAccountingIT,CommercePlaceOrderAtomicityIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test` — BUILD SUCCESS; total 41/41, zero failures/errors/skips. Breakdown 33 order atomicity, 2 subsidy ledger, 5 budget, 1 restoration. The separate `LedgerNestedRetryTest` was reported green 2/2 by the ledger agent. The selected-test run skips the full JaCoCo module coverage threshold.
+- At the time, `check-v2-migrations` reported 275 migrations/275 rollbacks through V275 and no gaps. `check-schema-catalog` reported zero orphan tables and no problems. `check-setting-consumers`, i18n key resolution, and API contract sync exited 0 earlier in this turn.
+- `apps/admin/src/v2/views/secondhand/settings.spec.ts` ran before the latest UI additions and passed 49/49 with coverage disabled. Latest Admin UI changes could not be re-run after the workspace root manifest and i18n source directories disappeared.
+
+## Scope and limits
+
+- The earlier full integration run was compiled before the ledger replay fix. It was stopped after 59 reports/303 tests had been written, with 0 failures, 1 stale replay error, and 0 skips. This is not full-candidate acceptance evidence.
+- The current candidate still needs a fresh full Docker integration run and full JaCoCo `verify` gate.
+- Production/staging deployment, real payment/refund/payout/channel statements, capacity, failover/restore, real notifications, object storage and device acceptance remain unverified.
+- During final frontend validation, the workspace root `package.json`, `.git`, `apps/admin/package.json`, and `packages/i18n/src/locales` disappeared. They were not restored from the older audit snapshot. Root package commands, Git state and current i18n generation therefore could not be verified against the latest tree.
+
+
+- After the first focused run, an isolated real MySQL `SecondhandArbitrationChainIT#campaignSubsidyQuoteOrderAndPaymentReceiptAreAtomicAndIdempotent` ran against the latest test source and passed 1/1. It covers platform revenue funding, settings revision, signed quote, selected/category matching, uncategorized nonmatch, reservation, fee snapshot, payment redemption and replay. The separate IT compile completed with BUILD SUCCESS.
+- The category matching code was fixed to handle uncategorized listings without calling `contains(null)` on immutable category lists.
+
+Additional latest-source verification after order-flow race handling:
+
+- Isolated latest-source backend `test-compile` completed BUILD SUCCESS.
+- Repeated current focused Docker-backed MySQL integration after the locked reservation conflict was mapped to quote-reconfirmation semantics. `CommercePlaceOrderAtomicityIT` 33/33, subsidy accounting 2/2, subsidy budget 5/5, restoration 1/1. Total 41/41, zero failures/errors/skips, BUILD SUCCESS. The selected run skipped full module coverage.
+- The latest signed checkout/order/payment-confirmation integration test was recompiled from the current shared test source and passed 1/1 on MySQL/Testcontainers. It covers platform revenue funding, quote signature, category matching including null category, buyer budget reservation/usage, frozen payable/seller split, payment redemption and replay.
+- Full `@feige/i18n` validation and build passed after adding the four-locale campaign/subsidy labels. `api:generate`, contract sync, i18n-key, migrations, schema catalog and setting-consumer gates passed where the current workspace inputs were available. The migration tool also reports the chain comparison unavailable when it cannot read `.git/HEAD`.
+- The final mini-program type-check and order-page Vitest attempt could not compile because the workspace dependency `@feige/api-core` is absent. The PC package manifest is absent, so the latest Admin page test/type-check could not be run. A prior `settings.spec.ts` run passed 49/49 before the final revenue-balance display assertion was added.

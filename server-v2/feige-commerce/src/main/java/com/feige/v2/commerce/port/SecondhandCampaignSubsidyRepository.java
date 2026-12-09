@@ -38,6 +38,11 @@ public interface SecondhandCampaignSubsidyRepository {
 
     Optional<Reservation> findReservationByOrder(long tenantId, PublicId orderId);
 
+    Optional<OrderSummary> orderSummary(long tenantId, PublicId orderId);
+
+    record OrderSummary(String campaignKey, Money netConsumed, Money sellerDisbursed, Money refundReversed,
+                        Money pendingRestoration, Money restored) { }
+
     Optional<Reservation> findReservationForUpdate(long tenantId, PublicId reservationId);
 
     void insertReservation(Reservation reservation, String businessEventKey, String requestFingerprint, Instant at);

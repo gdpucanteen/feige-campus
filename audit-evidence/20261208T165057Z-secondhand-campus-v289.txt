@@ -1,0 +1,14 @@
+V289 同校实体校区后端专项验收
+完成时间 2026-12-09 00:50:57 +08:00
+
+PC 可登记和停用当前学校的校区，版本校验、变更审计和幂等回执在同一事务提交。同键同载荷可返回首次写入快照，同键异载荷拒绝，跨学校分别处理。管理 GET 接受二手设置或报表总览权限，PUT 要求二手设置权限。目录上限 32 项，名称长度 1 至 36 字符，登记 UUIDv7 由服务器生成。小程序按市场浏览权限查询本校启用校区。
+
+商品发布可选校区，编辑时可保留、设置或显式清空。已停用校区的原商品可正常编辑其他字段，原有归属依然可读。市场列表支持校区筛选并使用签名游标，游标关联学校、校区、搜索、类目、成色、价格与排序。首次公开上架保存当时校区，原有商品的历史校区保留 NULL。
+
+- RED。隔离 V288 基线的同名 HTTP 测试，已准备可见性与用户夹具，校区目录首次读取预期 HTTP 200，实际 HTTP 404，1 项按预期失败。早期一次运行在夹具调用不存在的 PATCH 辅助方法时编译失败，已修正夹具并复跑基线。
+- GREEN。隔离工作区运行 mvn -B -ntp -pl feige-bootstrap -am -Pintegration test -Dtest=V2SecondhandCampusIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true。退出 0，BUILD SUCCESS。MySQL/Redis HTTP 1 项，0 failures、0 errors、0 skipped，297.2 秒。验证同校目录、非管理员拒绝、外校隔离、目录 CAS 及同键稳定回放、单次审计、商品发布与筛选、原始游标不能跨筛选重放、停用阻止新发布绑定、历史归属保留、主动清空及首次上架校区仍在。
+- JooqSecondhandListingRepositoryTest 16/16，0 failures、0 errors、0 skipped，Maven BUILD SUCCESS。覆盖历史无校区的两列 NULL、当前绑定列及首次上架校区在公开发布和待审核时的区别。
+- 独立 MySQL 8.4.11 验证 V289 的历史商品两列仍为 NULL，当前和首次上架校区的跨学校外键写入分别返回 1452。U289 遇到已配置实体目录返回 3819 并保留目录。空目录的 U289 可执行，旧商品行保留，V289 schema_catalog 无残留。容器运行参数关闭本机 native AIO 以绕开并行 Docker 的 io_setup EAGAIN，仅用于此验证容器。
+- 当前工作树 check-v2-migrations、check-schema-catalog 通过。核心后端源文件和 V289 迁移、HTTP 用例的工作树与隔离副本文件哈希一致。定向 Maven 命令跳过模块覆盖率阈值。
+
+本地源码、真库接口和回退行为已验证。目标环境的实际校区运营配置、设备交互及多副本容量由发布验收记录。

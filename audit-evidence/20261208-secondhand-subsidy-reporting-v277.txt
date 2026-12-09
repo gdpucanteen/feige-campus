@@ -1,0 +1,14 @@
+2026-12-08 二手专题补贴成交报表及费用快照验证
+
+成交报表
+
+- 真 MySQL 8.4 Testcontainers 空库迁移至 V277。旧 SQL 的定向红测 1 项失败，六件合格首上架样本应计两笔七天内成交，实际只计一笔。单独修正测试夹具的模拟订单分类 CHECK 后才得到上述有效红测。
+- 统计以同校同订单、报表截点前的追加式 `secondhand.subsidy.settled` 状态流转识别卖家已完成内部结算的零实付订单。该类订单计入有偿成交，并置于 `NO_PAYMENT` 渠道组。赠送、模拟订单、取消、外校结算证据、晚到结算、晚到全退按各自口径覆盖。
+- 在 `%TEMP%\feige-secondhand-zero-pay-report-20261208\server-v2` 运行 `mvn -B -ntp -Pintegration '-Dtest=AdminReadModelIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test`，43 项通过，0 failures / 0 errors / 0 skipped，`BUILD SUCCESS`。范围为定向集成，模块 JaCoCo 门槛未运行。
+
+费用快照与 PC
+
+- REST 和 PC 测试先分别确认旧接口缺少 `subsidyDiscountMinor`、旧页面不显示专题快照。后端沿用 `GET /api/v2/admin/secondhand/fee-snapshots`、学校范围和 `secondhand.fees` 权限，追加冻结优惠金额、专题编码和策略修订。无补贴的旧单返回金额及修订零、无专题编码。PC 可展开核对专题快照，渠道费用注明为下单估算。
+- 在同一隔离副本运行 `mvn -B -ntp -pl feige-web -am '-Dtest=V2AdminSecondhandEndpointsTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`，46 项通过，0 failures / 0 errors / 0 skipped，`BUILD SUCCESS`。
+- 在共享工作区运行 `pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/fee-snapshots.spec.ts src/v2/views/operational-reports/index.spec.ts`，18/18。三个所涉 PC 文件的定向 ESLint、Admin 类型检查、`pnpm --filter @feige/i18n test`、四语字面量键校验及契约同步门禁均通过。
+- 此次费用页展示的是原始冻结快照。内部实际拨付、退款冲回与待拨恢复已有独立账本事实，尚未进入此明细。真实渠道对账和实际净收益验收仍按负责人决定延期。

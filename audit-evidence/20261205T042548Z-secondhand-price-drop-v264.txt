@@ -1,0 +1,22 @@
+V264 商品降价提醒订阅本地验收
+记录时间 2026-12-05 12:25 CST / 04:25 UTC
+验证来源为未提交工作树候选，隔离副本位于 C:\Users\Admin\AppData\Local\Temp\feige-secondhand-price-drop-v264-final-proof。
+
+修复与验收范围
+用户须显式订阅商品降价提醒。仅点“想要”不自动订阅，也不接收订阅提醒。
+降价订阅使用专属通知键 secondhand.price.drop.subscribed，不复用旧 WANT 通知键。
+派发前再次检查订阅状态、商品可见性/在售状态、降价幅度、学校开关和用户资格；成功通知后删除一次性订阅。
+价格提醒订阅仓储按 UTC DATETIME(6) 语义读写。时间值通过规范 UTC 文本 CAST 为 DATETIME(6)，读侧用 DATE_FORMAT 取回后按 UTC 解析，避免 jOOQ/JDBC 的 LocalDateTime 转换受 JVM/连接时区影响。
+
+真库专项
+MySQL 8.4、Redis 7.4，真实 Spring Boot HTTP、MySQL 与 Redis。
+命令：mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandDmActionMatrixIT#explicitPriceDropSubscriptionIsIndependentOfWantAndCanBeWithdrawn -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+最终目标用例 1 项，0 failures、0 errors、0 skipped，BUILD SUCCESS。Maven 日志位于 %TEMP%\feige-secondhand-price-drop-v264-final-proof\price-drop-v264-release-proof.log，Surefire 报告位于 %TEMP%\feige-secondhand-price-drop-v264-final-proof\server-v2\feige-bootstrap\target\surefire-reports\com.feige.v2.bootstrap.e2e.V2SecondhandDmActionMatrixIT.txt。
+回归断言覆盖买家显式订阅/取消、仅想要用户不自动订阅、关通知总开关时不发送、候选商品/订阅者/ID/到期时间一致、降价后订阅者收到专属通知键、未订阅用户不收到两类提醒、发送后订阅取消。
+
+仓储专项
+命令：mvn -B -ntp -pl feige-infrastructure -am -Dtest=JooqSecondhandPriceDropSubscriptionRepositoryTest -Dsurefire.failIfNoSpecifiedTests=false test
+JooqSecondhandPriceDropSubscriptionRepositoryTest 1 项，0 failures、0 errors、0 skipped，BUILD SUCCESS。验证 due 查询的 UTC DATETIME(6) CAST、绑定值和稳定排序。
+
+证据边界
+上述证据只证明所列本地真库专项与仓储单测通过。未验证 staging/production、多副本容量、真实通知渠道投递、目标集群和真机体验。

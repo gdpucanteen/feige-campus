@@ -44,6 +44,11 @@ public interface ReconciliationPort {
      */
     boolean statementImported(PaymentChannel channel, String merchantId, LocalDate statementDate);
 
+    default boolean statementImported(long tenantId, PaymentChannel channel, String merchantId,
+            LocalDate statementDate) {
+        return statementImported(channel, merchantId, statementDate);
+    }
+
     /** 渠道账单的一行。 */
     record ChannelStatementLine(PaymentChannel channel, String merchantId, LocalDate statementDate,
                                 PublicId paymentOrderId, String channelTransactionId, Money billedAmount,

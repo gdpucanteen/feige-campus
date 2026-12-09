@@ -360,6 +360,10 @@ public class TradeApplicationService {
         orderWrites.setCampaignSubsidies(service);
     }
 
+    public void setCampaignCampuses(SecondhandCampusService campuses) {
+        orderWrites.setCampaignCampuses(campuses);
+    }
+
     public void setArbitrationEvidenceMedia(
             com.feige.v2.commerce.port.SecondhandArbitrationEvidenceMediaPort evidenceMedia) {
         arbitrationWrites.setEvidenceMedia(evidenceMedia);

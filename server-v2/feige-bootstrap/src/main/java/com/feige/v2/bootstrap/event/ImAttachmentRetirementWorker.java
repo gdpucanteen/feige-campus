@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaApplicationService.MessageAttachmentRetirement;
 import com.feige.v2.social.port.ImRetentionPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,8 +32,9 @@ public final class ImAttachmentRetirementWorker {
         var tasks = retention.claimAttachmentRetirements(now, LEASE, BATCH_SIZE);
         for (var task : tasks) {
             try {
-                media.retireAfterMessageDestruction(task.tenantId(), task.mediaId());
-                if (media.reclaimRetired(task.mediaId()) != 1) {
+                var result = media.prepareMessageAttachmentRetirement(task.tenantId(), task.mediaId());
+                if (result != MessageAttachmentRetirement.MISSING
+                        && (result != MessageAttachmentRetirement.RETIRED || media.reclaimRetired(task.mediaId()) != 1)) {
                     defer(task, time.now());
                     continue;
                 }

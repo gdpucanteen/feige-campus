@@ -238,6 +238,23 @@
       </view>
 
       <template v-if="!relisting">
+      <template v-if="campusOptions.length || campusId">
+        <view class="v2-listing__section-head">
+          <text class="v2-listing__label">{{ t('mini.listingPublish.campusOptional') }}</text>
+        </view>
+        <view class="v2-listing__chips">
+          <text class="v2-listing__chip" data-test="listing-campus-none"
+            :class="{ 'v2-listing__chip--on': !campusId }" @tap="campusId = ''">
+            {{ t('mini.listingPublish.campusUnassigned') }}
+          </text>
+          <text v-for="campus in campusOptions" :key="campus.id" class="v2-listing__chip"
+            :data-test="'listing-campus-' + campus.id"
+            :class="{ 'v2-listing__chip--on': campusId === campus.id }" @tap="campusId = campus.id">
+            {{ campus.name }}
+          </text>
+        </view>
+        <text v-if="campusChoiceUnavailable" class="v2-listing__hint">{{ t('mini.listingPublish.campusUnavailable') }}</text>
+      </template>
       <view class="v2-listing__section-head">
         <text class="v2-listing__label">{{ t('mini.tpl.trade-location-optional') }}</text>
       </view>
@@ -375,8 +392,8 @@ import { generateIdempotencyKey, onTokensLifecycle, V2ApiError } from '../../ser
 import { forumDraftScope } from '../../stores/forum-draft-owner'
 import { uploadMediaFile } from '../../services/api/media'
 import { getMediaDownloadUrl } from '../../services/api/content'
-import { createListing, getListing, getPublishPolicy, getSecondhandCategoryDisclosureTemplates, getSecondhandErrandFee, relistSecondhandListing, updateListing, listPublicCategories, listPublicConditions } from '../../services/api/trade'
-import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
+import { createListing, getListing, getPublishPolicy, getSecondhandCategoryDisclosureTemplates, getSecondhandErrandFee, listSecondhandCampuses, relistSecondhandListing, updateListing, listPublicCategories, listPublicConditions } from '../../services/api/trade'
+import type { SecondhandCampus, SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
 import type { components } from '@api-schema'
 import { errorTextOf, formatYuanMinor, schoolActionRemedy } from '../../pages/shared/page-utils'
 import FeigeAddressPicker from '../../pages/shared/FeigeAddressPicker.vue'
@@ -534,6 +551,23 @@ function disclosureSubmission(): ListingCreateInput['disclosure'] {
   return { templateVersion: template.version, answers }
 }
 const tradeLocation = ref('')
+const campusId = ref('')
+const campusOptions = ref<SecondhandCampus[]>([])
+const campusDirectoryLoaded = ref(false)
+const campusChoiceUnavailable = computed(() => campusDirectoryLoaded.value && campusId.value !== ''
+  && !campusOptions.value.some((campus) => campus.id === campusId.value))
+
+async function loadCampusOptions(): Promise<void> {
+  try {
+    const directory = await listSecondhandCampuses()
+    if (hasCurrentSession()) {
+      campusOptions.value = directory.campuses
+      campusDirectoryLoaded.value = true
+    }
+  } catch {
+    // Keep the loaded choices during a transient refresh failure.
+  }
+}
 const contactPolicy = ref<ListingCreateInput['contactPolicy']>('DM_ONLY')
 // P2-8 交易方式：F2F=面交 / EXPRESS=快递运费自理 / EXPRESS_PAID=包邮
 type TradeMode = 'F2F' | 'EXPRESS' | 'EXPRESS_PAID'
@@ -721,6 +755,7 @@ async function loadForEdit(): Promise<void> {
     freeGiftMode.value = listing.priceAmountMinor === 0
     category.value = listing.category ?? ''
     tradeLocation.value = listing.tradeLocation ?? ''
+    campusId.value = listing.campusId ?? ''
     // contactPolicy 由契约回显，编辑态读回当前选择：回落默认值会让"保存一次文案"把
     // 卖家选过的「可当面验货」静默降回「仅私信」，而 PATCH 体总是带上表单当前值
     contactPolicy.value = (listing.contactPolicy ?? 'DM_ONLY') as ListingCreateInput['contactPolicy']
@@ -877,6 +912,7 @@ const draftFields = (): ListingPublishDraft => ({
   stockQuantity: stockQuantity.value,
   contactPolicy: contactPolicy.value, tradeMode: tradeMode.value, freeGiftMode: freeGiftMode.value,
   anonymous: false, tradeLocation: tradeLocation.value,
+  ...(campusId.value ? { campusId: campusId.value } : {}),
   // P2 修复（2026-11-07）：本地临时路径不落盘——重启后临时文件已失效，恢复出来是裂图。
   // 只落 mediaIds（服务端事实）；未传完的项与 publish 页同口径：从空开始重新选图。
   imagePaths: [],
@@ -900,6 +936,7 @@ function restoreDraft(): boolean {
   contactPolicy.value = draft.contactPolicy
   tradeMode.value = draft.tradeMode
   tradeLocation.value = draft.tradeLocation
+  campusId.value = draft.campusId ?? ''
   // P2 修复（2026-11-07）：本地路径不还原；已传完（有 mediaId）的项以占位+done 态还原
   imagePaths.value = draft.imageMediaIds.map(() => '')
   imageMediaIds.value = draft.imageMediaIds
@@ -912,7 +949,7 @@ function restoreDraft(): boolean {
 // 草稿写入防抖：原来每个字符都同步写一次 storage，输入长文案时频繁 IO。
 // 300ms 内连续改动合并为最后一次落盘；卸载/提交时由调用方直接写盘保证不丢。
 let draftSaveTimer: ReturnType<typeof setTimeout> | undefined
-watch([title, description, conditionLevel, priceYuan, stockQuantity, freeGiftMode, originalPriceYuan, category, contactPolicy, tradeMode, tradeLocation, imagePaths, imageMediaIds, disclosureDraft], () => {
+watch([title, description, conditionLevel, priceYuan, stockQuantity, freeGiftMode, originalPriceYuan, category, contactPolicy, tradeMode, tradeLocation, campusId, imagePaths, imageMediaIds, disclosureDraft], () => {
   // 编辑模式不落草稿：商品事实以服务端为真源，本地草稿只服务"新发布"场景
   if (published.value || editing.value || !draftStorageKey || !hasCurrentSession()) return
   if (draftSaveTimer) clearTimeout(draftSaveTimer)
@@ -924,6 +961,7 @@ onMounted(() => {
   void loadCatalog()
   void loadDisclosureTemplates()
   void loadErrandPricing()
+  if (!relisting.value) void loadCampusOptions()
   if (editing.value) {
     void loadForEdit()
     if (relisting.value) void loadPolicy()
@@ -958,6 +996,7 @@ Taro.useDidShow?.(() => {
     policyReloadDidShow = false
     return
   }
+  if (!relisting.value) void loadCampusOptions()
   if ((!editing.value || relisting.value) && !submitting.value) void loadPolicy()
 })
 let policyReloadDidShow = true
@@ -1327,6 +1366,8 @@ async function submit(): Promise<void> {
           ? { originalPriceMinor: parseYuanToMinor(originalPriceYuan.value) ?? 0 }
           : { clearOriginalPrice: true }),
         tradeLocation: tradeLocation.value.trim(),
+        ...(campusId.value === (editBaseline.value?.campusId ?? '') ? {}
+          : campusId.value ? { campusId: campusId.value } : { clearCampus: true }),
         // 契约：null=不改、0=清空；输入框为空即明确清空商品重量。
         weightGrams: parseWeightGrams(weightInput.value) ?? 0,
         ...(stockAdjustment ? { stockAdjustment } : {}),
@@ -1361,6 +1402,7 @@ async function submit(): Promise<void> {
       ...(category.value.trim() ? { category: category.value.trim() } : {}),
       ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
       ...(tradeLocation.value.trim() ? { tradeLocation: tradeLocation.value.trim() } : {}),
+      ...(campusId.value ? { campusId: campusId.value } : {}),
       ...(disclosure ? { disclosure } : {}),
       ...(sellerTerms ? { sellerTerms } : {}),
     }

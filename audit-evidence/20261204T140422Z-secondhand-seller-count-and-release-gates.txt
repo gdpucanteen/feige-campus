@@ -1,0 +1,42 @@
+校园二手 V2 公开卖家成交次数与发布门禁复验
+生成时间（UTC） 2026-12-04T14:04:22Z
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+未提交工作树候选，Flyway V253。Docker Engine 29.8.0，Testcontainers MySQL 8.4。
+采样记录 Maven、Surefire 计数、静态检查和全量集成进度。2706 个 Git 可见后端源码、资源与构建描述文件逐个校验 SHA-256。最终定向集成及完整集成快照与工作树一致。单测快照的唯一差异为一个不会被单测执行的 IT 类，后续只修改测试数据的学校 ID。
+OpenAPI SHA-256 9f698453bb3b8267257c16278169b9cdd2281c31a4cf3c1755091d0ae83f4b97
+
+公开成交次数回归
+mvn -B -ntp -Pintegration '-Dtest=SecondhandSellerSoldCountIT#excludesTestOrdersFromPublicCountAndPolicyPreview' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+修复前，卖家有一条普通付费单和一条测试单，预期 1，实际 2。1 失败。
+保存标记后，公开成交次数和后台口径预览都要排除该单，撤销则按当前策略计入。首次完整组执行发现新用例的学校 ID 与既有跨校测试的测试学校重叠。更换独立测试学校后复跑。
+mvn -B -ntp -Pintegration '-Dtest=SecondhandSellerSoldCountIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=<seller-final快照>/server-v2 --since=2026-12-04T14:00:03.9562440Z --only=feige-bootstrap --min-tests=3 --min-suffix=1 --require-suffix=IT --max-skipped=0
+Tests run: 3, Failures: 0, Errors: 0, Skipped: 0。BUILD SUCCESS，2026-12-04T22:03:08+08:00。
+覆盖标记与撤销、部分退款条件以及学校之间不互相统计。定向显式跳过 bootstrap 模块覆盖率门槛。
+
+后端全量单元测试
+mvn -B -ntp clean test
+首次隔离目录未复制 OpenAPI，两个契约文件存在性断言失败。补齐与工作树一致的契约及其他仓库运行资源后，重新执行完整命令。
+node scripts/v2/assert-surefire-ran.mjs --root=<release-unit快照>/server-v2 --since=2026-12-04T13:51:47.6341593Z --min-tests=1500 --max-skipped=0
+模块 11 个 / 报告 657 份 / tests=5108 failures=0 errors=0 skipped=0。
+BUILD SUCCESS，2026-12-04T21:54:52+08:00。二手卖家计数、商品发布默认库存、学校准入和处分、主帖以外不允许匿名的生产代码均已编译。定向 SchoolUserSanctionPersistenceIT 1/1。
+
+CI 静态扫描
+mvn -B -ntp -Pci verify -DskipTests
+初次 feige-identity 失败，SpotBugs 4 条。删除学校策略的两个未调用私有方法，将处分工作流的授权与 MFA 依赖收窄为实际使用的操作。身份模块复扫通过。
+mvn -B -ntp -Pci test -DskipTests spotbugs:check --fail-at-end
+去除匿名评论拒绝后不可达的旧评论开关分支，并消除库存缺省赋值的装箱告警后，feige-identity、feige-platform 通过。feige-social 仍 6 条 EI_EXPOSE_REP2，feige-commerce 仍 6 条 EI_EXPOSE_REP / EI_EXPOSE_REP2。下游 feige-infrastructure、feige-web、feige-bootstrap 被跳过，整体 BUILD FAILURE。
+feige-social 的告警位于 CommentPinApplicationService 和 ReactionDisplayAdjustmentApplicationService。feige-commerce 位于 ErrandAdminOrderAccess、ErrandRiderInviteService.CandidatePage、ErrandRiskMonitor 和 AdminErrandFinanceReadPort.Page。
+
+全量 Docker 集成
+mvn -B -ntp -Pintegration test
+最新源码已在独占的后端目录启动。早期两份运行的快照分别早于 V253 应用服务边界与公开成交数修复，采样时分别生成 37 和 26 份 bootstrap IT 报告，不能计作最新候选验收。最新运行待退出及核对 152 个 IT 源对应与覆盖门槛。
+
+2026-12-04T14:14:06Z 追加恢复与告警证据
+node scripts/v2/recovery-drill.mjs --evidence-dir audit-evidence/recovery/20261204T140757Z
+退出 0，manifest classification=VERIFIED、45/45，执行 253 项迁移、211 张基表。隔离本机恢复。RabbitMQ 两次新节点首启未就绪，脚本重试后通过。全量输出和执行环境见对应目录。
+node --test docker-v2/alertbridge/server.test.mjs
+8/8。替身测试验证发送失败后健康检查转为未就绪，成功重试后恢复。只读查看现役 alertbridge，/ready 返回 HTTP 503 且状态为 not_ready。环境检查只确认通知开关已开、webhook 存在和签名未配置，不输出密钥；真实告警没有送达证据。
+
+二手范围与环境
+真实渠道资金闭环按负责人决定延期。当前环境证据见 20261204T133900Z-secondhand-reporting-classification.txt。其余本地开发缺口见校园二手 V2 需求追踪表。生产门禁保持阻断。

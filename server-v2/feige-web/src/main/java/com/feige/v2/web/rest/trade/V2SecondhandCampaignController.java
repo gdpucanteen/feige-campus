@@ -68,10 +68,11 @@ public class V2SecondhandCampaignController {
                 V2Requests.idempotencyKey(request)));
     }
 
-    public record CampaignHeader(String key, String title, Position position, Instant startsAt, Instant endsAt) {
+    public record CampaignHeader(String key, String title, Position position, Instant startsAt, Instant endsAt,
+                                 String campusId) {
         static CampaignHeader of(Campaign campaign) {
             return new CampaignHeader(campaign.key(), campaign.title(), campaign.position(), campaign.startsAt(),
-                    campaign.endsAt());
+                    campaign.endsAt(), campaign.campusId() == null ? null : campaign.campusId().value());
         }
     }
 

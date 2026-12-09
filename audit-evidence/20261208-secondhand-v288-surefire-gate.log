@@ -1,0 +1,8 @@
+original_log_created=2026-12-08T13:37:25.8957552Z
+[assert-surefire-ran] 根 C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v288-complete-e1c307e31a19431387348c5b4029368d\server-v2
+  [32m✓[0m feige-bootstrap R7：现扫 *IT.java 169 个 → 有报告 169 个
+  [32m✓[0m feige-bootstrap  tests=825 failures=0 errors=0 skipped=0 (169 份报告)
+  合计：模块 1 个 / 报告 169 份 / tests=825 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 169 份 / R7 现扫 *IT.java 169 个、缺报告 0 个
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥150 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥30 | R6 skipped≤0 | R7 每个 *IT.java 都要有报告
+[32m  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0[0m
+reportExitCode=0

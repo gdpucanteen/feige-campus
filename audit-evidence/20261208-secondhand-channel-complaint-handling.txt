@@ -1,0 +1,18 @@
+V278 校内渠道投诉受理验收
+验收时间 2026-12-08 02:02 Asia/Shanghai
+
+PC 渠道投诉列表支持仅看逾期，详情支持从本校有 secondhand.complaints 权限的候选成员中分派、改派，填写响应期限，或转交另一位成员并记录人工升级。结案后显示原受理信息，重新打开后可以继续安排。逾期由服务端时钟和处理状态计算。迁移保留历史未分派投诉。
+
+受理安排更新沿用原投诉版本 CAS 和幂等键。省略订单号时保留既有关联，明确传空可解绑。渠道核实仍是独立事实，普通改派不更新其核实人和核实时间。升级原因、前后负责人、前后期限和升级时间写入现有操作审计。真库强制审计失败时，投诉版本、负责人和幂等记录一并回滚，同键重试成功且只留一条升级审计。
+
+隔离 Maven 副本 C:/Users/Admin/AppData/Local/Temp/feige-v278-complaint-e5379ed7
+
+- 最终 `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandChannelComplaintIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test` 退出码 0，真 HTTP、MySQL 8.4、Redis 7.4 共 2/2，失败、错误、跳过均 0。覆盖自定义角色候选、普通学生和外校成员拒绝、跨校详情与逾期列表隔离、改派、并发旧版本拒绝、同键重放、审计回滚、订单和渠道状态独立。原始 `linked-order-green.log`，SHA-256 `F4985FDBE023B7C108FFE26E585A936975A359111FCB16CD2BD0FADA4AE377F0`。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandChannelComplaintIT,V2MigrationRehearsalIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test` 退出码 0，投诉 2/2 和迁移演练 10/10，失败、错误、跳过均 0。该命令验证最终 V278/U278 SQL；之后订单关联规则只改了应用服务和 PC。原始 `green-verified.log`，SHA-256 `0240647FB5F66CF6FF9E0A5B7A27A585543D611B7B9CE439D35C482993C769E6`。
+- `mvn -B -ntp -pl feige-commerce -am -Dtest=SecondhandChannelComplaintServiceTest -Dsurefire.failIfNoSpecifiedTests=false test` 退出码 0，2/2，失败、错误、跳过均 0。原始 `service.log`，SHA-256 `4A6893245BC7119A0336CD5263E2B2B86DCBA13B940330B41EE7E4069A1E452B`。
+- 修复前 `red.log` 中负责人候选路由返回 400，`linked-order-red.log` 中受理更新抹去既有订单关联。对应失败各 1 项，后来由最终 HTTP 结果覆盖。
+- `pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/channel-complaints.spec.ts` 5/5，退出码 0。包含逾期筛选、候选搜索、人工升级、明确解绑和原渠道核实事实保持。原始 `pc-green.log`，SHA-256 `A49E903CBD7951934E31375A12D88DBE23E040807552A6F43381723E14F5EA52`。
+- 管理端 `vue-tsc --noEmit`、变更页面及其测试与 API 的 ESLint 均退出码 0。`pnpm api:generate`、契约 300/300、625 操作的契约对账、四语字面键、V2-only、schema catalog 验证均通过。
+- 迁移门禁自测 17/17。共享工作树在当次静态检查已到 V280，各 280 条迁移和回滚，违规 0。由于共享目录缺 Git 元数据，HEAD 迁移链不可读，命令退出码 2。
+
+测试仅覆盖本地专项。定向集成跳过 JaCoCo 模块覆盖门槛。按渠道和商户配置的自动同步、真实投诉收件和外发通知、响应期限模板和默认升级人、目标环境及全量验收仍待完成。

@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -399,7 +400,8 @@ public class V2CampusController {
                 ticket.detail(),
                 AdminStateVocabulary.requireEmitted("Feedback.state", ticket.state(), ticket.id()),
                 AdminStateVocabulary.emitOrOmit("Feedback.outcome", ticket.outcome()),
-                ticket.reply(), ticket.createdAt(), ticket.repliedAt());
+                ticket.reply(), ticket.createdAt(), ticket.repliedAt(), ticket.responseDeadline(),
+                ticket.resolutionDeadline());
     }
 
     private static PublicId cursorOf(String raw) {
@@ -456,12 +458,19 @@ public class V2CampusController {
     }
 
     /** 契约 {@code Feedback} 的提交回执子集：刚提交的工单没有 reply/repliedAt 可回。 */
-    public record FeedbackReceiptView(String id, String state, Instant createdAt) {
+    public record FeedbackReceiptView(String id, String state, Instant createdAt,
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) Instant responseDeadline,
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) Instant resolutionDeadline) {
+        public FeedbackReceiptView(String id, String state, Instant createdAt) {
+            this(id, state, createdAt, null, null);
+        }
     }
 
     /** 契约 {@code Feedback} 的用户侧列表投影：不含租户/提交者/联系方式，保留回复事实。 */
     public record FeedbackView(String id, String category, String content, String state, String outcome, String reply,
-                               Instant createdAt, Instant repliedAt) {
+                               Instant createdAt, Instant repliedAt,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Instant responseDeadline,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Instant resolutionDeadline) {
     }
 
     /** 契约 {@code FeedbackListResponse}。 */

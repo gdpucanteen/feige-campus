@@ -1,0 +1,25 @@
+V268 二手同图组复核运营设置验证记录
+UTC 20261206T105114Z | HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6 | 候选迁移 V268/U268
+输出仅保留命令和测试计数，日志中的临时 token、签名与 Spring 开发密码未归档。
+【实现】
+学校默认规则和类目覆盖分别支持启停、回看 1～168 小时、样本上限 1～100 件。旧请求省略 photoReview 时保留当前设置。旧数据库载荷缺少 photoReview 时按 24 小时、100 件、启用和空覆盖回退。列表读取按 tenant_id/seller_id 扫样本，保留旧 JSON 索引与增加的有界复合索引。算法只生成审核员可见的只读提示。
+【契约及静态门禁】
+pnpm api:generate
+pnpm --filter @feige/i18n aggregate && pnpm --filter @feige/i18n build
+pnpm exec turbo run test --force
+pnpm exec turbo run type-check --force
+pnpm --dir apps/admin exec eslint src/v2/views/secondhand/settings.vue src/v2/views/secondhand/settings.spec.ts --max-warnings=0
+逐项执行 scripts/v2/check-contract-sync.mjs、check-v2-migrations.mjs、check-schema-catalog.mjs、check-setting-consumers.mjs、check-i18n-keys.mjs、check-docs-index.mjs 和 git diff --check，均退出 0。迁移 268 对 V/U，契约 606 操作/500 路径，四语 2,923 个字面量键。
+
+【后端测试】
+实现前先在 V2AdminSecondhandEndpointsTest 加默认值断言，原行为返回没有 photoReview；运行得到 No value at JSON path $.moderation.photoReview.defaults.enabled。
+添加设置 API 界限、唯一类目、旧 JSON round-trip 和服务层读取窗口/上限回归测试。定向 SecondhandListingReviewApplicationServiceTest 后续自洽夹具更新后 11/11。
+Docker 命令：mvn -B -ntp -Pintegration -Dtest=V2SecondhandPhotoReviewIT,V2MigrationRehearsalIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+Docker 集成 11/11，0 失败/错误/跳过。覆盖校级启停、学校隔离、BOOKS 覆盖、20 件截断提示、简化旧客户端请求保留设置、V268 空库与回滚重装。MySQL 8.4.11、Redis 7.4；专项目录位于 TEMP 隔离副本。
+后端干净单测隔离候选 11 模块、667 份报告、5,158 项，0 failures/errors/skips；其中最末服务层夹具自洽调整另以定向 11/11 重跑。
+mvn -B -ntp -Pci verify -DskipTests 的本轮报告经 V268 合并前生产源码静态分析，SpotBugs 10 个代码模块零 BugInstance，BUILD SUCCESS。合并后的同一产品实现仍需候选级全量 CI 复跑。
+
+【页面及预算】
+PC Chromium 使用 Vite 构建产物和本地 API 替身验证默认规则、编辑、BOOKS 类目覆盖、保存版本/理由和重载回显，浏览器 pageerror 为 0。
+前端无缓存测试 7/7 workspace 成功：管理端 1,926、小程序 3,128、契约 300、UI 58、api-core 57。无缓存 type-check 9/9 成功。小程序主包 2,075,375 bytes，交易分包 959,959 bytes，分包总量 1,582,174 bytes；编辑器 gzip 预算 365.6 KB/500 KB。
+【限定】同图只读信号仍不自动下架或处罚。低价诱导、全套信息和申诉/恢复未在本增量实现。真机、目标集群及生产容量验收未做。真实支付资金闭环依负责人决定延期。

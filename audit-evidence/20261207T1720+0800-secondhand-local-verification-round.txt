@@ -1,0 +1,69 @@
+# 2026-12-07 专题补贴本地回归与全 workspace 复核
+
+## PC 专题设置
+
+- `settings.spec.ts` 增加无效补贴值拦截、输入保持、无 API 写入，以及保存失败后保留折扣草稿、保存理由与版本的回归。
+- TDD 红测确认 10,001 基点曾被提交。修复后设置页测试 51/51，Admin type-check、目标 ESLint、i18n 测试和四语 key 检查通过。
+
+## 覆盖率门槛
+
+- `@feige/ui` 增加浏览器环境未提供 `localStorage` 的覆盖。
+- `pnpm --filter @feige/ui test`：51/51，branch 94.54%（52/55），既有 93% 门槛保持不变。
+- `pnpm --filter @feige/ui type-check`：退出码 0。
+
+## 补贴 MySQL 矩阵
+
+- 隔离副本中 `SecondhandCampaignSubsidyRestorationIT` 测试类 3/3 通过。
+- 新场景覆盖结算后累计部分退款从 200 增至 500 的差额、退款事件重放、待拨恢复与最终预算只增加 500；还覆盖两个学校使用同一 campaign key 时预算、预占、预占查询和分录相互隔离。
+- 测试代码在共享工作树，生产代码无改动。执行隔离 mutation 时未形成可靠的 RED 结果，报告不宣称完成红绿循环。
+
+## Workspace 与静态门禁
+
+- 全量 `pnpm test`：退出码 0，Turbo 7/7 workspace task 成功。
+- 全量 `pnpm type-check`：退出码 0，Turbo 9/9 task 成功；Mini/Admin build 完成，Mini 包体检查和编辑器 gzip 预算检查通过。
+- `@feige/ui` coverage 和 type-check、Admin 补贴设置组件测试/type-check/ESLint、i18n 检查通过。
+- V2-only/selftest、契约同步、设置消费者/selftest、deadline、四语 key、指标、文档索引、schema catalog、低代码样式、编辑器预算和 baseline table 检查通过。
+- 迁移配对文件 275/275，但无 `.git` 元数据导致 HEAD 链校验与 ledger-intact 无法验证。运行时门禁无法读取缺失的 `.github/workflows/ci-v2.yml`。
+
+## 尚未获得的证据
+
+- 全量 Docker-backed `mvn -B -ntp -Pintegration clean test` 仍运行于 `V2ForumInteractionActionMatrixIT` 的时间步 TOTP 发布流程，bootstrap 已有 74 个 IT 报告，尚无最终 Maven 退出码、零 skip/failure 统计或 JaCoCo 结果。
+- 订单层取消与支付确认并发 MySQL 测试仍在实现。真实渠道支付/退款/出款/渠道账单按负责人决定跳过。staging/production、真实通知送达、真机、HA、容量和跨故障域恢复仍需目标环境证据。
+
+## 2026-12-07 最终状态更正
+
+- 全量 Docker-backed integration 已结束，Surefire 覆盖 164 份 bootstrap IT 报告 / 796 项，0 failures/errors/skips。原启动会话的 Maven 终端退出码不可回读，不冒称原进程 `BUILD SUCCESS`。绑定 JaCoCo gate 以 `mvn -B -ntp -pl feige-bootstrap -Pintegration -DskipTests test` 单独重跑，BUILD SUCCESS；coverage 73.33% instructions，门槛 55%。
+- 非 clean reactor 单测补齐全部模块 Surefire 报告，`mvn -B -ntp test` BUILD SUCCESS。组合报告共 840 份 / 6,014 项，0 failures/errors/skips；`assert-surefire-ran` R1/R3 通过。R2、R4、R5、R6、R7 未在该门禁调用中执行。
+- `mvn -B -ntp -Pci verify -DskipTests` BUILD SUCCESS，SpotBugs 门禁各模块 0 bug / 0 errors。命令显式 skip tests。
+- 后加二手补贴矩阵在隔离 Testcontainers/MySQL 源码副本复跑：恢复/跨校/累计退款 3/3；订单取消与本地支付确认竞态 1/1。
+- 最新静态门禁通过：V2-only/selftest、contract sync、setting consumers、deadline、i18n、metrics、docs index、schema catalog、lowcode styles、editor budget。Admin/Mini workspace tests 7/7、type-check 9/9、UI branch coverage 94.54%。
+- 工作区无 `.git` 使 HEAD-chain、baseline-table、ledger-intact 不能验证。缺少 `.github/workflows/ci-v2.yml` 使 gate-runtime 判据无法读取。
+- 生产保持 no-go。真实资金闭环 `DEFERRED_BY_OWNER`；所有 staging/production、真实渠道/通知、真机、容量/HA、密钥/CIDR、对象存储与跨故障域恢复证据均记 `BLOCKED_EXTERNAL`。
+
+## 最终验证结论（2026-12-07 20:20 +08:00）
+
+### 本地测试与构建
+
+- `mvn -B -ntp -Pintegration clean test` 的 Surefire IT 报告已完整生成：bootstrap 164 份报告、796 项、0 failures、0 errors、0 skipped。原跨轮 Maven 进程终止后退出码不可回读，本记录不伪称该原命令的终端 `BUILD SUCCESS`。
+- 补跑不清理 target 的 `mvn -B -ntp test` 后，组合门禁覆盖 11 个模块 / 840 份报告 / 6,014 项、0 failures/errors/skips。`assert-surefire-ran` 的 R1/R3 通过；R2/R4/R5/R6/R7 在该次调用中未生效。组合测试量由 5,218 个单测与 796 个 IT 构成。
+- 为把 integration profile 绑定的 JaCoCo execution 与 coverage-check 在现成的 integration exec 上独立复验，运行 `mvn -B -ntp -pl feige-bootstrap -Pintegration -DskipTests test`。`BUILD SUCCESS`，指令覆盖 73.33%，高于 55% 门槛。
+- `mvn -B -ntp -Pci verify -DskipTests` `BUILD SUCCESS`，SpotBugs 各模块 0 bug / 0 errors。
+- 全 workspace `pnpm test` 7/7 tasks，`pnpm type-check` 9/9 tasks。Mini/Admin 构建通过，Mini 包体预算与编辑器 gzip 预算通过。Admin 构建仍输出一个 >500KB 原始 JS chunk 警告，编辑器路由 gzip 365.8KB/500KB。
+- `@feige/ui` 51/51，branch 94.54%（52/55），维持既有 93% 门槛。补贴设置页 51/51，类型检查、ESLint、四语 i18n 与 i18n key 门禁通过。
+
+### 新增矩阵的独立验证边界
+
+全量 integration 进程启动时，后加的两组新 IT 尚未编入该进程的 test classes，因此没有计入 164 份报告。随后在隔离源码副本单独用 Testcontainers/MySQL 复跑：
+
+- `SecondhandCampaignSubsidyRestorationIT` 3/3，包含结算后累计部分退款、同事件重放和同名专题跨校隔离。
+- `SecondhandArbitrationChainIT.concurrentCancelAndPaymentConfirmationKeepOrderInventoryAndSubsidyConsistent` 1/1，验证订单状态 CAS、库存和补贴预占终态。本地支付应用驱动该测试，不含真实渠道或 orphan callback 自动退款链。
+
+以上定向命令设置了 `v2.coverage.module.skip=true`，不以自身覆盖率结果代替完整 integration JaCoCo gate。业务生产代码未因这两项测试修改。
+
+### 静态门禁与剩余阻断
+
+契约同步、V2-only/selftest、设置消费者、deadline、四语 key、指标、schema catalog、文档索引、低代码样式与编辑器预算通过。迁移文件/回滚配对 275/275，schema catalog 问题 0。
+
+当前共享工作区无 `.git` 元数据，故 baseline-table、ledger-intact 和 migration HEAD-chain 无法完成。`check-gate-runtime` 找不到 `.github/workflows/ci-v2.yml`，不能审查该工作流定义。
+
+发布仍为 no-go，目标学校/staging/production、多副本 HA 与容量、真机、真实对象存储、真实通知送达、告警接收、生产密钥/CIDR、跨故障域恢复和外部业务/财务签收均为 `BLOCKED_EXTERNAL`。真实支付、退款、出款和渠道账单闭环仍为 `DEFERRED_BY_OWNER`。

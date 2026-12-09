@@ -1,0 +1,32 @@
+校园二手交易 V2 本地验收记录
+时间：2026-12-08
+
+实现收口
+- V281 普通客服工单补充说明与二手商品/订单来源关联
+- V282 规则替代文章与目录分类/可见性
+- V283 卖家发布、重新上架与匿名实名重发条款确认
+- V284 学校/渠道/商户投诉响应策略、期限、继承、升级人和 PC 配置
+- 反馈低代码路由 sourceType/sourceId 已同步 TypeScript 与 Java 白名单
+
+门禁与测试
+- pnpm api:generate：通过
+- packages/api-contract：23 files / 300 tests passed
+- check-contract-sync：632 operations / 519 paths，未登记差异 0
+- check-schema-catalog：284 migrations，242 live tables，problems 0
+- check-baseline-table：通过
+- pnpm test --concurrency=1：7/7 workspace tasks passed
+- Mini：232 files / 3,163 tests passed，statements 84.50%
+- pnpm type-check --concurrency=1：9/9 tasks passed
+- mvn -B -ntp -Pci verify -DskipTests：12 modules BUILD SUCCESS，SpotBugs 0
+- mvn -B -ntp clean test：12 modules BUILD SUCCESS，0 failures/errors/skips
+- V2SecondhandChannelComplaintIT：2/2 passed
+- V2MigrationRehearsalIT：11/11 passed
+
+边界
+- check-v2-migrations：V/U 284/284，文件级 0 problems；因工作树缺少 .git 无法验证 HEAD 链
+- Docker-backed 专项命令显式跳过 JaCoCo 模块覆盖率门槛
+- 专项测试期间定时探针出现本机 MySQL connection refused 日志，未影响测试结果，不能作为生产可用性证明
+- 真实支付、退款、出款、渠道账单：DEFERRED_BY_OWNER
+- staging/production、HA/容量、真实通知/告警、真机、对象存储、生产密钥/CIDR、跨故障域恢复、外部签收：BLOCKED_EXTERNAL
+- 发布结论：no-go
+

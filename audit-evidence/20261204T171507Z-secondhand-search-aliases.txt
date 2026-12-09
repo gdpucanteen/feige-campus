@@ -1,0 +1,30 @@
+# Generated UTC 20261204T171507Z
+# HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+
+# 校园二手 V2 学校搜索词表验收
+
+当前为工作树 V256 候选，沿用学校全局设置 JSON，未增加迁移。HEAD 为已提交基线。以下记录命令和关键输出采样。后端在隔离候选中验证，Docker daemon 29.8.0，Testcontainers MySQL 8.4.11。
+
+## 实现与回归
+
+- PC「二手全局设置 → 商品搜索词表」可设置总开关、简称、标题词或类目目标，以及可选失效时间。每校最多 100 条，默认关闭。按原全局设置版本、学校写入权限和操作审计保存，旧请求缺省词表时保留现值。
+- 完整简称统一处理大小写、全半角和普通连续空格。搜索用原词标题匹配与一条当前生效的映射求并集，均从本校实名在售、未软删商品中筛选，之后再按所选顺序分页。原词与扩展同时命中的商品只返回一次。对规则匹配目标中的 % 和 _ 做字面量转义。
+- 搜索词表只读取可信学校设置行和匹配的一个 JSON 子项，数据库 UTC 判定是否到期。关键词搜索跳过小程序商品列表的响应缓存。搜索无结果统计继续排除。
+- 定向 RED。真库旧版只找到标题直接带简称的商品，预期的教材未返回。PC 旧页面缺少词表入口。小程序先复现过期结果来自缓存。空格规范化补测先失败，实际为 math 三空格 book，预期为 math 单空格 book。以上回归均在对应修复后通过。
+
+## 验证命令
+
+- `mvn -B -ntp test` BUILD SUCCESS，659 份 Surefire XML 合计 5,119 项，0 failures、0 errors、0 skipped。
+- `mvn -B -ntp -Pci verify -DskipTests` BUILD SUCCESS，12/12 reactor 项目，SpotBugs 继续按仓库原阈值执行。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=SecondhandAggregateSearchIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dv2.coverage.module.skip=true" test` BUILD SUCCESS，3/3，零失败、错误和跳过。验证学校隔离、停用、期限、全角与连续空格、含引号简称、LIKE 字面量、匿名/已删除/已售排除、价格升序跨页与去重。通过实际设置仓储保存及读回，包含版本化停用后的再次查询。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=SecondhandAggregateSearchIT,SecondhandSettingsAuditAtomicityIT,V2SecondhandMarketplaceActionMatrixIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dv2.coverage.module.skip=true" test` BUILD SUCCESS，7/7，零失败、错误和跳过。搜索 3 项、设置审计回滚 1 项、MySQL/Redis 与真实 HTTP 的访问策略矩阵 3 项。该轮的搜索 3 项已由上面的当前候选复跑覆盖，同时复验最终的连续空格归一化。两次运行共有 7 个独立用例。定向运行关闭全量覆盖率阈值。
+- `pnpm api:generate` 成功。`pnpm type-check --force` 9/9、`pnpm test --force` 7/7、`pnpm build --force` 3/3，全次重跑。小程序 3,096 项，PC 1,907 项，其中二手设置 39 项，API 契约 299 项。
+- `node "$env:TEMP/feige-search-alias-pc-smoke.cjs"` 退出 0。Chromium 使用构建产物与接口替身，操作开关、添加教材简称、保存版本和上海时间的截止字段，核对 UTC 并重载回显。浏览器 0 页面异常。
+- `pnpm --filter @feige/admin exec eslint src/v2/views/secondhand/settings.vue src/v2/views/secondhand/settings.spec.ts` 退出 0。`pnpm --filter @feige/mini-program exec eslint src/v2/services/api/trade.ts src/v2/services/api/trade.spec.ts src/v2/pages-trade/secondhand-order/index.vue` 退出 0。
+- `node scripts/v2/check-contract-sync.mjs`、`check-i18n-keys.mjs`、`check-v2-migrations.mjs`、`check-schema-catalog.mjs`、`assert-v2-only.mjs`、`check-docs-index.mjs`、`check-setting-consumers.mjs`、`check-deadline-honouring.mjs` 通过。微信主包 2,057,059 bytes，交易分包 901,657 bytes。管理编辑器 365.2 KB / 500 KB。
+
+## 发布边界
+
+- `Invoke-WebRequest http://127.0.0.1:8080/api/v2/health/migrations` 返回 currentVersion 221。`docker inspect --format '{{.State.Health.Status}}' feige-v2-alertbridge` 返回 unhealthy。
+- `pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment production -SkipProcessEnv` 61 PASS、2 FAIL、1 INFO。留有真实渠道回调 CIDR 占位符。
+- 首页卖家曝光上限和精选位仍待继续实现。V256 候选未部署，候选全量 Docker 集成、微信真机、目标环境容量和通知送达待验。真实资金闭环按负责人决定延期。整体 no-go。

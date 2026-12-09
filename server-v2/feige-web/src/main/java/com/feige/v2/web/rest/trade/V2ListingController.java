@@ -127,7 +127,7 @@ public class V2ListingController {
                     body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name()),
                     body.weightGrams(), body.stockQuantity(),
                     body.disclosure() == null ? null : body.disclosure().toDomain(),
-                    body.sellerTerms() == null ? null : body.sellerTerms().toDomain()), key);
+                    body.sellerTerms() == null ? null : body.sellerTerms().toDomain(), body.campusId()), key);
             // 商品和跑腿费承担方同提交；缺省不写则下单时回落后台默认值。
             if (bearer != null) {
                 errandBearers.remember(actor.tenantId(), listing.listingId(), bearer, listing.createdAt());
@@ -163,7 +163,8 @@ public class V2ListingController {
                         body.tradeMode() == null ? null : SecondhandListing.TradeMode.valueOf(body.tradeMode().name()),
                         body.weightGrams(), body.clearOriginalPrice(),
                         body.stockAdjustment() == null ? null : body.stockAdjustment().toDomain(),
-                        body.disclosure() == null ? null : body.disclosure().toDomain()), key));
+                        body.disclosure() == null ? null : body.disclosure().toDomain(),
+                        body.campusId(), body.clearCampus()), key));
         return viewOf(updated, actor, wants.countFor(actor, updated.listingId()));
     }
 
@@ -228,12 +229,14 @@ public class V2ListingController {
                                         @RequestParam(required = false) Long minPriceMinor,
                                         @RequestParam(required = false) Long maxPriceMinor,
                                         @RequestParam(required = false) Sort sort,
+                                        @RequestParam(required = false) String campusId,
                                         @RequestParam(defaultValue = "false") boolean home,
                                         HttpServletRequest request, HttpServletResponse response) {
         ActiveTenant actor = V2Requests.tenant(request);
         SecondhandListingRepository.Sort effectiveSort =
                 sort == null ? SecondhandListingRepository.Sort.LATEST : SecondhandListingRepository.Sort.valueOf(sort.name());
-        var filter = filterOf(keyword, category, conditionLevel, minPriceMinor, maxPriceMinor, effectiveSort);
+        var filter = filterOf(keyword, category, conditionLevel, minPriceMinor, maxPriceMinor, effectiveSort,
+                campusId == null ? null : requireId(campusId));
         if (home) {
             response.setHeader("Cache-Control", "private, no-store");
             if (!filter.isEmpty()) {
@@ -246,7 +249,7 @@ public class V2ListingController {
         // LATEST 游标是资源 ID：拼错 400，不让脏值透进领域深处炸成 500。
         // 复合排序的游标是 "<键>|<uuid>" 不透明串，这里不做形状校验（仓储解码期会 400）。
         String trimmedCursor = blankToNull(cursor);
-        if (trimmedCursor != null && effectiveSort == SecondhandListingRepository.Sort.LATEST
+        if (trimmedCursor != null && campusId == null && effectiveSort == SecondhandListingRepository.Sort.LATEST
                 && !PublicId.isValid(trimmedCursor)) {
             throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
         }
@@ -428,7 +431,8 @@ public class V2ListingController {
     private static SecondhandListingRepository.ListingFilter filterOf(String keyword, String category,
                                                                       ConditionLevel conditionLevel,
                                                                       Long minPriceMinor, Long maxPriceMinor,
-                                                                      SecondhandListingRepository.Sort sort) {
+                                                                      SecondhandListingRepository.Sort sort,
+                                                                      PublicId campusId) {
         String trimmedKeyword = blankToNull(keyword == null ? null : keyword.strip());
         // 上限按码点数判（契约与本方法所在类的注释都写"64 码点"）：emoji 占两个 UTF-16 code unit，
         // 按 length() 判会让带表情的关键词提前一半就被拒
@@ -446,7 +450,7 @@ public class V2ListingController {
         }
         return new SecondhandListingRepository.ListingFilter(trimmedKeyword, trimmedCategory,
                 conditionLevel == null ? null : SecondhandListing.ConditionLevel.valueOf(conditionLevel.name()),
-                minPriceMinor, maxPriceMinor, sort);
+                minPriceMinor, maxPriceMinor, sort, campusId);
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
@@ -469,7 +473,8 @@ public class V2ListingController {
                                        @jakarta.validation.constraints.Max(1_000_000) Integer weightGrams,
                                        @jakarta.validation.constraints.Min(1)
                                        @jakarta.validation.constraints.Max(1_000) Integer stockQuantity,
-                                       @Valid DisclosureRequest disclosure, @Valid SellerTermsConfirmation sellerTerms) {
+                                       @Valid DisclosureRequest disclosure, @Valid SellerTermsConfirmation sellerTerms,
+                                       PublicId campusId) {
     }
 
     public record SellerTermsConfirmation(@NotNull @PositiveOrZero Long policyRevision,
@@ -498,7 +503,7 @@ public class V2ListingController {
                                        @jakarta.validation.constraints.Max(1_000_000) Integer weightGrams,
                                        Boolean clearOriginalPrice,
                                        @Valid StockAdjustmentRequest stockAdjustment,
-                                       @Valid DisclosureRequest disclosure) {
+                                       @Valid DisclosureRequest disclosure, PublicId campusId, Boolean clearCampus) {
     }
 
     public record DisclosureRequest(@NotNull @jakarta.validation.constraints.Positive Integer templateVersion,
@@ -553,7 +558,9 @@ public class V2ListingController {
                               Instant soldOfflineAt, Instant saleExpiredAt, Instant takedownAt, String homePlacement,
                               com.feige.v2.web.rest.commerce.ListingDisclosureView disclosure,
                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                              String moderationReason) {
+                              String moderationReason,
+                              @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                              String campusId) {
     }
 
     /**
@@ -689,7 +696,7 @@ public class V2ListingController {
                 listing.soldOfflineAt(), listing.saleExpiredAt(), listing.takedownAt(), homePlacement,
                 !includeDisclosure ? null
                         : com.feige.v2.web.rest.commerce.ListingDisclosureView.of(listing.categoryDisclosure()),
-                moderationReason);
+                moderationReason, listing.campusId() == null ? null : listing.campusId().value());
     }
 
     // ------------------------------------------------------------------ 私有

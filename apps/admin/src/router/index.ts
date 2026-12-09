@@ -180,6 +180,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '资金流水', icon: 'Wallet' },
       },
       {
+        path: 'merchant-statements',
+        name: 'V2MerchantStatements',
+        component: () => import('@/v2/views/trade/merchant-statements.vue'),
+        meta: { title: '商户账单日历', icon: 'Calendar', i18nKey: 'admin.v2.merchantStatements.title' },
+      },
+      {
         path: 'compensation-cases',
         name: 'V2CompensationCases',
         component: () => import('@/v2/views/trade/compensation-cases.vue'),

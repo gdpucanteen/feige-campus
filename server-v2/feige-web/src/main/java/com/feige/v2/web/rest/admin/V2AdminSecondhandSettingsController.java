@@ -16,6 +16,7 @@ import com.feige.v2.commerce.application.SecondhandTradeTimingService;
 import com.feige.v2.commerce.application.SecondhandLegacyNoticePolicyService;
 import com.feige.v2.commerce.domain.policy.SecondhandChannelFeeCalculator;
 import com.feige.v2.commerce.domain.policy.SecondhandFeeCalculator;
+import com.feige.v2.commerce.domain.policy.SecondhandFeeBreakdown;
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.policy.SecondhandPhotoReviewPolicy;
 import com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy;
@@ -147,7 +148,7 @@ public class V2AdminSecondhandSettingsController {
     @PostMapping("/settings/channel-fee-preview")
     public ChannelFeePreviewView previewChannelFee(@RequestBody @Valid ChannelFeePreviewRequest body,
                                                    HttpServletRequest request) {
-        V2AdminRequests.schoolAdministrator(request);
+        ActiveTenant operator = V2AdminRequests.schoolAdministrator(request);
         if (!Money.CNY.equals(body.currency())) {
             throw ErrorCode.VALIDATION_FAILED.of("二手渠道费试算仅支持 CNY");
         }
@@ -169,7 +170,32 @@ public class V2AdminSecondhandSettingsController {
         return new ChannelFeePreviewView(Money.CNY, fees.buyerServiceFee().minor(), fees.sellerCommission().minor(),
                 quote.channelCost().minor(), quote.shares().buyer().minor(), quote.shares().seller().minor(),
                 quote.shares().platform().minor(), quote.buyerCharge().minor(), quote.sellerReceives().minor(),
-                quote.platformMargin().minor());
+                quote.platformMargin().minor(), body.campaignSubsidy() == null ? null
+                        : previewCampaignSubsidy(operator.tenantId(), body.campaignSubsidy(), fees, quote,
+                                rule.contract().minimumPlatformMargin()));
+    }
+
+    private CampaignSubsidyPreviewView previewCampaignSubsidy(long tenantId, CampaignSubsidyPreviewRequest draft,
+            SecondhandFeeBreakdown fees, SecondhandChannelFeeCalculator.Quote quote, Money marginFloor) {
+        if (campaignSubsidies == null) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("专题补贴试算尚未配置");
+        }
+        var budget = campaignSubsidies.previewDraft(tenantId, draft.campaignKey(), draft.rule().toDomain(),
+                fees.itemAmount(), fees.sellerNet());
+        Money platformNet = quote.platformMargin().subtractOrNegative(budget.discount());
+        return new CampaignSubsidyPreviewView(Money.CNY, safePreviewMinor(budget.discount()),
+                safePreviewMinor(quote.buyerCharge().subtract(budget.discount())),
+                safePreviewMinor(quote.sellerReceives()), safePreviewMinor(platformNet), safePreviewMinor(marginFloor),
+                platformNet.isLessThan(marginFloor), safePreviewMinor(budget.confirmedRevenueAvailable()),
+                safePreviewMinor(budget.confirmedRevenueShortfall()), safePreviewMinor(budget.remainingBudget()),
+                safePreviewMinor(budget.orderBudgetShortfall()), safePreviewMinor(budget.committedBudgetShortfall()));
+    }
+
+    private static long safePreviewMinor(Money amount) {
+        if (amount.minor() < -MAX_PREVIEW_MINOR || amount.minor() > MAX_PREVIEW_MINOR) {
+            throw ErrorCode.CONFLICT.of("试算结果超过网页可精确显示的分金额上限");
+        }
+        return amount.minor();
     }
 
     public record ChannelFeePreviewRequest(@NotNull @Min(1) @Max(MAX_PREVIEW_MINOR) Long itemAmountMinor,
@@ -177,12 +203,24 @@ public class V2AdminSecondhandSettingsController {
                                            @NotBlank String currency,
                                            @NotNull Boolean member,
                                            @NotBlank String channel,
-                                           @NotNull @Valid FeePolicyPayload feePolicy) { }
+                                           @NotNull @Valid FeePolicyPayload feePolicy,
+                                           @Valid CampaignSubsidyPreviewRequest campaignSubsidy) { }
+
+    public record CampaignSubsidyPreviewRequest(
+            @NotBlank @jakarta.validation.constraints.Pattern(regexp = "[a-z][a-z0-9-]{0,31}") String campaignKey,
+            @NotNull @Valid SecondhandCampaignPayload.SubsidyPayload rule) { }
 
     public record ChannelFeePreviewView(String currency, long buyerServiceFeeMinor, long sellerCommissionMinor,
                                         long channelCostMinor, long buyerShareMinor, long sellerShareMinor,
                                         long platformShareMinor, long buyerChargeMinor, long sellerReceivesMinor,
-                                        long platformMarginMinor) { }
+                                        long platformMarginMinor,
+                                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                        CampaignSubsidyPreviewView campaignSubsidy) { }
+
+    public record CampaignSubsidyPreviewView(String currency, long discountMinor, long buyerChargeMinor, long sellerReceivesMinor,
+            long platformNetMinor, long minimumPlatformMarginMinor, boolean belowMinimumMargin,
+            long confirmedRevenueAvailableMinor, long confirmedRevenueShortfallMinor, long remainingBudgetMinor,
+            long orderBudgetShortfallMinor, long committedBudgetShortfallMinor) { }
 
     @PutMapping("/settings")
     public SettingsView updateSettings(@RequestBody @Valid SettingsUpdateRequest body,
@@ -244,6 +282,7 @@ public class V2AdminSecondhandSettingsController {
                     || operational.buyerCancellationCooldownMinutes() == null
                     || operational.restockNoticeEnabled() == null
                     || operational.priceDropNoticeEnabled() == null
+                    || operational.marketingQuietHours() == null
                     || operational.exclusiveOffersEnabled() == null
                     || operational.searchAliases() == null
                     || operational.homeDisplay() == null
@@ -715,7 +754,7 @@ public class V2AdminSecondhandSettingsController {
         SecondhandGlobalSettings.Moderation toDomain(SecondhandPhotoReviewPolicy stored,
                 SecondhandLowPriceReviewPolicy storedLowPriceReview) {
             return new SecondhandGlobalSettings.Moderation(reviewEnabled,
-                    photoReview == null ? stored : photoReview.toDomain(),
+                    photoReview == null ? stored : photoReview.toDomain(stored),
                     lowPriceReview == null ? storedLowPriceReview : lowPriceReview.toDomain());
         }
     }
@@ -769,9 +808,10 @@ public class V2AdminSecondhandSettingsController {
             }
         }
 
-        SecondhandPhotoReviewPolicy toDomain() {
-            return new SecondhandPhotoReviewPolicy(defaults.toDomain(), categoryOverrides.stream()
-                    .map(row -> new SecondhandPhotoReviewPolicy.CategoryOverride(row.categoryCode(), row.rule().toDomain()))
+        SecondhandPhotoReviewPolicy toDomain(SecondhandPhotoReviewPolicy stored) {
+            return new SecondhandPhotoReviewPolicy(defaults.toDomain(stored.defaults()), categoryOverrides.stream()
+                    .map(row -> new SecondhandPhotoReviewPolicy.CategoryOverride(row.categoryCode(),
+                            row.rule().toDomain(stored.overrideFor(row.categoryCode()))))
                     .toList());
         }
 
@@ -788,13 +828,25 @@ public class V2AdminSecondhandSettingsController {
 
     public record PhotoReviewRulePayload(@NotNull Boolean enabled,
             @NotNull @Min(1) @Max(SecondhandPhotoReviewPolicy.MAX_WINDOW_HOURS) Integer windowHours,
-            @NotNull @Min(1) @Max(SecondhandPhotoReviewPolicy.MAX_SAMPLE_LIMIT) Integer sampleLimit) {
-        SecondhandPhotoReviewPolicy.Rule toDomain() {
-            return new SecondhandPhotoReviewPolicy.Rule(enabled, windowHours, sampleLimit);
+            @NotNull @Min(1) @Max(SecondhandPhotoReviewPolicy.MAX_SAMPLE_LIMIT) Integer sampleLimit,
+            @Min(1) @Max(SecondhandPhotoReviewPolicy.MAX_SAMPLE_LIMIT) Integer minimumMatches,
+            @Size(max = 10) List<@NotBlank @Size(max = 20) String> bundleExclusionPhrases) {
+        public PhotoReviewRulePayload {
+            if (bundleExclusionPhrases != null) {
+                bundleExclusionPhrases = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(bundleExclusionPhrases));
+            }
+        }
+
+        SecondhandPhotoReviewPolicy.Rule toDomain(SecondhandPhotoReviewPolicy.Rule stored) {
+            return new SecondhandPhotoReviewPolicy.Rule(enabled, windowHours, sampleLimit,
+                    minimumMatches != null ? minimumMatches : stored == null ? 1 : Math.min(stored.minimumMatches(), sampleLimit),
+                    bundleExclusionPhrases != null ? bundleExclusionPhrases
+                            : stored == null ? List.of() : stored.bundleExclusionPhrases());
         }
 
         static PhotoReviewRulePayload of(SecondhandPhotoReviewPolicy.Rule rule) {
-            return new PhotoReviewRulePayload(rule.enabled(), rule.windowHours(), rule.sampleLimit());
+            return new PhotoReviewRulePayload(rule.enabled(), rule.windowHours(), rule.sampleLimit(),
+                    rule.minimumMatches(), rule.bundleExclusionPhrases());
         }
     }
 
@@ -845,11 +897,16 @@ public class V2AdminSecondhandSettingsController {
                                      @Min(0) @Max(1440) Integer buyerCancellationCooldownMinutes,
                                      Boolean restockNoticeEnabled, Boolean exclusiveOffersEnabled,
                                      @Valid SearchAliasesPayload searchAliases, @Valid HomeDisplayPayload homeDisplay,
-                                     Boolean priceDropNoticeEnabled) {
+                                     Boolean priceDropNoticeEnabled,
+                                     @Min(1) @Max(SecondhandGlobalSettings.OperationalSettings.MAX_SUPPORT_RESPONSE_HOURS)
+                                     Integer supportResponseHours,
+                                     @Min(1) @Max(SecondhandGlobalSettings.OperationalSettings.MAX_SUPPORT_RESOLUTION_HOURS)
+                                     Integer supportResolutionHours,
+                                     @Valid MarketingQuietHoursPayload marketingQuietHours) {
         public OperationalPayload(CreditRewardsPayload creditRewards, WantControlsPayload wantControls,
                                   ReviewSlaPayload reviewSla, PublishBoundsPayload publishBounds) {
             this(creditRewards, wantControls, reviewSla, publishBounds, null, null, null, null, null, null, null, null,
-                    null, null);
+                    null, null, null, null, null);
         }
         SecondhandGlobalSettings.OperationalSettings toDomain(SecondhandGlobalSettings.OperationalSettings previous) {
             return new SecondhandGlobalSettings.OperationalSettings(
@@ -871,7 +928,10 @@ public class V2AdminSecondhandSettingsController {
                     exclusiveOffersEnabled == null ? previous.exclusiveOffersEnabled() : exclusiveOffersEnabled,
                     searchAliases == null ? previous.searchAliases() : searchAliases.toDomain(),
                     homeDisplay == null ? previous.homeDisplay() : homeDisplay.toDomain(),
-                    priceDropNoticeEnabled == null ? previous.priceDropNoticeEnabled() : priceDropNoticeEnabled);
+                    priceDropNoticeEnabled == null ? previous.priceDropNoticeEnabled() : priceDropNoticeEnabled,
+                    supportResponseHours == null ? previous.supportResponseHours() : supportResponseHours,
+                    supportResolutionHours == null ? previous.supportResolutionHours() : supportResolutionHours,
+                    marketingQuietHours == null ? previous.marketingQuietHours() : marketingQuietHours.toDomain());
         }
         static OperationalPayload of(SecondhandGlobalSettings.OperationalSettings value) {
             return new OperationalPayload(
@@ -889,7 +949,20 @@ public class V2AdminSecondhandSettingsController {
                     new FreeGiftPolicyPayload(value.freeGiftPolicy().enabled(), value.freeGiftPolicy().disabledCategories()),
                     value.buyerReservationLimit(), value.buyerCancellationCooldownMinutes(), value.restockNoticeEnabled(),
                     value.exclusiveOffersEnabled(), SearchAliasesPayload.of(value.searchAliases()),
-                    HomeDisplayPayload.of(value.homeDisplay()), value.priceDropNoticeEnabled());
+                    HomeDisplayPayload.of(value.homeDisplay()), value.priceDropNoticeEnabled(),
+                    value.supportResponseHours(), value.supportResolutionHours(),
+                    MarketingQuietHoursPayload.of(value.marketingQuietHours()));
+        }
+    }
+
+    public record MarketingQuietHoursPayload(@NotNull Boolean enabled, @NotBlank String startsAt,
+                                             @NotBlank String endsAt) {
+        com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours toDomain() {
+            return new com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours(enabled, startsAt, endsAt);
+        }
+
+        static MarketingQuietHoursPayload of(com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours value) {
+            return new MarketingQuietHoursPayload(value.enabled(), value.startsAt(), value.endsAt());
         }
     }
 

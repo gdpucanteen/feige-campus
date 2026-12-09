@@ -123,13 +123,13 @@ public class SecondhandOfferApplicationService {
      * 一人一商品只能有一张有效报价；同键同体重放返回首次报价。
      */
     public OfferView makeOffer(ActiveTenant buyer, PublicId listingId, long amountMinor, String currency,
-                               String message, IdempotencyKey key) {
+                               String message, long listingVersion, IdempotencyKey key) {
         Objects.requireNonNull(buyer, "buyer");
         Objects.requireNonNull(listingId, "listingId");
         Objects.requireNonNull(key, "key");
         Instant now = time.now();
         String scopedKey = key.scopedTo(buyer.actorId(), ACTION_CREATE);
-        String fingerprint = RequestFingerprint.of(listingId, amountMinor, currency, message);
+        String fingerprint = RequestFingerprint.of(listingId, amountMinor, currency, message, listingVersion);
         return unitOfWork.inTransaction(() -> {
             Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
             if (existing.isPresent()) {
@@ -138,8 +138,9 @@ public class SecondhandOfferApplicationService {
                 RequestFingerprint.requireSame(existing.get(), fingerprint);
                 return view(requireOffer(buyer.tenantId(), existing.get().resultId()));
             }
-            offers.expireStale(buyer.tenantId(), now);
-            SecondhandListing listing = listingService.detail(buyer, listingId);
+            SecondhandListing listing = listings.findByIdInTenantForUpdate(listingId, buyer.tenantId())
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("商品不存在"));
+            listingService.detail(buyer, listingId);
             // 闸一（P0-2）：还价是对"可买的现在"的出价；LOCKED/SOLD 上积累的报价没有交易意义，
             // 与 want 用例同一口径（"只有 ON_SALE 可以想要"）。
             Invariant.check(listing.state() == SecondhandListing.State.ON_SALE, ErrorCode.CONFLICT,
@@ -151,6 +152,8 @@ public class SecondhandOfferApplicationService {
             SecondhandBuyerAccess.requireAllowed(buyer, actionDecisions,
                     com.feige.v2.contracts.access.BusinessAction.SECONDHAND_OFFER_CREATE,
                     () -> SecondhandCertificationGuard.requireCertifiedBuyer(verifications, buyer, "making an offer"));
+            Invariant.check(listing.version() == listingVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                    "商品信息已更新，请查看当前披露并重新还价");
             if (amountMinor <= 0) {
                 throw ErrorCode.VALIDATION_FAILED.of("还价金额必须为正（最小货币单位分）");
             }
@@ -163,8 +166,15 @@ public class SecondhandOfferApplicationService {
             if (!normalizedCurrency.equals(listing.price().currency())) {
                 throw ErrorCode.VALIDATION_FAILED.of("还价币种必须与商品一致: " + listing.price().currency());
             }
-            if (offers.findActive(buyer.tenantId(), listingId, buyer.actorId()).isPresent()) {
-                throw ErrorCode.CONFLICT.of("你对该商品已有进行中的还价，请先撤销或等待过期");
+            var previous = offers.findActive(buyer.tenantId(), listingId, buyer.actorId());
+            if (previous.isPresent()) {
+                SecondhandOffer active = previous.get();
+                boolean timedOut = active.expired(now);
+                Invariant.check(timedOut || !Objects.equals(active.listingVersion(), listingVersion), ErrorCode.CONFLICT,
+                        "你对该商品已有进行中的还价，请先撤销或等待过期");
+                var expired = timedOut ? active.expire(now) : active.expireForListingChange(now);
+                Invariant.check(offers.update(expired, active.version(), active.state()),
+                        ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "旧还价已变更，请刷新后再试");
             }
             // 闸三（P0-2）：占键先行（resultId 预生成），业务失败靠同事务回滚清占位，
             // 崩溃后同键重放指向同一条报价。
@@ -180,7 +190,7 @@ public class SecondhandOfferApplicationService {
                     ErrorCode.VALIDATION_FAILED, "议价留言最多 " + maxMessage + " 个字符");
             SecondhandOffer offer = SecondhandOffer.request(offerId, buyer.tenantId(), listingId,
                     buyer.actorId(), listing.sellerId(), Money.ofMinor(amountMinor, normalizedCurrency), message,
-                    timingOf(buyer.tenantId()).offerTtl(), now);
+                    timingOf(buyer.tenantId()).offerTtl(), now, listingVersion);
             if (!offers.insert(offer)) {
                 throw ErrorCode.CONFLICT.of("你对该商品已有进行中的还价，请先撤销或等待过期");
             }
@@ -354,6 +364,7 @@ public class SecondhandOfferApplicationService {
                         ErrorCode.CONFLICT,
                         listing.anonymous() ? "历史匿名商品不可接受还价，请卖家重新实名发布"
                                 : "商品当前状态 " + listing.state() + "，无法接受还价");
+                current.requireListingVersion(listing.version());
                 if (exclusive) {
                     Invariant.check(reservationPolicy.stock().availableStock(current.listingId(), tenant) > 0
                                     && offers.activeExclusive(tenant, current.listingId(), now).isEmpty(),

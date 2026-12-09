@@ -1,0 +1,2 @@
+PASS Chromium 390x844: campus browsing, all campuses including unassigned, campus name in item details. Built H5 and mocked HTTP.
+exit_code=0

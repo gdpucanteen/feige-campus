@@ -5,13 +5,14 @@
     <FeigeSkeleton v-if="state === 'loading'" />
     <FeigeErrorPhase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
     <FeigeEmpty v-else-if="state === 'inactive'" icon="feige-i-time-indigo" :title="t('mini.secondhandCampaign.inactive')" />
-    <FeigeEmpty v-else-if="page && !page.items.length" icon="feige-i-time-indigo" :title="t('mini.secondhandCampaign.emptyItems')" />
     <FeigeEmpty v-else-if="!page && !headers.length" icon="feige-i-time-indigo" :title="t('mini.secondhandCampaign.emptyCampaigns')" />
     <view v-else-if="page" class="campaign-page__grid">
       <button v-if="reminder?.canSubscribe || reminder?.subscribed" class="campaign-page__reminder"
               :disabled="reminderBusy" data-test="campaign-reminder" @tap="toggleReminder">
         {{ reminder.subscribed ? t('mini.secondhandCampaign.unsubscribe') : t('mini.secondhandCampaign.subscribe') }}
       </button>
+      <FeigeEmpty v-if="!page.items.length" class="campaign-page__empty" icon="feige-i-time-indigo"
+                  :title="t('mini.secondhandCampaign.emptyItems')" />
       <button v-for="item in page.items" :key="item.listingId" class="campaign-page__item" @tap="openListing(item.listingId)">
         <FeigeImage v-if="item.coverMediaId && coverUrls[item.coverMediaId]" class="campaign-page__image"
                     :src="coverUrls[item.coverMediaId]" mode="aspectFill" />
@@ -164,6 +165,7 @@ onUnmounted(() => { generation++; unsubscribe() })
 .campaign-page__list { display: flex; margin: 18rpx 26rpx; flex-direction: column; gap: 12rpx; }
 .campaign-page__item, .campaign-page__link { display: flex; width: 100%; margin: 0; flex-direction: column; border: 0; border-radius: 22rpx; overflow: hidden; background: var(--feige-surface); text-align: left; }
 .campaign-page__reminder { grid-column: 1 / -1; width: 100%; margin: 0; border: 0; border-radius: 18rpx; background: var(--feige-warning-bg); color: var(--feige-warning); }
+.campaign-page__empty { grid-column: 1 / -1; }
 .campaign-page__item { padding: 0 0 16rpx; gap: 10rpx; }
 .campaign-page__item::after, .campaign-page__link::after, .campaign-page__market::after { border: 0; }
 .campaign-page__link { padding: 16rpx 24rpx; font-weight: 600; }

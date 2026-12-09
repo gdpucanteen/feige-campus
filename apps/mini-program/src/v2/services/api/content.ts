@@ -55,6 +55,7 @@ export const CONTENT_PATHS = {
   searchContents: '/api/v2/search/contents',
   searchAggregate: '/api/v2/search',
   myReports: '/api/v2/reports/mine',
+  reportFeedback: (id: string) => `/api/v2/reports/${seg(id)}/feedback`,
   searchHot: '/api/v2/search/hot',
   reactions: '/api/v2/reactions',
   reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
@@ -246,6 +247,14 @@ export function aggregateSearch(
 export function listMyReports(query: { cursor?: string; limit?: number } = {},
                               options?: RequestOptions): Promise<CursorPage<Schemas['MyReport']>> {
   return apiClient.page<Schemas['MyReport']>(CONTENT_PATHS.myReports, query as QueryParams, options)
+}
+
+/** 将本人针对私信的举报转为客服工单，服务端按举报 ID 幂等并自动绑定案件证据。 */
+export function createReportFeedbackTicket(reportId: string,
+                                           options?: RequestOptions): Promise<Schemas['ReportSupportTicketReceipt']> {
+  return apiClient.post<Schemas['ReportSupportTicketReceipt']>(
+    CONTENT_PATHS.reportFeedback(reportId), undefined, options,
+  )
 }
 
 // ---------- 评论 ----------

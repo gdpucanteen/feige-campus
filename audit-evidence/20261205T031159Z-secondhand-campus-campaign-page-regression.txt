@@ -1,0 +1,26 @@
+校园二手专题页面与前端回归验收，2026-12-05 11:11 Asia/Shanghai
+
+本轮范围
+
+- 复核 PC 二手闲置专题设置页及小程序专题页的定向测试、管理端类型检查、专题依赖的路由/包配置、字号缩放和动态视口静态护栏。
+- 本轮未修改业务源码、OpenAPI 或生成类型。
+
+当前工作树命令及结果
+
+- `pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/settings.spec.ts src/v2/views/page-editor-v3/registry-labels.spec.ts src/v2/views/page-editor-v3/registry-descs.spec.ts`：49 项通过，退出码 0。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-admin-final.log`。
+- `pnpm --filter @feige/mini-program exec vitest run src/v2/pages-trade/secondhand-campaign/index.spec.ts src/v2/lowcode/route-entry-matrix.spec.ts src/config-build-manifest.spec.ts src/v2/pages-trade/secondhand-order/index.spec.ts`：156 项通过，退出码 0。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-mini-final.log`。
+- `pnpm --filter @feige/mini-program exec vitest run src/v2/a11y-font-scale.spec.ts src/v2/viewport-units.spec.ts`：5 项通过，退出码 0。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-mini-layout-guards.log`。
+- `pnpm --filter @feige/admin exec vue-tsc --noEmit`：退出码 0。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-admin-types-final.log`。
+- `pnpm --filter @feige/mini-program exec vue-tsc --noEmit`：退出码 0。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-mini-types-final.log`。
+- `node scripts/v2/check-i18n-keys.mjs`：退出码 0，2,917 个字面量 key 在四种语言词典中均可解析。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-i18n-final.log`。
+- `node scripts/v2/check-contract-sync.mjs`：退出码 0，契约 606 个操作、500 条路径，未登记差异 0。原始日志 `C:\Users\Admin\AppData\Local\Temp\campaign-contract-sync-final.log`。
+
+后端真实环境专项证据
+
+- 本地 Testcontainers MySQL 8.4、Redis 7.4 的真实 HTTP 专项证据仍引用同日已归档的 `audit-evidence/20261205T014451Z-secondhand-campus-campaign.txt`。其记录的命令为 `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=SecondhandCampaignScheduleTest,V2AdminSecondhandSettingsControllerTest,JooqSecondhandGlobalSettingRepositoryTest,V2SecondhandCampaignIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test`，记录结果为 1 项集成测试通过、BUILD SUCCESS，原始日志 `C:\Users\Admin\AppData\Local\Temp\feige-campaign-0382598b\campaign-focused.log`。本轮未重新运行该 Maven 集成测试。
+
+未覆盖项
+
+- 未在微信真机、目标 staging/production 环境或生产并发规模下验证视觉布局、渠道和容量。
+- 本轮页面验证依赖组件测试、类型检查、路由与包配置静态测试，未做浏览器/真机截图式视觉验收。
+- 后端集成证据来自本地 Testcontainers，不代表目标环境部署已验收。

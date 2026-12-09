@@ -347,7 +347,7 @@ describe('content 模块接线', () => {
   })
 })
 
-import { listMyReports, myContentsPager, searchHotWords, topicContentsPager } from './content'
+import { createReportFeedbackTicket, listMyReports, myContentsPager, searchHotWords, topicContentsPager } from './content'
 
 /**
  * 默认参数路径（2026-11-12 覆盖率补齐）：`query: {...} = {}` / `options?` 这种默认值
@@ -375,6 +375,15 @@ describe('content 模块：省略参数时的默认臂', () => {
     await listMyReports()
     const request = taro.request.mock.calls[0][0] as RequestOptions
     expect(request.url).toBe(`http://localhost:8092${CONTENT_PATHS.myReports}`)
+  })
+
+  it('createReportFeedbackTicket()：POST 本人举报专属路径并复用写入幂等机制', async () => {
+    taro.request.mockImplementation(() => ok({ feedbackId: 'fb-1', reportId: 'rp-1', state: 'OPEN', createdAt: '2026-12-09T00:00:00Z' }))
+    await createReportFeedbackTicket('rp-1')
+    const request = taro.request.mock.calls[0][0] as RequestOptions
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe('http://localhost:8092/api/v2/reports/rp-1/feedback')
+    expect(request.header).toEqual(expect.objectContaining({ 'Idempotency-Key': expect.any(String) }))
   })
 
   it('searchHotWords()：响应缺 items 时返回空数组，不抛 TypeError', async () => {

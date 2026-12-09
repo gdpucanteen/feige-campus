@@ -23,6 +23,14 @@
           <text class="v2-fb__receipt-label">{{ t('mini.feedback.submittedAt') }}</text>
           <text class="v2-fb__receipt-value">{{ formatDateTime(receipt.createdAt) }}</text>
         </view>
+        <view v-if="receipt.responseDeadline" class="v2-fb__receipt-row" data-test="feedback-response-deadline">
+          <text class="v2-fb__receipt-label">{{ t('mini.feedback.responseDeadline') }}</text>
+          <text class="v2-fb__receipt-value">{{ formatDateTime(receipt.responseDeadline) }}</text>
+        </view>
+        <view v-if="receipt.resolutionDeadline" class="v2-fb__receipt-row" data-test="feedback-resolution-deadline">
+          <text class="v2-fb__receipt-label">{{ t('mini.feedback.resolutionDeadline') }}</text>
+          <text class="v2-fb__receipt-value">{{ formatDateTime(receipt.resolutionDeadline) }}</text>
+        </view>
       </view>
       <text class="v2-fb__receipt-note">{{ t('mini.feedback.receiptNote') }}</text>
       <button class="v2-fb__submit feige-press" @tap="resetForm">{{ t('mini.feedback.submitAnother') }}</button>
@@ -95,6 +103,12 @@
           </view>
           <text class="v2-fb__history-content">{{ item.content }}</text>
           <text class="v2-fb__history-time">{{ formatDateTime(item.createdAt) }}</text>
+          <text v-if="item.responseDeadline && !item.repliedAt && item.state !== 'CLOSED'" class="v2-fb__history-note">
+            {{ t('mini.feedback.responseDeadline') }} {{ formatDateTime(item.responseDeadline) }}
+          </text>
+          <text v-if="item.resolutionDeadline && item.state !== 'CLOSED'" class="v2-fb__history-note">
+            {{ t('mini.feedback.resolutionDeadline') }} {{ formatDateTime(item.resolutionDeadline) }}
+          </text>
           <view v-if="item.reply" class="v2-fb__history-reply">
             <text class="v2-fb__history-reply-label">{{ t('mini.feedback.replyLabel') }}</text>
             <text class="v2-fb__history-reply-text">{{ item.reply }}</text>

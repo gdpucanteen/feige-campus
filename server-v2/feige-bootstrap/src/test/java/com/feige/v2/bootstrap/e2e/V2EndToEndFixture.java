@@ -411,6 +411,17 @@ public abstract class V2EndToEndFixture {
             return V2EndToEndFixture.this.get(path, accessToken);
         }
 
+        public Session refresh() {
+            Response rotated = V2EndToEndFixture.this.post("/api/v2/auth/refresh", null, newKey("refresh"),
+                    body().put("refreshToken", refreshToken).put("deviceId", deviceId)
+                            .put("deviceFingerprint", fingerprint));
+            if (rotated.status() != 200 || rotated.body().path("accessToken").asText().isBlank()
+                    || rotated.body().path("refreshToken").asText().isBlank()) {
+                throw new IllegalStateException("测试会话刷新失败: HTTP " + rotated.status());
+            }
+            return new Session(phone, deviceId, rotated.body(), tenantId);
+        }
+
         public Response post(String path, JsonNode body) {
             return V2EndToEndFixture.this.post(path, accessToken, newKey("idem"), body);
         }

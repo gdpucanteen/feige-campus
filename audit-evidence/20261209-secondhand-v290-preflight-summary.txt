@@ -1,0 +1,2 @@
+stagingExitCode=1
+productionExitCode=1

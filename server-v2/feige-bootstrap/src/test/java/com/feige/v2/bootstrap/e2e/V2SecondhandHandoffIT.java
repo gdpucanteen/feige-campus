@@ -61,6 +61,13 @@ class V2SecondhandHandoffIT extends V2EndToEndFixture {
         String handoff = order + "/handoff";
         assertThat(buyer.post(handoff + "/issue", body().put("expectedVersion", 0).put("inspectionAccepted", true))
                 .status()).isEqualTo(409);
+        Response express = seller.post(order + "/ship", body().put("deliveryMode", "EXPRESS")
+                .put("trackingNo", "GIFT-EXPRESS-001"));
+        assertThat(express.status()).as("gift rejects express: %s", express.body()).isEqualTo(400);
+        Response errand = seller.post(order + "/ship", body().put("deliveryMode", "ERRAND"));
+        assertThat(errand.status()).as("gift without a paid errand rejects delivery: %s", errand.body())
+                .isEqualTo(409);
+        assertThat(buyer.get(order).body().required("state")).isEqualTo(placed.body().required("state"));
         Response shipped = seller.post(order + "/ship", body().put("deliveryMode", "IN_PERSON"));
         assertThat(shipped.status()).as("ship gift: %s", shipped.body()).isEqualTo(200);
         assertThat(buyer.get(handoff).body().required("status").asText()).isEqualTo("UNAVAILABLE");

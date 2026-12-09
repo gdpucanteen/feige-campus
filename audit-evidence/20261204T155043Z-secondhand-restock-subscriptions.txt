@@ -1,0 +1,44 @@
+校园二手 V2 恢复在售订阅验收
+生成时间（UTC） 2026-12-04T15:50:43Z
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+未提交工作树候选，Flyway V255。Docker Engine 29.8.0，Testcontainers MySQL 8.4。
+采样保留命令、关键测试输出及环境边界。生产后端、后端测试及 OpenAPI 共 2716 个 Git 可见文件逐文件 SHA-256 对账，单测与定向集成快照均无差异。
+OpenAPI SHA-256 9cbb90a7959392ee5e6f172b05e9f95fc5fb33cbfb15da3e6f4c4da6960cd36b
+
+后端
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT#restockSubscriptionsSendOnceAfterReleaseAndRespectWithdrawalAndSchool' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+旧快照编译阶段缺少订阅应用服务和持久化实现。
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=<unit快照>/server-v2 --since=2026-12-04T15:43:48.7811856Z --min-tests=1500 --max-skipped=0
+11 个模块，657 份报告，tests=5110 failures=0 errors=0 skipped=0，BUILD SUCCESS。
+初次全量单测发现通知模板清单计数未同步，登记新模板后复跑通过。
+mvn -B -ntp -Pintegration '-Dtest=CommercePlaceOrderAtomicityIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+下单与库存集成 23、迁移往返 10、空库安装 21，共 54，0 失败、错误或跳过。BUILD SUCCESS，2026-12-04T23:49:51+08:00。定向显式跳过模块覆盖门槛。
+真库验证锁单时不发提醒，跨校拒绝，重复订阅只保留一行，撤回后旧写请求不恢复订阅。过期订阅清理。恢复库存后已撤回和失去学校关系的账号均无提醒，两副本模拟调用竞争同一订阅，最终只生成一条站内提醒。
+
+前端、契约和门禁
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+pnpm -C apps/mini-program exec vitest run src/v2/pages-trade/secondhand-order/index.spec.ts
+pnpm -C apps/mini-program type-check
+pnpm -C apps/mini-program build:weapp
+pnpm -C apps/mini-program build:h5
+根目录无缓存类型 9/9、测试 7/7、构建 3/3。补充恢复在售后仍可撤订的 UI 状态后复跑小程序定向 130/130、类型、微信构建与 H5 构建。API 契约包 299/299。H5 构建输出两条资源推荐大小警告。
+node <临时目录>/feige-restock-pc-smoke.cjs
+node <临时目录>/feige-restock-h5-smoke.cjs
+Chromium 使用实际构建产物与接口替身。PC 验证总开关初值开启、按设置版本保存停用并重载回显。390px H5 验证订阅、截止时间展示、主动撤回，两次写入均带独立幂等键，无页面脚本错误。
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-docs-index.mjs
+node scripts/v2/check-editor-budget.mjs
+node scripts/v2/check-mini-package-budget.mjs
+全部通过。契约共 584 个操作，未登记差异 0，V1～V255 配对，213 张存活表、0 孤儿。微信小程序主包 2,052,685 字节，交易分包 900,417 字节，管理端编辑器 365.2 KB gzip。
+
+验收范围
+站内提醒按学校、商品和用户生效，订阅一次有 7 天有效期。购买总开关、赠送准入、商品读权限和在售库存条件在发送时复核。轮询以 100 条一批，每条默认隔 1 分钟重新核对，发送成功与移除有效订阅同事务。留在过去已经送达的站内消息可以打开商品查看最新状态。主链和前端定向验收均在本地。真实外部通知、目标多副本吞吐、微信真机、V255 全量 Docker 集成及发布仍未验收。真实支付、退款、出款与渠道账单按负责人决定延期。

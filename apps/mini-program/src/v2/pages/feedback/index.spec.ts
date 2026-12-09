@@ -63,7 +63,9 @@ describe('v2 意见反馈', () => {
   it('提交结构化二手订单来源，并从我的工单向同一单追加文字', async () => {
     const source = { type: 'SECONDHAND_ORDER', id: 'order-reference' }
     taro.useRouter.mockReturnValue({ params: { sourceType: source.type, sourceId: source.id } })
-    campusApi.submitSecondhandFeedback.mockResolvedValue(feedbackReceipt())
+    const responseDeadline = '2026-09-29T08:00:00Z'
+    const resolutionDeadline = '2026-10-05T08:00:00Z'
+    campusApi.submitSecondhandFeedback.mockResolvedValue(feedbackReceipt({ responseDeadline, resolutionDeadline }))
     campusApi.listFeedback.mockResolvedValue({ items: [feedbackReceipt()], hasMore: false })
     campusApi.getFeedbackFollowUp.mockResolvedValueOnce({ source, supplements: [], canSupplement: true })
     campusApi.getFeedbackFollowUp.mockResolvedValueOnce({ source, canSupplement: true, supplements: [
@@ -76,6 +78,8 @@ describe('v2 意见反馈', () => {
     await vm.submit()
     await flushPromises()
     expect(campusApi.submitSecondhandFeedback).toHaveBeenCalledWith({ category: 'OTHER', body: '询问二手订单', source })
+    expect(wrapper.get('[data-test="feedback-response-deadline"]').text()).toContain(formatDateTime(responseDeadline))
+    expect(wrapper.get('[data-test="feedback-resolution-deadline"]').text()).toContain(formatDateTime(resolutionDeadline))
     await wrapper.get('[data-test="feedback-follow-up"]').trigger('tap')
     await flushPromises()
     await wrapper.get('[data-test="feedback-supplement"]').setValue('补充商品说明')

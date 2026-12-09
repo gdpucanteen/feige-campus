@@ -41,13 +41,14 @@ class JooqSecondhandOfferRepositoryTest {
         PublicId buyerId = PublicId.random();
         PublicId sellerId = PublicId.random();
         SecondhandOffer offer = SecondhandOffer.request(offerId, TENANT, listingId, buyerId, sellerId,
-                Money.ofMinor(1999L, "CNY"), "  能便宜点吗  ", T0);
+                Money.ofMinor(1999L, "CNY"), "  能便宜点吗  ", SecondhandOffer.TTL, T0, 7L);
 
         assertThat(repository.insert(offer)).isTrue();
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).startsWith("insert into `secondhand_offer`");
         Object[] binds = db.lastBindings();
-        assertThat(binds).hasSize(16);
+        assertThat(binds).hasSize(17);
+        assertThat(binds[16]).isEqualTo(7L);
         assertThat((byte[]) binds[0]).isEqualTo(UuidBytes.toBytes(offerId.uuid()));
         assertThat(binds[1]).as("租户必须落在 tenant_id 列").isEqualTo(TENANT);
         assertThat((byte[]) binds[2]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
@@ -107,11 +108,12 @@ class JooqSecondhandOfferRepositoryTest {
         db.enqueueRows(columns(), new Object[] {
                 UuidBytes.toBytes(offerId.uuid()), TENANT, UuidBytes.toBytes(listingId.uuid()),
                 UuidBytes.toBytes(buyerId.uuid()), UuidBytes.toBytes(sellerId.uuid()), 1999L, "CNY",
-                "能便宜点吗", "ACCEPTED", created, created, created.plusHours(2), created, null, 2L, true});
+                "能便宜点吗", "ACCEPTED", created, created, created.plusHours(2), created, null, 2L, true, 7L});
 
         SecondhandOffer offer = repository.findById(TENANT, offerId).orElseThrow();
         assertThat(db.wherePart()).contains("`id`").contains("`tenant_id`");
         assertThat(offer.id()).isEqualTo(offerId);
+        assertThat(offer.listingVersion()).isEqualTo(7L);
         assertThat(offer.tenantId()).isEqualTo(TENANT);
         assertThat(offer.listingId()).isEqualTo(listingId);
         assertThat(offer.amount()).isEqualTo(Money.ofMinor(1999L, "CNY"));
@@ -174,6 +176,7 @@ class JooqSecondhandOfferRepositoryTest {
                 DSL.field(DSL.name("responded_at"), LocalDateTime.class),
                 DSL.field(DSL.name("order_id"), byte[].class),
                 DSL.field(DSL.name("version"), Long.class),
-                DSL.field(DSL.name("exclusive_reservation"), Boolean.class)};
+                DSL.field(DSL.name("exclusive_reservation"), Boolean.class),
+                DSL.field(DSL.name("listing_version"), Long.class)};
     }
 }

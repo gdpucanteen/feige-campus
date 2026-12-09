@@ -1,0 +1,28 @@
+# 二手商品卖家条款确认验收证据
+
+生成时间：2026-12-08 04:49 +08:00
+时点 HEAD：不可读取。本共享工作区缺少 `.git` 元数据，`git rev-parse HEAD` 不可用。相关源文件指纹见下文。
+
+## 本地前端和策略验证
+
+- `apps/mini-program` 命令 `pnpm type-check`，退出码 0。
+- `apps/mini-program` 命令 `pnpm exec vitest run src/v2/pages-trade/listing-publish/index.spec.ts src/v2/pages-trade/listing-publish/index.utils.spec.ts src/v2/pages-trade/secondhand-order/index.spec.ts src/v2/pages-trade/secondhand-order/index.deep.spec.ts`，4 个测试文件、198 项通过，0 失败。
+- `apps/admin` 命令 `pnpm type-check`，退出码 0。
+- `apps/admin` 命令 `pnpm exec vitest run src/v2/views/agreements/index.spec.ts`，1 个测试文件、27 项通过，0 失败。包含卖家发布条款策略清空用例。
+- `server-v2` 命令 `mvn -B -ntp -pl feige-platform -Dtest=AgreementActionPolicyServiceTest test`，4 项通过，0 失败、错误或跳过。JaCoCo 提示执行数据与部分已有 class 不匹配，测试本身通过。
+
+## MySQL / Testcontainers 验证
+
+成功运行的隔离工作区为 `%TEMP%\feige-seller-terms-091a50e8\server-v2`。
+
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2SecondhandSellerTermsIT test`，`V2SecondhandSellerTermsIT` 1/1 通过，0 失败、错误或跳过，`BUILD SUCCESS`。完整日志保存在 `%TEMP%\feige-seller-terms-091a50e8\it-final.log`，SHA-256 `DEF17C4D8C4F95C7225DA42A404B579A4395BEE58F743A410ABD14A368CC9191`。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am -Dtest=V2MigrationRehearsalIT test`，`V2MigrationRehearsalIT` 10/10 通过，0 失败、错误或跳过，`BUILD SUCCESS`。完整日志保存在 `%TEMP%\feige-seller-terms-091a50e8\migration.log`，SHA-256 `B358F600E91F1F9F8A1004EB554141ABE72CC5E94EC6B17B805529D6F32A366C`。
+- 两次 Docker-backed 验证使用 Testcontainers 2.0.5、Docker Desktop 29.8.0。
+- Surefire 原始报告分别为 `%TEMP%\feige-seller-terms-091a50e8\server-v2\feige-bootstrap\target\surefire-reports\TEST-com.feige.v2.bootstrap.e2e.V2SecondhandSellerTermsIT.xml`（SHA-256 `AA23E8B21EBF8E1B7C37B765F24812C467E7D01DE136D5F187290416CBE1F54D`）与 `TEST-com.feige.v2.db.V2MigrationRehearsalIT.xml`（SHA-256 `F9D5407A05FA7E0A9553FB27DBB5F829D73B1E484F2E0DFAA6F9A473F87BC5CD`）。
+- 隔离验收快照中的关键文件与当前工作区逐字节 SHA-256 相同：`V2SecondhandSellerTermsIT.java` `3FF476614783A8ED48D75C3A889CB20A949322AE6C24550233120BE65127AC07`，`SecondhandListingApplicationService.java` `FE4D1853871C6BFA104039B4ED102BD806CBF59620FEC8FED01FF3AFBFB984BC`，`JooqSecondhandSellerTermsAdapter.java` `D80DE38730C8F5A37D5CD5606D4E0B387510DDEE36290122D5D994638859754D`，`V283__secondhand_listing_agreement_evidence.sql` `8699F05EC7B6D1E8D84C05B9EC5A6FCED33A62B96A7D269DEEC8B8D89A991586`。
+
+## 工作区重跑说明
+
+本轮曾在共享 `server-v2/target` 启动上述两个 IT 的合并命令。为避免与其他 Maven 任务竞争共享 target，收到协作通知后已停止该会话，因此这次共享工作区执行不作为通过证据。该执行已出现预期的 `test_seller_agreement_fail` 故障注入，随后 MySQL 连接不可用，未取得最终 Surefire 汇总。上述通过结果来自隔离 Maven 快照，且相关后端代码、测试和 V283 迁移与当前工作区哈希一致。
+
+仓库根目录执行 `node scripts/v2/check-v2-migrations.mjs` 时，工作树检查报告 284 个迁移、284 个回滚、0 项问题，其中最新迁移为 V284。命令随后因缺少 `.git` 元数据无法读取 HEAD 链坐标并以退出码 1 结束。此次测试也未覆盖 staging / 生产集群、支付回调或外部服务。

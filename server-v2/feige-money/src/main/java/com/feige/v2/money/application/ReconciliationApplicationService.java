@@ -133,7 +133,7 @@ public class ReconciliationApplicationService {
                     ? time.now().atZone(CHANNEL_BILLING_ZONE).toLocalDate()
                     : order.paidAt().atZone(CHANNEL_BILLING_ZONE).toLocalDate();
         }
-        boolean statementLoaded = channelBooks.statementImported(order.channel(), order.merchantId(),
+        boolean statementLoaded = channelBooks.statementImported(order.tenantId(), order.channel(), order.merchantId(),
                 statementDate);
         return reconcilePaymentOrder(paymentOrderId, statementDate, statementLoaded);
     }

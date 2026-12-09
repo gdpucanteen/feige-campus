@@ -1053,7 +1053,7 @@ const queuesAbsent = computed(() => queueCountCards.value.every(card => card.abs
 
 /**
  * 客诉/仲裁两格（与上面 7 枚"库存计数"分开）：
- * - 客诉预警用 {@code queues.staleFeedbackCount}（未结工单超 24h 未回复），是服务端真数；
+ * - 客诉预警用 {@code queues.staleFeedbackCount}（首响逾期的未结工单）。
  * - 二手仲裁用取样上界（{@code DISPUTE_SAMPLE_LIMIT} 条）计数，hasMore 时显示 N+，
  *   因为案件状态在订单聚合的密文值列表里，只有订单级 has_open_case 投影，
  *   编一个"精确的 FILED 总数"比显示下界更糟。

@@ -1460,7 +1460,7 @@ class CommercePlaceOrderAtomicityIT {
         var item = exclusiveListing(seller, 2, "convert");
         var another = buyerLimitCommand(seller, holder, "exclusive-quota");
 
-        var offer = offerService.makeOffer(holder, item.listingId(), 800, "CNY", null,
+        var offer = offerService.makeOffer(holder, item.listingId(), 800, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-fixture-offer")).offer();
         var accepted = offerService.accept(seller, offer.id(), IdempotencyKey.of("exclusive-accept-first")).offer();
         assertThat(accepted.exclusiveReservation()).isTrue();
@@ -1507,7 +1507,7 @@ class CommercePlaceOrderAtomicityIT {
         configureExclusiveOffers(seller, 1, 15);
         var item = exclusiveListing(seller, 1, "release");
         var id = item.listingId();
-        var offer = offerService.makeOffer(holder, id, 800, "CNY", null,
+        var offer = offerService.makeOffer(holder, id, 800, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-release-offer")).offer();
         offerService.accept(seller, offer.id(), IdempotencyKey.of("exclusive-release-accept"));
         var accepted = offerService.find(holder, offer.id());
@@ -1521,7 +1521,7 @@ class CommercePlaceOrderAtomicityIT {
         var cancelKey = IdempotencyKey.of("exclusive-release-cancel");
         assertThat(offerService.cancel(holder, offer.id(), cancelKey).offer().state().name()).isEqualTo("CANCELLED");
         assertThat(offerService.cancel(holder, offer.id(), cancelKey).offer().state().name()).isEqualTo("CANCELLED");
-        var newOffer = offerService.makeOffer(holder, id, 780, "CNY", null,
+        var newOffer = offerService.makeOffer(holder, id, 780, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-release-repeat")).offer();
         assertThatThrownBy(() -> offerService.accept(seller, newOffer.id(), IdempotencyKey.of("exclusive-repeat-denied")))
                 .isInstanceOfSatisfying(V2Exception.class, error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.CONFLICT));
@@ -1531,7 +1531,7 @@ class CommercePlaceOrderAtomicityIT {
         restock.dispatch(due, (userId, tenant) -> actor(userId, tenant));
         assertThat(noticeOfKind(id, "secondhand.sale.restock")).isEqualTo(1);
 
-        var alternative = offerService.makeOffer(other, id, 810, "CNY", null,
+        var alternative = offerService.makeOffer(other, id, 810, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-expiring-offer")).offer();
         offerService.accept(seller, alternative.id(), IdempotencyKey.of("exclusive-expiring-accept"));
         jdbc.update("UPDATE secondhand_offer SET expires_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id=UUID_TO_BIN(?)",
@@ -1551,7 +1551,7 @@ class CommercePlaceOrderAtomicityIT {
         var buyer = actor(PublicId.random(), school);
         configureExclusiveOffers(seller, 0, 0);
         var item = exclusiveListing(seller, 1, "seller");
-        var offer = offerService.makeOffer(buyer, item.listingId(), 800, "CNY", null,
+        var offer = offerService.makeOffer(buyer, item.listingId(), 800, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-offer-seller-guard")).offer();
         offerService.accept(seller, offer.id(), IdempotencyKey.of("exclusive-accept-seller-guard"));
         var offlineKey = IdempotencyKey.of("exclusive-offline-seller-guard");
@@ -1586,7 +1586,7 @@ class CommercePlaceOrderAtomicityIT {
                     clock.now().minus(Duration.ofDays(2)), clock.now().minus(Duration.ofDays(1)))).isTrue();
             return null;
         });
-        var offer = offerService.makeOffer(buyer, id, 800, "CNY", null,
+        var offer = offerService.makeOffer(buyer, id, 800, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-expiry-scan-offer")).offer();
         offerService.accept(seller, offer.id(), IdempotencyKey.of("exclusive-expiry-scan-accept"));
         var worker = new SecondhandSaleReminderWorker(globalSettings, listingRows, orders, notifications, clock,
@@ -1609,9 +1609,9 @@ class CommercePlaceOrderAtomicityIT {
         var regularBuyer = actor(PublicId.random(), school);
         configureExclusiveOffers(seller, 0, 0);
         var item = exclusiveListing(seller, 1, "race");
-        var first = offerService.makeOffer(firstBuyer, item.listingId(), 800, "CNY", null,
+        var first = offerService.makeOffer(firstBuyer, item.listingId(), 800, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-race-offer-one")).offer();
-        var second = offerService.makeOffer(secondBuyer, item.listingId(), 850, "CNY", null,
+        var second = offerService.makeOffer(secondBuyer, item.listingId(), 850, "CNY", null, item.version(),
                 IdempotencyKey.of("exclusive-race-offer-two")).offer();
         var regular = new TradeApplicationService.PlaceSecondhandOrder(school, item.listingId(), seller.actorId(),
                 regularBuyer.actorId(), item.title(), item.price(), 1, "exclusive-race", null, null);

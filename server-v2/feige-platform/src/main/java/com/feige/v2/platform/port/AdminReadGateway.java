@@ -49,7 +49,12 @@ public interface AdminReadGateway {
      * 把编造的状态值筛成空页，和把它收下当没看见，是同一件事的两种做法。
      */
     record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
-                       String authorId, Boolean freeGift) {
+                       String authorId, Boolean freeGift, Instant feedbackOverdueAt, Instant resolutionOverdueAt) {
+
+        public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
+                           String authorId, Boolean freeGift) {
+            this(state, keyword, bizType, reviewOnly, verification, authorId, freeGift, null, null);
+        }
 
         public static AdminFilter none() {
             return new AdminFilter(null, null, null, null, null, null);
@@ -202,7 +207,11 @@ public interface AdminReadGateway {
                                 long fullyRefundedOrderCount) {
     }
 
-    record SecondhandEfficiencyFilter(String category, String tradeMode) {
+    record SecondhandEfficiencyFilter(String category, String tradeMode, PublicId campusId) {
+        public SecondhandEfficiencyFilter(String category, String tradeMode) {
+            this(category, tradeMode, null);
+        }
+
         public static SecondhandEfficiencyFilter all() {
             return new SecondhandEfficiencyFilter(null, null);
         }
@@ -224,6 +233,12 @@ public interface AdminReadGateway {
     }
 
     List<SecondhandCompletionGroup> secondhandCompletionGroups(TenantScoped scope, Instant from, Instant asOf);
+
+    default List<SecondhandCompletionGroup> secondhandCompletionGroups(
+            TenantScoped scope, Instant from, Instant asOf, PublicId campusId) {
+        if (campusId != null) throw new UnsupportedOperationException("secondhand completion campus filter");
+        return secondhandCompletionGroups(scope, from, asOf);
+    }
 
     /** 统计：按租户分组返回，绝不允许返回未收窄的总量。 */
     List<AdminStatRow> stats(TenantScoped scope, String subjectType, Instant from, Instant to);

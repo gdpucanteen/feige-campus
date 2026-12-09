@@ -74,7 +74,13 @@ public record SecondhandCampaignSchedule(List<Campaign> campaigns) {
 
     public record Campaign(String key, String title, Position position, boolean enabled, Instant startsAt,
                            Instant endsAt, List<String> categoryCodes, ItemKind itemKind, List<PublicId> listingIds,
-                           Subsidy subsidy) {
+                           Subsidy subsidy, PublicId campusId) {
+
+        public Campaign(String key, String title, Position position, boolean enabled, Instant startsAt,
+                Instant endsAt, List<String> categoryCodes, ItemKind itemKind, List<PublicId> listingIds,
+                Subsidy subsidy) {
+            this(key, title, position, enabled, startsAt, endsAt, categoryCodes, itemKind, listingIds, subsidy, null);
+        }
 
         public Campaign(String key, String title, Position position, boolean enabled, Instant startsAt,
                 Instant endsAt, List<String> categoryCodes, ItemKind itemKind, List<PublicId> listingIds) {
@@ -115,6 +121,10 @@ public record SecondhandCampaignSchedule(List<Campaign> campaigns) {
                 case PAID -> !freeGift;
                 case FREE_GIFT -> freeGift;
             };
+        }
+
+        public boolean acceptsCampus(PublicId listingCampusId) {
+            return campusId == null || campusId.equals(listingCampusId);
         }
     }
 }

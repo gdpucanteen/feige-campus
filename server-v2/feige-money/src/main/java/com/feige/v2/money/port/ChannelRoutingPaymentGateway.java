@@ -101,6 +101,11 @@ public final class ChannelRoutingPaymentGateway implements PaymentGatewayPort {
         return routes.values().stream().anyMatch(PaymentGatewayPort::canImportStatements);
     }
 
+    @Override
+    public boolean canImportStatements(PaymentChannel channel) {
+        return routes.containsKey(channel) && routes.get(channel).canImportStatements(channel);
+    }
+
     private PaymentGatewayPort routeFor(PaymentChannel channel, String action) {
         PaymentGatewayPort gateway = routes.get(channel);
         if (gateway == null) {

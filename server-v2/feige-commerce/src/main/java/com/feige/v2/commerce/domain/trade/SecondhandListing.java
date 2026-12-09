@@ -60,7 +60,8 @@ public record SecondhandListing(
         Instant soldOfflineAt,
         Instant saleExpiredAt,
         Instant takedownAt,
-        CategoryDisclosure categoryDisclosure) {
+        CategoryDisclosure categoryDisclosure,
+        PublicId campusId) {
 
     /** Field answers frozen with the listing; photo positions reference mediaIds in their submitted order. */
     public record CategoryDisclosure(String templateCode, int templateVersion, List<DisclosureAnswer> answers) {
@@ -103,6 +104,18 @@ public record SecondhandListing(
 
     /** 重量上限（克）：与 {@code V2SecondhandErrandFeeController#MAX_WEIGHT_GRAMS} 同口径，超了就没有价。 */
     public static final int MAX_WEIGHT_GRAMS = 1_000_000;
+
+    public SecondhandListing(PublicId listingId, long tenantId, PublicId sellerId, String title,
+            String description, ConditionLevel conditionLevel, Money price, String category,
+            List<PublicId> mediaIds, ContactPolicy contactPolicy, boolean anonymous, State state,
+            long viewCount, Instant createdAt, Instant updatedAt, long version, String tradeLocation,
+            Money originalPrice, TradeMode tradeMode, int weightGrams, Instant lastConfirmedOnSaleAt,
+            Instant soldOfflineAt, Instant saleExpiredAt, Instant takedownAt, CategoryDisclosure disclosure) {
+        this(listingId, tenantId, sellerId, title, description, conditionLevel, price, category, mediaIds,
+                contactPolicy, anonymous, state, viewCount, createdAt, updatedAt, version, tradeLocation,
+                originalPrice, tradeMode, weightGrams, lastConfirmedOnSaleAt, soldOfflineAt, saleExpiredAt,
+                takedownAt, disclosure, null);
+    }
 
     public SecondhandListing(PublicId listingId, long tenantId, PublicId sellerId, String title,
             String description, ConditionLevel conditionLevel, Money price, String category,
@@ -215,7 +228,7 @@ public record SecondhandListing(
                 spec.description(), spec.conditionLevel(), spec.price(), spec.category(), spec.mediaIds(),
                 spec.contactPolicy(), spec.anonymous(), initial, 0L, spec.createdAt(), spec.createdAt(), 1L,
                 spec.tradeLocation(), spec.originalPrice(), spec.tradeMode(), spec.weightGrams(),
-                null, null, null, null, disclosure);
+                null, null, null, null, disclosure, spec.campusId());
     }
 
     /**
@@ -233,7 +246,7 @@ public record SecondhandListing(
                 "实名重发必须创建新的商品 ID");
         return publish(new NewListing(newListingId, tenantId, sellerId, title, description, conditionLevel,
                 price, category, mediaIds, contactPolicy, false, reviewRequired, at, tradeLocation,
-                originalPrice, tradeMode, weightGrams));
+                originalPrice, tradeMode, weightGrams, campusId));
     }
 
     public record NewListing(
@@ -253,11 +266,21 @@ public record SecondhandListing(
             String tradeLocation,
             Money originalPrice,
             TradeMode tradeMode,
-            int weightGrams) {
+            int weightGrams,
+            PublicId campusId) {
 
         /** 集合分量进聚合前一律复制：商品图片清单是调用方递进来的 ArrayList，不复制就是可被改写的聚合。 */
         public NewListing {
             mediaIds = mediaIds == null ? List.of() : List.copyOf(mediaIds);
+        }
+
+        public NewListing(PublicId listingId, long tenantId, PublicId sellerId, String title, String description,
+                ConditionLevel conditionLevel, Money price, String category, List<PublicId> mediaIds,
+                ContactPolicy contactPolicy, boolean anonymous, boolean reviewRequired, Instant createdAt,
+                String tradeLocation, Money originalPrice, TradeMode tradeMode, int weightGrams) {
+            this(listingId, tenantId, sellerId, title, description, conditionLevel, price, category, mediaIds,
+                    contactPolicy, anonymous, reviewRequired, createdAt, tradeLocation, originalPrice, tradeMode,
+                    weightGrams, null);
         }
 
         /** 老签名（16 参）：重量 0 = 未填，见聚合上同款重载的说明。 */
@@ -319,7 +342,7 @@ public record SecondhandListing(
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
                 category, mediaIds, contactPolicy, anonymous, State.REMOVED, viewCount, createdAt, at,
                 version + 1, tradeLocation, originalPrice, tradeMode, weightGrams, lastConfirmedOnSaleAt,
-                soldOfflineAt, saleExpiredAt, Objects.requireNonNull(at, "at"), categoryDisclosure);
+                soldOfflineAt, saleExpiredAt, Objects.requireNonNull(at, "at"), categoryDisclosure, campusId);
     }
 
     /**
@@ -355,7 +378,7 @@ public record SecondhandListing(
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
                 category, media, contactPolicy, anonymous, target, viewCount, createdAt,
                 at == null ? updatedAt : at, version + 1, tradeLocation, originalPrice, tradeMode, weightGrams,
-                lastConfirmedOnSaleAt, soldOfflineAt, null, takedownAt, disclosure);
+                lastConfirmedOnSaleAt, soldOfflineAt, null, takedownAt, disclosure, campusId);
     }
 
     /**
@@ -391,7 +414,7 @@ public record SecondhandListing(
         return new SecondhandListing(listingId, tenantId, sellerId, title, description, conditionLevel, price,
                 category, mediaIds, contactPolicy, anonymous, State.REVIEWING, viewCount, createdAt,
                 at == null ? updatedAt : at, version + 1, tradeLocation, originalPrice, tradeMode, weightGrams,
-                lastConfirmedOnSaleAt, soldOfflineAt, saleExpiredAt, null, categoryDisclosure);
+                lastConfirmedOnSaleAt, soldOfflineAt, saleExpiredAt, null, categoryDisclosure, campusId);
     }
 
     /**
@@ -446,7 +469,8 @@ public record SecondhandListing(
                         : spec.originalPrice() != null ? spec.originalPrice() : originalPrice,
                 spec.tradeMode() != null ? spec.tradeMode() : tradeMode,
                 spec.weightGrams() != null ? spec.weightGrams() : weightGrams, lastConfirmedOnSaleAt, soldOfflineAt,
-                saleExpiredAt, takedownAt, disclosure);
+                saleExpiredAt, takedownAt, disclosure,
+                spec.clearCampus() ? null : spec.campusId() != null ? spec.campusId() : campusId);
     }
 
     /**
@@ -457,7 +481,15 @@ public record SecondhandListing(
                            String category, List<PublicId> mediaIds, ContactPolicy contactPolicy,
                            Boolean anonymous, State nextState, String tradeLocation,
                            Money originalPrice, TradeMode tradeMode, Integer weightGrams,
-                           boolean clearOriginalPrice) {
+                           boolean clearOriginalPrice, PublicId campusId, boolean clearCampus) {
+
+        public EditSpec(String title, String description, ConditionLevel conditionLevel, Money price,
+                String category, List<PublicId> mediaIds, ContactPolicy contactPolicy, Boolean anonymous,
+                State nextState, String tradeLocation, Money originalPrice, TradeMode tradeMode,
+                Integer weightGrams, boolean clearOriginalPrice) {
+            this(title, description, conditionLevel, price, category, mediaIds, contactPolicy, anonymous,
+                    nextState, tradeLocation, originalPrice, tradeMode, weightGrams, clearOriginalPrice, null, false);
+        }
 
         /** 集合分量进聚合前一律复制；null 语义是"不改图片"，与"清空图片"严格区分。 */
         public EditSpec {
@@ -465,6 +497,8 @@ public record SecondhandListing(
             // 清除与设置是同一字段的两个方向，同时出现就没有确定结果：与其静默让一个赢，不如 400。
             Invariant.check(!(clearOriginalPrice && originalPrice != null), ErrorCode.VALIDATION_FAILED,
                     "清除原价与设置原价不能同时提交");
+            Invariant.check(!(clearCampus && campusId != null), ErrorCode.VALIDATION_FAILED,
+                    "清除校区与选择校区不能同时提交");
         }
 
         /**
@@ -475,7 +509,7 @@ public record SecondhandListing(
             return title == null && description == null && conditionLevel == null && price == null
                     && category == null && mediaIds == null && contactPolicy == null && anonymous == null
                     && tradeLocation == null && originalPrice == null && tradeMode == null
-                    && weightGrams == null && !clearOriginalPrice;
+                    && weightGrams == null && !clearOriginalPrice && campusId == null && !clearCampus;
         }
     }
 
@@ -497,7 +531,7 @@ public record SecondhandListing(
                 category, mediaIds, contactPolicy, anonymous, nextState, viewCount, createdAt,
                 at == null ? updatedAt : at, version + 1, tradeLocation, originalPrice, tradeMode, weightGrams,
                 lastConfirmedOnSaleAt, soldOfflineAt, nextState == State.REMOVED ? saleExpiredAt : null, takedownAt,
-                categoryDisclosure);
+                categoryDisclosure, campusId);
     }
 
     private static String requireTitle(String title) {

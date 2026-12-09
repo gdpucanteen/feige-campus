@@ -31,6 +31,7 @@ spec:
 ---
 # 切换窗口专用告警：把 OBSERVABILITY.md 的门禁阈值固化成集群内规则。
 # 与 docker-v2/monitoring/rules/v2-alerts.yml 内容同源，修改必须两处同步。
+# 本资源也承载独立的二手客服时效告警组，使用既有 warning 接收规则。
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -82,3 +83,23 @@ spec:
           annotations:
             runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
             summary: "观察窗口内支付回调验签失败率超 1%"
+    - name: feige-v2-secondhand-feedback
+      rules:
+        - alert: V2SecondhandFeedbackResponseOverdue
+          expr: max(feige_v2_secondhand_feedback_response_overdue_count) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+            summary: "{{ $value }} 条二手客服工单首次响应逾期"
+            description: "在 PC 反馈工单页筛选首次响应逾期，分派或接管后回复用户。"
+        - alert: V2SecondhandFeedbackResolutionOverdue
+          expr: max(feige_v2_secondhand_feedback_resolution_overdue_count) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+            summary: "{{ $value }} 条二手客服工单结案逾期"
+            description: "在 PC 反馈工单页筛选结案逾期，复核进度并推进结案。"

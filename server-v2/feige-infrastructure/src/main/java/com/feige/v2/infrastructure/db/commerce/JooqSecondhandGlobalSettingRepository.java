@@ -286,6 +286,13 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
             operational.put("buyerCancellationCooldownMinutes", ops.buyerCancellationCooldownMinutes());
             operational.put("restockNoticeEnabled", ops.restockNoticeEnabled());
             operational.put("priceDropNoticeEnabled", ops.priceDropNoticeEnabled());
+            operational.put("supportResponseHours", ops.supportResponseHours());
+            operational.put("supportResolutionHours", ops.supportResolutionHours());
+            var quietHours = ops.marketingQuietHours();
+            ObjectNode marketingQuietHours = operational.putObject("marketingQuietHours");
+            marketingQuietHours.put("enabled", quietHours.enabled());
+            marketingQuietHours.put("startsAt", quietHours.startsAt());
+            marketingQuietHours.put("endsAt", quietHours.endsAt());
             operational.put("exclusiveOffersEnabled", ops.exclusiveOffersEnabled());
             var home = ops.homeDisplay();
             ObjectNode homeNode = operational.putObject("homeDisplay");
@@ -375,6 +382,7 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
                 node.put("startsAt", campaign.startsAt().toString());
                 node.put("endsAt", campaign.endsAt().toString());
                 node.put("itemKind", campaign.itemKind().name());
+                if (campaign.campusId() != null) node.put("campusId", campaign.campusId().value());
                 var subsidy = campaign.subsidy();
                 ObjectNode subsidyNode = node.putObject("subsidy");
                 subsidyNode.put("enabled", subsidy.enabled());
@@ -524,7 +532,8 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
                     requiredBoolean(entry, "enabled"), Instant.parse(text(entry, "startsAt")),
                     Instant.parse(text(entry, "endsAt")), campaignStrings(entry, "categoryCodes"),
                     SecondhandCampaignSchedule.ItemKind.valueOf(text(entry, "itemKind")),
-                    campaignStrings(entry, "listingIds").stream().map(PublicId::parse).toList(), subsidy));
+                    campaignStrings(entry, "listingIds").stream().map(PublicId::parse).toList(), subsidy,
+                    entry.hasNonNull("campusId") ? PublicId.parse(text(entry, "campusId")) : null));
         }
         return new SecondhandCampaignSchedule(campaigns);
     }
@@ -632,7 +641,18 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
                 !node.has("restockNoticeEnabled") || requiredBoolean(node, "restockNoticeEnabled"),
                 node.has("exclusiveOffersEnabled") && requiredBoolean(node, "exclusiveOffersEnabled"),
                 readSearchAliases(node.get("searchAliases")), readHomeDisplay(node.get("homeDisplay")),
-                !node.has("priceDropNoticeEnabled") || requiredBoolean(node, "priceDropNoticeEnabled"));
+                !node.has("priceDropNoticeEnabled") || requiredBoolean(node, "priceDropNoticeEnabled"),
+                node.has("supportResponseHours") ? requiredInt(node, "supportResponseHours")
+                        : SecondhandGlobalSettings.OperationalSettings.DEFAULT_SUPPORT_RESPONSE_HOURS,
+                node.has("supportResolutionHours") ? requiredInt(node, "supportResolutionHours")
+                        : SecondhandGlobalSettings.OperationalSettings.DEFAULT_SUPPORT_RESOLUTION_HOURS,
+                readMarketingQuietHours(node.get("marketingQuietHours")));
+    }
+
+    private static com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours readMarketingQuietHours(JsonNode node) {
+        if (node == null) return com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours.defaults();
+        return new com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours(
+                requiredBoolean(node, "enabled"), text(node, "startsAt"), text(node, "endsAt"));
     }
 
     private static SecondhandHomeDisplay readHomeDisplay(JsonNode node) {
@@ -720,8 +740,11 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
     }
 
     private static SecondhandPhotoReviewPolicy.Rule photoReviewRuleFrom(JsonNode node) {
+        List<String> exclusions = node.has("bundleExclusionPhrases")
+                ? campaignStrings(node, "bundleExclusionPhrases") : List.of();
         return new SecondhandPhotoReviewPolicy.Rule(requiredBoolean(node, "enabled"),
-                requiredInt(node, "windowHours"), requiredInt(node, "sampleLimit"));
+                requiredInt(node, "windowHours"), requiredInt(node, "sampleLimit"),
+                node.has("minimumMatches") ? requiredInt(node, "minimumMatches") : 1, exclusions);
     }
 
     private static com.feige.v2.commerce.domain.policy.SecondhandLowPriceReviewPolicy lowPriceReviewFrom(

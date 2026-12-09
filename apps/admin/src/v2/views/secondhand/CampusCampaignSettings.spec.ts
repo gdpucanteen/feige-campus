@@ -1,10 +1,67 @@
-import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import CampusCampaignSettings from './CampusCampaignSettings.vue'
+import CampaignSubsidyPreview from './CampaignSubsidyPreview.vue'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import type { SecondhandCampaignConfig } from '../../api/secondhandCampaigns'
 
+const api = vi.hoisted(() => ({ preview: vi.fn() }))
+vi.mock('@/v2/api/admin', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/v2/api/admin')>()),
+  previewSecondhandChannelFee: api.preview,
+}))
+
 describe('CampusCampaignSettings subsidy controls', () => {
+  it('previews the unsaved fee and subsidy and invalidates stale results when the input changes', async () => {
+    let resolve!: (value: unknown) => void
+    api.preview.mockReturnValueOnce(new Promise(settle => { resolve = settle }))
+    const wrapper = mount(CampaignSubsidyPreview, {
+      ...createGlobalConfig({ stubs: {
+        ElInputNumber: defineComponent({
+          template: '<input @input="$emit(\'update:modelValue\', Number($event.target.value))" />',
+        }),
+        ElAlert: defineComponent({ props: ['title'], template: '<div>{{ title }}</div>' }),
+      } }),
+      props: {
+        campaignKey: 'dorm-sale',
+        subsidy: { currency: 'CNY', enabled: true, totalBudgetMinor: 500, discountType: 'FIXED',
+          discountValue: 12, perOrderCapMinor: 12, perBuyerCapMinor: 24 },
+        feePolicy: { buyerServiceFeeBps: 100, sellerCommissionBps: 50, memberServiceFeeDiscountBps: 0,
+          memberCommissionDiscountBps: 0, channelFeeRules: [
+            { channel: 'WECHAT', enabled: false, rateBps: 25, fixedCostMinor: 10,
+              feeBasis: 'PRE_CHANNEL_CHARGE', buyerShareBps: 0, sellerShareBps: 0,
+              platformShareBps: 10000, minimumPlatformMarginMinor: 5 },
+          ] },
+      },
+    })
+    await wrapper.get('[data-test="open-subsidy-preview"]').trigger('click')
+    await wrapper.get('[data-test="subsidy-preview-item"]').setValue('1000')
+    await wrapper.get('[data-test="run-subsidy-preview"]').trigger('click')
+    expect(api.preview).toHaveBeenCalledWith(expect.objectContaining({
+      channel: 'WECHAT', itemAmountMinor: 1000,
+      campaignSubsidy: { campaignKey: 'dorm-sale', rule: wrapper.props('subsidy') },
+      feePolicy: wrapper.props('feePolicy'),
+    }))
+    await wrapper.get('[data-test="subsidy-preview-item"]').setValue('2000')
+    resolve({ campaignSubsidy: { platformNetMinor: 10 } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="subsidy-preview-result"]').exists()).toBe(false)
+    api.preview.mockResolvedValueOnce({ campaignSubsidy: {
+      currency: 'CNY', discountMinor: 12, buyerChargeMinor: 1988, sellerReceivesMinor: 2000,
+      platformNetMinor: -12, minimumPlatformMarginMinor: 5, belowMinimumMargin: true,
+      confirmedRevenueAvailableMinor: 20, confirmedRevenueShortfallMinor: 7, remainingBudgetMinor: 0,
+      orderBudgetShortfallMinor: 2, committedBudgetShortfallMinor: 0,
+    } })
+    await wrapper.get('[data-test="run-subsidy-preview"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="subsidy-preview-result"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('低于平台毛利底线')
+    expect(wrapper.text()).toContain('已确认收入不足')
+    expect(wrapper.text()).toContain('本单预算不足')
+    wrapper.unmount()
+  })
+
   it('initializes legacy campaigns with a disabled CNY subsidy', () => {
     const campaigns: SecondhandCampaignConfig[] = [{
       key: 'dorm-sale',

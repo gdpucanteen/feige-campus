@@ -257,6 +257,17 @@
         </el-descriptions>
         <p v-else class="v2-orders__note">{{ t('admin.v2.orders.detailNoFee') }}</p>
 
+        <template v-if="detail.campaignSubsidy">
+          <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.campaignSubsidy') }} · {{ detail.campaignSubsidy.campaignKey }}</h4>
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item :label="t('admin.v2.orders.subsidyNetConsumed')">{{ formatMoneyMinor(detail.campaignSubsidy.netConsumedMinor, detail.campaignSubsidy.currency) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('admin.v2.orders.subsidySellerDisbursed')">{{ formatMoneyMinor(detail.campaignSubsidy.sellerDisbursedMinor, detail.campaignSubsidy.currency) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('admin.v2.orders.subsidyRefundReversed')">{{ formatMoneyMinor(detail.campaignSubsidy.refundReversedMinor, detail.campaignSubsidy.currency) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('admin.v2.orders.subsidyPendingRestoration')">{{ formatMoneyMinor(detail.campaignSubsidy.pendingRestorationMinor, detail.campaignSubsidy.currency) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('admin.v2.orders.subsidyRestored')">{{ formatMoneyMinor(detail.campaignSubsidy.restoredMinor, detail.campaignSubsidy.currency) }}</el-descriptions-item>
+          </el-descriptions>
+        </template>
+
         <!-- 资金与履约：可退余额/在途退款/到账期/交付方式，均来自 AdminOrderDetail 的既有格，缺席显示 —— -->
         <h4 class="v2-orders__detail-title">{{ t('admin.v2.orders.detailFunds') }}</h4>
         <el-descriptions :column="2" border size="small">

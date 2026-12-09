@@ -3,17 +3,24 @@ package com.feige.v2.money.application;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.config.MoneyPolicy;
+import com.feige.v2.money.application.MerchantStatementCalendar.Merchant;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.port.AuditTrailPort;
@@ -55,7 +62,7 @@ public class StatementApplicationService {
      * 的订单被误算进 D 日对账（账单里没有它 → 伪 CHANNEL_BILL_MISSING 补偿工单）。
      * 因此账单日的起止必须用渠道口径时区显式换算。
      */
-    private static final ZoneId CHANNEL_BILLING_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final ZoneId CHANNEL_BILLING_ZONE = MerchantStatementCalendar.DEFAULT_ZONE;
 
     /** 本地收款订单分页的安全上限：单租户单日超过 100 页（约 10 万单）视为数据异常，绝不静默截断。 */
     private static final int MAX_LOCAL_ORDER_PAGES = 100;
@@ -69,6 +76,14 @@ public class StatementApplicationService {
     private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
+    private MerchantStatementCalendar.Repository statementHistory;
+    private MerchantStatementCalendar statementCalendar;
+
+    public void setStatementCalendar(MerchantStatementCalendar statementCalendar,
+            MerchantStatementCalendar.Repository statementHistory) {
+        this.statementCalendar = Objects.requireNonNull(statementCalendar);
+        this.statementHistory = Objects.requireNonNull(statementHistory);
+    }
 
     public StatementApplicationService(PaymentGatewayPort gateway, ChannelStatementStore store,
                                        PaymentOrderRepository orders, DurableJobPort jobs, AuditTrailPort audit,
@@ -92,11 +107,21 @@ public class StatementApplicationService {
     /** worker 入口：参数化任务的 params 解码后进用例。 */
     public ImportResult importFromJob(long tenantId, String params, String traceId) {
         StatementJobParams parsed = StatementJobParams.decode(params);
-        return importStatement(tenantId, parsed.channel(), parsed.merchantId(), parsed.statementDate(), traceId);
+        if (statementCalendar != null && !statementCalendar.merchant(tenantId, parsed.channel()).merchantId()
+                .equals(parsed.merchantId())) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("账单任务商户已不属于当前学校渠道");
+        }
+        return importStatement(tenantId, parsed.channel(), parsed.merchantId(), parsed.statementDate(), traceId,
+                parsed.billingZone());
     }
 
     public ImportResult importStatement(long tenantId, PaymentChannel channel, String merchantId,
                                         LocalDate statementDate, String traceId) {
+        return importStatement(tenantId, channel, merchantId, statementDate, traceId, CHANNEL_BILLING_ZONE);
+    }
+
+    private ImportResult importStatement(long tenantId, PaymentChannel channel, String merchantId,
+            LocalDate statementDate, String traceId, ZoneId billingZone) {
         Objects.requireNonNull(channel, "channel");
         Objects.requireNonNull(statementDate, "statementDate");
         if (tenantId <= 0) {
@@ -106,18 +131,72 @@ public class StatementApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("账单导入必须指定商户号");
         }
         List<ReconciliationPort.ChannelStatementLine> lines = fetchAll(channel, merchantId, statementDate);
+        if (lines.stream().anyMatch(line -> line.channel() != channel || !merchantId.equals(line.merchantId())
+                || !statementDate.equals(line.statementDate()))) {
+            throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("账单行渠道、商户或账日与请求不一致");
+        }
         Instant now = time.now();
         PublicId batchId = ids.next();
-        return unitOfWork.inTransaction(() -> {
-            store.upsertAll(lines);
-            int queued = scheduleReconciles(tenantId, channel, merchantId, statementDate, lines, now, traceId);
-            audit.record(AuditTrailPort.AuditFact.system(batchId, tenantId, "CHANNEL_STATEMENT_IMPORTED",
-                    "channel_statement_row", batchId, "OK",
-                    "channel=" + channel + " merchant=" + merchantId + " date=" + statementDate
-                            + " lines=" + lines.size() + " reconcilesQueued=" + queued,
-                    traceId, now));
-            return new ImportResult(tenantId, channel, merchantId, statementDate, lines.size(), queued);
-        });
+        var merchant = new Merchant(tenantId, channel, merchantId);
+        var history = statementHistory;
+        String digest = history == null ? null : digest(lines);
+        try {
+            return unitOfWork.inTransaction(() -> {
+                if (history != null && !history.acceptSnapshot(merchant, statementDate, digest, lines.size(), now)) {
+                    throw new StatementRevision();
+                }
+                try {
+                    store.upsertAll(lines);
+                } catch (V2Exception failure) {
+                    if (history == null || failure.errorCode() != ErrorCode.CONFLICT) throw failure;
+                    throw new StatementRevision();
+                }
+                int queued = scheduleReconciles(tenantId, channel, merchantId, statementDate, lines, now, traceId,
+                        billingZone);
+                audit.record(AuditTrailPort.AuditFact.system(batchId, tenantId, "CHANNEL_STATEMENT_IMPORTED",
+                        "channel_statement_row", batchId, "OK",
+                        "channel=" + channel + " merchant=" + merchantId + " date=" + statementDate
+                                + " lines=" + lines.size() + " reconcilesQueued=" + queued,
+                        traceId, now));
+                return new ImportResult(tenantId, channel, merchantId, statementDate, lines.size(), queued);
+            });
+        } catch (StatementRevision revised) {
+            unitOfWork.inTransaction(() -> {
+                history.recordDifference(merchant, statementDate, digest, lines.size(), now);
+                return null;
+            });
+            throw ErrorCode.CONFLICT.of("渠道修订账单已留存摘要，请复核原账单");
+        }
+    }
+
+    private static final class StatementRevision extends RuntimeException { }
+
+    private static String digest(List<ReconciliationPort.ChannelStatementLine> lines) {
+        List<String> fingerprints = lines.stream()
+                .map(line -> sha256(line.paymentOrderId(), line.channelTransactionId(),
+                        line.billedAmount().minor(), line.billedAmount().currency(), line.paid(),
+                        line.channelNotifiedAt() == null ? null
+                                : line.channelNotifiedAt().truncatedTo(ChronoUnit.MICROS)))
+                .distinct().sorted().toList();
+        return sha256(String.join("", fingerprints));
+    }
+
+    private static String sha256(Object... values) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            for (Object value : values) {
+                if (value == null) {
+                    digest.update((byte) '-');
+                } else {
+                    byte[] bytes = value.toString().getBytes(StandardCharsets.UTF_8);
+                    digest.update((bytes.length + ":").getBytes(StandardCharsets.US_ASCII));
+                    digest.update(bytes);
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
     }
 
     private List<ReconciliationPort.ChannelStatementLine> fetchAll(PaymentChannel channel, String merchantId,
@@ -147,7 +226,7 @@ public class StatementApplicationService {
     private int scheduleReconciles(long tenantId, PaymentChannel channel, String merchantId,
                                    LocalDate statementDate,
                                    List<ReconciliationPort.ChannelStatementLine> lines, Instant now,
-                                   String traceId) {
+                                   String traceId, ZoneId billingZone) {
         Set<PublicId> subjects = new LinkedHashSet<>();
         for (ReconciliationPort.ChannelStatementLine line : lines) {
             if (line.channel() == channel && Objects.equals(line.merchantId(), merchantId)
@@ -160,10 +239,9 @@ public class StatementApplicationService {
                         .ifPresent(subjects::add);
             }
         }
-        // 账单日是渠道口径（北京时间）的自然日：起止必须显式按该时区换算成 Instant，
-        // 不能按 UTC 切日，否则跨日窗口错位 8 小时（见 CHANNEL_BILLING_ZONE 的说明）。
-        Instant dayStart = statementDate.atStartOfDay(CHANNEL_BILLING_ZONE).toInstant();
-        Instant dayEnd = statementDate.plusDays(1).atStartOfDay(CHANNEL_BILLING_ZONE).toInstant();
+        // 起止使用排产时冻结的商户账日时区。旧任务保留北京时间口径。
+        Instant dayStart = statementDate.atStartOfDay(billingZone).toInstant();
+        Instant dayEnd = statementDate.plusDays(1).atStartOfDay(billingZone).toInstant();
         addLocalPaidOrderSubjects(tenantId, channel, merchantId, dayStart, dayEnd, subjects);
         int queued = 0;
         for (PublicId orderId : subjects) {
@@ -216,15 +294,21 @@ public class StatementApplicationService {
     }
 
     /** {@code IMPORT_CHANNEL_STATEMENT} / {@code RECONCILE_PAYMENT_ORDER} 任务的参数编解码。 */
-    public record StatementJobParams(PaymentChannel channel, String merchantId, LocalDate statementDate) {
+    public record StatementJobParams(PaymentChannel channel, String merchantId, LocalDate statementDate,
+                                     ZoneId billingZone, int retryMinutes) {
 
         public static StatementJobParams forImport(PaymentChannel channel, String merchantId,
                                                    LocalDate statementDate) {
-            return new StatementJobParams(channel, merchantId, statementDate);
+            return forImport(channel, merchantId, statementDate, CHANNEL_BILLING_ZONE, 0);
+        }
+
+        public static StatementJobParams forImport(PaymentChannel channel, String merchantId,
+                LocalDate statementDate, ZoneId billingZone, int retryMinutes) {
+            return new StatementJobParams(channel, merchantId, statementDate, billingZone, retryMinutes);
         }
 
         public static StatementJobParams forReconcile(LocalDate statementDate) {
-            return new StatementJobParams(null, null, statementDate);
+            return new StatementJobParams(null, null, statementDate, CHANNEL_BILLING_ZONE, 0);
         }
 
         public String encode() {
@@ -238,6 +322,8 @@ public class StatementApplicationService {
             if (statementDate != null) {
                 parts.add("date=" + statementDate);
             }
+            if (!CHANNEL_BILLING_ZONE.equals(billingZone)) parts.add("zone=" + billingZone.getId());
+            if (retryMinutes > 0) parts.add("retryMinutes=" + retryMinutes);
             return String.join("|", parts);
         }
 
@@ -248,6 +334,8 @@ public class StatementApplicationService {
             PaymentChannel channel = null;
             String merchant = null;
             LocalDate date = null;
+            ZoneId zone = CHANNEL_BILLING_ZONE;
+            int retryMinutes = 0;
             for (String part : params.split("\\|")) {
                 int eq = part.indexOf('=');
                 String key = eq < 0 ? part : part.substring(0, eq);
@@ -256,11 +344,13 @@ public class StatementApplicationService {
                     case "channel" -> channel = PaymentChannel.valueOf(value);
                     case "merchant" -> merchant = value;
                     case "date" -> date = LocalDate.parse(value);
+                    case "zone" -> zone = ZoneId.of(value);
+                    case "retryMinutes" -> retryMinutes = Integer.parseInt(value);
                     default -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED
                             .of("资金任务参数含未知键 " + key + "，拒绝猜测");
                 }
             }
-            return new StatementJobParams(channel, merchant, date);
+            return new StatementJobParams(channel, merchant, date, zone, retryMinutes);
         }
     }
 }

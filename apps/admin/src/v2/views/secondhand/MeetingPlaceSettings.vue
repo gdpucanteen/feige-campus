@@ -7,6 +7,9 @@
       <el-form-item :label="t('admin.v2.secondhandSettings.meetingEnabled')">
         <el-switch v-model="configuration.enabled" />
       </el-form-item>
+      <el-form-item :label="t('admin.v2.secondhandSettings.meetingPrivateRescheduling')">
+        <el-switch v-model="configuration.privateReschedulingAllowed" />
+      </el-form-item>
       <el-form-item :label="t('admin.v2.secondhandSettings.meetingTimeZone')">
         <el-input v-model="configuration.timeZone" maxlength="64" placeholder="Asia/Shanghai" />
       </el-form-item>
@@ -15,6 +18,12 @@
           <div class="meeting-place__row">
             <el-input v-model="place.code" maxlength="32" :placeholder="t('admin.v2.secondhandSettings.meetingCode')" />
             <el-input v-model="place.campus" maxlength="36" :placeholder="t('admin.v2.secondhandSettings.meetingCampus')" />
+            <el-select v-if="enabledCampuses.length" :model-value="place.campus" filterable
+                       class="meeting-place__campus-select" :aria-label="t('admin.v2.secondhandCampuses.fillMeetingLabel')"
+                       :placeholder="t('admin.v2.secondhandCampuses.fillMeetingLabel')"
+                       @update:model-value="place.campus = $event">
+              <el-option v-for="campus in enabledCampuses" :key="campus.id" :label="campus.name" :value="campus.name" />
+            </el-select>
             <el-input v-model="place.name" maxlength="64" :placeholder="t('admin.v2.secondhandSettings.meetingName')" />
           </div>
           <el-input v-model="place.location" maxlength="120" :placeholder="t('admin.v2.secondhandSettings.meetingLocation')" />
@@ -52,11 +61,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { SecondhandCampus } from '../../api/secondhandCampuses'
 import { getSecondhandMeetingPolicy, saveSecondhandMeetingPolicy, type SecondhandMeetingPolicy } from '../../api/secondhandMeeting'
 
+const props = defineProps<{ campuses?: SecondhandCampus[] }>()
 const { t } = useI18n()
+const enabledCampuses = computed(() => props.campuses?.filter(campus => campus.enabled) ?? [])
 const configuration = ref<SecondhandMeetingPolicy>()
 const busy = ref(false)
 const error = ref('')
@@ -70,6 +82,7 @@ async function load(): Promise<void> {
   error.value = ''
   try {
     configuration.value = await getSecondhandMeetingPolicy()
+    configuration.value.privateReschedulingAllowed ??= true
     reason.value = ''
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : t('admin.v2.secondhandSettings.meetingFailed')
@@ -90,7 +103,8 @@ async function save(): Promise<void> {
   error.value = ''
   try {
     configuration.value = await saveSecondhandMeetingPolicy({ expectedVersion: policy.version, enabled: policy.enabled,
-      timeZone: policy.timeZone.trim(), places: policy.places, reason: reason.value.trim() })
+      timeZone: policy.timeZone.trim(), places: policy.places, reason: reason.value.trim(),
+      privateReschedulingAllowed: policy.privateReschedulingAllowed })
     reason.value = ''
     saved.value = true
   } catch (failure) {
@@ -105,4 +119,5 @@ async function save(): Promise<void> {
 .meeting-place__editor { min-width: 0; display: grid; gap: 8px; padding: 12px; width: 100%; border: 1px solid var(--el-border-color); }
 .meeting-place__row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .meeting-place__row :deep(.el-input) { max-width: 200px; }
+.meeting-place__campus-select { width: 220px; }
 </style>

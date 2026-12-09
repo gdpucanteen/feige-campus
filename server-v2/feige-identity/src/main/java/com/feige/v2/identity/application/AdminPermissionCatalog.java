@@ -138,7 +138,8 @@ public final class AdminPermissionCatalog {
             new Option("finance.withdrawals", "提现队列与裁决"),
             // 资金流水（本校全账本分录：入款/出款/冻结/红冲）：只读，单列一枚键——
             // 能看订单列表的人不一定能看全账本，与提现裁决同组不同权。
-            new Option("finance.ledger", "资金流水（本校入款出款全量分录，只读）")));
+            new Option("finance.ledger", "资金流水（本校入款出款全量分录，只读）"),
+            new Option("finance.statement.manage", "维护本校商户账单日历")));
 
     public static final Group GROUP_USERS = new Group("users", "用户与认证", List.of(
             new Option("users.read", "用户管理（查看/档案）"),

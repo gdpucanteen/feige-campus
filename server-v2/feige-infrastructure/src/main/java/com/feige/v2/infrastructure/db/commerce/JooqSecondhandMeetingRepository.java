@@ -35,6 +35,7 @@ public final class JooqSecondhandMeetingRepository implements SecondhandMeetingR
     private static final Field<Boolean> ENABLED = field(name("enabled"), Boolean.class);
     private static final Field<String> ZONE = field(name("time_zone"), String.class);
     private static final Field<JSON> PLACES = field(name("places_json"), JSON.class);
+    private static final Field<Boolean> PRIVATE_RESCHEDULING = field(name("private_rescheduling_allowed"), Boolean.class);
     private static final Field<byte[]> UPDATED_BY = field(name("updated_by"), byte[].class);
     private static final Field<LocalDateTime> UPDATED_AT = field(name("updated_at"), LocalDateTime.class);
     private static final Field<byte[]> ORDER = field(name("order_id"), byte[].class);
@@ -63,9 +64,11 @@ public final class JooqSecondhandMeetingRepository implements SecondhandMeetingR
 
     @Override
     public Optional<SecondhandMeetingPolicy> policy(long tenantId, boolean forShare) {
-        var query = dsl.select(VERSION, ENABLED, ZONE, PLACES).from(POLICIES).where(TENANT.eq(tenantId));
+        var query = dsl.select(VERSION, ENABLED, ZONE, PLACES, PRIVATE_RESCHEDULING)
+                .from(POLICIES).where(TENANT.eq(tenantId));
         return (forShare ? query.forShare() : query).fetchOptional(row -> new SecondhandMeetingPolicy(row.value1(),
-                row.value2(), row.value3(), MAPPER.readValue(row.value4().data(), PLACES_TYPE)));
+                row.value2(), row.value3(), MAPPER.readValue(row.value4().data(), PLACES_TYPE),
+                !Boolean.FALSE.equals(row.value5())));
     }
 
     @Override
@@ -74,16 +77,18 @@ public final class JooqSecondhandMeetingRepository implements SecondhandMeetingR
         byte[] operator = UuidBytes.toBytes(administrator.uuid());
         if (policy.version() == 1) {
             try {
-                return dsl.insertInto(POLICIES, TENANT, VERSION, ENABLED, ZONE, PLACES, UPDATED_BY, UPDATED_AT)
-                        .values(tenantId, policy.version(), policy.enabled(), policy.timeZone(), document, operator,
-                                utc(changedAt)).execute() == 1;
+                return dsl.insertInto(POLICIES, TENANT, VERSION, ENABLED, ZONE, PLACES,
+                                PRIVATE_RESCHEDULING, UPDATED_BY, UPDATED_AT)
+                        .values(tenantId, policy.version(), policy.enabled(), policy.timeZone(), document,
+                                policy.privateReschedulingAllowed(), operator, utc(changedAt)).execute() == 1;
             } catch (RuntimeException failure) {
                 if (!isDuplicateKey(failure)) throw failure;
                 return false;
             }
         }
         return dsl.update(POLICIES).set(VERSION, policy.version()).set(ENABLED, policy.enabled())
-                .set(ZONE, policy.timeZone()).set(PLACES, document).set(UPDATED_BY, operator)
+                .set(ZONE, policy.timeZone()).set(PLACES, document)
+                .set(PRIVATE_RESCHEDULING, policy.privateReschedulingAllowed()).set(UPDATED_BY, operator)
                 .set(UPDATED_AT, utc(changedAt)).where(TENANT.eq(tenantId).and(VERSION.eq(policy.version() - 1)))
                 .execute() == 1;
     }

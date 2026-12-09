@@ -1,0 +1,76 @@
+==========================================
+  V2 部署清单校验  环境: staging
+  仓库根: C:\Users\Admin\Desktop\feige-campus
+==========================================
+[PASS] 路径存在 :: C:\Users\Admin\Desktop\feige-campus\docker-v2\docker-compose.yml
+[PASS] 路径存在 :: C:\Users\Admin\Desktop\feige-campus\k8s-v2\overlays\staging
+[PASS] 路径存在 :: C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\main\java\com\feige\v2\contracts\event\EventKind.java
+[FAIL] 生产环境变量注入 :: 缺失或仍为占位符: MYSQL_ROOT_PASSWORD, FEIGE_APP_PASSWORD, REDIS_PASSWORD, RABBITMQ_PASSWORD, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PHONE_HMAC_SECRET, SCHOOL_ENCRYPT_AES_KEY, WECHAT_APP_ID, WECHAT_MCH_ID, WECHAT_API_V3_KEY, WECHAT_MCH_SERIAL_NO, TIANQUE_MERCHANT_KEY, WECHAT_MERCHANT_PRIVATE_KEY_PEM, WECHAT_PLATFORM_CERT_PEM, PAYMENT_CALLBACK_URL, PAYMENT_CALLBACK_REFUND_URL, PAYMENT_CALLBACK_IPS, GRAFANA_ADMIN_PASSWORD, OBJECT_STORAGE_URI, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY
+[INFO] 微信登录渠道 :: 未注入 FEIGE_V2_IDENTITY_WECHAT_APP_ID/APP_SECRET ⇒ 小程序微信登录不可用（应用侧 503 fail-closed），H5 账密登录不受影响
+[PASS] docker compose config -q :: 渲染无错误（含 es/mysql-ha profile 之外的默认集合）
+[PASS] compose 文本可用性 :: 22861 字符参与检查
+[PASS] compose 服务 backend :: 已声明
+[PASS] compose 服务 nginx :: 已声明
+[PASS] compose 服务 mysql :: 已声明
+[PASS] compose 服务 redis :: 已声明
+[PASS] compose 服务 rabbitmq :: 已声明
+[PASS] compose 服务 prometheus :: 已声明
+[PASS] compose 服务 grafana :: 已声明
+[PASS] compose 服务 cadvisor :: 已声明
+[PASS] compose 服务 node-exporter :: 已声明
+[PASS] compose 服务 backup :: 已声明
+[PASS] compose backend 健康检查 :: healthcheck 已配置
+[PASS] compose backend 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose mysql 健康检查 :: healthcheck 已配置
+[PASS] compose mysql 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose redis 健康检查 :: healthcheck 已配置
+[PASS] compose redis 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose rabbitmq 健康检查 :: healthcheck 已配置
+[PASS] compose rabbitmq 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose nginx 健康检查 :: healthcheck 已配置
+[PASS] compose nginx 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose 日志滚动 :: json-file max-size/max-file 已配置
+[PASS] compose 备份卷 :: v2_backup 卷已声明
+[PASS] RabbitMQ quorum :: 队列声明含 x-queue-type=quorum
+[PASS] nginx 写入口停写判据覆盖 :: 11 个反代 location：10 个 include 闸门、1 个显式豁免（callbacks）；判据实现 write-gate.inc
+[PASS] kubectl kustomize :: staging 渲染成功，15797 字符
+[PASS] k8s Deployment :: 已渲染
+[PASS] k8s Service :: 已渲染
+[PASS] k8s Ingress :: 已渲染
+[PASS] k8s HorizontalPodAutoscaler :: 已渲染
+[PASS] k8s PodDisruptionBudget :: 已渲染
+[PASS] k8s ConfigMap :: 已渲染
+[PASS] k8s NetworkPolicy :: 已渲染
+[PASS] k8s ServiceMonitor :: 已渲染
+[PASS] k8s Namespace :: 已渲染
+[PASS] k8s 副本数 :: 最小 replicas=2 >= 期望 2
+[PASS] k8s 探针/端点 /actuator/health/liveness :: 清单已引用（只证明引用；谁在服务它见第 6 节）
+[PASS] k8s 探针/端点 /actuator/health/readiness :: 清单已引用（只证明引用；谁在服务它见第 6 节）
+[PASS] k8s 探针/端点 /api/v2/health/ready :: 清单已引用（只证明引用；谁在服务它见第 6 节）
+[PASS] k8s Pod 安全上下文 :: non-root + 只读根文件系统
+[PASS] k8s 资源约束 :: requests/limits 均已声明
+[PASS] k8s 镜像 tag :: 镜像已钉版本
+[PASS] k8s 渲染产物不含凭据值 :: 凭据只经集群内 Secret 注入
+[PASS] k8s 非敏感占位待替换 :: 无未替换占位
+[PASS] k8s 凭据注入方式 :: 未发现明文 env 字面量
+[PASS] R-13 部署接线（白名单/回调） :: compose 两键已映射（admin required 基线 false）；staging overlay 显式 admin-required 且渲染 ConfigMap 含 PAYMENT_CALLBACK_IPS（空值=fail-closed，由部署侧注入真实 CIDR）
+[PASS] Secret 模板非明文 :: 所有 stringData 均为占位符
+[PASS] Secret 模板未纳入 resources :: 不会被 apply -k 误覆盖
+[PASS] 队列契约 :: EventKind 的 8 个 category 在 definitions.json 中均有 quorum 队列
+[PASS] 无旧运行环境残留 :: 扫描 64 个清单文件，未命中 7 个禁用标记
+[PASS] V2 路由清点 :: 153 个 @RestController / 560 条方法级映射（分母）
+[PASS] 切换判据端点 /api/v2/auth/login :: Java 侧有映射且匿名可达
+[PASS] 切换判据端点 /api/v2/health/migrations :: Java 侧有映射且匿名可达
+[PASS] 切换判据端点 /api/v2/health/ready :: Java 侧有映射且匿名可达
+[PASS] 写探测路径保持无映射 :: 404/503 二值判据成立
+[PASS] 停写闸门链条完整性 :: /etc/feige/v2/gate/enabled <- enabled，消费点 server-v2\feige-bootstrap\src\main\resources\application.yml
+[PASS] 写探测携带客户端版本头 :: 探测可越过版本闸门到达停写判定
+[PASS] readiness 分组覆盖面 :: 分组含 4 项：readinessState/db/redis/rabbit
+
+==========================================
+  PASS  62
+  FAIL  1
+  INFO  1
+==========================================
+结论：FAIL —— 存在未通过项，禁止进入切换窗口。
+  - 生产环境变量注入: 缺失或仍为占位符: MYSQL_ROOT_PASSWORD, FEIGE_APP_PASSWORD, REDIS_PASSWORD, RABBITMQ_PASSWORD, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PHONE_HMAC_SECRET, SCHOOL_ENCRYPT_AES_KEY, WECHAT_APP_ID, WECHAT_MCH_ID, WECHAT_API_V3_KEY, WECHAT_MCH_SERIAL_NO, TIANQUE_MERCHANT_KEY, WECHAT_MERCHANT_PRIVATE_KEY_PEM, WECHAT_PLATFORM_CERT_PEM, PAYMENT_CALLBACK_URL, PAYMENT_CALLBACK_REFUND_URL, PAYMENT_CALLBACK_IPS, GRAFANA_ADMIN_PASSWORD, OBJECT_STORAGE_URI, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY

@@ -1,0 +1,12 @@
+专题补贴恢复 Worker 自动调度验证
+日期：2026-12-07
+
+在 `server-v2` 目录执行：
+
+```powershell
+mvn -B -ntp -Pintegration '-Dtest=SecondhandCampaignSubsidyScheduledRestorationIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test
+```
+
+结果：`BUILD SUCCESS`。测试 1 项，0 failures、0 errors、0 skipped。使用真实 Spring Boot 调度器、MySQL 8.4、Redis 7.4、补贴 service/worker 与复式账本适配器。先消耗确认收入并结算卖家补贴，再发起结算后退款。测试等待 worker 在余额不足时自动重试，确认新增收入到账并经过 backoff 后，验证 worker 自动补拨、专题预算恢复、任务完成、待拨金额归零及 ledger chain 完整。重复调度没有产生重复 ledger entries。
+
+该定向 IT 用 `-Dv2.coverage.module.skip=true` 跳过 JaCoCo 检查，不替代全量 integration 覆盖率门禁。测试容器关闭后，Hikari 验证池记录了容器断开连接告警，测试结果仍为通过。真实支付/退款渠道回调、staging/production 和多副本恢复仍未验证或按负责人决定延期。

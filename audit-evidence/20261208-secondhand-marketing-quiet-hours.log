@@ -1,0 +1,778 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\target\\jacoco.exec
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-kernel\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-contracts\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-identity\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-content\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-social\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-commerce\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 106 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-commerce\src\test\java\com\feige\v2\commerce\application\SecondhandLegacyPolicyApprovalServiceTest.javaʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-commerce/src/test/java/com/feige/v2/commerce/application/SecondhandLegacyPolicyApprovalServiceTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.feige.v2.commerce.SecondhandMarketingQuietHoursTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.226 s -- in com.feige.v2.commerce.SecondhandMarketingQuietHoursTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-commerce\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-commerce' with 675 classes
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-money\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-platform\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 46 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationIdempotencyTest.java: C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-platform\src\test\java\com\feige\v2\platform\notification\NotificationIdempotencyTest.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationIdempotencyTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running ֪ͨ�������������ݵ�
+[INFO] Tests run: 26, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.466 s -- in ֪ͨ�������������ݵ�
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 26, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-platform\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-platform' with 312 classes
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-infrastructure\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepositoryTest
+[INFO] Tests run: 15, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.725 s -- in com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepositoryTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 15, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-infrastructure\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-infrastructure' with 407 classes
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-web\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 201 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java: C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-web\src\main\java\com\feige\v2\web\ws\ChatWebSocketHandler.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-web/src/main/java/com/feige/v2/web/ws/ChatWebSocketHandler.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 145 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/admin/AdminStateContractVocabularyTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/PaymentCallbackControllerTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running ���ֹ�����(���/����/����)�� REST ������
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.17\byte-buddy-agent-1.18.17.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+02:38:08.096 [main] INFO org.hibernate.validator.internal.util.Version -- HV000001: Hibernate Validator 9.1.6.Final
+02:38:09.058 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:09.062 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:09.071 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 8 ms
+02:38:09.135 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:09.135 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:09.135 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:09.656 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:09.657 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:09.657 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:09.669 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:09.670 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:09.670 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.280 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.280 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.280 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.295 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.295 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.295 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.309 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=OPTIMISTIC_LOCK_CONFLICT path=/api/v2/admin/secondhand/payout-hold detail=�ۺ󶳽������ѱ������޸ģ���ˢ�º�����
+02:38:10.331 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=OPTIMISTIC_LOCK_CONFLICT path=/api/v2/admin/secondhand/trade-timing detail=���ʱ���ѱ������޸ģ���ˢ�º�����
+02:38:10.342 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=OPTIMISTIC_LOCK_CONFLICT path=/api/v2/admin/secondhand/trade-nodes detail=���׽ڵ������ѱ������޸ģ���ˢ�º�����
+02:38:10.360 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.360 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.361 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+02:38:10.375 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.375 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.375 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.423 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=CONFLICT path=/api/v2/admin/secondhand/settings/channel-fee-preview detail=������ʹƽ̨ë�� 20 �ֵ���ë������ 21 �֣��޷�����
+02:38:10.428 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/settings/channel-fee-preview detail=�����ѷ�̯����֮�ͱ���Ϊ 10000 ����
+02:38:10.431 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/settings/channel-fee-preview detail=���������������֧�� CNY
+02:38:10.433 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=ACCESS_DENIED path=/api/v2/admin/secondhand/settings/channel-fee-preview detail=�ö����� SCHOOL_ADMIN/PLATFORM_ADMIN ��ִ�У���ǰ��ɫ: STUDENT
+02:38:10.448 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.448 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.448 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.458 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.458 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.458 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.498 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.499 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.499 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.510 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.510 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.510 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.631 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.631 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.631 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.645 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/users/01a256f2-ec4e-7000-94dd-c1d96348abd8/profile detail=�鿴���ɱ������ 4 �֣�����������⣩
+02:38:10.910 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.910 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.910 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.923 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.923 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.923 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.943 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.943 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.943 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:10.953 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:10.953 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:10.953 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.036 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=OPTIMISTIC_LOCK_CONFLICT path=/api/v2/admin/secondhand/settings detail=ȫ�������ѱ������޸ģ������汾 1����ǰ 0����ˢ�º�����
+02:38:11.094 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.094 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.094 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.104 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.104 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.104 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.139 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.140 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.140 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.151 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.151 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.151 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.187 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/settings detail=δ֪֪ͨģ����������Ҳ������Ч��: secondhand.order.paid2�����ü�: secondhand.order.created, secondhand.order.paid, secondhand.order.shipped, secondhand.order.completed, secondhand.order.closed, secondhand.price.dropped, secondhand.want.price_dropped, secondhand.price.drop.subscribed, secondhand.sale.reminder, secondhand.sale.expiry_warning, secondhand.sale.expired, secondhand.sale.takedown, secondhand.sale.restock, secondhand.campaign.started, secondhand.meeting.proposed, secondhand.meeting.accepted, secondhand.meeting.rejected, secondhand.meeting.withdrawn, secondhand.meeting.expired, secondhand.meeting.unavailable, secondhand.refund.requested, secondhand.refund.approved, secondhand.refund.rejected, secondhand.refund.withdrawn, secondhand.refund.final, secondhand.refund.failed, secondhand.escrow.released, secondhand.escrow.failed, secondhand.arbitration.filed, secondhand.arbitration.ruled, secondhand.arbitration.executed, secondhand.quota-guard, secondhand.legacy.comment, secondhand.legacy.listing, forum.legacy.comment
+02:38:11.204 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.204 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.204 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.216 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.216 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.216 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.247 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.247 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.247 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.258 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.258 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.258 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.293 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/legacy-anonymous-notice-policy detail=������ʷ�������Ѳ��Ա���Я�� Idempotency-Key ͷ
+02:38:11.307 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.308 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.308 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.318 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.318 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.319 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+02:38:11.362 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.363 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.363 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.373 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/users/lookup detail=�鿴���ɱ������ 4 �֣�����������⣩
+02:38:11.391 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.391 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.391 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.401 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.402 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.402 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.467 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.467 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.467 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.477 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.477 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.477 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.527 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/settings detail=�����ʹ����еļ�Ʋ����ظ�
+02:38:11.542 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.542 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.542 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.551 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.551 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.551 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.556 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/listings/01a256f2-f05f-7000-8ba4-5b019fae1723 detail=���Է�ҳ�ߴ�������� 1~100���յ� 101
+02:38:11.571 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.571 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.571 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.581 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.581 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.581 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.653 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.653 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.653 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.663 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.663 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.664 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.717 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.717 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.717 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.726 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.727 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.727 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.753 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.753 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.753 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.762 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.762 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.762 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.825 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.825 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.825 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.835 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.835 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.835 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.849 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/listings/01a256f2-f17b-7001-bad1-fb5a2ddc799e/takedown detail=Υ���¼ܱ���Я�� Idempotency-Key ͷ
+02:38:11.888 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.888 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.888 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.898 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.899 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.899 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.933 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.933 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.933 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.942 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.942 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.942 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.967 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.967 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.967 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.975 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.976 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.976 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.987 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.987 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.987 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:11.996 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:11.996 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:11.997 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+02:38:11.999 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=RESOURCE_NOT_FOUND path=/api/v2/admin/secondhand/listings/01a256f2-f21d-7000-9c08-cdb4d7927a27 detail=��Ʒ������: 01a256f2-f21d-7000-9c08-cdb4d7927a27
+02:38:12.013 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.013 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.013 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.021 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.021 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.021 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.049 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.049 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.049 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.058 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.058 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.059 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+02:38:12.086 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.086 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.086 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.096 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.096 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.096 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.142 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/settings detail=ͬͼ�鸴����Ŀ���벻���ظ�
+02:38:12.156 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.156 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.157 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+02:38:12.165 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.165 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.166 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 1 ms
+02:38:12.228 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.228 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.228 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.236 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.236 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.236 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.257 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.257 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.257 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.266 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.266 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.267 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.337 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.337 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.337 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.346 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.346 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.347 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.418 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.418 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.418 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.427 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.427 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.427 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.469 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.469 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.470 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.478 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.478 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.478 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.519 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.519 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.519 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.529 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.530 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.530 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.576 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.576 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.576 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.597 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.597 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.597 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.606 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.606 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.606 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.640 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.640 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.640 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.651 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.651 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.651 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.689 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.690 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.690 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.700 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.700 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.700 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.755 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.755 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.755 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.764 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.764 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.764 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.776 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/payout-hold detail=�����ۺ󶳽���������Я�� Idempotency-Key ͷ
+02:38:12.787 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.787 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.787 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.795 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.795 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.795 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.805 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.805 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.805 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.817 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.817 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.817 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.834 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/trade-nodes detail=���½��׽ڵ�ʱ�ޱ���Я�� Idempotency-Key ͷ
+02:38:12.846 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.846 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.846 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.856 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.857 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.857 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.901 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.901 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.901 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.914 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.914 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.914 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.950 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=ACCESS_DENIED path=/api/v2/admin/secondhand/settings/channel-fee-preview detail=�ö����� SCHOOL_ADMIN/PLATFORM_ADMIN ��ִ�У���ǰ��ɫ: STUDENT
+02:38:12.969 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.970 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.970 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:12.979 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:12.979 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:12.979 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:13.001 [main] WARN com.feige.v2.web.error.RestErrorHandler -- V2 ���󱻾� code=VALIDATION_FAILED path=/api/v2/admin/secondhand/settings detail=�عⷶΧ��Ϊ 1��50 ���������޶�ó����عⷶΧ
+02:38:13.014 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:13.014 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:13.014 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:13.025 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:13.025 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:13.025 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:13.042 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:13.042 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:13.042 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:13.052 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:13.052 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:13.052 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:13.075 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:13.075 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:13.076 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+02:38:13.085 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+02:38:13.085 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+02:38:13.085 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+[INFO] Tests run: 47, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 8.702 s -- in ���ֹ�����(���/����/����)�� REST ������
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 47, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-web ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-web\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-web' with 1159 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-bootstrap ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\AppData\\Local\\Temp\\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\\server-v2\\feige-bootstrap\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 581 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 88 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java: C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-bootstrap\src\main\java\com\feige\v2\bootstrap\event\EventPayloads.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/src/main/java/com/feige/v2/bootstrap/event/EventPayloads.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 248 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/AccountAnonymizationWorkerTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+02:38:32.420 [main] INFO com.tngtech.archunit.ArchConfiguration -- Reading ArchUnit properties from file:/C:/Users/Admin/AppData/Local/Temp/feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9/server-v2/feige-bootstrap/target/test-classes/archunit.properties
+[INFO] Running com.feige.v2.bootstrap.config.CommerceContextWiringTest
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.17\byte-buddy-agent-1.18.17.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+02:38:40.626 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:40.629 [main] WARN com.feige.v2.infrastructure.cache.UnconfiguredContentCacheAdapter -- ContentCachePort ʹ�þܾ�ʽʵ�֣�get/put ���� CAPABILITY_NOT_CONFIGURED������ Redis �����滻Ϊ��ʵ��������
+02:38:40.648 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:40.651 [main] WARN com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�requireUsable/signFor ���� CAPABILITY_NOT_CONFIGURED������ý�������������洢�����滻Ϊ��ʵ��������
+02:38:41.082 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:41.280 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:43.284 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:43.285 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:43.295 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:43.302 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:43.614 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:43.615 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:43.628 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:43.635 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:43.651 [main] WARN org.springframework.context.annotation.AnnotationConfigApplicationContext -- Exception encountered during context initialization - cancelling refresh attempt: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'legacyContentOverdueDispatcher' defined in com.feige.v2.bootstrap.config.V2CommerceConfiguration: Unsatisfied dependency expressed through method 'legacyContentOverdueDispatcher' parameter 4: Error creating bean with name 'commerceConfiguration' defined in com.feige.v2.bootstrap.config.V2CommerceConfiguration: Failed to instantiate [com.feige.v2.commerce.config.CommerceConfiguration]: Factory method 'commerceConfiguration' threw exception with message: feige.v2.commerce.system-operator-id ������ UUID: not-a-uuid
+02:38:43.863 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:43.864 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:43.872 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:43.879 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:44.160 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:44.160 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:44.166 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:44.169 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:44.422 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:44.422 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:44.429 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:44.433 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:44.678 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- ContentCachePort ʹ�þܾ�ʽʵ�֣�feige.v2.cache.enabled δ��������������/ͶӰ��дһ�� CAPABILITY_NOT_CONFIGURED(503)������ Redis ��򿪸ÿ��ء�
+02:38:44.678 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- MediaAccessPort ʹ�þܾ�ʽʵ�֣�feige.v2.storage.enabled δ����������Я��ý��һ�� CAPABILITY_NOT_CONFIGURED(503)�����˶���洢��򿪸ÿ��ء�
+02:38:44.684 [main] WARN com.feige.v2.bootstrap.config.V2ContentConfiguration -- feige.v2.security.anon.persona-secret δ���ã�����������һ����ʽ�ܾ���fail-closed������������������Ӱ�졣��������������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+02:38:44.688 [main] WARN com.feige.v2.bootstrap.config.V2SocialConfiguration -- feige.v2.security.anon.persona-secret δ���ã��������۽�һ����ʽ�ܾ���fail-closed���������������������Ϊ����Ӱ�졣������������/������ע�� ANON_PERSONA_SECRET����32 �ֽڣ���
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 12.07 s -- in com.feige.v2.bootstrap.config.CommerceContextWiringTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-bootstrap ---
+[INFO] Loading execution data file C:\Users\Admin\AppData\Local\Temp\feige-marketing-quiet-da1fd8c160b0427baae2e7a4feff50a9\server-v2\feige-bootstrap\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-bootstrap' with 138 classes
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.691 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.759 s]
+[INFO] feige-contracts .................................... SUCCESS [  0.218 s]
+[INFO] feige-identity ..................................... SUCCESS [  0.485 s]
+[INFO] feige-content ...................................... SUCCESS [  0.304 s]
+[INFO] feige-social ....................................... SUCCESS [  0.422 s]
+[INFO] feige-commerce ..................................... SUCCESS [ 11.386 s]
+[INFO] feige-money ........................................ SUCCESS [  0.295 s]
+[INFO] feige-platform ..................................... SUCCESS [  5.943 s]
+[INFO] feige-infrastructure ............................... SUCCESS [  7.195 s]
+[INFO] feige-web .......................................... SUCCESS [ 26.071 s]
+[INFO] feige-bootstrap .................................... SUCCESS [ 30.455 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  01:24 min
+[INFO] Finished at: 2026-12-09T02:38:45+08:00
+[INFO] ------------------------------------------------------------------------

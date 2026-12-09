@@ -1,0 +1,29 @@
+2026-12-09 CST
+Feige Campus V2 §9.12 商户账单日历（V290）
+
+功能边界
+管理端资金菜单提供商户账单日历。商户来源为当前租户配置的 MerchantRouting，商户号脱敏。账单配置支持启停、IANA 账日时区、次日出账时间、补拉范围 1–31 天、重试间隔和缺单宽限。配置 CAS 与资金审计在同一事务执行，配置写入使用 finance.statement.manage，查看使用 finance.ledger。前端请求防止会话切换产生旧校区保存。
+排产受全局账单导入开关及渠道实际账单能力共同约束，任务保存时区与重试间隔。进程重启和多副本排产由已有 durable_job 唯一键去重。账单导入成功与对账核平分属独立事实。重复导入同一摘要幂等，修订摘要单独追加登记并拒绝覆盖原行。空账单保存有效导入摘要，可为本地缺单对账提供已导入判据。
+首轮非空合成账单暴露既有 JooqChannelStatementStore INSERT 缺 id 和 imported_at，已补字段。第二轮修订摘要查询键映射错误，已改为按 LocalDate 和计数显式读取。
+
+后端真库专项
+mvn -B -ntp -pl feige-bootstrap -am -Pintegration "-Dtest=MerchantStatementCalendarIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Djacoco.skip=true" test
+隔离路径：C:\Users\Admin\AppData\Local\Temp\feige-statement-integration-e5c8987491ee41fb9fa0300945dbd148
+日志：calendar-it-revision.log
+MySQL 8.4.11，测试副本 V2TestSchemas 仅额外加 --innodb-use-native-aio=OFF（本机 Docker 曾出现 AIO 资源耗尽）。渠道网关为合成输入替身。
+02:41:31.671 Successfully applied 290 migrations to schema feige_campus_v2, now at version v290.
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-09T02:41:37+08:00
+覆盖已登记商户和学校隔离、配置乐观锁、账日时区、次日 08:30 排产、补拉旧日、空账单、临时渠道失败后 20 分钟重试、非空账单、重复导入、不同金额修订摘要去重且保留原 900 分，伪造外校账单任务拒绝。
+
+当前共享工作树验证
+node scripts/v2/check-v2-migrations.mjs    PASS，290 个迁移及回滚，0 problems
+node scripts/v2/check-schema-catalog.mjs   PASS，246 张存活表，0 孤儿表
+node scripts/v2/check-contract-sync.mjs    PASS，641 操作，无未登记差异
+pnpm -C packages/api-contract exec vitest run tests/contract.spec.ts   54/54 PASS
+node scripts/v2/check-i18n-keys.mjs        PASS
+pnpm -C packages/i18n check-source-keys    PASS，4824 个唯一键/前缀 × 4 语言
+pnpm -C apps/admin type-check             PASS
+
+真实渠道的出账时间、摘要/原文件验签能力、账单补拉限制、修订原文与异常退款实际买家到账追踪仍需支付渠道提供真实运行事实。当前仅记录账单修订摘要与行数，逐笔差异沿用原资金补偿工单。合成验收未包含外部通知、真实支付/退款/出款、目标集群、多副本容量。

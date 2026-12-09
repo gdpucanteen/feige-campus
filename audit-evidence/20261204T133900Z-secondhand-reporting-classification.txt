@@ -1,0 +1,60 @@
+校园二手 V2 测试订单标记、统计和导出
+生成时间（UTC） 2026-12-04T13:39:00Z
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+未提交工作树候选，Flyway V253。Docker Engine 29.8.0，Testcontainers MySQL 8.4。
+采样保留命令、关键测试汇总及发布预检结果。2706 个 Git 可见后端源码、资源及构建描述文件逐文件校验 SHA-256。审计故障回归快照与工作树一致。全量单测、首轮定向和在跑候选仅缺新加的 AdminReadModelIT 审计故障用例。
+OpenAPI SHA-256 9f698453bb3b8267257c16278169b9cdd2281c31a4cf3c1755091d0ae83f4b97
+
+后端单元测试
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=<unit快照>/server-v2 --since=<verified-start.txt> --min-tests=1500 --max-skipped=0
+11 个测试模块 / 657 份报告 / tests=5108 failures=0 errors=0 skipped=0
+BUILD SUCCESS，2026-12-04T21:26:50+08:00。架构门禁 V2ModuleArchitectureTest 9/9。初版 Web 直接依赖 commerce 仓储时触发 webLayerIsAdapterOnly，改为由 platform 应用服务处理事务后复跑通过。
+
+MySQL 定向在隔离的 server-v2 快照执行
+mvn -B -ntp -Pintegration '-Dtest=AdminReadModelIT,SecondhandWriteAtomicityIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=<it快照>/server-v2 --since=<verified-start.txt> --only=feige-bootstrap --min-tests=79 --min-suffix=4 --require-suffix=IT --max-skipped=0
+运营读模型 41、商品原子性 7、迁移往返 10、空库安装 21。tests=79 failures=0 errors=0 skipped=0。
+BUILD SUCCESS，2026-12-04T21:29:47+08:00。验证跨校写入拒绝、分类版本冲突、标记和撤销后经营指标按当前分类重算。
+mvn -B -ntp -Pintegration '-Dtest=AdminReadModelIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+运营读模型 42/42，0 失败、错误或跳过。BUILD SUCCESS，2026-12-04T21:32:57+08:00。新增用例在真实 MySQL 强制审计仓储失败，原分类和命令占有均回滚。恢复审计后，用同一幂等键保存并重放，最终分类只增一版，审计只写一条。
+去掉两次定向重复的读模型后共 80 项。两条定向命令均跳过 bootstrap 模块覆盖门槛。
+
+前端与契约
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts -t '导出已完成订单'
+实现前，导出入口断言失败。
+pnpm -C apps/admin exec vitest run src/v2/views/orders/index.spec.ts src/v2/views/operational-reports/index.spec.ts
+69/69，2 个文件。
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+node scripts/v2/check-editor-budget.mjs
+node scripts/v2/check-mini-package-budget.mjs
+无缓存类型检查 9/9、测试 7/7、构建 3/3。契约包 299/299。小程序主包及所有分包在预算内，编辑器静态资源在 500KB gzip 预算内。
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-i18n-keys.mjs
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/operational-reports/index.vue apps/admin/src/v2/views/operational-reports/index.spec.ts
+以上门禁通过。契约未登记差异 0，V1～V253 迁移与回滚一一配对。
+node <临时目录>/feige-v253-pc-smoke.cjs
+Chromium 使用 PC 生产构建和 API 替身。操作标记与撤销，核对理由、分类版本和两次独立生成的幂等键。报告验证测试订单列、交付与渠道组合筛选、筛选后的 CSV 窗口与行内容、空筛选结果禁用导出。此前的日期和交易 CSV 同时回归。浏览器未出现脚本错误。
+
+发布环境
+./scripts/v2/verify-deploy.ps1 -Environment staging
+退出 0，62 项通过、0 项失败。验证范围是清单层。
+./scripts/v2/verify-deploy.ps1 -Environment production
+退出 1，61 项通过、3 项失败。生产环境变量未注入、Kubernetes 清单存在占位、支付回调 Ingress 来源 CIDR 缺失。
+docker exec feige-v2-backend-2 curl -fsS --max-time 5 http://127.0.0.1:8082/api/v2/health/migrations
+{"currentVersion":"221","migrationsApplied":221,"failed":false}
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' feige-v2-alertbridge
+/feige-v2-alertbridge unhealthy
+adb devices
+List of devices attached（空）
+kubectl config current-context
+error: current-context is not set
+
+全量 Docker 集成候选在独立后端快照执行 mvn -B -ntp -Pintegration test，截止本证据整理时尚未退出。真实资金联调按负责人确认延期，目标环境支付、真实通知、对象存储、集群容量、恢复演练及微信真机仍未验收。

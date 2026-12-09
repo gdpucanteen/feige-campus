@@ -1,0 +1,30 @@
+# Generated UTC 20261204T165007Z
+# HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+
+# 校园二手 V2 议价详情与后端静态门禁
+
+工作树为 V256 候选。HEAD 为已提交基线。本文件记录命令及关键输出采样。试验使用隔离 Maven 目标；Docker daemon 29.8.0，Testcontainers MySQL 8.4.11。
+
+## 议价验收
+
+- 旧小程序从两个状态分页各读最多 100 条。在验证中，当前商品的已接受报价被其他 100 条报价挤出首屏，旧用例先失败。旧 HTTP 端点忽略非法 listingId，返回 200；新增回归预期 400 并先失败。客户端缓存复验中，服务端已不再返回有效报价，第二次请求仍使用旧响应，新增回归先失败。
+- `GET /api/v2/secondhand/offers/mine?listingId=…&limit=1` 按可信学校、当前买家和商品查询，使用迁移已有的 listing_id 与 active_buyer 唯一键条件。只返回 PENDING 或 ACCEPTED 且尚未到期的报价，筛选模式不接受游标。小程序每次详情查询都重新读取服务端状态，接单页提交当前商品的接受报价与金额。原有议价历史继续使用游标分页。
+- `pnpm --filter @feige/mini-program exec vitest run src/v2/services/api/trade.spec.ts src/v2/pages-trade/secondhand-order/index.spec.ts` 退出 0。188 项全过，含请求携带 listingId、重复查询读到释放状态和接受价建单。
+- 后端回归覆盖非法 listingId、学校与买家隔离、过期事实不回显、状态筛选、拒绝筛选游标和 jOOQ 的唯一键查询形状。只读查询无需先改写已到期行。
+
+## 静态门禁
+
+- `mvn -B -ntp -Pci verify -DskipTests` 最终退出 0，Maven reactor 12/12，BUILD SUCCESS。检查依项目现有阈值运行。
+- 原有检查分批暴露 social 6 条、commerce 6 条、infrastructure 22 条、web 4 条、bootstrap 10 条。实际代码收口包括固定两类列表响应的集合快照、聚合显式读取单行、以显式条件合并卖家成交次数筛选、SQL 模板占位替换和移除无调用的私信视图重载。结算队列入口仅前移已有非空校验。
+- 同一个 Spring 实例由构造器共享的项目，经逐项核对后，仅对具体类的具体私有字段匹配 EI_EXPOSE_REP2。未调整检查阈值、保留领域权限及写入约束。两类读模型在改动前均可因源集合清空而丢数据，List.copyOf 修正后回归证明输出与输入均无可变集合外泄。
+- `mvn -B -ntp test` 退出 0，658 份 Surefire XML 汇总 5,116 项，0 failures、0 errors、0 skipped。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=CommercePlaceOrderAtomicityIT,SecondhandSellerSoldCountIT,ErrandRiderFinanceSummaryIT,AdminReadModelIT#secondhandEfficiencyUsesFirstPublicListingCohortAndRefundsAtTheCutoff" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dv2.coverage.module.skip=true" test` 退出 0，33 项，0 failures、0 errors、0 skipped。包含下单原子性 28 项、卖家成交数 3 项、骑手收益聚合 1 项和二手成交效率 1 项。该定向运行关闭全量覆盖率阈值。
+
+## 前端和发布边界
+
+- `pnpm api:generate` 退出 0。无缓存运行 `pnpm type-check --force` 9/9、`pnpm test --force` 7/7、`pnpm build --force` 3/3。小程序 3,095/3,095，PC 1,906/1,906，API 契约 299/299。
+- `pnpm --filter @feige/mini-program exec eslint src/v2/services/api/trade.ts src/v2/services/api/trade.spec.ts src/v2/pages-trade/secondhand-order/index.vue src/v2/pages-trade/secondhand-order/index.spec.ts` 退出 0。微信主包 2,057,059 bytes，交易分包 901,657 bytes，均在 2 MiB 以内。
+- `node scripts/v2/assert-v2-only.mjs`、`check-contract-sync.mjs`、`check-v2-migrations.mjs`、`check-docs-index.mjs`、`check-setting-consumers.mjs`、`check-deadline-honouring.mjs` 与 `check-i18n-keys.mjs` 通过。
+- `Invoke-WebRequest http://127.0.0.1:8080/api/v2/health/migrations` 返回 currentVersion 221。`docker inspect --format '{{.State.Health.Status}}' feige-v2-alertbridge` 返回 unhealthy。`kubectl config current-context` 返回 `error: current-context is not set`。
+- `pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment production -SkipProcessEnv` 61 PASS、2 FAIL、1 INFO。失败涉及生产回调源 IP 白名单占位，包括 REPLACE_ME_PAYMENT_CALLBACK_CIDRS。
+- 本轮 V256 候选未部署。目标环境容量、多副本、候选全量 Docker 集成、微信真机、真实通知和按负责人决定延期的真实资金仍无本轮放行证据。整体 no-go。

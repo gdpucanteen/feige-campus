@@ -1,0 +1,350 @@
+startedUtc=2026-12-09T10:36:25.1215351Z
+gate=assert-v2-only.mjs
+[assert-v2-only] mode=v2-tree files_scanned=3989 hits=0 exempted=23
+[assert-v2-only] 通过
+exitCode=0
+gate=check-schema-catalog.mjs
+[check-schema-catalog] {"migrations":290,"tables":248,"liveTables":246,"retiredTables":["user_credit","secondhand_risk_reserve_settings"],"catalogRows":247,"orphanTables":0,"orphanCeiling":0,"mainJavaFiles":1417,"scanRoot":"server-v2","tenantOwned":195,"global":40,"userOwned":11,"readModel":1,"appendOnly":60,"problems":0}
+[check-schema-catalog] 孤儿表 0/0（分母：head 存活表 246 张〔迁移建表 248 张，已拆除 2 张：user_credit（V112__user_growth.sql→V115__drop_user_credit_and_review_positive.sql）、secondhand_risk_reserve_settings（V177__secondhand_seller_debt.sql→V181__drop_secondhand_risk_reserve.sql）〕 × 主代码 1417 个 .java，扫描根 server-v2，已排除 target 与 src/test）
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+exitCode=0
+gate=check-contract-sync.mjs
+[check-contract-sync] 契约 642 个操作 / 527 条路径
+[check-contract-sync] A 前端：214 个文件、700 个调用点、绑定 630 条契约路由、登记未调用 12 条
+  · GET /api/v2/admin/users/{accountId}/dm-conversations —— 已 deprecated 且服务端恒拒绝；保留兼容路由防旧客户端误导入，PC 新流程只从案件级私信举报证据读取
+  · GET /api/v2/admin/users/{accountId}/dm-messages —— 已 deprecated 且服务端恒拒绝；保留兼容路由防旧客户端误导入，PC 新流程只从案件级私信举报证据读取
+  · POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+  · POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）
+  · GET /api/v2/mini-program/wxacode —— 海报二维码走 downloadFile/fetch 取二进制（带 Authorization），不带 JSON 客户端形状，A 段调用扫描看不见；调用点见 shared/poster/poster-qr.ts（未配置微信凭据时 503，调用方降级链接码）
+  · GET /api/v2/media/{id}/content —— 二进制图片读取：调用点 apps/mini-program/src/v2/services/api/protected-media.ts 以字符串拼接构造路径并 fetch 字节，带 Authorization 与二进制响应，A 段 JSON 调用扫描看不见；不是公开读图，仍逐次校验学校/媒体状态/关联对象读权
+  · GET /api/v2/agreements/images/{imageId}/preview —— 已发布规则富文本的图片标签直接加载二进制图片，不经过 JSON API 客户端
+  · GET /api/v2/activities/{activityId} —— 低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）
+  · GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）
+  · GET /api/v2/admin/review-notifications/stream —— SSE 长连（管理端控制台人工审核推送）：前端经 fetch+ReadableStream 订阅并手解 event 帧，带不了 apiClient 的 JSON 收发形状，A 段调用扫描天然看不见（V82）
+  · GET /api/v2/health/ready —— 切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）
+  · GET /api/v2/health/migrations —— 切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）
+[check-contract-sync] A 未解析：10 处（上限 10）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/auth.ts:84 POST <AUTH_PATHS.changePassword>
+  · apps/admin/src/v2/api/client.ts:519 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:937 GET <path>
+  · apps/admin/src/v2/api/client.ts:942 GET <path>
+  · apps/admin/src/v2/api/client.ts:949 GET <path>
+  · apps/mini-program/src/v2/lowcode/render/transports.ts:42 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:598 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:1125 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:1129 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:1136 GET <path>
+[check-contract-sync] A 描述符：64 处（上限 64；其中 4 处已配 method: 属调用、0 处是"只给路径不给动词"的盲区）
+[check-contract-sync] B 后端：OK —— 153 个 Controller 文件，642 个 @*Mapping 已比对，前端在调的 630 条已实现 630 条（下限 289）
+[check-contract-sync] B2 后端存在性：分母=契约 642 个操作（不看前端调不调）、无处理器 0 条、棘轮上限 0
+[check-contract-sync] C 线格式：OK —— 202 个 Java 文件、902 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 237/239 条有请求体的路由完成分量对账（827 个记录、379 个 handler）
+[check-contract-sync] D 未对账：2 条（237+2=239）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:55）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:71）：天阙历史协议同理：MD5 签名串基于原始报文计算，绑成 TianquePayCallbackPayload 会按声明丢字段，验签结果就不再对应真实报文
+[check-contract-sync] D 条件必填豁免：1 项：
+  · POST /api/v2/admin/pages#targetVersion —— 条件必填豁免：V2AdminOperationController:134-144 对 OFFLINE 提前 return，targetVersion 仅 PUBLISH/ROLLBACK 必填；契约保持可选并在 description 写明（expectedVersion 三种动作都必填，已进 required）
+[check-contract-sync] E 响应体字段：OK —— 该比 609 条，比了 595 条，14 条返回类型不是本层记录（未判分），漂移 0/0
+  · GET /api/v2/auth/permissions —— 服务端返回类型 java.util.Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2AccountRecoveryController.java）
+  · POST /api/v2/admin/schools/{}/access-policy/workspace —— 服务端返回类型 Receipt 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2SchoolPolicyWorkflowController.java）
+  · GET /api/v2/users/{}/listings —— 服务端返回类型 V2ListingController.ListingPageView 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/trade/V2SecondhandInteractionController.java）
+  · POST /api/v2/admin/users/{}/sanctions —— 服务端返回类型 SchoolUserSanctionWorkflow.Receipt 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2SchoolUserSanctionController.java）
+  · POST /api/v2/admin/users/{}/sanctions/preview —— 服务端返回类型 SchoolUserSanctionWorkflow.Preview 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2SchoolUserSanctionController.java）
+  · POST /api/v2/admin/users/{}/sanctions/{}/revoke —— 服务端返回类型 SchoolUserSanctionWorkflow.Receipt 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2SchoolUserSanctionController.java）
+  · GET /api/v2/me/sanctions —— 服务端返回类型 CursorPage<SchoolUserSanctionWorkflow.SelfReceipt> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2SchoolUserSanctionController.java）
+  · POST /api/v2/me/sanctions/{}/appeals —— 服务端返回类型 SchoolUserSanctionWorkflow.Receipt 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/identity/V2SchoolUserSanctionController.java）
+  · POST /api/v2/admin/orders —— 服务端返回类型 AdminOrderActions.ActionReceipt 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOrderController.java）
+  · GET /api/v2/admin/errand/orders/{}/finance/actions/{} —— 服务端返回类型 Action 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminErrandFinanceController.java）
+  · GET /api/v2/forum-settings/client —— 服务端返回类型 Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2ForumSettingsClientController.java）
+  · GET /api/v2/admin/notification-channels —— 服务端返回类型 Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNotificationChannelsController.java）
+  · PUT /api/v2/admin/notification-channels/{} —— 服务端返回类型 Map<String,Object> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminNotificationChannelsController.java）
+  · GET /api/v2/admin/stats/cross-tenant/metrics —— 服务端返回类型 List<String> 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReadController.java）
+[check-contract-sync] F 管理端筛选值域：74/74 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：18 条带 state 参数的管理端列表路由 / 16 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：126/126 枚（59 条管理端 GET 路由）处理器真读了、0 枚已登记为 filter 缺口（登记表在册 0 条 filter），反向扫 154 个处理器共 236 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 171 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 641 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 150 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 152 枚、有调用点 173 枚、过闸 148 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 2 条）
+[check-contract-sync]   · AdminSecondhandCompletionGroup.deliveryMode —— 数组子行盲区（在册，不算通过）：AdminSecondhandCompletions.groups[] 的元素交付方式，requireEmitted 校验，由 AdminStateContractVocabularyTest 对账
+[check-contract-sync]   · AdminSecondhandCompletionGroup.paymentChannel —— 数组子行盲区（在册，不算通过）：AdminSecondhandCompletions.groups[] 的元素到账渠道，requireEmitted 校验，由 AdminStateContractVocabularyTest 对账
+[check-contract-sync]   · AdminArbitrationCase.state —— 数组子行盲区（在册，不算通过）：AdminOrderDetail.arbitrations[] 的元素状态（数组子行）；调用点已过 requireEmitted，值域 = ArbitrationCase.State，只是契约格不进门禁分母
+[check-contract-sync]   · AdminArbitrationCase.ruling —— 数组子行盲区（在册，不算通过）：AdminOrderDetail.arbitrations[] 的元素结论（数组子行）；同上，值域 = ArbitrationCase.Ruling
+[check-contract-sync]   逐发射点：契约行 197 张 ⇄ Java 视图形状 491 条（分量集⊆行属性集）⇒ 格×构造点 197 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 22 处、原生类型 328 处（不可能发 null）、自承可空而必发 0 处、判不了 748 处（判不了不算通过）、定位不到构造点 86 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 64 枚：appealRowOf, approvalRefOf, authorViewOf, blankToNull, boolField, caseView, caseViewOf, completionMethodOf, configSummary, configViewOf, decisionReason, disputeOf, domainOf, emitOrOmit, endOfDay, field, from, id, instant, integer, longField, machineDecision, mapState, maskTail, minuteOfDay, minuteOfDayOf, nextStepReasonOf, of, optionalId, optionalInstant, optionalText, orBlank, orderApproval, parseAction, parseCursor, parseFamily, parseId, parseOptionalId, parseState, partyViewOf, permissionFor, personaOf, present, requireAmount, requireBizType, requireCursor, requireKeyword, requireSlaCursor, requireSourceKind, requireState, requireVerification, requirementOf, rowOf, rowToJson, slaRowOf, summary, targetTypeOf, timelineExcerpt, toItem, toRulingView, toView, toWire, view, viewOf（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 96 枚（判不了不算通过）
+[check-contract-sync]   （另有 834 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）
+exitCode=0
+gate=check-v2-migrations.mjs
+[check-v2-migrations] {"migrations":290,"rollbacks":290,"latest":"V290","ignoredMigrations":0,"ignoredRollbacks":0,"problems":0}
+[check-v2-migrations] {"ref":"HEAD","chainMigrations":284,"chainRollbacks":284,"chainLatest":"V284","chainProblems":0}
+[check-v2-migrations] 通过：工作树 V1..V290 连续、回滚一对一、无游离散文行、V/U 均无 UTF-8 BOM；链上 HEAD 的 V1..V284（284 只）连续且各有回滚
+exitCode=0
+gate=check-baseline-table.mjs
+✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
+exitCode=0
+gate=check-ledger-intact.mjs
+[check-ledger-intact] 判据：追加式台账不得被写坏（R0 基线非空 / R1 行数 / R2 节 / R3 小节，只判"少了"）· 基线 git HEAD · 下限 90%
+  [32m✓[0m HANDOFF-2026-09-19.md R1 行数：基线 12368 → 工作树 12368（100.0%，下限 90%）
+  [32m✓[0m HANDOFF-2026-09-19.md R2 节：基线 122 条（122 种标题）/ 工作树 122 条 → 基线有 0 条认领不上
+  [32m✓[0m HANDOFF-2026-09-19.md R3 小节：基线 588 条（517 种标题）/ 工作树 588 条 → 基线有 0 条认领不上
+  [32m✓[0m EXECUTION-STATUS.md R1 行数：基线 1456 → 工作树 1456（100.0%，下限 90%）
+  [32m✓[0m EXECUTION-STATUS.md R2 节：基线 39 条（39 种标题）/ 工作树 39 条 → 基线有 0 条认领不上
+  [32m✓[0m EXECUTION-STATUS.md R3 小节：基线 0 条（0 种标题）/ 工作树 0 条 → 基线有 0 条认领不上
+[33m  本轮未生效：EXECUTION-STATUS.md 的 R3（基线 HEAD 里一个 "### N.M" 都没有）[0m
+[33m           ——别把这句读成"那几条也绿了"；它只是说明基线里没有可对账的形状。[0m
+[32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（内容改动它不管，那是 review 的事）[0m
+exitCode=0
+gate=check-docs-index.mjs
+[check-docs-index] 通过：docs/ 下 156 份 .md 全部被 docs/README.md 登记
+exitCode=0
+gate=check-metric-emission.mjs
+消费面点名 80 个 · 发射面 80 个名字（1417 个 src/main java 里有 19 个碰 Micrometer） · 基线登记 0 个已知缺口 · 现读缺口 0 个
+通过：缺口与基线逐名一致（0 个），告警/看板/发布门禁没有清单外的空白指标；48 条告警规则逐条核过，引用缺口的都已标 # INERT；看板 11 面板 / 23 条查询引用的数据源 uid 全部显式声明（feige-v2-prometheus）；0/11 个面板引用空白指标，description 已逐个点名；R10 发布门禁 6 行的 Max 都能在告警表达式里找到同一个数；R11 处置表点的 46 个告警名全部存在于规则文件，46 条规则也都在表里（含 k8s 副本的共用映射）；R12 48 条规则各自的 runbook 指针路径、锚点、落点逐条走通；R13 alertmanager 的 2 个接收器引用、1 个 alertname 匹配器、2 个 severity 值全部落在规则面上；R14 §5 的 4/4 条编号读数全部读进且都落在编号行上、与看板 4 个带档位的面板逐档相等，标题里的比较号也一并核过（红档与规则常数同一口径，0 条无规则指标只提示）
+　R8 接线：18 个 compose 服务 ↔ 8 条抓取/告警目标（主机名与端口逐条对上）· 1 条 rule_files glob 有挂载且有非空文件 · 1 个 provider path 挂上且有看板 · 1 个数据源 url 指向真服务
+exitCode=0
+gate=check-metrics-contract.mjs
+契约条目(文档反引号名) 74 条（其中带类型 72 条） / 告警引用的 Micrometer 指标名 33 条 / Java 注册点 73 处 / 外源(Pushgateway)发射 3 条、被告警引用 2 条
+外源指标（不走 Micrometer，C10 盯这一族；发射方按 .sh + .ps1 扫）：
+  v2_backup_last_success_timestamp_seconds ← scripts/v2/backup-v2.sh
+  v2_backup_size_bytes ← scripts/v2/backup-v2.sh
+  v2_restore_drill_last_success_timestamp_seconds ← scripts/v2/restore-drill.ps1
+  v2_backup_last_success_timestamp_seconds 被 V2BackupAgeMetricMissing、V2BackupStale 引用
+  v2_restore_drill_last_success_timestamp_seconds 被 V2RestoreDrillMetricMissing、V2RestoreDrillOverdue 引用
+判时效的外源告警 ↔ absent() 伴生（C11 盯这一对）：
+  V2BackupStale ← absent(v2_backup_last_success_timestamp_seconds) 有
+  V2RestoreDrillOverdue ← absent(v2_restore_drill_last_success_timestamp_seconds) 有
+已注册且命中契约 74 条（下限 3）：feige_v2_access_policy_cache_hit_total, feige_v2_account_anonymization_backlog, feige_v2_adapter_calls_total, feige_v2_adapter_latency_seconds, feige_v2_adapter_latency_seconds_count, feige_v2_adapter_latency_seconds_sum, feige_v2_ai_usage_charged_total, feige_v2_auth_login_total, feige_v2_comment_create_total, feige_v2_comment_pin_total, feige_v2_compensation_case_open, feige_v2_content_publish_total, feige_v2_content_reads_total, feige_v2_content_review_overdue_count, feige_v2_content_review_total, feige_v2_content_visibility_denied_total, feige_v2_cursor_decode_failure_total, feige_v2_dead_letter_total, feige_v2_dlq_open_count, feige_v2_durable_job_duration_seconds, feige_v2_durable_job_revive_total, feige_v2_durable_job_state, feige_v2_errand_disputed_orders, feige_v2_errand_order_create_total, feige_v2_errand_receipt_locked_orders, feige_v2_errand_source_counterparty_rejected_total, feige_v2_errand_source_duplicate_blocked_total, feige_v2_errand_source_order_total, feige_v2_external_call_circuit_open, feige_v2_external_call_duration_seconds, feige_v2_follow_total, feige_v2_http_requests_total, feige_v2_idempotent_replay_total, feige_v2_inbox_duplicate_total, feige_v2_inbox_payload_conflict_total, feige_v2_inbox_unprocessed, feige_v2_ledger_balance_negative_total, feige_v2_ledger_entry_total, feige_v2_ledger_imbalance_total, feige_v2_media_machine_review_total, feige_v2_notification_send_total, feige_v2_outbox_attempts, feige_v2_outbox_batch_healthy, feige_v2_outbox_oldest_pending_seconds, feige_v2_outbox_pending_count, feige_v2_outbox_publish_total, feige_v2_payment_callback_received_total, feige_v2_payment_callback_signature_failure_total, feige_v2_payment_callback_total, feige_v2_payment_callback_unresolved_count, feige_v2_quota_exceeded_total, feige_v2_rate_limit_rejected_total, feige_v2_reaction_display_adjustment_total, feige_v2_reaction_total, feige_v2_reconciliation_difference_total, feige_v2_refund_request_total, feige_v2_rider_approval_total, feige_v2_search_total, feige_v2_secondhand_comment_plaintext_backlog, feige_v2_secondhand_feedback_resolution_overdue_count, feige_v2_secondhand_feedback_response_overdue_count, feige_v2_secondhand_listing_publish_total, feige_v2_secondhand_profile_access_total, feige_v2_secondhand_quota_guard_delist_total, feige_v2_secondhand_quota_guard_failure_total, feige_v2_secondhand_quota_guard_truncated_total, feige_v2_tenant_mismatch_total, feige_v2_timeout_failure_backlog, feige_v2_timeout_failure_oldest_seconds, feige_v2_write_frozen, feige_v2_ws_delivery_dropped_total, feige_v2_ws_delivery_p99_seconds, feige_v2_ws_online_sessions, feige_v2_ws_relay_cross_instance_total
+被告警引用但尚未注册 0 条：（无）
+比率类告警 6 条（缺一端即恒不响）：
+  V2PaymentCallbackSignatureFailure ← 分子 feige_v2_payment_callback_signature_failure_total[已注册] ÷ 分母 feige_v2_payment_callback_received_total[已注册]
+  V2TenantMismatchRate ← 分子 feige_v2_tenant_mismatch_total[已注册] ÷ 分母 feige_v2_http_requests_total[已注册]
+  V2SecondhandPublishBlockedRate ← 分子 feige_v2_secondhand_listing_publish_total[已注册] ÷ 分母 feige_v2_secondhand_listing_publish_total[已注册]
+  V2ContentVisibilityDeniedRate ← 分子 feige_v2_content_visibility_denied_total[已注册] ÷ 分母 feige_v2_content_reads_total[已注册]
+  V2AdapterFailureRatioHigh ← 分子 feige_v2_adapter_calls_total[已注册] ÷ 分母 feige_v2_adapter_calls_total[已注册]
+  V2AdapterLatencyHigh ← 分子 feige_v2_adapter_latency_seconds_sum[已注册] ÷ 分母 feige_v2_adapter_latency_seconds_count[已注册]
+第 4 节标"关写入口"的告警 7 条 ↔ k8s PrometheusRule 承载 7 条对账：
+  V2LedgerImbalance :: k8s 侧 = V2GateLedgerImbalance（判据 feige_v2_ledger_imbalance_total > 0）
+  V2OutboxOldestAgeExceedsRPO :: k8s 侧 = V2GateOutboxRpo（判据 feige_v2_outbox_oldest_pending_seconds > 300）
+  V2DeadLetterOpen :: 已声明豁免（同上（X-11）：第 4 节标"资金类：是"，但…）（判据 feige_v2_dead_letter_total > 0）
+  V2DlqNotEmpty :: 已声明豁免（同上（X-11）：expr 基于 rabbitm…）（判据 （无 feige_v2 指标） > 0）
+  V2PaymentCallbackSignatureFailure :: k8s 侧 = V2GateCallbackSignature（判据 feige_v2_payment_callback_received_total+feige_v2_payment_callback_signature_failure_total > 0.01）
+  V2TenantMismatchRate :: k8s 侧 = V2GateTenantMismatch（判据 feige_v2_http_requests_total+feige_v2_tenant_mismatch_total > 0.02）
+  V2InboxPayloadConflict :: 已声明豁免（2026-09-21 由 VC-177 扫出（X…）（判据 feige_v2_inbox_payload_conflict_total > 0）
+分层限流：nginx 6 个 zone ↔ Java 22 个档位（不是一一对应）
+  v2_api_limit 边缘 30r/s ↔ 档位 — （无单一档位可比） ⇒ 不比
+  v2_admin_limit 边缘 10r/s ↔ 档位 admin-write 20.0 / 60/s ⇒ 应用更紧
+  v2_login_limit 边缘 5r/m ↔ 档位 login 5.0 / 60/s ⇒ 两层同速
+  v2_sms_limit 边缘 1r/s ↔ 档位 sms 3.0 / 60/s ⇒ 应用更紧
+  v2_pay_limit 边缘 20r/m ↔ 档位 pay 10.0 / 60/s ⇒ 应用更紧
+  v2_cb_limit 边缘 50r/s ↔ 档位 callback 5.0/s ⇒ 应用更紧
+结论：PASS —— 指标契约、注册与告警引用三者一致
+exitCode=0
+gate=check-setting-consumers.mjs
+[check-setting-consumers] 登记键 53 个，有生产消费方 50 个，无消费方 3 个，未登记 ENTRIES 0 个
+  已登记未接线（白名单）：notifications.layoutMode — client-only: consumed by mini-program notify-layout.ts; server only ships it via forum-settings/client
+  已登记未接线（白名单）：profile.menuLayout — client-only: consumed by mini-program profile-layout.ts; server only ships it via forum-settings/client
+  已登记未接线（白名单）：profile.menuItems — client-only: consumed by mini-program profile-layout.ts/profile-menu.ts; server only validates and ships it via forum-settings/client
+[check-setting-consumers] 通过：没有未解释的死键，所有键都已登记 ENTRIES
+exitCode=0
+gate=check-deadline-honouring.mjs
+[check-deadline-honouring] apply 侧分支 13 个
+  认热配置重算：ErrandCompletionService.java → PAYMENT_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → ACCEPTANCE_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → PICKUP_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → DELIVERY_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → CONFIRMATION_TIMEOUT
+  例外·重投命令：判据是结算状态与退款在途，幂等键驱动，不看时间：ErrandCompletionService.java → SETTLEMENT_SUBMIT
+  认task.deadline：SecondhandOrderService.java → PAYMENT_TIMEOUT
+  认task.deadline：SecondhandOrderService.java → FREE_GIFT_CLAIM_TIMEOUT
+  认task.deadline：SecondhandOrderService.java → SHIPMENT_OVERDUE
+  认task.deadline：SecondhandOrderService.java → AUTO_CONFIRM
+  认task.deadline：SecondhandOrderService.java → REFUND_AUTO_APPROVAL
+  例外·重投命令：判据是结算状态与退款在途，幂等键驱动，不看时间：SecondhandOrderService.java → SETTLEMENT_SUBMIT
+  认热配置重算：SecondhandOrderService.java → AUTO_RELEASE
+  窗口 paymentWindow：3 个业务调用点（ErrandApplicationService.java×2、ErrandCompletionService.java×2、SecondhandListingReadService.java×4）
+  窗口 shipmentWindow：1 个业务调用点（SecondhandListingReadService.java×4）
+  窗口 buyerAutoConfirmWindow：1 个业务调用点（SecondhandListingReadService.java×2）
+  窗口 refundApproveWindow：1 个业务调用点（SecondhandListingReadService.java×2）
+  窗口 ratingWindow：2 个业务调用点（SecondhandListingReadService.java×1、SecondhandTransactionRatingApplicationService.java×1）
+[check-deadline-honouring] 通过：apply 分支全部认 deadline，五个窗口都有业务调用点，接口层没有自算时限、也没直读策略静态值
+exitCode=0
+gate=check-i18n-keys.mjs
+[check-i18n-keys] 通过：2987 个字面量 key 在 zh-CN/en-US/zh-TW/ja-JP 四种语言里全部可解析
+exitCode=0
+gate=check-editor-budget.mjs
+[editor-budget] dist=C:\Users\Admin\Desktop\feige-campus\apps\admin\dist
+[editor-budget] 路由 JS 303.9KB + CSS 62.3KB = gzip 合计 366.2KB（预算 500KB）
+      1.8KB  JS  assets/_baseClone-DpUDMePM.js
+      0.6KB  JS  assets/_baseIteratee-sk2H-3g-.js
+      0.1KB  JS  assets/_plugin-vue_export-helper-BDNMzG2s.js
+      8.2KB  JS  assets/admin-tFfoodRd.js
+      0.6KB  JS  assets/agreements-DsohaMrZ.js
+      0.9KB  JS  assets/alert-D1QBmGoV.js
+      0.1KB  JS  assets/castArray-Cxwhmvt6.js
+      3.1KB  JS  assets/checkbox-cjAIs8SC.js
+      0.5KB  JS  assets/click-outside-DSVf-3HZ.js
+      8.1KB  JS  assets/client-KKBXN6g_.js
+      2.0KB  JS  assets/dialog-BLFZN4XC.js
+      0.2KB  JS  assets/dialog-focus-CKxcaHXu.js
+      2.0KB  JS  assets/directive-N2X9bTcB.js
+      7.4KB  JS  assets/dist-Cm4Kh7u2.js
+      0.6KB  JS  assets/dropdown-DGox8S5f.js
+      1.5KB  JS  assets/en-Bc9BIhHl.js
+      0.9KB  JS  assets/errors-BM6bzrOD.js
+     45.1KB  JS  assets/es-I9zbOIIz.js
+      5.1KB  JS  assets/format-CXl6pTwl.js
+      2.7KB  JS  assets/input-number-D2cUYiZf.js
+      0.5KB  JS  assets/omit-C4dHrER1.js
+     54.0KB  JS  assets/page-editor-v3-BxXV-_jJ.js
+      0.6KB  JS  assets/page-registry-mhJXKDso.js
+      3.4KB  JS  assets/ProfileMenuDesigner-DZujBCXO.js
+      2.0KB  JS  assets/radio-r3Uh2JC1.js
+      0.1KB  JS  assets/refs-Cc5FwKWV.js
+      0.4KB  JS  assets/repeat-click-7JCJj0MX.js
+      0.6KB  JS  assets/rolldown-runtime-9C0vUP4u.js
+     19.2KB  JS  assets/scrollbar-C1w__7fA.js
+      9.9KB  JS  assets/select-DMyhliGv.js
+      0.6KB  JS  assets/session-MagVWYpc.js
+      0.1KB  JS  assets/strings-Bn4mIEbM.js
+      1.6KB  JS  assets/switch-DddCWRft.js
+      0.8KB  JS  assets/tag-BTW1M-4V.js
+     42.7KB  JS  assets/templates-Bfu11Xp4.js
+      1.7KB  JS  assets/use-dialog-DmBDXGb2.js
+     53.4KB  JS  assets/vendor-6_mD32yl.js
+      0.4KB  JS  assets/vnode-D-MBHuGo.js
+     20.0KB  JS  assets/vue-i18n-D8VfWvOt.js
+      4.9KB  CSS assets/page-editor-v3-CRI4tCHb.css
+      1.1KB  CSS assets/ProfileMenuDesigner-BwqkeLvv.css
+     56.4KB  CSS assets/index-BDbhozPW.css
+[editor-budget] OK
+exitCode=0
+[style-matrix] 组件=60 声明=2460 direct=234 outer=2226 covered=0 unmapped=4
+[style-matrix] 矩阵：C:\Users\Admin\Desktop\feige-campus\audit-findings\2026-11-28-lowcode-style-matrix.json
+{
+  "problems": [],
+  "notes": [
+    "作业 v2-purity: 装依赖=true 调用 node 门禁 42 次",
+    "作业 v2-frontend: 装依赖=true 调用 node 门禁 4 次",
+    "作业 v2-backend-unit: 装依赖=false 调用 node 门禁 2 次",
+    "作业 v2-backend-integration: 装依赖=false 调用 node 门禁 1 次",
+    "作业 v2-security: 装依赖=true 调用 node 门禁 0 次",
+    "作业 v2-observability: 装依赖=false 调用 node 门禁 0 次"
+  ],
+  "jobs": [
+    "v2-purity",
+    "v2-frontend",
+    "v2-backend-unit",
+    "v2-backend-integration",
+    "v2-security",
+    "v2-observability"
+  ],
+  "gatesChecked": 24,
+  "gateFiles": [
+    "alert-delivery-classification.mjs",
+    "alert-delivery-classification.spec.mjs",
+    "assert-surefire-ran.mjs",
+    "assert-v2-only.mjs",
+    "audit-lowcode-style-consumption.mjs",
+    "capture-staging-dark-preview.mjs",
+    "capture-staging-h5.mjs",
+    "check-baseline-table.mjs",
+    "check-committed-tree-imports.mjs",
+    "check-contract-sync-output.spec.mjs",
+    "check-contract-sync.mjs",
+    "check-deadline-honouring.mjs",
+    "check-docs-index.mjs",
+    "check-editor-budget.mjs",
+    "check-env-tracking.mjs",
+    "check-errand-config-coverage.mjs",
+    "check-gate-runtime.mjs",
+    "check-i18n-keys.mjs",
+    "check-ledger-intact.mjs",
+    "check-metric-emission.mjs",
+    "check-metrics-contract.mjs",
+    "check-mini-package-budget.mjs",
+    "check-monitoring-version-alignment.mjs",
+    "check-page-skin-coverage.mjs",
+    "check-schema-catalog.mjs",
+    "check-setting-consumers.mjs",
+    "check-sql-shape.mjs",
+    "check-ui-tokens.mjs",
+    "check-v2-migrations.mjs",
+    "docker-env-template.spec.mjs",
+    "extract-k8s-rules.mjs",
+    "inspect-h5-token.mjs",
+    "measure-lowcode-perf.mjs",
+    "payment-sandbox-harness.mjs",
+    "payment-sandbox-harness.spec.mjs",
+    "probe-h5-dom.mjs",
+    "probe-h5-route.mjs",
+    "product-acceptance.mjs",
+    "product-acceptance.spec.mjs",
+    "prove-alert-delivery.mjs",
+    "prove-alert-delivery.spec.mjs",
+    "recovery-drill.mjs",
+    "recovery-evidence.mjs",
+    "recovery-evidence.spec.mjs",
+    "run-closure-gates.mjs",
+    "run-closure-gates.spec.mjs",
+    "run-e2e-suite.mjs",
+    "turbo-config.spec.mjs",
+    "v1-blast-radius.mjs",
+    "v1-dependency-inventory.mjs",
+    "verify-import-parity.mjs"
+  ],
+  "invokedCount": 49
+}
+OK   运行时源码、容器代理和共享客户端均属于 V2 扫描范围
+OK   每条规则都有坏样本（规则 10 条 / 覆盖 10 条）
+OK   坏样本被抓到 V1_ROUTE: server-v2/demo/src/Demo.java
+OK   坏样本被抓到 V1_ROUTE: server-v2/demo/src/DemoApi.java
+OK   坏样本被抓到 V1_COMPOSED_REQUEST: packages/i18n/src/index.ts
+OK   坏样本被抓到 V1_CLASS: server-v2/demo/src/Legacy.java
+OK   坏样本被抓到 LEGACY_DB_ONLINE: server-v2/demo/src/Db.java
+OK   坏样本被抓到 LEGACY_QUEUE: server-v2/demo/src/Mq.java
+OK   坏样本被抓到 LEGACY_PACKAGE_REF: server-v2/demo/src/Imp.java
+OK   坏样本被抓到 DUAL_MODE: server-v2/demo/src/Switch.java
+OK   坏样本被抓到 ROLLBACK_TO_V1: server-v2/demo/src/Op.java
+OK   坏样本被抓到 LEGACY_BUILD_TASK: scripts/v2/build-demo.sh
+OK   坏样本被抓到 LEGACY_BUILD_TASK: scripts/v2/build-modules.sh
+OK   坏样本被抓到 MISSING_REMOVE_MARKER: scripts/v2/migration-x.mjs
+OK   干净对照不误报 V1_ROUTE: server-v2/demo/src/Ok.java
+OK   干净对照不误报 V1_COMPOSED_REQUEST: packages/i18n/src/index.ts
+OK   干净对照不误报 V1_CLASS: server-v2/demo/src/V2Svc.java
+OK   干净对照不误报 LEGACY_DB_ONLINE: server-v2/demo/src/OkDb.java
+OK   干净对照不误报 LEGACY_QUEUE: server-v2/demo/src/OkMq.java
+OK   干净对照不误报 LEGACY_PACKAGE_REF: server-v2/demo/src/OkPkg.java
+OK   干净对照不误报 DUAL_MODE: server-v2/demo/src/OkSw.java
+OK   干净对照不误报 LEGACY_BUILD_TASK: scripts/v2/build-ok.sh
+OK   干净对照不误报 LEGACY_BUILD_TASK: scripts/v2/build-modules-ok.sh
+OK   干净对照不误报 MISSING_REMOVE_MARKER: scripts/v2/migration-ok.mjs
+OK   干净对照不产生任何命中: server-v2/demo/src/Todo.java
+OK   豁免按文件+规则生效（kept=0 dropped=1）: scripts/v2/assert-v2-only.mjs
+[assert-v2-only] --selftest 通过：26 项断言（坏样本 12 + 干净对照 11 + 规则覆盖面对账 1 + 豁免生效面 1）
+[check-setting-consumers] 登记键 54 个，有生产消费方 50 个，无消费方 4 个，未登记 ENTRIES 0 个
+  已登记未接线（白名单）：notifications.layoutMode — client-only: consumed by mini-program notify-layout.ts; server only ships it via forum-settings/client
+  已登记未接线（白名单）：profile.menuLayout — client-only: consumed by mini-program profile-layout.ts; server only ships it via forum-settings/client
+  已登记未接线（白名单）：profile.menuItems — client-only: consumed by mini-program profile-layout.ts/profile-menu.ts; server only validates and ships it via forum-settings/client
+  未解释的死键：selftest.never.read（常量 SELFTEST_NEVER_READ_KEY）— 要么接一个消费方，要么在 ALLOWED_UNWIRED 里写清原因
+[check-setting-consumers] selftest 通过：合成的死键、没登记 ENTRIES 的键都被拦下
+[check-deadline-honouring] apply 侧分支 13 个
+  认热配置重算：ErrandCompletionService.java → PAYMENT_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → ACCEPTANCE_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → PICKUP_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → DELIVERY_TIMEOUT
+  认订单落库时限：ErrandCompletionService.java → CONFIRMATION_TIMEOUT
+  例外·重投命令：判据是结算状态与退款在途，幂等键驱动，不看时间：ErrandCompletionService.java → SETTLEMENT_SUBMIT
+  认task.deadline：SecondhandOrderService.java → PAYMENT_TIMEOUT
+  认task.deadline：SecondhandOrderService.java → FREE_GIFT_CLAIM_TIMEOUT
+  认task.deadline：SecondhandOrderService.java → SHIPMENT_OVERDUE
+  认task.deadline：SecondhandOrderService.java → AUTO_CONFIRM
+  认task.deadline：SecondhandOrderService.java → REFUND_AUTO_APPROVAL
+  例外·重投命令：判据是结算状态与退款在途，幂等键驱动，不看时间：SecondhandOrderService.java → SETTLEMENT_SUBMIT
+  认热配置重算：SecondhandOrderService.java → AUTO_RELEASE
+  窗口 paymentWindow：3 个业务调用点（ErrandApplicationService.java×2、ErrandCompletionService.java×2、SecondhandListingReadService.java×4）
+  窗口 shipmentWindow：1 个业务调用点（SecondhandListingReadService.java×4）
+  窗口 buyerAutoConfirmWindow：1 个业务调用点（SecondhandListingReadService.java×2）
+  窗口 refundApproveWindow：1 个业务调用点（SecondhandListingReadService.java×2）
+  窗口 ratingWindow：2 个业务调用点（SecondhandListingReadService.java×1、SecondhandTransactionRatingApplicationService.java×1）
+[check-deadline-honouring] selftest 通过：只读静态常量的 apply 分支、接口层自算时限、接口层直读策略静态值都被拦下
+[check-i18n-keys] --selftest passed: 正确路径放行、错命名空间被抓、修好后转绿、单语言缺词条被抓
+failed=

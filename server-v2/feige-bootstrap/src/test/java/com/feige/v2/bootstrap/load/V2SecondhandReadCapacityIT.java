@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.load;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -46,9 +47,9 @@ class V2SecondhandReadCapacityIT extends V2EndToEndFixture {
         var codes = bindTotp(admin);
         changeAccessPolicy(admin, SCHOOL_A, "OFF", "二手只读容量测试", codes);
         var seller = registerAndLogin(SCHOOL_A);
-        var buyer = registerAndLogin(SCHOOL_A);
+        var originalBuyer = registerAndLogin(SCHOOL_A);
         submitAndApproveVerification(seller, admin, codes);
-        submitAndApproveVerification(buyer, admin, codes);
+        submitAndApproveVerification(originalBuyer, admin, codes);
 
         var published = seller.post(LISTINGS, body().put("title", "Capacity sample textbook")
                 .put("description", "合成教材，校内自提").put("conditionLevel", "GOOD")
@@ -68,6 +69,7 @@ class V2SecondhandReadCapacityIT extends V2EndToEndFixture {
                 .isGreaterThanOrEqualTo(expectedOrders + 1);
         List<Session> orderBuyers = registerVerifiedBuyers(expectedOrders, admin, codes);
         List<String> orderListingIds = seedMoreListings(seller, listingId, volume - 1);
+        Session buyer = originalBuyer.refresh();
         jdbc.queryForList("ANALYZE TABLE secondhand_listing");
         var pricePlan = jdbc.queryForObject("""
                 EXPLAIN FORMAT=JSON SELECT id, title, price_minor FROM secondhand_listing
@@ -131,11 +133,16 @@ class V2SecondhandReadCapacityIT extends V2EndToEndFixture {
     }
 
     private List<Session> registerVerifiedBuyers(int count, Session admin, TotpCodes codes) {
-        return IntStream.range(0, count).mapToObj(index -> {
+        var buyers = new ArrayList<Session>(count);
+        Session approver = admin;
+        for (int index = 0; index < count; index++) {
+            // Every approval uses a fresh TOTP window. Large fixtures can outlive the first access token.
+            if (index > 0 && index % 10 == 0) approver = approver.refresh();
             Session orderBuyer = registerAndLogin(SCHOOL_A);
-            submitAndApproveVerification(orderBuyer, admin, codes);
-            return orderBuyer;
-        }).toList();
+            submitAndApproveVerification(orderBuyer, approver, codes);
+            buyers.add(orderBuyer);
+        }
+        return buyers.stream().map(Session::refresh).toList();
     }
 
     private List<String> seedMoreListings(Session seller, String sourceId, int count) {

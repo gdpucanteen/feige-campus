@@ -44,6 +44,15 @@
           <text class="v2-reports__decision-text">{{ item.decisionReason }}</text>
           <text v-if="item.decidedAt" class="v2-reports__time">{{ t('mini.reports.decidedAt') }}{{ formatDateTime(item.decidedAt) }}</text>
         </view>
+        <view v-if="item.targetType === 'DIRECT_MESSAGE'" class="v2-reports__support">
+          <button v-if="supportTickets[item.id]" class="v2-reports__support-result" disabled>
+            {{ t('mini.reports.supportTicketCreated', { id: supportTickets[item.id] }) }}
+          </button>
+          <button v-else class="v2-reports__link feige-press" :loading="supportingReportId === item.id"
+            :disabled="supportingReportId !== ''" @tap="requestSupport(item)">
+            {{ supportingReportId === item.id ? t('mini.reports.supportTicketSubmitting') : t('mini.reports.createSupportTicket') }}
+          </button>
+        </view>
         <button v-if="targetPathOf(item)" class="v2-reports__link feige-press" @tap="openTarget(item)">
           {{ t('mini.reports.viewTarget') }}
         </button>
@@ -73,7 +82,7 @@ import type { components } from '@api-schema'
 import { useFontScale } from '../../shared/theme'
 import { useMiniI18n } from '../../i18n'
 import { usePageTitle } from '../../shared/use-page-title'
-import { listMyReports } from '../../services/api/content'
+import { createReportFeedbackTicket, listMyReports } from '../../services/api/content'
 import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
 import { contentDetailPath } from '../shared/content-status'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -98,6 +107,8 @@ const hasMore = ref(false)
 const loadingMore = ref(false)
 const moreError = ref('')
 const statusFilter = ref<StatusFilter>('')
+const supportingReportId = ref('')
+const supportTickets = ref<Record<string, string>>({})
 
 const STATUS_CHIPS = computed<Array<{ value: StatusFilter; label: string }>>(() => [
   { value: '', label: t('mini.reports.statusAll') },
@@ -167,6 +178,20 @@ function openTarget(item: MyReport): void {
   })
 }
 
+async function requestSupport(item: MyReport): Promise<void> {
+  if (item.targetType !== 'DIRECT_MESSAGE' || supportingReportId.value) return
+  supportingReportId.value = item.id
+  try {
+    const ticket = await createReportFeedbackTicket(item.id)
+    supportTickets.value = { ...supportTickets.value, [item.id]: ticket.feedbackId }
+    feigeToast(t('mini.reports.supportTicketCreatedToast'))
+  } catch (cause) {
+    feigeToast(errorTextOf(cause, t('mini.reports.supportTicketFailed')))
+  } finally {
+    supportingReportId.value = ''
+  }
+}
+
 async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
@@ -228,6 +253,9 @@ defineExpose({
   targetLabel,
   targetPathOf,
   openTarget,
+  supportingReportId,
+  supportTickets,
+  requestSupport,
 })
 </script>
 

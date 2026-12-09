@@ -1,0 +1,19 @@
+2026-12-08 CST | V285 ordinary secondhand support ticket response SLA
+
+Scope
+- School-level setting: 1–720 hours, default 24. V285 adds an optional immutable response deadline for newly submitted secondhand tickets.
+- Mini Program shows the deadline on the receipt and on unresolved, unanswered tickets. The admin queue can filter school-scoped, unanswered OPEN/HANDLING tickets at or past their stored deadline.
+- Legacy tickets have no assigned deadline. The general platform feedback alert is separate from the secondhand queue. Escalation, reassignment and specialized payment/refund/message entry points are outside this slice.
+
+Verification
+- Backend runs used an isolated source snapshot under the Windows temporary directory. Red run of V2FeedbackFollowUpIT on V284 failed at the missing responseDeadline assertion. Another run exposed a jOOQ field initialization-order defect in the nonempty admin queue and was used to verify the reproduction before correction.
+- mvn -B -ntp -Pintegration -Dtest=V2FeedbackFollowUpIT -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true test
+  2026-12-08T19:03:08+08:00 BUILD SUCCESS. MySQL 8.4 and Redis Testcontainers. 1 test, 0 failures, 0 errors, 0 skipped. The scenario covered default 24 hours, admin configuration of 2 hours, unchanged deadline on idempotent replay, a new ticket adopting 2 hours, overdue filtering before and after written response, cross-school isolation and original supplement behavior.
+- mvn -B -ntp -pl feige-web -am -Dtest=V2AdminReadControllerTest,V2AdminOperationControllerTest,V2AdminSecondhandSettingsControllerTest,V2CampusControllerTest,OperationAuditTrailTest -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true test
+  BUILD SUCCESS. 9 platform tests and 151 web tests, 0 failures, 0 errors, 0 skipped.
+- mvn -B -ntp -pl feige-infrastructure -am -Dtest=JooqFeedbackTicketRepositoryTest -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true test
+  BUILD SUCCESS. 10 infrastructure tests, 0 failures, 0 errors, 0 skipped.
+- pnpm --filter @feige/admin exec vitest run src/v2/views/feedback/index.spec.ts src/v2/views/secondhand/settings.spec.ts
+  65 passed. pnpm --filter @feige/mini-program exec vitest run src/v2/pages/feedback/index.spec.ts: 15 passed.
+- pnpm api:generate, pnpm --filter @feige/i18n test, frontend type checks, schema catalog, contract sync, setting consumers, i18n key and migration gates passed.
+- The targeted test commands bypassed aggregate JaCoCo enforcement. No staging or production verification was performed in this slice.

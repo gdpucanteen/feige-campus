@@ -12,6 +12,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
   },
   contentApi: {
     listMyReports: vi.fn(),
+    createReportFeedbackTicket: vi.fn(),
   },
 }))
 vi.mock('@tarojs/taro', () => ({ default: taro }))
@@ -222,6 +223,34 @@ describe('我的举报结果页 · 分支补齐', () => {
     expect(vm.items.map((item) => item.id)).toEqual(['rp-c'])
     expect(vm.loadingMore).toBe(false)
     expect(wrapper.text()).toContain(vm.moreError)
+    wrapper.unmount()
+  })
+
+  it('针对私信举报可创建客服工单并回显工单编号', async () => {
+    contentApi.listMyReports.mockResolvedValue({ items: [report({ targetType: 'DIRECT_MESSAGE' })], nextCursor: null, hasMore: false })
+    contentApi.createReportFeedbackTicket.mockResolvedValue({ feedbackId: 'fb-1', reportId: 'rp-1', state: 'OPEN', createdAt: '2026-12-09T00:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull & { requestSupport: (item: Record<string, unknown>) => Promise<void>; supportTickets: Record<string, string> }
+    await vm.requestSupport(vm.items[0])
+    await flushPromises()
+    expect(contentApi.createReportFeedbackTicket).toHaveBeenCalledWith('rp-1')
+    expect(vm.supportTickets['rp-1']).toBe('fb-1')
+    expect(wrapper.text()).toContain('fb-1')
+    wrapper.unmount()
+  })
+
+  it('重复请求只允许一次飞行中的提交', async () => {
+    contentApi.listMyReports.mockResolvedValue({ items: [report({ targetType: 'DIRECT_MESSAGE' })], nextCursor: null, hasMore: false })
+    let resolveTicket: ((value: { feedbackId: string; reportId: string; state: string; createdAt: string }) => void) | undefined
+    contentApi.createReportFeedbackTicket.mockReturnValue(new Promise((resolve) => { resolveTicket = resolve }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReportsVmFull & { requestSupport: (item: Record<string, unknown>) => Promise<void>; supportingReportId: string }
+    const first = vm.requestSupport(vm.items[0])
+    await vm.requestSupport(vm.items[0])
+    expect(contentApi.createReportFeedbackTicket).toHaveBeenCalledTimes(1)
+    expect(vm.supportingReportId).toBe('rp-1')
+    resolveTicket?.({ feedbackId: 'fb-1', reportId: 'rp-1', state: 'OPEN', createdAt: '2026-12-09T00:00:00Z' })
+    await first
     wrapper.unmount()
   })
 })

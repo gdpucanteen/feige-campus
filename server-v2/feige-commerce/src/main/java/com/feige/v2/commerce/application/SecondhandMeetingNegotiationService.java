@@ -60,7 +60,8 @@ public final class SecondhandMeetingNegotiationService {
                 .map(event -> view(viewer.tenantId(), orderId, event)).toList();
         return new History(current, meetings.revision(viewer.tenantId(), orderId),
                 schedule.orderMeeting(viewer, orderId).map(SecondhandMeetingService.MeetingView::available)
-                        .orElse(false), negotiable(order), events);
+                        .orElse(false), negotiable(order), events,
+                schedule.currentPolicy(order.tenantId(), false).privateReschedulingAllowed());
     }
 
     public History propose(ActiveTenant actor, PublicId orderId, long expectedRevision, Proposal proposal,
@@ -219,6 +220,7 @@ public final class SecondhandMeetingNegotiationService {
             return new Intent(place.code(), place.campus(), place.name(), place.location(), policy.timeZone(),
                     proposal.at(), policy.version(), false);
         }
+        requirePrivateReschedulingAllowed(order.tenantId());
         Invariant.check(proposal.privateCampus() != null && proposal.privateName() != null
                         && proposal.privateLocation() != null && proposal.privateCampus().length() <= 36
                         && proposal.privateName().length() <= 64 && proposal.privateLocation().length() <= 200
@@ -233,14 +235,21 @@ public final class SecondhandMeetingNegotiationService {
         Invariant.check(intent.at().isAfter(time.now())
                         && !intent.at().isAfter(time.now().plus(MAX_SCHEDULE_WINDOW)),
                 ErrorCode.CONFLICT, "建议时段已过期，请重新协商");
-        if (!intent.privateLocation()) {
-            var policy = schedule.currentPolicy(order.tenantId(), true);
-            var place = policy.requireBookable(new Selection(intent.placeCode(), intent.policyVersion(), intent.at()),
-                    time.now());
-            Invariant.check(place.campus().equals(intent.campus()) && place.name().equals(intent.name())
-                            && place.location().equals(intent.location()), ErrorCode.CONFLICT,
-                    "公共面交点信息已变化，请重新协商");
+        if (intent.privateLocation()) {
+            requirePrivateReschedulingAllowed(order.tenantId());
+            return;
         }
+        var policy = schedule.currentPolicy(order.tenantId(), true);
+        var place = policy.requireBookable(new Selection(intent.placeCode(), intent.policyVersion(), intent.at()),
+                time.now());
+        Invariant.check(place.campus().equals(intent.campus()) && place.name().equals(intent.name())
+                        && place.location().equals(intent.location()), ErrorCode.CONFLICT,
+                "公共面交点信息已变化，请重新协商");
+    }
+
+    private void requirePrivateReschedulingAllowed(long tenantId) {
+        Invariant.check(schedule.currentPolicy(tenantId, true).privateReschedulingAllowed(),
+                ErrorCode.CONFLICT, "当前学校已关闭私人改约，请选择公共面交点");
     }
 
     private static Intent intentOf(Snapshot snapshot) {
@@ -313,7 +322,8 @@ public final class SecondhandMeetingNegotiationService {
                          java.time.Instant at, long policyVersion, boolean privateLocation) { }
     public record Change(long version, PublicId eventId, PublicId actorId, String action, String status,
                          java.time.Instant at, Intent intent) { }
-    public record History(Snapshot current, long revision, boolean available, boolean canReschedule, List<Change> events) {
+    public record History(Snapshot current, long revision, boolean available, boolean canReschedule, List<Change> events,
+                          boolean privateReschedulingAllowed) {
         public History {
             events = List.copyOf(events);
         }

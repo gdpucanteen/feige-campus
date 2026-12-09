@@ -162,6 +162,31 @@ public final class SecondhandCampaignSubsidyService {
         return accounting.confirmedPlatformRevenueAvailable(tenantId);
     }
 
+    /** Draft projection for one new buyer. Existing encumbrances are kept when replacing the campaign budget. */
+    public record DraftBudgetPreview(Money discount, Money confirmedRevenueAvailable, Money confirmedRevenueShortfall,
+            Money remainingBudget, Money orderBudgetShortfall, Money committedBudgetShortfall) { }
+
+    public DraftBudgetPreview previewDraft(long tenantId, String campaignKey,
+            com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Subsidy subsidy, Money itemAmount,
+            Money sellerNet) {
+        var existing = budgetSummary(tenantId, campaignKey);
+        Money confirmedRevenue = confirmedPlatformRevenueAvailable(tenantId);
+        Money committed = existing.allocated().subtract(existing.available());
+        Money target = Money.ofCnyMinor(subsidy.totalBudgetMinor());
+        Money discount = com.feige.v2.commerce.domain.policy.SecondhandCampaignSubsidyQuote.candidateDiscount(
+                subsidy, itemAmount, sellerNet, Money.ZERO_CNY);
+        Money increase = positiveDifference(target, existing.allocated());
+        Money available = positiveDifference(target, committed);
+        Money availableRevenue = confirmedRevenue.isPositive() ? confirmedRevenue : Money.ZERO_CNY;
+        return new DraftBudgetPreview(discount, confirmedRevenue, positiveDifference(increase, availableRevenue),
+                positiveDifference(available, discount), positiveDifference(discount, available),
+                positiveDifference(committed, target));
+    }
+
+    private static Money positiveDifference(Money first, Money second) {
+        return first.isGreaterThan(second) ? first.subtract(second) : Money.ZERO_CNY;
+    }
+
     /** Called inside the same transaction that creates the order after validating its signed checkout quote. */
     public Reservation reserve(long tenantId, String campaignKey, long settingsRevision, PublicId orderId,
             PublicId buyerId, Money amount, Money perBuyerCap, String businessEventKey) {
@@ -227,6 +252,11 @@ public final class SecondhandCampaignSubsidyService {
     }
 
     /** Read-only order lookup used by settlement receipt processing. */
+    public java.util.Optional<SecondhandCampaignSubsidyRepository.OrderSummary> orderSummary(long tenantId,
+            PublicId orderId) {
+        return repository.orderSummary(tenantId, orderId);
+    }
+
     public Reservation reservationForOrder(long tenantId, PublicId orderId) {
         if (tenantId <= 0 || orderId == null) throw ErrorCode.VALIDATION_FAILED.of("专题补贴订单范围无效");
         return repository.findReservationByOrder(tenantId, orderId)

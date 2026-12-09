@@ -56,9 +56,10 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
     private static final Field<byte[]> ORDER = field(name("order_id"), byte[].class);
     private static final Field<Boolean> EXCLUSIVE = field(name("exclusive_reservation"), Boolean.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
+    private static final Field<Long> LISTING_VERSION = field(name("listing_version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT, LISTING, BUYER, SELLER, AMOUNT, CURRENCY, MESSAGE, STATE,
-            CREATED_AT, UPDATED_AT, EXPIRES_AT, RESPONDED_AT, ORDER, VERSION, EXCLUSIVE};
+            CREATED_AT, UPDATED_AT, EXPIRES_AT, RESPONDED_AT, ORDER, VERSION, EXCLUSIVE, LISTING_VERSION};
 
     private final DSLContext dsl;
 
@@ -136,6 +137,7 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
                     .set(ORDER, bytes(offer.orderId()))
                     .set(EXCLUSIVE, offer.exclusiveReservation())
                     .set(VERSION, offer.version())
+                    .set(LISTING_VERSION, offer.listingVersion())
                     .execute();
             return true;
         } catch (RuntimeException ex) {
@@ -224,6 +226,7 @@ public final class JooqSecondhandOfferRepository implements SecondhandOfferRepos
                 requireInstant(row.get(EXPIRES_AT), "expires_at", "SecondhandOffer", offerId),
                 instant(row.get(RESPONDED_AT)),
                 id(row.get(ORDER)),
-                requireColumn(row.get(VERSION), "version", "SecondhandOffer", offerId), Boolean.TRUE.equals(row.get(EXCLUSIVE)));
+                requireColumn(row.get(VERSION), "version", "SecondhandOffer", offerId), Boolean.TRUE.equals(row.get(EXCLUSIVE)),
+                row.get(LISTING_VERSION));
     }
 }

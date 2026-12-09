@@ -8,6 +8,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.money.application.LedgerApplicationService;
+import com.feige.v2.money.domain.ledger.AccountNature;
+import com.feige.v2.money.domain.ledger.LedgerAccount;
+import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerDirection;
+import com.feige.v2.money.domain.ledger.LedgerLeg;
+import com.feige.v2.money.domain.ledger.LedgerSourceType;
 import com.feige.v2.testutil.V2TestSchemas;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -27,6 +37,8 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
 
     @Autowired
     private com.feige.v2.bootstrap.event.SecondhandCampaignReminderWorker campaignReminderWorker;
+    @Autowired
+    private LedgerApplicationService ledger;
 
     @Test
     void settingsCanBeReadForSchoolSeededByEndToEndFixture() {
@@ -102,9 +114,10 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
         campaigns.add(campaign("dorm-sale", now.minusSeconds(3600), now.plusSeconds(3600),
                 List.of(soldOut, ineligible, foreign, first)));
         campaigns.add(campaign("previous-sale", now.minusSeconds(10800), now.minusSeconds(7200), List.of(first)));
+        campaigns.add(campaign("upcoming-sale", now.plusSeconds(7200), now.plusSeconds(10800), List.of(first)));
         Response saved = admin.putWith(SETTINGS, newKey("campaign-schedule-save"), draft);
         assertThat(saved.status()).as("save: %s", saved.body()).isEqualTo(200);
-        assertThat(admin.get(SETTINGS).body().required("campaigns").size()).isEqualTo(2);
+        assertThat(admin.get(SETTINGS).body().required("campaigns").size()).isEqualTo(3);
 
         assertThat(values(buyer.get(CAMPAIGNS).body(), "key")).containsExactly("dorm-sale");
         assertThat(buyer.get(CAMPAIGNS + "/previous-sale").status()).isEqualTo(404);
@@ -113,6 +126,17 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
         String detail = CAMPAIGNS + "/dorm-sale";
         assertThat(values(buyer.get(detail).body().required("items"), "listingId")).containsExactly(soldOut, first);
 
+        String upcoming = CAMPAIGNS + "/upcoming-sale";
+        assertThat(values(buyer.get(CAMPAIGNS + "/subscribable").body(), "key"))
+                .containsExactly("dorm-sale", "upcoming-sale");
+        assertThat(buyer.get(upcoming + "/subscription").body().required("canSubscribe").asBoolean()).isTrue();
+        assertThat(buyer.put(upcoming + "/subscription", body()).body().required("subscribed").asBoolean()).isTrue();
+        var upcomingDetail = buyer.get(upcoming);
+        assertThat(upcomingDetail.status()).isEqualTo(200);
+        assertThat(upcomingDetail.body().required("campaign").required("key").asText()).isEqualTo("upcoming-sale");
+        assertThat(values(upcomingDetail.body().required("items"), "listingId"))
+                .as("students can subscribe before the campaign without seeing its items").isEmpty();
+
         var preview = body().put("at", now.minusSeconds(9000).toString());
         preview.set("campaigns", campaigns.deepCopy());
         assertThat(buyer.post(PREVIEW, preview).status()).isEqualTo(403);
@@ -120,6 +144,12 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
         assertThat(historicalPreview.status()).as("preview: %s", historicalPreview.body()).isEqualTo(200);
         assertThat(historicalPreview.body().required(0).required("campaign").required("key").asText())
                 .isEqualTo("previous-sale");
+        preview.put("at", now.plusSeconds(9000).toString());
+        var futurePreview = admin.post(PREVIEW, preview);
+        assertThat(futurePreview.status()).as("future preview: %s", futurePreview.body()).isEqualTo(200);
+        assertThat(futurePreview.body().required(0).required("campaign").required("key").asText())
+                .isEqualTo("upcoming-sale");
+        assertThat(values(futurePreview.body().required(0).required("items"), "listingId")).containsExactly(first);
         ((tools.jackson.databind.node.ArrayNode) preview.required("campaigns")).add(campaign("conflict",
                 now.minusSeconds(1000), now.plusSeconds(1000), List.of(first)));
         assertThat(admin.post(PREVIEW, preview).status()).isEqualTo(400);
@@ -134,7 +164,7 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
                 .put("quoteFingerprint", quote.body().required("quoteFingerprint").asText()));
         assertThat(order.status()).as("reserve stock: %s", order.body()).isEqualTo(201);
         assertThat(values(buyer.get(detail).body().required("items"), "listingId")).containsExactly(first);
-        assertThat(settingsUpdate(admin).required("campaigns").size()).isEqualTo(2);
+        assertThat(settingsUpdate(admin).required("campaigns").size()).isEqualTo(3);
 
         ObjectNode oldClientUpdate = settingsUpdate(admin);
         oldClientUpdate.remove("campaigns");
@@ -150,6 +180,83 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
         assertThat(buyer.get(LISTINGS + "/" + first).body().required("state").asText()).isEqualTo("ON_SALE");
         assertThat(buyer.get("/api/v2/secondhand/orders/" + order.body().required("id").asText()).status())
                 .isEqualTo(200);
+    }
+
+    @Test
+    void campusCampaignFiltersItemsAndHidesWhenItsCampusIsDisabled() {
+        seedSchool(SCHOOL_A, "实体校区专题学校");
+        seedSchool(SCHOOL_B, "其他校区专题学校");
+        Session admin = registerAndLoginAdmin(SCHOOL_A);
+        Session foreignAdmin = registerAndLoginAdmin(SCHOOL_B);
+        Session seller = registerAndLogin(SCHOOL_A);
+        Session buyer = registerAndLogin(SCHOOL_A);
+        TotpCodes codes = bindTotp(admin);
+        changeAccessPolicy(admin, SCHOOL_A, "OFF", "校区专题验收", codes);
+        submitAndApproveVerification(seller, admin, codes);
+        submitAndApproveVerification(buyer, admin, codes);
+        String adminCampuses = "/api/v2/admin/secondhand/campuses";
+        var campusDraft = body().put("expectedVersion", 0).put("reason", "登记两个实体校区");
+        var campusRows = campusDraft.putArray("campuses");
+        campusRows.addObject().put("name", "北校区").put("enabled", true);
+        campusRows.addObject().put("name", "南校区").put("enabled", true);
+        var directory = admin.put(adminCampuses, campusDraft);
+        assertThat(directory.status()).as("%s", directory.body()).isEqualTo(200);
+        String north = directory.body().required("campuses").required(0).required("id").asText();
+        String south = directory.body().required("campuses").required(1).required("id").asText();
+        String northListing = publish(seller, "北校区教材", "图书", north);
+        String southListing = publish(seller, "南校区教材", "图书", south);
+        String legacyListing = publish(seller, "未登记校区的教材", "图书");
+        var now = Instant.now();
+        var draft = settingsUpdate(admin);
+        var campaign = campaign("north-sale", now.minusSeconds(3600), now.plusSeconds(3600),
+                List.of(northListing, southListing, legacyListing)).put("campusId", north);
+        confirmPlatformRevenue(SCHOOL_A, Money.ofCnyMinor(1000));
+        campaign.putObject("subsidy").put("currency", "CNY").put("enabled", true)
+                .put("totalBudgetMinor", 1000).put("discountType", "FIXED").put("discountValue", 100)
+                .put("perOrderCapMinor", 100).put("perBuyerCapMinor", 200);
+        draft.putArray("campaigns").add(campaign);
+        var preview = body().put("at", now.toString());
+        preview.putArray("campaigns").add(campaign);
+        assertThat(foreignAdmin.post(PREVIEW, preview).status()).isEqualTo(404);
+        var saved = admin.put(SETTINGS, draft);
+        assertThat(saved.status()).as("%s", saved.body()).isEqualTo(200);
+        assertThat(admin.get(SETTINGS).body().required("campaigns").required(0).required("campusId").asText())
+                .isEqualTo(north);
+        String path = CAMPAIGNS + "/north-sale";
+        var detail = seller.get(path);
+        assertThat(detail.status()).as("%s", detail.body()).isEqualTo(200);
+        assertThat(detail.body().required("campaign").required("campusId").asText()).isEqualTo(north);
+        assertThat(values(detail.body().required("items"), "listingId")).containsExactly(northListing);
+        String quotePath = "/api/v2/secondhand/orders/quote?listingId=";
+        assertThat(buyer.get(quotePath + northListing).body().required("subsidyDiscountMinor").asLong())
+                .isEqualTo(100);
+        assertThat(buyer.get(quotePath + southListing).body().required("subsidyDiscountMinor").asLong())
+                .isZero();
+        assertThat(buyer.get(quotePath + legacyListing).body().required("subsidyDiscountMinor").asLong())
+                .isZero();
+
+        var moved = send("PATCH", LISTINGS + "/" + southListing, seller.accessToken, newKey("move-campus"),
+                body().put("campusId", north), CLIENT_VERSION);
+        assertThat(moved.status()).as("%s", moved.body()).isEqualTo(200);
+        assertThat(values(seller.get(path).body().required("items"), "listingId"))
+                .containsExactly(northListing, southListing);
+        var beforeDisable = buyer.get(quotePath + southListing);
+        assertThat(beforeDisable.body().required("subsidyDiscountMinor").asLong()).isEqualTo(100);
+        var archive = body().put("expectedVersion", 1).put("reason", "北校区停止运营");
+        var archivedCampuses = archive.putArray("campuses");
+        archivedCampuses.addObject().put("id", north).put("name", "北校区").put("enabled", false);
+        archivedCampuses.addObject().put("id", south).put("name", "南校区").put("enabled", true);
+        assertThat(admin.put(adminCampuses, archive).status()).isEqualTo(200);
+        assertThat(seller.get(path).status()).isEqualTo(404);
+        assertThat(seller.get(CAMPAIGNS).body().size()).isZero();
+        assertThat(seller.get(CAMPAIGNS + "/subscribable").body().size()).isZero();
+        assertThat(buyer.get(quotePath + southListing).body().required("subsidyDiscountMinor").asLong())
+                .isZero();
+        assertThat(buyer.post("/api/v2/secondhand/orders", body().put("listingId", southListing)
+                .put("amountMinor", 2500).put("currency", "CNY")
+                .put("listingVersion", beforeDisable.body().required("listingVersion").asLong())
+                .put("quoteFingerprint", beforeDisable.body().required("quoteFingerprint").asText())).status())
+                .isEqualTo(409);
     }
 
     @Test
@@ -211,8 +318,26 @@ class V2SecondhandCampaignIT extends V2EndToEndFixture {
     }
 
     private String publish(Session seller, String title, String category) {
-        var listing = seller.post(LISTINGS, body().put("title", title).put("description", "校内面交，物品详情")
-                .put("category", category).put("conditionLevel", "GOOD").put("priceAmountMinor", 2500).put("currency", "CNY"));
+        return publish(seller, title, category, null);
+    }
+
+    private void confirmPlatformRevenue(long school, Money amount) {
+        var cash = ledger.openAccount(LedgerAccount.openPlatformAccount(PublicId.random(), school,
+                LedgerAccountType.USER_WALLET, AccountNature.ASSET, Money.CNY));
+        var revenue = ledger.findPlatformAccount(school, LedgerAccountType.PLATFORM_REVENUE, AccountNature.REVENUE)
+                .orElseThrow();
+        ledger.post("it:confirmed-campus-campaign-revenue:" + cash.accountId().value(), school, List.of(
+                new LedgerLeg(cash.accountId(), LedgerDirection.DEBIT, LedgerBalanceSlot.AVAILABLE, amount,
+                        LedgerSourceType.PAYMENT_CAPTURE, cash.accountId(), null),
+                new LedgerLeg(revenue.accountId(), LedgerDirection.CREDIT, LedgerBalanceSlot.AVAILABLE, amount,
+                        LedgerSourceType.PAYMENT_CAPTURE, cash.accountId(), null)), null);
+    }
+
+    private String publish(Session seller, String title, String category, String campusId) {
+        var input = body().put("title", title).put("description", "校内面交，物品详情")
+                .put("category", category).put("conditionLevel", "GOOD").put("priceAmountMinor", 2500).put("currency", "CNY");
+        if (campusId != null) input.put("campusId", campusId);
+        var listing = seller.post(LISTINGS, input);
         assertThat(listing.status()).as("publish: %s", listing.body()).isEqualTo(201);
         return listing.body().required("id").asText();
     }

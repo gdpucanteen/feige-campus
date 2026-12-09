@@ -7,7 +7,7 @@ export type SecondhandCampaign = Schemas['SecondhandCampaign']
 export type SecondhandCampaignSubsidyBudgetSummary = Schemas['SecondhandCampaignSubsidyBudgetSummary']
 export type CampaignListingCandidate = Schemas['SecondhandListing']
 
-type CandidateQuery = Pick<operations['listSecondhandListings']['parameters']['query'] & object, 'keyword' | 'cursor' | 'limit'>
+type CandidateQuery = Pick<NonNullable<operations['listSecondhandListings']['parameters']['query']>, 'keyword' | 'cursor' | 'limit' | 'campusId'>
 
 export function listCampaignListingCandidates(query: CandidateQuery): Promise<CursorPage<CampaignListingCandidate>> {
   return apiClient.page<CampaignListingCandidate>('/api/v2/secondhand/listings', query, { skipCache: true })

@@ -1,0 +1,41 @@
+# Generated UTC 20261204T162751Z
+# HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+
+# 校园二手 V2 议价独占购买窗口验收
+
+## 候选与环境
+
+- 工作树候选迁移 V256。HEAD 为已提交基线，V256 与本轮相关改动位于工作树。
+- 后端在隔离的临时源码副本中运行。单测连接仓库中的文档和部署测试夹具。真库使用 Docker daemon 29.8.0 与 Testcontainers MySQL 8.4.11。
+- 以下为命令及关键输出采样。Chromium 使用当前构建和模拟 API。生产预检只渲染和校验配置。
+
+## 复现与测试
+
+- 改动前运行 CommercePlaceOrderAtomicityIT#exclusiveAcceptedOfferProtectsLastUnitAndConvertsToTheWinningOrder。1 项失败，错误为 `Expecting code to raise a throwable`。当另一单已购买第一件时，普通买家仍可买走已议价的最后一件。
+- 卖家库存保护改动前运行 CommercePlaceOrderAtomicityIT#sellerCannotMarkExclusiveStockSoldOfflineWhileTheWindowIsActive。1 项失败，错误为 `Expecting code to raise a throwable`。卖家仍能将处于独占期限内的商品标记为线下售出。
+- `mvn -B -ntp clean test` 退出 0。657 份 Surefire XML 合计 5,110 项，0 failures、0 errors、0 skipped。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=CommercePlaceOrderAtomicityIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dv2.coverage.module.skip=true" test` 退出 0。28 项，0 failures、0 errors、0 skipped。定向运行关闭全量覆盖率阈值。
+- 真库场景包括两件库存只保留一件、同时接受两份议价与原价下单竞争、账号额度为 1 时将已保留件转换成订单、同键重放、他校读取拒绝、运营关闭开关后原独占仍有效、买家撤回、同件冷却、过期行尚处 ACCEPTED 时释放、订阅去重、阻断卖家线下售出或主动下架，以及自动隐藏等待独占截止。
+
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=V2MigrationRehearsalIT,V2SchemaInstallIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dv2.coverage.module.skip=true" test` 退出 0。迁移往返 10 项，空库安装 21 项，合计 31 项，0 failures、0 errors、0 skipped。V1～V256 完整装入后执行回滚并重装。定向运行关闭全量覆盖率阈值。
+
+## 客户端与门禁
+
+- `pnpm api:generate` 退出 0。前端全量无缓存运行 `pnpm type-check --force` 9/9、`pnpm test --force` 7/7、`pnpm build --force` 3/3 任务成功。
+- API 契约 299/299。管理端 1,906/1,906，其中二手全局设置 38/38。小程序 3,094/3,094，其中商品/订单页 131+6 项、议价页 15 项。
+- `node "$env:TEMP/feige-exclusive-pc-smoke.cjs"` 通过。验证独占默认关闭，勾选后提交预期版本及开关，页面重载回显。
+- `pnpm --filter @feige/mini-program build:h5` 和 `node "$env:TEMP/feige-exclusive-h5-smoke.cjs"` 通过。390×844 Chromium 视口验证等待截止时间、普通下单禁用、订阅及撤回，两次变更使用不同幂等键，0 页面异常。
+- `node scripts/v2/check-mini-package-budget.mjs` 通过。微信主包 2,057,059 bytes，交易分包 901,988 bytes，分包合计 1,520,224 bytes。主包与交易分包均在 2 MiB 以内。 `node scripts/v2/check-editor-budget.mjs` 通过，管理编辑器 gzip 365.2 KB / 500 KB。
+- `node scripts/v2/assert-v2-only.mjs`、`check-schema-catalog.mjs`、`check-v2-migrations.mjs`、`check-contract-sync.mjs`、`check-setting-consumers.mjs`、`check-deadline-honouring.mjs`、`check-i18n-keys.mjs`、`check-baseline-table.mjs`、`check-ledger-intact.mjs` 与 `check-docs-index.mjs` 均退出 0。契约 584 个操作和 482 条路径，未登记差异 0，四语字面量 2,846 个全部解析。
+- `node scripts/v2/check-metric-emission.mjs`、`node scripts/v2/check-metrics-contract.mjs`、`node scripts/v2/check-gate-runtime.mjs --json` 完成校验。
+
+- `pnpm --filter @feige/admin exec eslint src/v2/views/secondhand/settings.vue src/v2/views/secondhand/settings.spec.ts` 和 `pnpm --filter @feige/mini-program exec eslint src/v2/pages-trade/secondhand-order/index.vue src/v2/pages-trade/secondhand-order/index.spec.ts src/v2/pages-trade/offers/index.vue` 退出 0。
+- `node scripts/v2/audit-lowcode-style-consumption.mjs --check` 退出 0，covered=0。设置消费者、时限和四语键门禁各自的 `--selftest` 都通过。
+
+## 发布状态
+
+- `mvn -B -ntp -Pci verify -DskipTests` 在 feige-social 检出 6 条 SpotBugs 并中止。独立 `mvn -B -ntp -Pci -pl feige-commerce -am verify -DskipTests` 复核后剩 6 条，均位于跑腿类。恢复在售服务 3 条构造注入告警对应容器管理的私有仓储接口。过滤器限定该类的 3 个字段和 EI_EXPOSE_REP2，复扫无该服务告警。
+- `Invoke-WebRequest http://127.0.0.1:8080/api/v2/health/migrations` 返回 200，currentVersion 为 221。`docker ps` 显示 feige-v2-alertbridge 为 unhealthy。`kubectl config current-context` 返回 `error: current-context is not set`。
+- `pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment production -SkipProcessEnv` 退出失败，61 PASS、2 FAIL、1 INFO。失败均涉及生产回调源 IP 白名单仍有占位符，包括 REPLACE_ME_PAYMENT_CALLBACK_CIDRS。
+- V256 未部署。候选全量 Docker 集成、目标多副本与容量、真机及真实通知送达仍待验。真实支付、退款、出款和渠道账单按负责人决定延期。整体发布判定 no-go。
+- 低代码样式门禁同时刷新本机既有的生成矩阵文件 audit-findings/2026-11-28-lowcode-style-matrix.json。

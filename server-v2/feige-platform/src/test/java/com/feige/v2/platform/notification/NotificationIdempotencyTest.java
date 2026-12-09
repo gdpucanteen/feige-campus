@@ -1,12 +1,16 @@
 package com.feige.v2.platform.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
@@ -98,6 +102,69 @@ class NotificationIdempotencyTest {
         return new NotificationApplicationService.NotificationCommand(V2PlatformTestFakes.SCHOOL_A, recipient,
                 actorId, action, "SOCIAL", null, target, null, sourceEventId,
                 "你收到一条新的私信", null, notificationId, recipientViewer, channels, "trace-1", dedupeToken);
+    }
+
+    @Test
+    void schoolQuietHoursDeferOnlyOptionalSecondhandExternalDelivery() {
+        clock.set(QUIET_MOMENT);
+        Instant resume = Instant.parse("2026-06-01T23:00:00Z");
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(sms), (school, now) -> school == V2PlatformTestFakes.SCHOOL_A && now.isBefore(resume)
+                        ? Optional.of(resume) : Optional.empty());
+        var optional = EnumSet.of(NotificationDelivery.Channel.SMS);
+        var delayed = service.notifyRecipient(new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, actorA, "SECONDHAND_OPTIONAL_REMINDER",
+                "secondhand.price.drop.subscribed", "LISTING", target, null, PublicId.random().value(),
+                "降价提醒", "正文", null, null, optional, null));
+        service.notifyRecipient(new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_B, recipient, actorB, "SECONDHAND_OPTIONAL_REMINDER",
+                "secondhand.sale.restock", "LISTING", target, null, PublicId.random().value(),
+                "另一校提醒", "正文", null, null, optional, null));
+        service.notifyRecipient(new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, actorA, "secondhand.refund.approved",
+                "TRADE_ORDER", "SECONDHAND_ORDER", target, null, PublicId.random().value(),
+                "订单退款", "正文", null, null, optional, null));
+
+        assertThat(facts.size()).isEqualTo(3);
+        assertThat(sms.sent).extracting(NotificationDelivery::title).containsExactly("另一校提醒", "订单退款");
+        String key = NotificationApplicationService.quietBusinessKey(delayed.notificationId(), List.of(NotificationDelivery.Channel.SMS));
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET, key)).isPresent();
+        clock.set(resume);
+        assertThat(service.releaseQuietHoursFromJob(key)).isEqualTo(1);
+        assertThat(sms.sent).extracting(NotificationDelivery::title).containsExactly("另一校提醒", "订单退款", "降价提醒");
+    }
+
+    @Test
+    void optionalReminderReleaseRechecksTheSchoolWindowAndUnsubscribe() {
+        clock.set(QUIET_MOMENT);
+        Instant firstEnd = Instant.parse("2026-06-01T23:00:00Z");
+        Instant laterEnd = firstEnd.plusSeconds(3600);
+        var resumeAt = new AtomicReference<>(firstEnd);
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(sms), (school, now) -> Optional.of(resumeAt.get()).filter(now::isBefore));
+        var delayed = service.notifyRecipient(new NotificationApplicationService.NotificationCommand(
+                V2PlatformTestFakes.SCHOOL_A, recipient, actorA, "SECONDHAND_OPTIONAL_REMINDER",
+                "secondhand.campaign.started", "CAMPAIGN", target, null, PublicId.random().value(),
+                "专题启动", "正文", null, null, EnumSet.of(NotificationDelivery.Channel.SMS), null));
+        String quietKey = NotificationApplicationService.quietBusinessKey(delayed.notificationId(),
+                List.of(NotificationDelivery.Channel.SMS));
+        String retryKey = delayed.notificationId().value() + ":SMS";
+
+        resumeAt.set(laterEnd);
+        clock.set(firstEnd);
+        assertThatThrownBy(() -> service.releaseQuietHoursFromJob(quietKey))
+                .isInstanceOfSatisfying(DurableJobRunner.DeferUntil.class,
+                        postponement -> assertThat(postponement.resumeAt()).isEqualTo(laterEnd));
+        assertThatThrownBy(() -> service.retryFromJob(retryKey))
+                .isInstanceOfSatisfying(DurableJobRunner.DeferUntil.class,
+                        postponement -> assertThat(postponement.resumeAt()).isEqualTo(laterEnd));
+
+        preferences.upsertMutedKinds(recipient, Set.of("secondhand.campaign.started"));
+        clock.set(laterEnd);
+        assertThat(service.releaseQuietHoursFromJob(quietKey)).isZero();
+        assertThat(service.retryFromJob(retryKey)).isTrue();
+        assertThat(sms.sent).isEmpty();
+        assertThat(facts.size()).isOne();
     }
 
     @Test

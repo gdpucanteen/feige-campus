@@ -41,7 +41,8 @@ public class V2FeedbackFollowUpController {
                                                           HttpServletRequest request) {
         var ticket = followUp.submit(V2Requests.tenant(request), body.category().name(), body.body(),
                 new Source(body.source().type(), body.source().id()), requireKey(request));
-        return new V2CampusController.FeedbackReceiptView(ticket.id().value(), ticket.state(), ticket.createdAt());
+        return new V2CampusController.FeedbackReceiptView(ticket.id().value(), ticket.state(), ticket.createdAt(),
+                ticket.responseDeadline(), ticket.resolutionDeadline());
     }
 
     @GetMapping("/feedback/{feedbackId}/follow-up")

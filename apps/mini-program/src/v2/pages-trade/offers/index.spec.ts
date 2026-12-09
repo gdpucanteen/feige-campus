@@ -7,6 +7,7 @@ const { trade, taro } = vi.hoisted(() => ({
     listMySecondhandOffers: vi.fn(),
     listReceivedSecondhandOffers: vi.fn(),
     acceptSecondhandOffer: vi.fn(),
+    getListing: vi.fn(),
     rejectSecondhandOffer: vi.fn(),
     cancelSecondhandOffer: vi.fn(),
   },
@@ -19,7 +20,7 @@ vi.mock('@tarojs/taro', () => ({ default: taro,
 
 function offer(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    id: 'of-1', listingId: 'ls-1', listingTitle: '二手自行车', listingPriceMinor: 25800,
+    id: 'of-1', listingId: 'ls-1', listingVersion: 1, listingTitle: '二手自行车', listingPriceMinor: 25800,
     buyerId: 'u-me', sellerId: 's-1', amountMinor: 20000, currency: 'CNY', message: '便宜点',
     state: 'PENDING', createdAt: '2026-10-31T02:00:00Z', expiresAt: '2026-11-01T02:00:00Z',
     ...overrides,
@@ -39,6 +40,8 @@ async function mountPage() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  trade.getListing.mockResolvedValue({ id: 'ls-1', version: 1, title: '自行车', description: '可正常骑行' })
+  taro.showModal.mockResolvedValue({ confirm: true })
   trade.listMySecondhandOffers.mockResolvedValue(page([offer()]))
   trade.listReceivedSecondhandOffers.mockResolvedValue(page([offer({ state: 'PENDING', buyerId: 'u-peer' })]))
 })
@@ -85,7 +88,7 @@ describe('我的还价页（V131）', () => {
     await vm.cancel(vm.rows[0])
     await flushPromises()
     expect(vm.rows[0].state).toBe('CANCELLED')
-    expect(taro.showModal).toHaveBeenCalledTimes(3)
+    expect(taro.showModal).toHaveBeenCalledTimes(4)
 
     vm.openListing(vm.rows[0])
     expect(taro.navigateTo).toHaveBeenCalledWith({
@@ -139,9 +142,24 @@ describe('我的还价页 · 分支补齐', () => {
     }
     const first = vm.accept(vm.rows[0])
     await vm.accept(vm.rows[0])
+    await flushPromises()
     expect(trade.acceptSecondhandOffer).toHaveBeenCalledTimes(1)
     release?.()
     await first
+    wrapper.unmount()
+  })
+
+  it('商品披露更新，不能在还价中心直接接受旧版报价', async () => {
+    trade.getListing.mockResolvedValue({ id: 'ls-1', version: 2, description: '新增瑕疵' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      rows: Array<Record<string, unknown>>
+      accept: (row: Record<string, unknown>) => Promise<void>
+    }
+    await vm.accept(vm.rows[0])
+    expect(trade.getListing).toHaveBeenCalledWith('ls-1', { skipCache: true })
+    expect(taro.showModal).not.toHaveBeenCalled()
+    expect(trade.acceptSecondhandOffer).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

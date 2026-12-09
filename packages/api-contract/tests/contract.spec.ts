@@ -27,6 +27,31 @@ const REPO = join(ROOT, '..', '..')
 
 const doc = parse(readFileSync(join(ROOT, 'openapi.yaml'), 'utf8')) as Json
 
+it('二手校区目录按服务端学校范围读写，更新要求版本和审计理由', () => {
+  const paths = doc.paths as Json
+  const admin = paths['/api/v2/admin/secondhand/campuses'] as Json
+  const market = paths['/api/v2/secondhand/campuses'] as Json
+  expect((admin.get as Json).operationId).toBe('adminGetSecondhandCampuses')
+  expect((admin.put as Json).operationId).toBe('adminUpdateSecondhandCampuses')
+  expect((market.get as Json).operationId).toBe('listSecondhandCampuses')
+  const schemas = (doc.components as Json).schemas as Json
+  const input = schemas.SecondhandCampusDirectoryUpdate as Json
+  expect(input.required).toEqual(['expectedVersion', 'reason', 'campuses'])
+  expect((input.properties as Json).campuses).toMatchObject({ maxItems: 32 })
+})
+
+it('二手商品校区兼容未归属存量，并可显式解除归属', () => {
+  const schemas = (doc.components as Json).schemas as Record<string, { properties: Json; required?: string[] }>
+  for (const schema of [schemas.SecondhandListing, schemas.SecondhandListingCreateRequest,
+    schemas.SecondhandListingUpdateRequest]) {
+    expect(schema.properties.campusId).toMatchObject({ $ref: '#/components/schemas/UuidV7' })
+    expect(schema.required ?? []).not.toContain('campusId')
+  }
+  expect(schemas.SecondhandListingUpdateRequest.properties.clearCampus).toMatchObject({ type: 'boolean' })
+  const operation = ((doc.paths as Json)['/api/v2/secondhand/listings'] as Json).get as Json
+  expect(operation.parameters).toContainEqual(expect.objectContaining({ name: 'campusId', in: 'query' }))
+})
+
 it('二手渠道投诉策略的 channel 查询参数复用契约枚举', () => {
   const operation = ((doc.paths as Json)['/api/v2/admin/secondhand/channel-complaints/policy'] as Json).get as Json
   const parameters = operation.parameters as Json[]
@@ -329,6 +354,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/ratings/{ratingId}': ['delete'],
   // 2026-10-31 举报结果页（M2）：本人举报状态与裁决理由
   '/api/v2/reports/mine': ['get'],
+  // 2026-12-09 私信举报转客服工单，服务端按举报作用域做业务幂等。
+  '/api/v2/reports/{reportId}/feedback': ['post'],
   '/api/v2/secondhand/listings': ['post', 'get'],
   '/api/v2/secondhand/listings/{id}': ['get', 'patch', 'delete'],
   '/api/v2/secondhand/listings/{id}/appeal': ['get', 'post'],
@@ -357,10 +384,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/campaigns/subscribable': ['get'],
   '/api/v2/secondhand/campaigns/{key}': ['get'],
   '/api/v2/secondhand/campaigns/{key}/subscription': ['get', 'put', 'delete'],
+  '/api/v2/secondhand/campuses': ['get'],
   '/api/v2/secondhand/categories': ['get'],
   '/api/v2/secondhand/category-disclosure-templates': ['get'],
   '/api/v2/secondhand/conditions': ['get'],
   '/api/v2/admin/secondhand/campaigns/preview': ['post'],
+  '/api/v2/admin/secondhand/campuses': ['get', 'put'],
   '/api/v2/admin/secondhand/meeting-places': ['get', 'put'],
   '/api/v2/admin/secondhand/channel-complaints': ['get', 'post'],
   '/api/v2/admin/secondhand/channel-complaints/assignees': ['get'],
@@ -720,6 +749,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-31 反馈详情（M2）：列表不解密正文，处置前按 id 取一次
   '/api/v2/admin/feedback/{feedbackId}': ['get'],
   '/api/v2/admin/feedback/{feedbackId}/follow-up': ['get'],
+  '/api/v2/admin/feedback/assignees': ['get'],
+  '/api/v2/admin/feedback/{feedbackId}/handling': ['get', 'post'],
   // V109 协议文档管理：游标清单 + 任意文章创建 + 详情/改写/发布/下线
   '/api/v2/admin/agreements': ['get', 'post'],
   '/api/v2/admin/agreements/{docKey}': ['get', 'put'],
@@ -745,6 +776,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-10-24 资金流水（本校全账本分录，只读）：finance.ledger 细粒度键，x-roles 同提现队列
   '/api/v2/admin/funds/ledger': ['get'],
   '/api/v2/admin/funds/compensation-cases': ['get'],
+  '/api/v2/admin/funds/merchant-statements': ['get'],
+  '/api/v2/admin/funds/merchant-statements/{channel}': ['get'],
+  '/api/v2/admin/funds/merchant-statements/{channel}/policy': ['put'],
   '/api/v2/admin/funds/compensation-cases/{id}': ['get'],
   '/api/v2/admin/funds/compensation-cases/{id}/original-events': ['get'],
   '/api/v2/admin/funds/compensation-cases/{id}/resolve': ['post'],
@@ -1007,6 +1041,8 @@ const LEGACY_PROVIDER_SCHEMAS = /CallbackPayload|ProviderCallbackAck/
  * 草稿与历史版本天然有界）。新成员必须先论证"为什么不翻页"，并在 openapi.yaml 的 schema description 里写明同因。
  */
 const BOUNDED_ITEM_LIST_SCHEMAS = [
+  'components/schemas/AdminMerchantStatementRouteList',
+  'components/schemas/AdminMerchantStatementDayList',
   'components/schemas/ErrandEvidenceListResponse',
   'components/schemas/ErrandConfigBoard',
   'components/schemas/ErrandRiskAppealListResponse',
@@ -1079,6 +1115,7 @@ const BOUNDED_ITEM_LIST_SCHEMAS = [
   // V126 运营推送历史：与导出记录同口径——GET /admin/push-tasks?limit=20 只回最近一页
   //（listRecent 有界、创建量低频），管理后台"消息推送"页一次拉全、不翻页。
   'components/schemas/AdminPushTaskListResponse',
+  'components/schemas/FeedbackAssigneeList',
   // 2026-11-10 跨校报表：窗口一次最多 366 天 × 4 指标 × 显式授权学校（校区即租户全集，maxItems 200），
   // 服务端按 rowCount 一次性算出整段明细给前端画表，没有更大的数据在后面等翻页——
   // 它是报表区间结果而不是游标流，openapi schema description 写明同因。
@@ -1425,8 +1462,8 @@ describe('V2 路由表', () => {
     // 2026-12-07 V270 campaign reminder routes (+3 methods) and V271 image retention (+5 methods): 611 → 620.
     // 2026-12-08 历史匿名策略审批 GET/POST、裁决 POST、逾期处置审计 GET：620 → 624。
     // 2026-12-08 渠道投诉负责人候选 GET：624 → 625。
-    // V281 普通工单二手来源与补充说明 +4。
-    expect(TABLE_OPERATIONS.length).toBe(632)
+    // V281 普通工单二手来源与补充说明 +4；V290 私信举报转工单 +1。
+    expect(TABLE_OPERATIONS.length).toBe(642)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1631,7 +1668,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-12-07 V271 order image retention adds policy PUT and two hold request bodies: 237 → 240.
     // 2026-12-08 策略审批申请与裁决各新增一个必填 requestBody：240 → 242。
     // V281 关联工单创建和补充说明各新增一个请求体。
-    expect(requestBodies.length).toBe(245)
+    // V290 商户账单配置 PUT +1。
+    expect(requestBodies.length).toBe(248)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -1682,6 +1720,35 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
 // ==================== (v) 金额与时间编码 ====================
 
 describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
+  it('渠道费接口兼容无补贴的试算，补贴结果完整区分收入和预算不足', () => {
+    const schemas = (doc.components as Json).schemas as Record<string, Json>
+    expect(propertiesOf(schemas.SecondhandChannelFeePreviewRequest).campaignSubsidy).toEqual({
+      $ref: '#/components/schemas/SecondhandCampaignSubsidyPreviewRequest',
+    })
+    expect(schemas.SecondhandChannelFeePreviewRequest.required).not.toContain('campaignSubsidy')
+    expect(propertiesOf(schemas.SecondhandChannelFeePreview).campaignSubsidy).toEqual({
+      $ref: '#/components/schemas/SecondhandCampaignSubsidyPreview',
+    })
+    expect(schemas.SecondhandChannelFeePreview.required).not.toContain('campaignSubsidy')
+    expect(schemas.SecondhandCampaignSubsidyPreview.required).toEqual(expect.arrayContaining([
+      'currency', 'buyerChargeMinor', 'sellerReceivesMinor', 'platformNetMinor', 'belowMinimumMargin',
+      'remainingBudgetMinor', 'confirmedRevenueShortfallMinor', 'committedBudgetShortfallMinor',
+      'orderBudgetShortfallMinor',
+    ]))
+  })
+
+  it('管理端订单可缺席专题补贴，一旦下发必须带齐核对金额和币种', () => {
+    const schemas = (doc.components as Json).schemas as Record<string, Json>
+    expect(propertiesOf(schemas.AdminOrderDetail).campaignSubsidy).toEqual({
+      $ref: '#/components/schemas/AdminOrderCampaignSubsidy',
+    })
+    expect(schemas.AdminOrderDetail.required).not.toContain('campaignSubsidy')
+    expect(schemas.AdminOrderCampaignSubsidy.required).toEqual(expect.arrayContaining([
+      'campaignKey', 'currency', 'netConsumedMinor', 'sellerDisbursedMinor', 'refundReversedMinor',
+      'pendingRestorationMinor', 'restoredMinor',
+    ]))
+  })
+
   it('契约内金额视图规模正确', () => {
     const moneySchemas = Object.entries((doc.components as Json).schemas as Json)
       .filter(([, schema]) => Object.keys(propertiesOf(schema as Json)).some(isMoneyField))
@@ -1919,7 +1986,8 @@ describe('写操作幂等键', () => {
     // 2026-12-07 商品审核申诉新增卖家提交和管理员裁决两个写操作。
     // 2026-12-07 campaign reminder PUT/DELETE and V271 policy/hold writes add five: 311 → 316.
     // 2026-12-08 策略审批申请与裁决各新增一个强制 Idempotency-Key 的 POST：316 → 318。
-    expect(TABLE_WRITE_COUNT).toBe(321)
+    // 2026-12-09 私信举报转工单新增一个强制 Idempotency-Key 的 POST：324 → 325。
+    expect(TABLE_WRITE_COUNT).toBe(325)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -2200,7 +2268,7 @@ describe('客户端版本与安全面', () => {
     //   /secondhand/me 归用户端，不计入管理端面。
     // 2026-12-07 商品审核申诉的管理端队列/详情/裁决 +3。
     // 2026-12-08 策略审批列表/申请/裁决与逾期处置审计共新增四个管理端操作：294 → 298。
-    expect(TABLE_ADMIN_COUNT).toBe(303)
+    expect(TABLE_ADMIN_COUNT).toBe(311)
   })
 })
 

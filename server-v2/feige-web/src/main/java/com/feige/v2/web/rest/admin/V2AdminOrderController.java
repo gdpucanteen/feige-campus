@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.SecondhandCampaignSubsidyService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.support.ArbitrationCase;
@@ -62,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2AdminOrderController {
 
     private final TradeApplicationService trades;
+    private final SecondhandCampaignSubsidyService subsidies;
     private final ErrandApplicationService errands;
     private final ScheduleApplicationService schedule;
     private final DirectMessageApplicationService directMessages;
@@ -80,8 +82,10 @@ public class V2AdminOrderController {
                                   AdminAuditService adminAudit,
                                   AuditTrailPort auditTrail, ApprovalApplicationService approvals,
                                   com.feige.v2.identity.application.AdminMfaService adminMfa,
-                                  TimeProvider time, UnitOfWork unitOfWork, ErrandFundsGuard funds) {
+                                  TimeProvider time, UnitOfWork unitOfWork, ErrandFundsGuard funds,
+                                  SecondhandCampaignSubsidyService subsidies) {
         this.trades = trades;
+        this.subsidies = subsidies;
         this.errands = errands;
         this.schedule = schedule;
         this.directMessages = java.util.Objects.requireNonNull(directMessages, "directMessages");
@@ -208,7 +212,11 @@ public class V2AdminOrderController {
                 order.latestArbitrationCaseId(),
                 order.refundable().minor(),
                 order.pendingRefundAmount() == null ? null : order.pendingRefundAmount().minor(),
-                payoutHoldUntil, errand, List.copyOf(arbitrations),
+                payoutHoldUntil, subsidies.orderSummary(operator.tenantId(), orderId)
+                        .map(facts -> new CampaignSubsidyView(facts.campaignKey(), facts.netConsumed().currency(),
+                                facts.netConsumed().minor(), facts.sellerDisbursed().minor(),
+                                facts.refundReversed().minor(), facts.pendingRestoration().minor(),
+                                facts.restored().minor())).orElse(null), errand, List.copyOf(arbitrations),
                 List.copyOf(timeline));
     }
 
@@ -252,13 +260,17 @@ public class V2AdminOrderController {
                                        String pickupAddress, String remark,
                                        PublicId arbitrationCaseId, Long refundableMinor,
                                        Long pendingRefundAmountMinor, Instant payoutHoldUntil,
-                                       ErrandLinkView errand, List<ArbitrationCaseView> arbitrations,
+                                       CampaignSubsidyView campaignSubsidy, ErrandLinkView errand, List<ArbitrationCaseView> arbitrations,
                                        List<StateMoveView> timeline) {
 
         public AdminOrderDetailView {
             arbitrations = List.copyOf(arbitrations);
         }
     }
+
+    public record CampaignSubsidyView(String campaignKey, String currency, long netConsumedMinor,
+                                      long sellerDisbursedMinor, long refundReversedMinor,
+                                      long pendingRestorationMinor, long restoredMinor) { }
 
     /** 契约 {@code AdminOrderErrandLink}：这笔二手交易"最新一张"跑腿单的只读投影；没叫过跑腿则缺席。 */
     public record ErrandLinkView(String orderNo, String state, Instant createdAt, boolean paid) {

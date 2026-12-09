@@ -1,6 +1,7 @@
 package com.feige.v2.bootstrap.event;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -11,6 +12,8 @@ import java.util.Objects;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
+import com.feige.v2.money.application.MerchantStatementCalendar;
+import com.feige.v2.money.application.StatementApplicationService.StatementJobParams;
 import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.port.DurableJobPort;
@@ -60,6 +63,9 @@ public final class MoneyJobDispatcher {
     private final boolean statementImportEnabled;
     private final List<Kind> ownedInDeclarationOrder;
     private final StatementImportSeeder statementImports;
+    private final MerchantStatementCalendar calendar;
+    private final TimeProvider time;
+    private Instant nextCalendarScan = Instant.MIN;
 
     public MoneyJobDispatcher(MoneyDurableJobWorker worker, String workerId, int batchSize, Duration lease) {
         this(worker, workerId, batchSize, lease, MerchantRouting.none(), null, null, false, TimeProvider.system());
@@ -75,6 +81,12 @@ public final class MoneyJobDispatcher {
     public MoneyJobDispatcher(MoneyDurableJobWorker worker, String workerId, int batchSize, Duration lease,
                               MerchantRouting merchantRouting, PaymentGatewayPort gateway, DurableJobPort jobs,
                               boolean statementImportEnabled, TimeProvider time) {
+        this(worker, workerId, batchSize, lease, merchantRouting, gateway, jobs, statementImportEnabled, time, null);
+    }
+
+    public MoneyJobDispatcher(MoneyDurableJobWorker worker, String workerId, int batchSize, Duration lease,
+                              MerchantRouting merchantRouting, PaymentGatewayPort gateway, DurableJobPort jobs,
+                              boolean statementImportEnabled, TimeProvider time, MerchantStatementCalendar calendar) {
         this.worker = Objects.requireNonNull(worker, "worker");
         if (workerId == null || workerId.isBlank()) {
             throw new IllegalArgumentException("资金任务 workerId 不能为空：多副本租约互斥依赖它");
@@ -92,8 +104,9 @@ public final class MoneyJobDispatcher {
         this.gateway = gateway;
         this.jobs = jobs;
         this.statementImportEnabled = statementImportEnabled;
-        Objects.requireNonNull(time, "time");
-        boolean seedingActive = statementImportSeedingActive();
+        this.time = Objects.requireNonNull(time, "time");
+        this.calendar = calendar;
+        boolean seedingActive = calendar == null && statementImportSeedingActive();
         if (seedingActive) {
             log.info("账单导入排产已启用：每日本地日切后为 {} 个登记商户排昨日账单导入任务",
                     merchantRouting.byTenant().size());
@@ -136,7 +149,11 @@ public final class MoneyJobDispatcher {
         // 排产失败不得拖停资金任务 drain：旧实现 seed 在 try 之外，一次排产异常会跳过整轮 drain。
         // 这里再兜一层：Seeder 内部已逐商户 catch，外层只防"路由结构/时钟等非预期异常"。
         try {
-            statementImports.seedIfDue();
+            if (calendar == null) {
+                statementImports.seedIfDue();
+            } else {
+                seedMerchantCalendar();
+            }
         } catch (RuntimeException ex) {
             log.error("账单导入排产批次异常：本轮跳过排产，资金任务照常执行（下一轮补排）", ex);
         }
@@ -152,6 +169,31 @@ public final class MoneyJobDispatcher {
                         workerId, kind, ex);
             }
         }
+    }
+
+    private void seedMerchantCalendar() {
+        Instant now = time.now();
+        if (now.isBefore(nextCalendarScan)) return;
+        nextCalendarScan = now.plusSeconds(30);
+        merchantRouting.byTenant().forEach((tenant, routes) -> routes.forEach((channel, merchantId) -> {
+            if (!calendar.importAvailable(channel)) return;
+            var merchant = new MerchantStatementCalendar.Merchant(tenant, channel, merchantId);
+            try {
+                var policy = calendar.policy(merchant);
+                var dates = policy.dueDates(now);
+                var scheduled = calendar.jobs(merchant, dates);
+                for (LocalDate date : dates) {
+                    String key = merchant.jobKey(date);
+                    if (scheduled.containsKey(key)) continue;
+                    String params = StatementJobParams.forImport(channel, merchantId, date, policy.zone(),
+                            policy.retryMinutes()).encode();
+                    jobs.schedule(DurableJobPort.DurableJob.parameterized(PublicId.random(),
+                            Kind.IMPORT_CHANNEL_STATEMENT, key, tenant, params, now, null));
+                }
+            } catch (RuntimeException failure) {
+                log.error("账单排产失败 tenant={} channel={}", tenant, channel, failure);
+            }
+        }));
     }
 
     /**

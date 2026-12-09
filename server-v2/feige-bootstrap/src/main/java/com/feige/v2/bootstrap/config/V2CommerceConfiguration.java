@@ -550,10 +550,11 @@ public class V2CommerceConfiguration {
     @Bean
     com.feige.v2.bootstrap.notification.SecondhandCampaignReminderService secondhandCampaignReminderService(
             DSLContext dsl, SecondhandGlobalSettingRepository settings, NotificationPort notifications,
-            IdempotentCommandRepository commands, UnitOfWork unitOfWork, TimeProvider time) {
+            IdempotentCommandRepository commands, UnitOfWork unitOfWork, TimeProvider time,
+            com.feige.v2.commerce.application.SecondhandCampusService campuses) {
         return new com.feige.v2.bootstrap.notification.SecondhandCampaignReminderService(
                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampaignReminderRepository(dsl, unitOfWork),
-                settings, notifications, commands, unitOfWork, time);
+                settings, notifications, commands, unitOfWork, time, campuses);
     }
 
     @Bean
@@ -1164,11 +1165,13 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.SecondhandOfferRepository offers,
             com.feige.v2.commerce.application.SecondhandMeetingService meetings,
             com.feige.v2.commerce.application.SecondhandCampaignSubsidyService campaignSubsidies,
+            com.feige.v2.commerce.application.SecondhandCampusService campuses,
             V2Secrets secrets) {
         TradeApplicationService trades = services.trades();
         trades.setCheckoutQuoteSigner(
                 new com.feige.v2.commerce.application.SecondhandCheckoutQuoteSigner(secrets.jwtRefreshKey()));
         trades.setCampaignSubsidies(campaignSubsidies);
+        trades.setCampaignCampuses(campuses);
         trades.setSecondhandOffers(offers);
         trades.setOrderTerms(orderTerms);
         trades.setSellerTerms(sellerTerms);
@@ -1364,6 +1367,12 @@ public class V2CommerceConfiguration {
     }
 
     @Bean
+    com.feige.v2.commerce.application.SecondhandCampusService secondhandCampusService(org.jooq.DSLContext dsl) {
+        return new com.feige.v2.commerce.application.SecondhandCampusService(
+                new com.feige.v2.infrastructure.db.commerce.JooqSecondhandCampusRepository(dsl));
+    }
+
+    @Bean
     SecondhandListingApplicationService secondhandListingApplicationService(
             CommerceConfiguration.CommerceServices services,
             com.feige.v2.platform.operation.ForumSettingsService forumSettings,
@@ -1372,8 +1381,10 @@ public class V2CommerceConfiguration {
             com.feige.v2.contracts.access.ActionDecisionPort actionDecisions,
             com.feige.v2.commerce.port.SecondhandOfferRepository offers,
             com.feige.v2.kernel.pagination.CursorCodec cursors,
-            com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms) {
+            com.feige.v2.commerce.port.SecondhandSellerTermsPort sellerTerms,
+            com.feige.v2.commerce.application.SecondhandCampusService campuses) {
         SecondhandListingApplicationService listings = services.listings();
+        listings.setCampuses(campuses);
         listings.setSellerTerms(sellerTerms);
         listings.setHomeCursor(cursors);
         listings.setSecondhandOffers(offers);
@@ -1450,8 +1461,9 @@ public class V2CommerceConfiguration {
     /** 二手全局设置用例：管理端读写的唯一入口（web 层不依赖 *Repository 端口）。 */
     @Bean
     com.feige.v2.commerce.application.SecondhandSettingsApplicationService secondhandSettingsApplicationService(
-            SecondhandGlobalSettingRepository settingsStore) {
-        return new com.feige.v2.commerce.application.SecondhandSettingsApplicationService(settingsStore);
+            SecondhandGlobalSettingRepository settingsStore,
+            com.feige.v2.commerce.application.SecondhandCampusService campuses) {
+        return new com.feige.v2.commerce.application.SecondhandSettingsApplicationService(settingsStore, campuses);
     }
 
     @Bean

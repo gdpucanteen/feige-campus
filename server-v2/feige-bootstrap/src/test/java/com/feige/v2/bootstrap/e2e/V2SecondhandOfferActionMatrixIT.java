@@ -126,6 +126,47 @@ class V2SecondhandOfferActionMatrixIT extends V2EndToEndFixture {
                 unverifiedOfferBeforeAccept.version() + 1));
     }
 
+    @Test
+    void editedListingRequiresFreshOfferFromBuyer() {
+        changeAccessPolicy(policyAdmin, SCHOOL, "OFF", "offer disclosure test", policyCodes);
+        setActions(Map.of(BusinessAction.SECONDHAND_LISTING_PUBLISH, new Columns("ALLOW", "ALLOW"),
+                BusinessAction.SECONDHAND_LISTING_EDIT, new Columns("ALLOW", "ALLOW"),
+                BusinessAction.SECONDHAND_ORDER_PLACE, new Columns("ALLOW", "ALLOW"),
+                BusinessAction.SECONDHAND_OFFER_CREATE, new Columns("ALLOW", "ALLOW"),
+                BusinessAction.SECONDHAND_OFFER_ACCEPT, new Columns("ALLOW", "ALLOW")));
+        Session seller = registerAndLogin(SCHOOL);
+        Session buyer = registerAndLogin(SCHOOL);
+        String listing = publish(seller, "offer disclosure");
+        String path = "/api/v2/secondhand/listings/" + listing;
+        long firstVersion = buyer.get(path).body().required("version").asLong();
+        var oldClient = buyer.post(path + "/offers", body().put("amountMinor", 900));
+        assertThat(oldClient.status()).isEqualTo(426);
+        assertThat(oldClient.code()).isEqualTo("CLIENT_UPGRADE_REQUIRED");
+        String prior = offerId(makeOffer(buyer, listing, "reviewed-first"));
+        var edit = send("PATCH", path, seller.accessToken, newKey("change-condition"),
+                body().put("description", "新披露：内页存在铅笔批注"), CLIENT_VERSION);
+        assertThat(edit.status()).as("edit listing: %s", edit.body()).isEqualTo(200);
+        assertThat(accept(seller, prior).status()).isEqualTo(409);
+        assertThat(buyer.post(path + "/offers", body().put("amountMinor", 900)
+                .put("listingVersion", firstVersion)).status()).isEqualTo(409);
+        String renewed = offerId(makeOffer(buyer, listing, "reviewed-new"));
+        assertThat(accept(seller, renewed).status()).isEqualTo(200);
+        var updated = send("PATCH", path, seller.accessToken, newKey("after-accept"),
+                body().put("description", "加披露：封面有折痕"), CLIENT_VERSION);
+        assertThat(updated.status()).isEqualTo(200);
+        long versionNow = buyer.get(path).body().required("version").asLong();
+        String ordersPath = "/api/v2/secondhand/orders";
+        var quote = buyer.get(ordersPath + "/quote?listingId=" + listing + "&offerId=" + renewed);
+        assertThat(quote.body().path("code").asText()).as("quote %s", quote.body()).isEqualTo("OPTIMISTIC_LOCK_CONFLICT");
+        assertThat(quote.status()).isEqualTo(409);
+        var place = buyer.post(ordersPath, body().put("listingId", listing).put("listingVersion", versionNow)
+                .put("offerId", renewed).put("amountMinor", 900).put("currency", "CNY"));
+        assertThat(place.body().path("code").asText()).as("place %s", place.body()).isEqualTo("OPTIMISTIC_LOCK_CONFLICT");
+        assertThat(place.status()).isEqualTo(409);
+        assertThat(offerState(renewed).state()).isEqualTo("ACCEPTED");
+
+    }
+
     private String publish(Session seller, String title) {
         Response response = seller.post("/api/v2/secondhand/listings", body().put("title", title)
                 .put("description", "Task 11l secondhand offer matrix")
@@ -136,7 +177,9 @@ class V2SecondhandOfferActionMatrixIT extends V2EndToEndFixture {
 
     private Response makeOffer(Session buyer, String listingId, String marker) {
         return buyer.post("/api/v2/secondhand/listings/" + listingId + "/offers",
-                body().put("amountMinor", 900).put("currency", "CNY").put("message", "Task 11l " + marker));
+                body().put("amountMinor", 900).put("currency", "CNY").put("message", "Task 11l " + marker)
+                        .put("listingVersion", buyer.get("/api/v2/secondhand/listings/" + listingId)
+                                .body().required("version").asLong()));
     }
 
     private Response accept(Session seller, String offerId) {

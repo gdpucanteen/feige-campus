@@ -36,6 +36,9 @@ vi.mock('../../api/admin', () => ({
 }))
 
 const mockAdminApi = vi.mocked(await import('../../api/admin'), true)
+vi.mock('../../api/secondhandCampuses', () => ({
+  getSecondhandCampuses: vi.fn(async () => ({ version: 0, campuses: [] })),
+}))
 vi.mock('../../api/secondhandCampaigns', () => ({ previewSecondhandCampaigns: vi.fn(), listCampaignListingCandidates: vi.fn() }))
 const mockCampaignApi = vi.mocked(await import('../../api/secondhandCampaigns'), true)
 
@@ -61,6 +64,8 @@ const settingsView = {
   operational: {
     restockNoticeEnabled: true,
     priceDropNoticeEnabled: true,
+    supportResponseHours: 24,
+    supportResolutionHours: 168,
     exclusiveOffersEnabled: false,
     searchAliases: { enabled: false, rules: [] },
     homeDisplay: { featuredCount: 0, sellerWindow: 20, sellerCap: 0, fillFeatured: false },
@@ -138,9 +143,14 @@ it('按学校版本保存面交核验开关与适用品类', async () => {
 })
 
 it('校园专题按运营调整后的精选顺序预览并随学校设置保存', async () => {
+  const campusId = '0197a000-0000-7000-8000-000000000020'
+  const campusApi = vi.mocked(await import('../../api/secondhandCampuses'))
+  campusApi.getSecondhandCampuses.mockResolvedValueOnce({
+    version: 1, campuses: [{ id: campusId, name: '东校区', enabled: true }],
+  })
   const campaigns = [{ key: 'dorm-sale', title: '毕业搬宿舍', position: 'MARKET_HOME', enabled: true,
     startsAt: '2026-12-05T12:00:00Z', endsAt: '2026-12-05T23:00:00Z',
-    categoryCodes: ['BOOKS'], itemKind: 'ALL',
+    categoryCodes: ['BOOKS'], itemKind: 'ALL', campusId,
     listingIds: ['0197a000-0000-7000-8000-000000000001', '0197a000-0000-7000-8000-000000000002'],
     subsidy: { currency: 'CNY', enabled: true, totalBudgetMinor: 50000, discountType: 'FIXED', discountValue: 300,
       perOrderCapMinor: 300, perBuyerCapMinor: 1000 },
@@ -167,7 +177,7 @@ it('校园专题按运营调整后的精选顺序预览并随学校设置保存'
 
   const listingIds = [...campaigns[0].listingIds].reverse()
   expect(mockCampaignApi.previewSecondhandCampaigns).toHaveBeenCalledWith({ at: expect.any(String),
-    campaigns: [expect.objectContaining({ listingIds })] })
+    campaigns: [expect.objectContaining({ listingIds, campusId })] })
   expect(settings.text()).toContain('课本第二版')
   expect(settings.findAll('[data-test="campaign-excluded"]')).toHaveLength(1)
 
@@ -177,7 +187,7 @@ it('校园专题按运营调整后的精选顺序预览并随学校设置保存'
     nextCursor: null, hasMore: false } as never)
   await settings.get('[data-test="open-campaign-picker"]').trigger('click')
   await flushPromises()
-  expect(mockCampaignApi.listCampaignListingCandidates).toHaveBeenCalledWith({ cursor: undefined, keyword: undefined, limit: 20 })
+  expect(mockCampaignApi.listCampaignListingCandidates).toHaveBeenCalledWith({ cursor: undefined, keyword: undefined, campusId, limit: 20 })
   expect(settings.findAll('[data-test="add-campaign-listing"]')).toHaveLength(1)
   await settings.get('[data-test="add-campaign-listing"]').trigger('click')
   listingIds.push(inStock.id)
@@ -187,7 +197,7 @@ it('校园专题按运营调整后的精选顺序预览并随学校设置保存'
     campaigns: [{ ...campaigns[0], listingIds }] } as never)
   await wrapper.vm.save()
   expect(mockAdminApi.updateSecondhandGlobalSettings).toHaveBeenCalledWith(expect.objectContaining({
-    expectedVersion: 2, campaigns: [expect.objectContaining({ listingIds,
+    expectedVersion: 2, campaigns: [expect.objectContaining({ listingIds, campusId,
       subsidy: expect.objectContaining({ enabled: true, totalBudgetMinor: 50000, discountValue: 300 }),
     })],
   }))
@@ -283,6 +293,27 @@ it('校级降价提醒总开关保存、回显并覆盖旧请求缺失值', asyn
     expectedVersion: 2, operational: expect.objectContaining({ priceDropNoticeEnabled: false }),
   }))
   expect(wrapper.vm.form.operational.priceDropNoticeEnabled).toBe(false)
+  wrapper.unmount()
+})
+
+it('校级可选提醒默认即时触达，保存跨午夜窗口后回显', async () => {
+  const wrapper = await mountPage()
+  expect(wrapper.vm.form.operational.marketingQuietHours).toEqual({
+    enabled: false, startsAt: '22:00', endsAt: '08:00',
+  })
+  const marketingQuietHours = { enabled: true, startsAt: '23:30', endsAt: '07:00' }
+  wrapper.vm.form.operational.marketingQuietHours = marketingQuietHours
+  wrapper.vm.reason = '配置学校营销通知时段'
+  const { ElMessageBox } = await import('element-plus')
+  vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce(true)
+  mockAdminApi.updateSecondhandGlobalSettings.mockResolvedValueOnce({
+    ...settingsView, version: 3, operational: { ...settingsView.operational, marketingQuietHours },
+  } as never)
+  await wrapper.vm.save()
+  expect(mockAdminApi.updateSecondhandGlobalSettings).toHaveBeenCalledWith(expect.objectContaining({
+    expectedVersion: 2, operational: expect.objectContaining({ marketingQuietHours }),
+  }))
+  expect(wrapper.vm.form.operational.marketingQuietHours).toEqual(marketingQuietHours)
   wrapper.unmount()
 })
 
@@ -711,7 +742,10 @@ describe('二手闲置全局设置（V2）', () => {
     expect(mockAdminApi.updateSecondhandGlobalSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         expectedVersion: 2,
-        moderation: settingsView.moderation,
+        moderation: { ...settingsView.moderation, photoReview: {
+          ...settingsView.moderation.photoReview,
+          defaults: { ...settingsView.moderation.photoReview.defaults, minimumMatches: 1, bundleExclusionPhrases: [] },
+        } },
         expiryHandling: { overQuotaStrategy: 'KEEP_ALL', keepRecentN: 0 },
         feePolicy: settingsView.feePolicy,
         notificationTemplates: [],
@@ -728,14 +762,16 @@ describe('二手闲置全局设置（V2）', () => {
     const { ElMessageBox } = await import('element-plus')
     const wrapper = await mountPage()
     expect(wrapper.find('[data-test="photo-review-settings"]').exists()).toBe(true)
-    wrapper.vm.form.photoReview.defaults = { enabled: false, windowHours: 12, sampleLimit: 40 }
+    const defaults = { enabled: false, windowHours: 12, sampleLimit: 40, minimumMatches: 2, bundleExclusionPhrases: ['自用合售'] }
+    const books = { enabled: true, windowHours: 48, sampleLimit: 50, minimumMatches: 3, bundleExclusionPhrases: ['教材套装'] }
+    wrapper.vm.form.photoReview.defaults = defaults
     wrapper.vm.addPhotoReviewCategory('BOOKS')
     wrapper.vm.addPhotoReviewCategory('BOOKS')
     expect(wrapper.vm.form.photoReview.categoryOverrides).toHaveLength(1)
-    wrapper.vm.form.photoReview.categoryOverrides[0]!.rule = { enabled: true, windowHours: 48, sampleLimit: 50 }
+    wrapper.vm.form.photoReview.categoryOverrides[0]!.rule = books
     const photoReview = {
-      defaults: { enabled: false, windowHours: 12, sampleLimit: 40 },
-      categoryOverrides: [{ categoryCode: 'BOOKS', rule: { enabled: true, windowHours: 48, sampleLimit: 50 } }],
+      defaults,
+      categoryOverrides: [{ categoryCode: 'BOOKS', rule: books }],
     }
     wrapper.vm.reason = '调整同图组复核规则'
     vi.mocked(ElMessageBox.confirm).mockResolvedValue(true)
@@ -1037,7 +1073,13 @@ describe('二手闲置全局设置（V2）', () => {
   it('运营规则随全局设置原样读写，允许 SLA 与最高价留空', async () => {
     const { ElMessageBox } = await import('element-plus')
     const wrapper = await mountPage()
-    expect(wrapper.vm.form.operational).toEqual(settingsView.operational)
+    const expectedOperational = {
+      ...settingsView.operational, marketingQuietHours: { enabled: false, startsAt: '22:00', endsAt: '08:00' },
+    }
+    expect(wrapper.vm.form.operational).toEqual(expectedOperational)
+    expect(wrapper.vm.form.operational.supportResponseHours).toBe(24)
+    expect(wrapper.vm.form.operational.supportResolutionHours).toBe(168)
+    wrapper.vm.form.operational.supportResolutionHours = 96
     wrapper.vm.form.operational.wantControls = {
       enabled: true, unlimited: false, dailyLimit: 3, cooldownSeconds: 60,
     }
@@ -1049,9 +1091,10 @@ describe('二手闲置全局设置（V2）', () => {
     await wrapper.vm.save()
     expect(mockAdminApi.updateSecondhandGlobalSettings).toHaveBeenCalledWith(expect.objectContaining({
       operational: {
-        ...settingsView.operational,
+        ...expectedOperational,
         wantControls: { enabled: true, unlimited: false, dailyLimit: 3, cooldownSeconds: 60 },
         reviewSla: { reviewSlaHours: 24 },
+        supportResolutionHours: 96,
         publishBounds: { ...settingsView.operational.publishBounds, priceMaxAmountMinor: 5000 },
       },
     }))

@@ -1,0 +1,24 @@
+二手商品审核理由卖家回显 · V2 验证记录
+UTC 20261206T113258Z | HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6 | 无数据库迁移
+
+【功能边界】
+审核记录为追加式事实。GET 本校 REMOVED 且 takedownAt 非空、或 REJECTED 商品的详情，仅当当前认证账号等于 sellerId 时返回 latest 审核决策 reason，并且 latest 决策须为 REJECT 或 TAKEDOWN。状态、卖家和审核记录全部从服务端租户范围读取。列表、商品创建/修改、其它账号、管理员和其他学校响应不回显；审核理由不存在时 JSON 不发送该字段。此项为解释与申诉前置，不创建独立申诉/解封工作流。
+
+【TDD】
+单元测试以商品已驳回 + 已有审核记录核对：商品本人可读理由，管理员和同校其他学生无数据，跨校身份被租户守卫拒绝。实现前控制器响应断言因 moderationReason 不存在而失败，接线后卖家可见、普通访客无该字段。
+应用服务单测：moderationReasonIsOnlyAvailableToTheListingOwner 通过。HTTP MVC：rejectedListingReasonIsIncludedOnlyForItsSeller 通过。
+Docker 命令：mvn -B -ntp -Pintegration -Dtest=V2SecondhandPhotoReviewIT,V2MigrationRehearsalIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+独立数据库 11/11、0 failures/errors/skips，其中真实拒绝状态与审核理由写入后，作者正常商品详情读取仅回显本人的审核理由。权限审查 IT 仍验证带媒体审核角色的其他管理员读取原详情不取得他人 moderationReason。迁移空库安装、回滚及重装通过。Testcontainers MySQL 8.4.11、Redis 7.4。
+
+【候选后端】
+隔离候选 clean test：mvn -B -ntp clean test；Surefire 门禁 --min-tests=1500 --max-skipped=0；11 模块、667 份报告、5,159 项，0 failure/error/skip。
+隔离候选 Maven CI：mvn -B -ntp -Pci verify -DskipTests；12 项 BUILD SUCCESS，10 个代码模块 SpotBugs 零 BugInstance、零 Error。
+
+【客户端】
+小程序以卖家本人状态卡显示处理说明。前端测试 7/7 workspace 成功，新增页面专项由 mini-program 全量测试覆盖。pnpm --dir apps/mini-program exec eslint src/v2/pages-trade/secondhand-order/index.vue src/v2/pages-trade/secondhand-order/index.spec.ts --max-warnings=0 通过。pnpm exec turbo run type-check --force 9/9。小程序主包 2,072,161 bytes，分包合计 1,582,660 bytes，主包/分包预算检查通过。PC 编辑器 gzip 365.6 KB/500 KB。
+
+【契约与仓库门禁】
+pnpm api:generate；pnpm --filter @feige/api-contract test（23 files / 300 tests）；node scripts/v2/check-contract-sync.mjs（606 操作/500 路径）；V2-only、schema catalog、V/U migrations V1..V268、设置消费者、四语 2,925 key、docs index、git diff --check 均通过。
+
+【未覆盖范围】
+未实现独立驳回申诉单、卖家补充材料后复核、误处置恢复操作、低价诱导专门线索和目标学校/微信真机验收。REJECTED 仍为终态，违规下架商品仍不能直接重新上架。生产维持 no-go。真实支付闭环继续依负责人要求延期。

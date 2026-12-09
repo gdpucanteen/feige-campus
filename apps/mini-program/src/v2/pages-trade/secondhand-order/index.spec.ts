@@ -38,6 +38,7 @@ const { taro, trade, content, identity, media, money } = vi.hoisted(() => ({
       secondhandOrders: '/api/v2/secondhand/orders',
     },
     listListings: vi.fn(),
+    listSecondhandCampuses: vi.fn().mockResolvedValue({ version: 0, campuses: [] }),
     listMyListings: vi.fn(),
     confirmSecondhandListingOnSale: vi.fn(),
     markSecondhandListingSoldOffline: vi.fn(),
@@ -709,6 +710,9 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
     expect(wrapper.text()).toContain('等待卖家与买家完成校内交接')
     expect(wrapper.text()).toContain('确认发货')
     expect(wrapper.text()).not.toContain('叫跑腿送货')
+    expect(wrapper.findAll('.v2-sh-order__option').map(option => option.text())).toEqual([
+      '校内自取', '当面交付',
+    ])
 
     await vm.switchTab('BUYER')
     await flushPromises()
@@ -1383,6 +1387,24 @@ describe('v2 二手交易页 · 下单视图（?listingId=/?id= 直达）', () =
 })
 
 describe('v2 二手交易页 · 列表浏览', () => {
+  it('按校区筛选后从第一页请求，并在翻页时携带同一校区', async () => {
+    const campusId = '0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001'
+    trade.listSecondhandCampuses.mockResolvedValueOnce({ version: 1,
+      campuses: [{ id: campusId, name: '东校区', enabled: true }] })
+    trade.listListings.mockResolvedValueOnce(page([listing()], { nextCursor: 'school-cursor', hasMore: true }))
+      .mockResolvedValueOnce(page([listing()], { nextCursor: 'campus-cursor', hasMore: true }))
+    const wrapper = await mountPage()
+    await wrapper.get(`[data-test="market-campus-${campusId}"]`).trigger('tap')
+    await flushPromises()
+    expect(trade.listListings).toHaveBeenLastCalledWith(expect.objectContaining({ campusId, sort: 'LATEST' }))
+    expect(trade.listListings.mock.lastCall?.[0]).not.toHaveProperty('cursor')
+    expect(trade.listListings.mock.lastCall?.[0]).not.toHaveProperty('home')
+    const vm = wrapper.vm as unknown as { loadMoreListings: () => Promise<void> }
+    await vm.loadMoreListings()
+    expect(trade.listListings).toHaveBeenLastCalledWith(expect.objectContaining({ campusId, cursor: 'campus-cursor' }))
+    wrapper.unmount()
+  })
+
   it('默认推荐页显示精选标记，切到最新排序后不请求推荐布局', async () => {
     trade.listListings.mockResolvedValue(page([listing({ homePlacement: 'FEATURED' })]))
     const wrapper = await mountPage()
@@ -1914,6 +1936,10 @@ describe('v2 二手交易页 · 待支付去支付', () => {
     expect(vm.feedback).toContain('该租户未登记支付商户号')
     expect(vm.paymentOrder).toBeNull()
     expect(vm.visibleOrders[0]?.state).toBe('AWAITING_PAYMENT')
+    await wrapper.get('[data-test="payment-failure-support"]').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/feedback/index?sourceType=SECONDHAND_ORDER&sourceId=so-pay2&category=PAYMENT&__lc=native',
+    })
     wrapper.unmount()
   })
 
@@ -3554,6 +3580,10 @@ describe('v2 二手交易页 · 守卫与错误码分支', () => {
     await vm.handleRefund(order)
     await flushPromises()
     expect(vm.feedback).toBe('退款已办结，不能重复申请')
+    await wrapper.get('[data-test="refund-failure-support"]').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({
+      url: '/v2/pages/feedback/index?sourceType=SECONDHAND_ORDER&sourceId=so-1&category=PAYMENT&__lc=native',
+    })
 
     const shipForm = vm.shipFormOf('so-1')
     shipForm.mode = 'EXPRESS'
@@ -4454,9 +4484,36 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
     wrapper.unmount()
   })
 
+  it('旧版本议价失效，买家核对当前商品后可重新发起', async () => {
+    const fresh = listing({ version: 2, description: '新增封面折痕' })
+    trade.getListing.mockResolvedValue(fresh)
+    trade.listMySecondhandOffers.mockResolvedValue(page([{
+      id: 'of-old', listingId: 'ls-1', listingVersion: 1, amountMinor: 20000, state: 'ACCEPTED',
+    }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openListing: (item: Record<string, unknown>) => Promise<void>
+      acceptedOffer: unknown
+      offerAmountYuan: string
+      openOfferSheet: () => void
+      submitOffer: () => Promise<void>
+    }
+    await vm.openListing(fresh)
+    await flushPromises()
+    expect(vm.acceptedOffer).toBeNull()
+    vm.openOfferSheet()
+    vm.offerAmountYuan = '195'
+    trade.createSecondhandOffer.mockResolvedValue({ id: 'of-new', listingId: 'ls-1', listingVersion: 2, state: 'PENDING' })
+    await vm.submitOffer()
+    expect(trade.createSecondhandOffer).toHaveBeenCalledWith('ls-1', {
+      listingVersion: 2, amountMinor: 19500, currency: 'CNY',
+    })
+    wrapper.unmount()
+  })
+
   it('议价：按当前商品查询有效报价并按接受后的金额下单', async () => {
     const offer = {
-      id: 'of-1', listingId: 'ls-1', buyerId: 'u-me', sellerId: 's-1', amountMinor: 20000,
+      id: 'of-1', listingId: 'ls-1', listingVersion: 1, buyerId: 'u-me', sellerId: 's-1', amountMinor: 20000,
       currency: 'CNY', message: '便宜点', state: 'ACCEPTED',
       createdAt: '2026-10-31T02:00:00Z', expiresAt: '2026-10-31T06:00:00Z',
     }
@@ -4467,7 +4524,7 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
           ...offer, id: `another-offer-${index}`, listingId: `another-listing-${index}`,
         })), { nextCursor: 'more', hasMore: true }),
     )
-    trade.getListing.mockResolvedValue(listing())
+    trade.getListing.mockResolvedValue(listing({ version: 1 }))
     trade.getSecondhandCheckoutQuote.mockResolvedValue(checkoutQuote(20000))
     trade.createSecondhandOrder.mockResolvedValue(shOrder({ id: 'so-offer', state: 'AWAITING_PAYMENT' }))
     const wrapper = await mountPage()
@@ -4476,7 +4533,7 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
       handleCreateOrder: () => Promise<void>
       myOffer: Record<string, unknown> | null
     }
-    await vm.openListing(listing())
+    await vm.openListing(listing({ version: 1 }))
     await flushPromises()
     expect(trade.listMySecondhandOffers).toHaveBeenCalledWith({ listingId: 'ls-1', limit: 1 })
     expect(vm.myOffer?.id).toBe('of-1')
@@ -4490,11 +4547,11 @@ describe('v2 二手交易页 · 剩余覆盖率补测（模板事件面 / catch 
 
   it('接受报价在途闸：首请求未返回前重复触发只调一次，返回后释放 busyId', async () => {
     const offer = {
-      id: 'of-r1', listingId: 'ls-1', buyerId: 'b-1', sellerId: 'me-1', amountMinor: 18000,
+      id: 'of-r1', listingId: 'ls-1', listingVersion: 1, buyerId: 'b-1', sellerId: 'me-1', amountMinor: 18000,
       currency: 'CNY', message: '', state: 'PENDING',
       createdAt: '2026-10-31T02:00:00Z', expiresAt: '2026-10-31T06:00:00Z',
     }
-    const ownListing = listing({ seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' } })
+    const ownListing = listing({ version: 1, seller: { authorId: 'me-1', handle: '我', verification: 'VERIFIED' } })
     trade.listReceivedSecondhandOffers.mockResolvedValue({ items: [offer], nextCursor: null, hasMore: false })
     trade.getListing.mockResolvedValue(ownListing)
     let resolveAccept: (value: unknown) => void = () => undefined

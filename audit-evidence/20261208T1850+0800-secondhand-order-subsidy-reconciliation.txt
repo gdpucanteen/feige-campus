@@ -1,0 +1,11 @@
+2026-12-08 Asia/Shanghai — 二手订单补贴核对本地验证
+后端使用隔离源码副本和真实 MySQL Testcontainers。
+mvn -B -ntp -pl feige-web -am -Dtest=V2AdminOrderControllerTest -Dsurefire.failIfNoSpecifiedTests=false test
+mvn -B -ntp -pl feige-bootstrap -am -Pintegration -Dtest=SecondhandCampaignSubsidyRevenueRestorationLedgerIT -Dsurefire.failIfNoSpecifiedTests=false -Dv2.coverage.module.skip=true test
+定向集成执行跳过全模块覆盖率判据。
+Tests run: 31, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 7.289 s -- in com.feige.v2.web.rest.admin.V2AdminOrderControllerTest
+Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 71.94 s -- in com.feige.v2.bootstrap.commerce.SecondhandCampaignSubsidyRevenueRestorationLedgerIT
+两次 Maven 运行均 BUILD SUCCESS。
+订单页红测在缺少专题编码展示时失败。接线后全文件 57/57 通过。
+API 契约 23 个测试文件，303/303 通过。Admin 和契约 type-check、订单页面与测试 ESLint、check-i18n-keys、check-contract-sync 通过。
+业务断言覆盖预占净耗为零、跨校不可见、缺席订单、卖家累计实付、结算后退款、收入不足待拨、追加收入恢复及重复处理。

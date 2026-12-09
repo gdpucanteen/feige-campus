@@ -20,6 +20,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.commerce.application.SecondhandCampusService;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -59,12 +60,14 @@ class V2AdminReadControllerTest {
 
     private AdminQueryService adminQueries;
     private AdminAuditService adminAudit;
+    private SecondhandCampusService campuses;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         adminQueries = mock(AdminQueryService.class);
         adminAudit = mock(AdminAuditService.class);
+        campuses = mock(SecondhandCampusService.class);
         // V69 统计总览新增的两个聚合入口：默认按"空窗"打桩，单个用例可覆写
         lenient().when(adminQueries.queuesWithinTenant(any(), any()))
                 .thenReturn(new AdminReadGateway.QueuesOverview(0, 0, 0, 0, 0, 0, 0, 0, 0));
@@ -77,7 +80,7 @@ class V2AdminReadControllerTest {
         lenient().when(adminQueries.opsSnapshotWithinTenant(any(), any()))
                 .thenReturn(new AdminReadGateway.OpsSnapshot(0, null, 0, 0));
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminReadController(adminQueries, adminAudit, authors()),
+                new V2AdminReadController(adminQueries, adminAudit, authors(), campuses),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -474,6 +477,38 @@ class V2AdminReadControllerTest {
 
     @Test
     @DisplayName("GET /stats/overview 走具名指标入口：\"overview\" 不是 subjectType，按表数行永远拿不到七个指标")
+    void secondhandCampusOnlyFiltersTheRequestedSecondhandBlocks() throws Exception {
+        var from = java.time.Instant.parse("2026-10-08T00:00:00Z");
+        var cutoff = java.time.Instant.parse("2026-10-10T00:00:00Z");
+        PublicId campus = PublicId.random();
+        PublicId foreignCampus = PublicId.random();
+        org.mockito.Mockito.doThrow(com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND.of("校区未在当前学校登记"))
+                .when(campuses).requireKnown(V2AdminEndpointHarness.TENANT_A, foreignCampus);
+        var filter = new AdminReadGateway.SecondhandEfficiencyFilter(null, null, campus);
+        when(adminQueries.secondhandEfficiencyWithinTenant(any(), eq(from), eq(cutoff), eq(filter)))
+                .thenReturn(new AdminReadGateway.SecondhandEfficiency(8, 0, 0, 0, null, 0));
+        when(adminQueries.secondhandCompletionGroupsWithinTenant(any(), eq(from), eq(cutoff), eq(campus)))
+                .thenReturn(List.of());
+
+        String path = "/api/v2/admin/stats/overview?from=" + from + "&to=" + cutoff;
+        mvc.perform(get(path + "&campusId=" + campus.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path + "&includeSecondhandCompletions=true&campusId=invalid")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path + "&includeSecondhandCompletions=true&schoolId=" + V2AdminEndpointHarness.TENANT_B
+                        + "&campusId=" + foreignCampus.value()).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(path + "&includeSecondhandEfficiency=true&includeSecondhandCompletions=true&campusId="
+                        + campus.value()).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secondhandEfficiency.campusId").value(campus.value()))
+                .andExpect(jsonPath("$.secondhandEfficiency.matureListingCount").value(8))
+                .andExpect(jsonPath("$.secondhandCompletions.campusId").value(campus.value()));
+    }
+
+    @Test
     void statsOverviewUsesNamedMetrics() throws Exception {
         when(adminQueries.overviewWithinTenant(any(), any(), any())).thenReturn(List.of());
 
@@ -985,7 +1020,7 @@ class V2AdminReadControllerTest {
                     com.feige.v2.kernel.id.PublicId right) { return false; }
         };
         MockMvc withAuthor = V2AdminEndpointHarness.mvc(
-                new V2AdminReadController(adminQueries, adminAudit, resolvers), V2AdminEndpointHarness.tenants());
+                new V2AdminReadController(adminQueries, adminAudit, resolvers, campuses), V2AdminEndpointHarness.tenants());
         when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(contentRowWithAuthor(authorId.value())), null, false));
 

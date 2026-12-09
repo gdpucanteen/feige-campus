@@ -229,8 +229,14 @@ public final class MoneyDurableJobWorker {
 
     /** 拉取并落库渠道账单，并为涉事订单排逐单对账任务。 */
     private Decision importChannelStatement(DurableJob job) {
-        statements.importFromJob(job.tenantId(), job.params(), job.traceId());
-        return new Finished();
+        int retryMinutes = StatementApplicationService.StatementJobParams.decode(job.params()).retryMinutes();
+        try {
+            statements.importFromJob(job.tenantId(), job.params(), job.traceId());
+            return new Finished();
+        } catch (V2Exception failure) {
+            if (retryMinutes <= 0) throw failure;
+            return new Retry(failure.errorCode() + ": " + failure.detail(), Duration.ofMinutes(retryMinutes));
+        }
     }
 
     /** 逐单四方对账：差异在用例内开工单，本层不重复判差异。 */

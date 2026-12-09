@@ -80,7 +80,7 @@ class OperationAuditTrailTest {
             slotValue = call.getArgument(0);
             return true;
         });
-        when(feedback.findById(ticketId)).thenAnswer(call -> Optional.of(ticketValue));
+        when(feedback.findByIdInTenant(SCHOOL, ticketId)).thenAnswer(call -> Optional.of(ticketValue));
         when(feedback.update(any(FeedbackTicket.class), anyLong())).thenAnswer(call -> {
             ticketValue = call.getArgument(0);
             return true;
@@ -90,7 +90,10 @@ class OperationAuditTrailTest {
         when(access.currentPolicyVersion(anyLong())).thenReturn(1L);
         audit = new V2PlatformTestFakes.FakeAudit();
         service = new OperationApplicationService(announcements, adSlots, feedback,
-                access, audit, mock(DomainEventPublisher.class), TimeProvider.fixed(T0));
+                access, audit, mock(DomainEventPublisher.class), TimeProvider.fixed(T0),
+                com.feige.v2.kernel.tx.UnitOfWork.passthrough(),
+                mock(com.feige.v2.platform.port.NotificationFactGateway.class),
+                mock(com.feige.v2.platform.port.FeedbackFollowUpRepository.class), (school, assignee) -> false);
     }
 
     @Test

@@ -476,6 +476,27 @@ groups:
           summary: "{{ $value }} 条内容进入人工审核已超过 4 小时仍未出结论"
           description: "管理端运营概况的\"已超时\"队列逐条处置（点条目深链直达该帖）；本读数按整表跨租户聚合，租户维度走 SQL 对账，不在 label 里。"
 
+  - name: feige-v2-secondhand-feedback
+    rules:
+      - alert: V2SecondhandFeedbackResponseOverdue
+        expr: max(feige_v2_secondhand_feedback_response_overdue_count) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 条二手客服工单首次响应逾期"
+          description: "在 PC 反馈工单页筛选首次响应逾期，分派或接管后回复用户。"
+      - alert: V2SecondhandFeedbackResolutionOverdue
+        expr: max(feige_v2_secondhand_feedback_resolution_overdue_count) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $value }} 条二手客服工单结案逾期"
+          description: "在 PC 反馈工单页筛选结案逾期，复核进度并推进结案。"
+
   - name: feige-v2-commerce-anomalies
     rules:
       # 跑腿异常路径（P2-13）。本组之前跑腿专属告警 0 条：P1-4 的超时任务永久失败、

@@ -663,7 +663,8 @@ public class V2AdminOperationController {
     }
 
     public record FeedbackView(String id, String tenantId, String submitterUserId, String category, String content,
-                               String state, String outcome, Instant createdAt, String reply, Instant repliedAt) {
+                               String state, String outcome, Instant createdAt, String reply, Instant repliedAt,
+                               Instant responseDeadline, Instant resolutionDeadline) {
     }
 
     // ------------------------------------------------------------------ 导出
@@ -1135,7 +1136,7 @@ public class V2AdminOperationController {
                 t.detail(),
                 AdminStateVocabulary.requireEmitted("Feedback.state", t.state(), t.id()),
                 AdminStateVocabulary.emitOrOmit("Feedback.outcome", t.outcome()),
-                t.createdAt(), t.reply(), t.repliedAt());
+                t.createdAt(), t.reply(), t.repliedAt(), t.responseDeadline(), t.resolutionDeadline());
     }
 
     private static String mapState(String state) {

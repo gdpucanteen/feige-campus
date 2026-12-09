@@ -1,0 +1,68 @@
+校园二手 V2 PC 线下成交统计验收
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+整理时间（UTC） 2026-12-04T11:04:23.5978129Z
+未提交候选，Flyway V249。Docker Engine 29.8.0，MySQL 8.4。含输出采样，省略完整日志中重复的测试夹具及构建信息。
+工作树、全量单测快照和定向集成快照的 2697 个后端与 OpenAPI 文件 SHA-256 一致。快照排除 .env 和本地 classpath 文件。
+
+旧实现复现
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts -t '交易报表分别列出'
+旧页面缺线下统计元素，1 项失败。
+mvn -B -ntp -Pintegration '-Dtest=AdminReadModelIT#dailySeriesCountsOfflineListingsAtRegistrationWithinTheSchoolAndWindow' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+旧真库读模型返回空列表，期望两个日计数。1 项失败，无错误或跳过。
+
+后端全量单测，在隔离快照 server-v2 执行
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v249-unit-02e00ca9765d40e68dd557dbcaf9a475\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-04T11:00:23.7197439Z
+  合计：模块 11 个 / 报告 656 份 / tests=5103 failures=0 errors=0 skipped=0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T19:03:24+08:00
+
+MySQL 定向集成，在另一份隔离快照 server-v2 执行
+mvn -B -ntp -Pintegration '-Dtest=V2AdminReadControllerTest,AdminReadModelIT,V2MigrationRehearsalIT,V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-v249-report-01e07d4c642945a9a8bef2c3cdc2fc28\fresh-reports --only=feige-bootstrap --min-tests=69 --min-suffix=3 --require-suffix=IT --max-skipped=0 --since=2026-12-04T10:58:31.1283079Z
+3 份报告复制时保留原修改时间并比对 SHA-256。AdminReadModelIT 38，迁移往返 10，空库安装 21。共 69，0 failures/errors/skipped。定向参数跳过模块覆盖率，integration profile 中控制器单测未执行，控制器由上方完整单测覆盖。
+[INFO] Tests run: 38, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 44.40 s
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 140.2 s
+[INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 43.43 s
+[INFO] Tests run: 69, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T19:02:56+08:00
+
+前端与契约
+node packages/i18n/scripts/aggregate-locales.cjs
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+node scripts/v2/check-editor-budget.mjs
+pnpm -C apps/admin exec vitest run src/v2/views/operational-reports/index.spec.ts
+pnpm exec eslint --max-warnings 0 apps/admin/src/v2/views/operational-reports/index.vue apps/admin/src/v2/views/operational-reports/index.spec.ts
+node <临时目录>/feige-v249-pc-smoke.cjs
+Chromium 使用实际 PC 构建产物及 API 替身。两日线下登记合计 6，赠送完成合计 3。实际下载的 CSV 保留原付费数量和金额，补齐空白日，并排除 UTC 窗口终点。切到近 7 天发起新请求。
+@feige/mini-program:build: 主包: 2,055,350 bytes (2007.2 KiB)
+@feige/mini-program:build: v2/pages-trade: 897,356 bytes (876.3 KiB)
+@feige/mini-program:build: v2/pages/tasks: 9,920 bytes (9.7 KiB)
+@feige/mini-program:build: [check-mini-package-budget] pass (raw artifact byte budget)
+ Tasks:    9 successful, 9 total
+@feige/api-contract:test:       Tests  299 passed (299)
+ Tasks:    7 successful, 7 total
+@feige/mini-program:build: 主包: 2,055,350 bytes (2007.2 KiB)
+@feige/mini-program:build: v2/pages-trade: 897,356 bytes (876.3 KiB)
+@feige/mini-program:build: v2/pages/tasks: 9,920 bytes (9.7 KiB)
+@feige/mini-program:build: [check-mini-package-budget] pass (raw artifact byte budget)
+ Tasks:    3 successful, 3 total
+[editor-budget] 路由 JS 302.4KB + CSS 62.3KB = gzip 合计 364.8KB（预算 500KB）
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Duration  1.11s (environment 60%, tests 16%, transform 11%, setup 11%, import 1%, worker 1%)
+[check-i18n-keys] 通过：2838 个字面量 key 在 zh-CN/en-US/zh-TW/ja-JP 四种语言里全部可解析
+
+静态门禁
+node scripts/v2/assert-v2-only.mjs
+node scripts/v2/check-contract-sync.mjs
+node scripts/v2/check-v2-migrations.mjs
+node scripts/v2/check-schema-catalog.mjs
+node scripts/v2/check-i18n-keys.mjs
+node scripts/v2/check-docs-index.mjs
+通过。V/U 迁移配对至 V249，契约未登记差异 0，四语 2,838 个字面量调用可解析。
+本轮使用本地隔离测试和浏览器替身。目标环境、真实资金及完整 Docker 集成的发布判据仍未验收。

@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
+import com.feige.v2.commerce.domain.policy.SecondhandMarketingQuietHours;
 import com.feige.v2.kernel.error.V2Exception;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,22 @@ class JooqSecondhandGlobalSettingRepositoryTest {
         assertThat(decoded.moderation().reviewEnabled()).isFalse();
         assertThat(decoded.notificationTemplates().overrides()).isEmpty();
         assertThat(decoded.feePolicy()).isEqualTo(new SecondhandGlobalSettings.FeePolicy(500, 300, 2000, 1500));
+    }
+
+    @Test
+    void marketingQuietHoursSurviveJsonRoundTripAndDefaultOffOnLegacyRows() {
+        var json = JooqSecondhandGlobalSettingRepository.toJson(sample());
+        String disabled = "\"marketingQuietHours\":{\"enabled\":false,\"startsAt\":\"22:00\",\"endsAt\":\"08:00\"}";
+        assertThat(json).contains(disabled);
+        var legacy = JooqSecondhandGlobalSettingRepository.fromJson(json.replace("," + disabled, ""));
+        assertThat(legacy.operational().marketingQuietHours()).isEqualTo(SecondhandMarketingQuietHours.defaults());
+
+        var configured = JooqSecondhandGlobalSettingRepository.fromJson(json.replace(disabled,
+                "\"marketingQuietHours\":{\"enabled\":true,\"startsAt\":\"23:30\",\"endsAt\":\"06:45\"}"));
+        var reloaded = JooqSecondhandGlobalSettingRepository.fromJson(
+                JooqSecondhandGlobalSettingRepository.toJson(configured));
+        assertThat(reloaded.operational().marketingQuietHours())
+                .isEqualTo(new SecondhandMarketingQuietHours(true, "23:30", "06:45"));
     }
 
     @Test

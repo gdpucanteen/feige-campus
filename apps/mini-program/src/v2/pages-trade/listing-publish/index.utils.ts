@@ -23,6 +23,7 @@ export type ListingPublishDraft = {
   anonymous: boolean
   /** V76 交易地点（可选）；旧草稿没有该键，读回为空串。 */
   tradeLocation: string
+  campusId?: string
   imagePaths: string[]
   /** Same index as imagePaths; empty string means upload is pending and may be retried. */
   imageMediaIds: string[]
@@ -89,6 +90,7 @@ export function readListingPublishDraft(value: unknown): ListingPublishDraft | n
     contactPolicy: draft.contactPolicy as ListingPublishDraft['contactPolicy'],
     anonymous: draft.anonymous,
     tradeLocation: typeof draft.tradeLocation === 'string' ? draft.tradeLocation : '',
+    ...(typeof draft.campusId === 'string' && draft.campusId.length === 36 ? { campusId: draft.campusId } : {}),
     originalPriceYuan: typeof draft.originalPriceYuan === 'string' ? draft.originalPriceYuan : '',
     tradeMode: (typeof draft.tradeMode === 'string' && TRADE_MODES.has(draft.tradeMode)
       ? draft.tradeMode

@@ -119,6 +119,8 @@ export const ADMIN_PATHS = {
   feedback: '/api/v2/admin/feedback',
   feedbackDetail: (id: string) => `/api/v2/admin/feedback/${id}`,
   feedbackFollowUp: (id: string) => `/api/v2/admin/feedback/${encodeURIComponent(id)}/follow-up`,
+  feedbackAssignees: '/api/v2/admin/feedback/assignees',
+  feedbackHandling: (id: string) => `/api/v2/admin/feedback/${encodeURIComponent(id)}/handling`,
   feedbackDmEvidence: (id: string) => `/api/v2/admin/feedback/${encodeURIComponent(id)}/dm-evidence`,
   auditLogs: '/api/v2/admin/audit-logs',
   exports: '/api/v2/admin/exports',
@@ -1735,6 +1737,18 @@ export function getFeedbackDetail(feedbackId: string, options?: RequestOptions):
 
 export function getFeedbackFollowUp(feedbackId: string): Promise<Schemas['FeedbackFollowUp']> {
   return apiClient.get<Schemas['FeedbackFollowUp']>(ADMIN_PATHS.feedbackFollowUp(feedbackId), undefined, { skipCache: true })
+}
+
+export function listFeedbackAssignees(q = ''): Promise<Schemas['FeedbackAssigneeList']> {
+  return apiClient.get<Schemas['FeedbackAssigneeList']>(ADMIN_PATHS.feedbackAssignees, { q }, { skipCache: true })
+}
+
+export function getFeedbackHandling(feedbackId: string): Promise<Schemas['FeedbackHandling']> {
+  return apiClient.get<Schemas['FeedbackHandling']>(ADMIN_PATHS.feedbackHandling(feedbackId), undefined, { skipCache: true })
+}
+
+export function updateFeedbackHandling(feedbackId: string, body: Schemas['FeedbackHandlingRequest']): Promise<Schemas['FeedbackHandling']> {
+  return apiClient.post<Schemas['FeedbackHandling']>(ADMIN_PATHS.feedbackHandling(feedbackId), body)
 }
 
 export function createExport(body: Schemas['ExportCreateRequest'], options?: RequestOptions): Promise<Schemas['ExportJob']> {

@@ -73,6 +73,11 @@ public final class RegistryBackedPaymentGateway implements PaymentGatewayPort {
         return registry.snapshot().values().stream().anyMatch(entry -> entry.gateway().canImportStatements());
     }
 
+    @Override
+    public boolean canImportStatements(PaymentChannel channel) {
+        return registry.gatewayOf(channel).map(gateway -> gateway.canImportStatements(channel)).orElse(false);
+    }
+
     /** 空单据在"未装配"部署下按缺配置拒绝（与旧拒绝式桩同语义），不给 NPE。 */
     private static PaymentChannel channelOf(PaymentOrder order) {
         return order == null ? null : order.channel();

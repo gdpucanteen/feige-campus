@@ -1,0 +1,9 @@
+2026-12-08 CST | Secondhand support assignment, takeover and overdue escalation
+
+- The PC ticket detail loads an assignment section for open ordinary tickets with a recorded secondhand source. It searches active school members with the feedback.manage permission and submits the selected action, justification and current ticket version.
+- The service stores the assignee in feedback_ticket.handler_id, keeps the ticket's original response and resolution deadlines, and writes the old/new assignee, operator and justification in the same transaction. Another staff member must take over an assigned ticket before replying or closing it. Escalation requires a missed first-response or resolution deadline.
+- The red run of V2SecondhandFeedbackNoticeIT reached the missing handling route and returned 404 instead of 200.
+- Final isolated Maven run used MySQL 8.4 and Redis. V2SecondhandFeedbackNoticeIT passed with 1 test, 0 failures, 0 errors and 0 skipped. BUILD SUCCESS at 2026-12-08T20:34:34+08:00.
+- The integration scenario covered candidate isolation, non-admin refusal, rejection of an ordinary unlinked ticket, rejection before the deadline, assignment, explicit takeover, overdue escalation, closed-ticket protection, and exactly one successful write and audit event for concurrent assignments with the same ticket version.
+- PC feedback Vitest passed 15/15. PC type checking, contract synchronization and literal i18n key resolution passed.
+- Aggregate JaCoCo enforcement was bypassed for the targeted integration run. Deployment and live support-team acceptance were outside this run.

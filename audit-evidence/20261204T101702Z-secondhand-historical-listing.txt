@@ -1,0 +1,65 @@
+校园二手 V2 历史商品卡片定向验收
+HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+整理时间（UTC） 2026-12-04T10:19:05.6485470+00:00
+未提交候选的隔离快照，Flyway V247，Docker Engine 29.8.0，MySQL 8.4、Redis 7.4。H5 Chromium 使用 API 替身。
+以下采样测试计数、契约和构建结果，省略完整日志中的测试夹具和中间件输出。
+
+真实 HTTP，server-v2 目录
+mvn -B -ntp -Pintegration '-Dtest=V2SecondhandDmActionMatrixIT#expiredListingHistoryFollowsTheOrderAndExactConversationReadBoundaries' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+上述命令在旧实现在摘要断言处失败。第一次修复仍把空 Map 当作拒绝。最终清空该误判后通过。
+定向命令跳过模块覆盖率检查。单份 IT 报告原样复制到单独目录，保留原修改时间并核对 SHA-256，排除同快照其他测试留下的单测报告。
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Finished at: 2026-12-04T18:00:01+08:00
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-history-unit-dfc37eb9036545e3ab2d96eee7664922\fresh-http-reports --only=feige-bootstrap --min-tests=1 --min-suffix=1 --max-skipped=0 --require-suffix=IT --since=2026-12-04T10:12:50.1044557Z
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T18:17:02+08:00
+  合计：模块 1 个 / 报告 1 份 / tests=1 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 1 份
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥1 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥1 | R6 skipped≤0
+
+后端全量单测，server-v2 目录
+mvn -B -ntp clean test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-history-validated-55dc75a14ece4ef4ab870d267811ab3a\server-v2 --min-tests=1500 --max-skipped=0 --since=2026-12-04T10:13:28.6571542Z
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T18:16:37+08:00
+  合计：模块 11 个 / 报告 656 份 / tests=5102 failures=0 errors=0 skipped=0
+  生效判据：R1 模块=feige-bootstrap,feige-commerce,feige-content,feige-contracts,feige-identity,feige-infrastructure,feige-kernel,feige-money,feige-platform,feige-social,feige-web | R3 failures+errors=0 | R2 tests≥1500 | R4 报告晚于本轮起点 | R6 skipped≤0
+
+前端，仓库根目录
+pnpm api:generate
+pnpm type-check --force
+pnpm test --force
+pnpm build --force
+pnpm --filter @feige/mini-program build:h5
+node <临时目录>/feige-history-h5-smoke.cjs
+@feige/mini-program:build: 主包: 2,055,190 bytes (2007.0 KiB)
+@feige/mini-program:build: v2/pages-trade: 897,198 bytes (876.2 KiB)
+ Tasks:    9 successful, 9 total
+@feige/api-contract:test:       Tests  299 passed (299)
+@feige/mini-program:test:  ✓ src/v2/pages/chat/index.spec.ts (47 tests) 4833ms
+@feige/mini-program:test:  ✓ src/v2/pages-trade/secondhand-order/index.spec.ts (128 tests) 5815ms
+@feige/mini-program:test:  ✓ src/v2/pages-trade/secondhand-order/index.deep.spec.ts (6 tests) 427ms
+ Tasks:    7 successful, 7 total
+@feige/mini-program:build: 主包: 2,055,190 bytes (2007.0 KiB)
+@feige/mini-program:build: v2/pages-trade: 897,198 bytes (876.2 KiB)
+ Tasks:    3 successful, 3 total
+webpack 5.104.1 compiled with [1m[33m2 warnings[39m[22m in 3567 ms
+Chromium 在订单商品详情返回 403 后展示原订单金额，从私信展示到期商品摘要时仍留在原会话。
+
+后端变更和 OpenAPI 的 SHA-256，在全量单测、定向集成、工作区比对一致
+55C4A3AF96B280D753176E4F172E22E89AA9ABBDE798D8DB1A18BDEF1A4A63A0 server-v2/feige-social/src/main/java/com/feige/v2/social/application/DirectMessageApplicationService.java
+31A17C14BAA00AEA3F20C729D71A3C21D352861C3682D3DC8FB1D3DC4A57F5E6 server-v2/feige-social/src/test/java/com/feige/v2/social/DirectMessagePrefTest.java
+4E97429B28188854DD0F0E3E0A55C6BE9D3FD57B5E85D01C2147C684F157538B server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/SecondhandListingApplicationService.java
+F6B0D0158E07D99396FAD91DB8E9802A837BC9EB8945A331511F9EA48EA12126 server-v2/feige-web/src/main/java/com/feige/v2/web/rest/messaging/V2DirectMessageController.java
+4CA1E08121B942B85A823717B1D68DC354E0475BA6FC4AE697278FEF8E25A839 server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/e2e/V2SecondhandDmActionMatrixIT.java
+0717E35A42DE80F97E4C5C4AD0060F91031EB14ABA01FD9CE9C0644535ACDAA7 packages/api-contract/openapi.yaml
+
+既有商品咨询历史拒绝回归，server-v2 目录
+mvn -B -ntp -Pintegration '-Dtest=V2SecondhandDmActionMatrixIT#secondhandDmHistoryDenialRedactsThreadInboxAndUnreadSummary' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' -pl feige-bootstrap -am test
+node scripts/v2/assert-surefire-ran.mjs --root=C:\Users\Admin\AppData\Local\Temp\feige-history-unit-dfc37eb9036545e3ab2d96eee7664922\fresh-inbox-reports --only=feige-bootstrap --min-tests=1 --min-suffix=1 --max-skipped=0 --require-suffix=IT --since=2026-12-04T10:18:28.4018405Z
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-04T18:22:02+08:00
+  合计：模块 1 个 / 报告 1 份 / tests=1 failures=0 errors=0 skipped=0 / 类名后缀 "IT" 命中 1 份
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥1 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥1 | R6 skipped≤0

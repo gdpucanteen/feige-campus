@@ -392,6 +392,21 @@ class JooqAdminReadGatewayTest {
     }
 
     @Test
+    void queueOverviewUsesFrozenFeedbackDeadlineWhenAvailable() {
+        java.time.Instant now = java.time.Instant.parse("2026-10-11T06:00:00Z");
+        gateway.queueOverview(TenantScoped.self(7L, requesterId), now);
+
+        RecordingDatabase.Executed overdue = db.executed().stream()
+                .filter(statement -> statement.normalised().contains("`feedback_ticket`")
+                        && statement.wherePart().contains("`created_at`"))
+                .findFirst().orElseThrow();
+        assertThat(overdue.wherePart())
+                .contains("`response_deadline` <=", "`response_deadline` is null", "`replied_at` is null");
+        assertThat(overdue.bindings()).contains("OPEN", "HANDLING", 7L,
+                LocalDateTime.ofInstant(now, ZoneOffset.UTC), LocalDateTime.ofInstant(now.minusSeconds(86_400), ZoneOffset.UTC));
+    }
+
+    @Test
     @DisplayName("funnel：二手四步 + 跑腿四步各一条窗口计数，支付/接单/送达/完成带 IS NOT NULL")
     void funnelCountsFourIndependentFactsInWindow() {
         java.time.Instant from = java.time.Instant.parse("2026-10-01T00:00:00Z");

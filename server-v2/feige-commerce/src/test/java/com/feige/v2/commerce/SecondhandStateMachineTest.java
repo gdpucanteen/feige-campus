@@ -913,7 +913,12 @@ class SecondhandStateMachineTest {
     @DisplayName("0 元免费送：终态一致，且既不能放款也不能退款")
     void freeGiftOrderNeverTouchesMoney() {
         SecondhandOrder placed = placed(Money.ZERO_CNY);
-        SecondhandOrder shipped = service.ship(shipCmd(placed), seller);
+        assertDenied(() -> service.ship(new ShipOrder(TENANT, placed.orderId(), "EXPRESS", "SF123",
+                null, null, "t"), seller), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.ship(new ShipOrder(TENANT, placed.orderId(), "ERRAND", null,
+                null, null, "t"), seller), ErrorCode.VALIDATION_FAILED);
+        SecondhandOrder shipped = service.ship(new ShipOrder(TENANT, placed.orderId(), "CAMPUS_PICKUP", null,
+                null, null, "t"), seller);
         SecondhandOrder completed = service.confirmReceipt(receipt(shipped), buyer);
 
         assertThat(completed.orderState()).isEqualTo(TradeOrderState.COMPLETED);

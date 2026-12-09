@@ -1,0 +1,6 @@
+baseline=f01382c020261580dac7cb20d2f78e1c5f03c0b0
+snapshot=C:\Users\Admin\AppData\Local\Temp\feige-secondhand-v288-complete-e1c307e31a19431387348c5b4029368d
+scanned=2911
+changed=2
+server-v2\feige-bootstrap\src\test\java\com\feige\v2\bootstrap\e2e\V2SecondhandCampaignIT.java
+server-v2\feige-commerce\src\main\java\com\feige\v2\commerce\application\SecondhandListingApplicationService.java

@@ -1,0 +1,28 @@
+# Generated UTC 20261204T173957Z
+# HEAD 1a3baf139da914a3ee1ea23b1f5581ab75fa7be6
+
+# 校园二手 V2 首页推荐验收
+
+工作树候选 V256，HEAD 为已提交基线。本轮使用原有学校设置 JSON 与商品人工排序记录，无新增迁移。后端在隔离候选中验证。真库使用 Docker daemon 29.8.0 与 MySQL 8.4.11。以下记录执行命令和关键输出采样。
+
+## 行为与证据
+
+- PC「二手全局设置 → 首页推荐」可设 0～20 个精选位、前 1～50 件的曝光范围、单卖家上限和普通商品补位。精选 0、卖家上限 0 为默认。人工次序沿用商品审核「人工排序」。旧 PUT 省略新增字段时保留学校配置。
+- 推荐在学校准入及商品状态过滤后只取本校实名、未删、未下架且有库存的候选。人工精选和补位分别以精选、推荐标记。显式最新、价格排序和搜索继续使用普通列表。精选和最新候选分开限批，每次最多各查 200 条 ID 与卖家键，仅当页商品加载详情。稀缺时首段返回符合限额的短页，其余商品正常接续。
+- 已签名的推荐游标绑定学校、商品上界和推荐批次。分页中发布的新商品不会插入当前批次。排序、可售库存或设置变化导致推荐前置商品变化时，小程序收到 409 后重新加载首页，避免混排或重复。
+- RED 回归。旧 PC 缺少首页设置，旧小程序首次请求未进入推荐模式，旧 REST 允许 home 与价格排序并用。按当前实现复跑都通过。初次真库中稀缺测试与另一用例复用了跨校夹具的学校，改用独立学校后通过。
+
+## 验证命令
+
+- `mvn -B -ntp test` 最终 BUILD SUCCESS，659 个 Surefire 报告，5,122 项，0 failures、0 errors、0 skipped。
+- `mvn -B -ntp -Pci verify -DskipTests` BUILD SUCCESS，12/12 Maven reactor 项目通过。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am "-Dtest=CommercePlaceOrderAtomicityIT,SecondhandAggregateSearchIT,SecondhandSettingsAuditAtomicityIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dv2.coverage.module.skip=true" test` BUILD SUCCESS，共 34 项，0 failures、0 errors、0 skipped。分别为交易 30 项、搜索 3 项、设置审计 1 项。推荐覆盖同卖家上限、补位、首段稀缺、售罄排除、跨校、签名错误、跨页不重复、新上架不插页、人工顺序变更和后台关停回退。该定向命令跳过全量覆盖率阈值。
+- `pnpm api:generate` 成功。`pnpm type-check --force` 9/9、`pnpm test --force` 7/7、`pnpm build --force` 3/3。小程序 3,098 项、PC 1,908 项、API 契约 299 项。四语文案调整后执行 `pnpm --filter @feige/i18n verify-all` 与构建复验。
+- `node "$env:TEMP/feige-home-pc-smoke.cjs"` 通过。Chromium 以 API 替身验证设置数量和补位、保存版本及重载回显。`pnpm --filter @feige/mini-program build:h5` 与 `node "$env:TEMP/feige-home-h5-smoke.cjs"` 通过，移动视口核对精选和普通补位及切换到显式最新排序。
+- `node scripts/v2/check-contract-sync.mjs` 无未登记差异。审核队列和学生推荐视图共用商品契约，能力表登记审核端不返回推荐位置。V2-only、schema 目录、迁移配对、设置消费者、时限、四语键、包体及文档索引通过。微信主包 2,057,276 bytes，交易分包 902,819 bytes。管理编辑器 365.2 KB / 500 KB。
+
+## 发布状态
+
+- `Invoke-WebRequest http://127.0.0.1:8080/api/v2/health/migrations` 返回 currentVersion 221，`docker inspect --format '{{.State.Health.Status}}' feige-v2-alertbridge` 返回 unhealthy。
+- `pwsh -NoProfile -File scripts/v2/verify-deploy.ps1 -Environment production -SkipProcessEnv` 仍有 2 项回调地址占位失败。
+- 现役未部署本轮候选。候选完整集成、微信真机、真实通知、目标多副本与容量仍待验。真实资金闭环按负责人决定延期。整体 no-go。

@@ -574,6 +574,13 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code PaymentChannelSettings.channel} 两格（V69 支付渠道状态）。 */
     public static final List<String> PAYMENT_CHANNEL = List.of("WECHAT", "TIANQUE");
 
+    public static final List<String> MERCHANT_STATEMENT_CHANNEL =
+            names(com.feige.v2.money.domain.payment.PaymentChannel.values());
+    public static final List<String> MERCHANT_STATEMENT_DAY =
+            names(com.feige.v2.money.application.MerchantStatementCalendar.DayState.values());
+    public static final List<String> MERCHANT_STATEMENT_JOB =
+            names(com.feige.v2.money.application.MerchantStatementCalendar.JobState.values());
+
     /** 出处：{@link com.feige.v2.money.domain.settlement.SettlementRecord.State} 四格（V77 提现队列）。 */
     public static final List<String> WITHDRAWAL_STATE =
             names(com.feige.v2.money.domain.settlement.SettlementRecord.State.values());
@@ -835,6 +842,9 @@ public final class AdminStateVocabulary {
             Map.entry("CampusRecord.memberSwitchPolicy", MEMBER_SWITCH_POLICY),
             // V69：支付渠道状态（必发格，requireEmitted）
             Map.entry("PaymentChannelSettings.channel", PAYMENT_CHANNEL),
+            Map.entry("AdminMerchantStatementRoute.channel", MERCHANT_STATEMENT_CHANNEL),
+            Map.entry("AdminMerchantStatementDay.state", MERCHANT_STATEMENT_DAY),
+            Map.entry("AdminMerchantStatementJob.state", MERCHANT_STATEMENT_JOB),
             // V77：提现队列状态（必发格，requireEmitted）
             Map.entry("AdminWithdrawalRecord.state", WITHDRAWAL_STATE),
             Map.entry("AdminWithdrawalView.state", WITHDRAWAL_STATE),

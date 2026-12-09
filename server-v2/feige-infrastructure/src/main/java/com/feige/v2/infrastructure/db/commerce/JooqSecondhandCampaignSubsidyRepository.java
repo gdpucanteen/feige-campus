@@ -279,6 +279,30 @@ public final class JooqSecondhandCampaignSubsidyRepository implements Secondhand
     }
 
     @Override
+    public Optional<OrderSummary> orderSummary(long tenantId, PublicId orderId) {
+        // One statement sees a single committed snapshot, including a concurrent refund or restoration.
+        return dsl.fetchOptional("""
+                SELECT campaign_key,
+                       SUM(CASE WHEN entry_type = 'REDEEM' THEN amount_minor ELSE 0 END) AS redeemed,
+                       SUM(CASE WHEN entry_type = 'SETTLE' THEN amount_minor ELSE 0 END) AS disbursed,
+                       SUM(CASE WHEN entry_type IN ('REFUND_REVERSAL', 'REFUND_PRE_SETTLEMENT', 'REFUND_POST_SETTLEMENT')
+                                THEN amount_minor ELSE 0 END) AS reversed,
+                       SUM(CASE WHEN entry_type = 'REFUND_POST_SETTLEMENT' THEN amount_minor ELSE 0 END) AS post_refund,
+                       SUM(CASE WHEN entry_type = 'RESTORE_PENDING' THEN amount_minor ELSE 0 END) AS restored
+                FROM secondhand_campaign_subsidy_entry
+                WHERE tenant_id = ? AND order_id = ?
+                GROUP BY campaign_key
+                """, tenantId, bytes(orderId)).map(row -> {
+                    Money reversed = Money.ofCnyMinor(row.get("reversed", Long.class));
+                    Money restored = Money.ofCnyMinor(row.get("restored", Long.class));
+                    return new OrderSummary(row.get("campaign_key", String.class),
+                            Money.ofCnyMinor(row.get("redeemed", Long.class)).subtract(reversed),
+                            Money.ofCnyMinor(row.get("disbursed", Long.class)), reversed,
+                            Money.ofCnyMinor(row.get("post_refund", Long.class)).subtract(restored), restored);
+                });
+    }
+
+    @Override
     public Optional<BudgetSummary> summary(long tenantId, String campaignKey) {
         return dsl.select(TENANT, CAMPAIGN, SETTINGS_REVISION, ALLOCATED, RESERVED, REDEEMED, DISBURSED,
                 PENDING_RESTORATION, VERSION).from(BUDGET)

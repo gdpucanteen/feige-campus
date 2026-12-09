@@ -1,0 +1,27 @@
+Feige Campus V2 匿名历史内容审批决定幂等性本地验收
+生成时间：2026-12-07 16:43 UTC（2026-12-08 00:43 Asia/Shanghai）
+
+范围
+- 为已有匿名 SOFT_DELETE 审批决定增加持久化 Idempotency-Key 哈希和请求指纹。
+- V277/U277 添加回放数据列及学校、审核人、key 的唯一约束。V276 保持不变，以兼容已经执行 V276 的环境。
+- 相同学校、审核人、审批 ID、决定、理由和 key 重放返回原审批记录；同 key 不同决定内容或审批对象冲突。
+- MySQL 通过全库新建迁移到 V277 验证，未执行 staging 或生产迁移。
+
+验证
+- `mvn -B -ntp -pl feige-commerce -Dtest=SecondhandLegacyPolicyApprovalServiceTest test`：BUILD SUCCESS，4 tests，0 failures/errors/skips。
+- `mvn -B -ntp -pl feige-web -am '-Dtest=V2AdminSecondhandLegacyRetentionControllerTest' '-Dsurefire.failIfNoSpecifiedTests=false' test`：BUILD SUCCESS，3 tests，0 failures/errors/skips。包含 Idempotency-Key 透传验证。
+- `mvn -B -ntp -Pintegration -pl feige-bootstrap -am '-Dtest=V2SchemaInstallIT' '-Dsurefire.failIfNoSpecifiedTests=false' '-Dv2.coverage.module.skip=true' test`：BUILD SUCCESS。Testcontainers 使用 MySQL 8.4，Flyway 验证并安装 277 项迁移，V2SchemaInstallIT 23 tests，0 failures/errors/skips。子集运行显式跳过 bootstrap JaCoCo 阈值，不能代替完整 integration coverage gate。
+- `pnpm api:generate`：成功。
+- `node scripts/v2/check-contract-sync.mjs`：成功，未登记差异 0，backend 与 shape 检查通过。
+- `node scripts/v2/check-schema-catalog.mjs`：成功，migrations 277，orphanTables 0，problems 0。
+- `node scripts/v2/check-v2-migrations.mjs`：配对检查输出 migrations 277、rollbacks 277、latest V277、problems 0；命令最终退出码 1，因为此工作区没有 `.git`，脚本不能读取 HEAD 链坐标。
+- `node scripts/v2/check-i18n-keys.mjs`：通过，2951 个字面量 key 均在四种语言中解析。
+- `pnpm --filter @feige/admin type-check`：通过。
+- `pnpm --filter @feige/admin exec vitest run src/v2/views/secondhand/legacy-retention.spec.ts`：1 个文件、2 tests 通过。
+- 独立 MySQL 8.4 验证 U277：空审批决定表成功回滚并重新应用 V277。插入一条带幂等回执的审批决定后，U277 被校验约束拒绝，原回执仍可读取。
+- docs-index、baseline-table、assert-v2-only、setting-consumers：退出码均为 0。
+
+限制
+- 未执行完整 Maven clean test / full integration coverage。
+- 未验证 staging/生产数据库的 V277 升级、回滚演练、并发集群行为或生产流量表现。
+
