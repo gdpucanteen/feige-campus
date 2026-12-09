@@ -35,7 +35,6 @@ import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
-import com.feige.v2.commerce.port.SecondhandCampaignReminderRepository;
 import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandPayoutHoldSettingsRepository;

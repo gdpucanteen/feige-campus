@@ -2,7 +2,6 @@ package com.feige.v2.commerce.application;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandMeetingPolicy;
@@ -27,7 +26,6 @@ public final class SecondhandMeetingNegotiationService {
     private static final String ACCEPT = "secondhand.meeting.accept";
     private static final String REJECT = "secondhand.meeting.reject";
     private static final String WITHDRAW = "secondhand.meeting.withdraw";
-    private static final String EXPIRE = "secondhand.meeting.expire";
     private static final Duration MAX_SCHEDULE_WINDOW = Duration.ofDays(14);
 
     private final SecondhandMeetingRepository meetings;
@@ -312,9 +310,6 @@ public final class SecondhandMeetingNegotiationService {
 
     public enum Decision { ACCEPT, REJECT, WITHDRAW }
 
-    private static com.feige.v2.kernel.error.V2Exception notFound() {
-        return ErrorCode.RESOURCE_NOT_FOUND.of("面交订单不存在");
-    }
     public record Proposal(long expectedRevision, String placeCode, long policyVersion, String privateCampus,
                           String privateName, String privateLocation, String privateTimeZone,
                           java.time.Instant at) { }

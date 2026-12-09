@@ -3,7 +3,6 @@ package com.feige.v2.infrastructure.db.commerce;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
-import static org.jooq.impl.DSL.val;
 
 import java.time.Instant;
 import java.time.Duration;
@@ -78,7 +77,6 @@ public final class JooqSecondhandCampaignSubsidyRepository implements Secondhand
     private static final Field<String> OCCURRED_AT_TEXT = field(
             "date_format({0}, '%Y-%m-%d %H:%i:%s.%f')", String.class, OCCURRED_AT);
     private static final DateTimeFormatter UTC_DATETIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSS");
-    private static final String CURRENCY = Money.CNY;
 
     private final DSLContext dsl;
 

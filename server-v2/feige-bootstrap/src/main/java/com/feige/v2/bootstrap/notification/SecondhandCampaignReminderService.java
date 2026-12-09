@@ -31,8 +31,6 @@ public final class SecondhandCampaignReminderService implements SecondhandCampai
     private static final String IDEMPOTENCY_SCOPE = "secondhand.campaign.subscription";
     private static final String SUBSCRIBE_ACTION = "secondhand.campaign.subscribe";
     private static final String CANCEL_ACTION = "secondhand.campaign.cancel-subscription";
-    private static final SecondhandGlobalSettings.OperationalSettings DEFAULTS =
-            SecondhandGlobalSettings.OperationalSettings.defaults();
 
     private final SecondhandCampaignReminderRepository reminders;
     private final SecondhandGlobalSettingRepository settings;

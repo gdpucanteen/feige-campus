@@ -3,7 +3,6 @@ package com.feige.v2.commerce.domain.policy;
 import java.math.BigInteger;
 import java.util.Objects;
 
-import com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.DiscountType;
 import com.feige.v2.commerce.domain.policy.SecondhandCampaignSchedule.Subsidy;
 import com.feige.v2.commerce.port.SecondhandCampaignSubsidyRepository.QuoteBudget;
 import com.feige.v2.kernel.error.ErrorCode;
