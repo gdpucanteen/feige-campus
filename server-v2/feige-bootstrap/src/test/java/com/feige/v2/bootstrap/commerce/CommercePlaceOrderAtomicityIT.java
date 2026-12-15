@@ -421,7 +421,10 @@ class CommercePlaceOrderAtomicityIT {
                 seller.actorId(), buyer.actorId(), listing.title(), Money.ZERO_CNY, 1, "expiry-case", null, null),
                 buyer, IdempotencyKey.of("it-expiry-case-order"));
         var orderId = placed.orderId();
-        trades.ship(new TradeApplicationService.ShipOrder(tenant, orderId, "FACE_TO_FACE", null, null,
+        // 交付方式词表在 V73 收敛为 EXPRESS/CAMPUS_PICKUP/IN_PERSON（见 openapi secondhand 段 5047 行）：
+        // 免费赠送单只认 CAMPUS_PICKUP 或 IN_PERSON。此前的 FACE_TO_FACE 已停产，用它发货会被服务判
+        // 「免费赠送订单仅支持校内自取或当面交付」，2026-12-16 实跑 IT 复现（2 个参数化用例均 ERROR）。
+        trades.ship(new TradeApplicationService.ShipOrder(tenant, orderId, "IN_PERSON", null, null,
                 null, "expiry-case"), seller);
         trades.confirmReceipt(new TradeApplicationService.ConfirmReceipt(tenant, orderId, null,
                 "已收到校内赠品", "expiry-case"), buyer);

@@ -1,4 +1,4 @@
-<view class="tabbar {{theme === 'dark' ? 'tabbar--dark' : ''}}" style="{{barStyle}}">
+<view class="tabbar {{theme === 'dark' ? 'tabbar--dark' : ''}}" style="{{barStyle}}" aria-role="tablist">
   <view
     wx:for="{{items}}"
     wx:key="key"
@@ -7,6 +7,9 @@
     data-key="{{item.key}}"
     data-path="{{item.path}}"
     bindtap="onTap"
+    aria-role="tab"
+    aria-label="{{item.label}}"
+    aria-selected="{{item.key === active}}"
   >
     <view class="tabbar__icon" style="{{item.iconStyle}}"></view>
     <view wx:if="{{item.showLabel}}" class="tabbar__label" style="{{item.labelStyle}}">{{item.label}}</view>

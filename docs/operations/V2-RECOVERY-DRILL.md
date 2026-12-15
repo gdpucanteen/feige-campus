@@ -22,6 +22,19 @@
 > 恢复演练覆盖 D1 MySQL 全量+变异检验、D2 GTID PITR、D3 Redis AOF、D4 RabbitMQ 拓扑与持久化。
 > 下文 §1 表格中的 28/110/33369/16 为 2026-09 历史读数，仅用于对照，**不再代表当前基线**。
 
+> **本机最新实测（2026-12-15T22:08:29Z 起，迁移头 V290，Docker 29.8.0）**：全量复跑
+> **45 条断言全绿 / exit 0 / manifest classification=VERIFIED / 无失败项**，用时 301.1 秒（RTO 读数 301088 ms），
+> 原始输出、命令流水与 manifest 归档
+> [`audit-evidence/recovery/20261215T220829Z/`](../../audit-evidence/recovery/20261215T220829Z/)。
+> 当轮读数：迁移 **290** 条全部应用、库内基表 **246**（与 dump 内 `CREATE TABLE` 246 条相等）、
+> 全量产物 **92,478 字节**（sha256 与产物一致）、Redis **52** 键（AOF 重放存活、`dump.rdb` 不存在）、
+> RabbitMQ **21** 条队列（definitions 重建、quorum 消息跨重启存活、SAC 队列拒绝 `basic.get`）。
+> 变异检验：`mysqldump` 失败轮次退出码 4 且不留半成品；PITR 反证追平会把事故重放。
+> 边界（未因此项通过而消解）：本机演练**没有上传异地跨故障域**，`backup-v2.sh` 按自身定义退 3、不刷新
+> `last_success` 指标；生产异地加密目录、恢复身份、演练窗口与告警送达仍按 §16/§18 另验。
+> 另记两条环境事实（非产品缺陷）：MySQL 镜像内 `mysqlbinlog` MISSING，PITR 走 GTID 复制；
+> RabbitMQ 本机首启两次 `.erlang.cookie eacces` 崩退，脚本自愈重试后被记为 `!` 行。
+
 ## 0. 怎么跑
 
 ```bash

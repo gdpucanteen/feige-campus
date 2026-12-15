@@ -79,7 +79,7 @@ export function resolvePagePullDownHandler(doc: Document): PullDownHandler | nul
     const el = pages[index]
     if (pages.length > 1) {
       const style = typeof window !== 'undefined' && window.getComputedStyle ? window.getComputedStyle(el) : null
-      if (style && style.display === 'none') continue // 被 Taro 藏起来的旧页
+      if (style && style.display === 'none') continue // page hidden by Taro
     }
     const page = el.__page as { onPullDownRefresh?: unknown; $options?: { onPullDownRefresh?: unknown } } | undefined
     const raw = page?.onPullDownRefresh ?? page?.$options?.onPullDownRefresh

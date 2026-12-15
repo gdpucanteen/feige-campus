@@ -103,8 +103,9 @@
           cursor-spacing="20"
           class="v2-publish__textarea"
           :placeholder="t('mini.publish.bodyPlaceholder')"
-          :maxlength="5000"
+          :maxlength="-1"
           :focus="false"
+          @input="onBodyInput"
         />
         <!-- H5 兜底占位：Taro 的 H5 textarea 在未聚焦时不实例化内层 <textarea>，
              原生 placeholder 因此完全不渲染（实测 taro-textarea-core 只有 class/modelvalue，
@@ -120,8 +121,9 @@
         cursor-spacing="20"
         class="v2-publish__textarea"
         :placeholder="t('mini.publish.bodyPlaceholder')"
-        :maxlength="5000"
+        :maxlength="-1"
         :focus="false"
+        @input="onBodyInput"
       />
       <!-- 可见字数计数（threads composer 口径补充）：textarea 下方右侧小字，近上限变红 -->
       <view
@@ -855,13 +857,27 @@ function sweepStaleUploads(): void {
 }
 
 // ---------- 字数进度环（Threads composer 口径，2026-10-07 实测）----------
-// 契约 ContentCreateRequest.body maxLength=20000，本页产品上限 5000；环消耗 = 已用/上限，
-// 用量 >80% 转金色、>95% 转红色（Threads 近上限口径），余量 ≤500 时环内显示数字。
+// 计数单位统一为**码点**（2026-12-15 修复）：契约 ContentCreateRequest.body maxLength=20000
+// 与领域校验都按码点算，页面产品上限 5000 码点（比契约更严，UI 先拦）。
+// 之前用 JS .length（UTF-16 码元）计数并让 textarea 自带 maxlength=5000，一个 emoji 记 2，
+// 用户实际只能输入 2500 个表情，与同文件按码点删除的 deleteBodyLastCodePoint 口径不一致。
+// 环消耗 = 已用/上限，用量 >80% 转金色、>95% 转红色（Threads 近上限口径），余量 ≤500 时环内显示数字。
 const BODY_MAX_LENGTH = 5000
 const RING_WARN_RATIO = 0.8
 const RING_DANGER_RATIO = 0.95
 const RING_NUM_THRESHOLD = 500
-const bodyLength = computed(() => form.value.body.length)
+const codePointLength = (text: string): number => Array.from(text).length
+const truncateToCodePoints = (text: string, max: number): string => {
+  const points = Array.from(text)
+  return points.length > max ? points.slice(0, max).join('') : text
+}
+const bodyLength = computed(() => codePointLength(form.value.body))
+// textarea 的 maxlength 按 UTF-16 码元截断，必须放开后自己按码点收口（否则 emoji 又被砍半）
+function onBodyInput(event: unknown): void {
+  const detail = (event as { detail?: { value?: unknown } } | null)?.detail
+  const next = typeof detail?.value === 'string' ? detail.value : form.value.body
+  form.value.body = truncateToCodePoints(next, BODY_MAX_LENGTH)
+}
 const bodyRemaining = computed(() => Math.max(0, BODY_MAX_LENGTH - bodyLength.value))
 const ringToneClass = computed(() => {
   const used = bodyLength.value / BODY_MAX_LENGTH

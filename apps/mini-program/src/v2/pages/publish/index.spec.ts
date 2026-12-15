@@ -566,6 +566,36 @@ describe('v2 发帖页', () => {
     wrapper.unmount()
   })
 
+  it('正文计数按码点：emoji 不再记 2，5000 个表情不截断、第 5001 个被收口', async () => {
+    // 05.2 冻结口径：页面产品上限 5000 码点，契约 20000 码点；两者都按码点，不用 UTF-16 码元。
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm & {
+      form: { body: string }
+      bodyLength: number
+      onBodyInput: (event: { detail?: { value?: string } }) => void
+    }
+    // 3000 个 emoji 在旧实现里是 6000 码元会被 maxlength 砍到 2500 个，现在应完整保留
+    const emoji3000 = '😀'.repeat(3000)
+    vm.onBodyInput({ detail: { value: emoji3000 } })
+    await wrapper.vm.$nextTick()
+    expect(vm.form.body.length).toBe(6000)
+    expect(vm.bodyLength).toBe(3000)
+
+    // 边界：4999 / 5000 放行，5001 收口到 5000 码点
+    vm.onBodyInput({ detail: { value: 'a'.repeat(4999) } })
+    expect(vm.bodyLength).toBe(4999)
+    vm.onBodyInput({ detail: { value: 'a'.repeat(5000) } })
+    expect(vm.bodyLength).toBe(5000)
+    vm.onBodyInput({ detail: { value: 'a'.repeat(5001) } })
+    expect(vm.bodyLength).toBe(BODY_MAX)
+
+    // 码点收口不能把代理对切成半个字符
+    vm.onBodyInput({ detail: { value: '😀'.repeat(5001) } })
+    expect(vm.bodyLength).toBe(BODY_MAX)
+    expect(vm.form.body.endsWith('😀')).toBe(true)
+    wrapper.unmount()
+  })
+
   it('发完即走（Threads 口径）：发布成功自动返回，栈>1 navigateBack；栈底 switchTab 回 feed', async () => {
     // 口径变更：成功页停留 + 点「完成」已取消，发布成功即自动离开。
     // 本例守住的是"离开方式"：有页面栈（weapp navigateTo 进入）返回上一页，
