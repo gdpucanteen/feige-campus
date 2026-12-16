@@ -35,7 +35,7 @@ export const DB_USER = process.env.E2E_MYSQL_USER ?? 'feige_v2_app'
 export const STATE_FILE = resolve(tmpdir(), 'feige-admin-e2e-state.json')
 
 export interface E2eAccount {
-  key: 'adminA' | 'studentA' | 'adminB'
+  key: 'adminA' | 'studentA' | 'adminB' | 'approver'
   phone: string
   accountId: string
   nickname: string
@@ -189,30 +189,41 @@ export function promoteToSchoolAdmin(accountId: string, tenantId: string): void 
 }
 
 export async function apiLogin(identifier: string, deviceSuffix = 'e2e'): Promise<E2eTokens> {
-  const captchaId = uuidv7()
-  insertCaptchaRow(captchaId)
-  const deviceId = `${deviceSuffix}-${uuidv7().slice(0, 18)}`
-  const response = await fetch(`${API_BASE}/api/v2/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Client-Version': API_VERSION },
-    body: JSON.stringify({
-      identifier,
-      credential: E2E_PASSWORD,
-      deviceId,
-      deviceFingerprint: `${deviceId}-fp`,
-      deviceName: 'admin-e2e',
-      captchaId,
-      captchaCode: CAPTCHA_CODE,
-    }),
-  })
-  if (response.status !== 200) {
-    throw new Error(`合成账号登录失败（${identifier}）：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`)
+  // 测试夹具在数秒内会连续登录多个合成账号，login 桶容量 5/分钟且补充 5/分钟。
+  // 429 是桶的正常反馈：按服务端 Retry-After（或桶补充节奏）等待后重试，不绕过限流。
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const captchaId = uuidv7()
+    insertCaptchaRow(captchaId)
+    const deviceId = `${deviceSuffix}-${uuidv7().slice(0, 18)}`
+    const response = await fetch(`${API_BASE}/api/v2/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Version': API_VERSION },
+      body: JSON.stringify({
+        identifier,
+        credential: E2E_PASSWORD,
+        deviceId,
+        deviceFingerprint: `${deviceId}-fp`,
+        deviceName: 'admin-e2e',
+        captchaId,
+        captchaCode: CAPTCHA_CODE,
+      }),
+    })
+    if (response.status === 429 && attempt < 3) {
+      const retryAfter = Number(response.headers.get('retry-after') ?? '12')
+      const waitSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(30, Math.ceil(retryAfter) + 1) : 12
+      await new Promise(resolve => setTimeout(resolve, waitSeconds * 1000))
+      continue
+    }
+    if (response.status !== 200) {
+      throw new Error(`合成账号登录失败（${identifier}）：HTTP ${response.status} ${(await response.text()).slice(0, 200)}`)
+    }
+    const tokens = (await response.json()) as E2eTokens
+    if (!tokens.accessToken || !tokens.refreshToken) {
+      throw new Error('登录响应缺少令牌')
+    }
+    return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, tenantId: tokens.tenantId }
   }
-  const tokens = (await response.json()) as E2eTokens
-  if (!tokens.accessToken || !tokens.refreshToken) {
-    throw new Error('登录响应缺少令牌')
-  }
-  return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, tenantId: tokens.tenantId }
+  throw new Error(`合成账号登录重试后仍受限（${identifier}）`)
 }
 
 export async function apiGet<T>(
@@ -231,6 +242,33 @@ export async function apiGet<T>(
     body = text === '' ? null : JSON.parse(text)
   } catch {
     // 非 JSON 响应保留原文，让断言在状态码/文本上失败。
+  }
+  return { status: response.status, body: body as T }
+}
+
+/** 以真实接口完成 e2e 用例的前置写入（发帖/审核/举报等）；调用方负责断言状态码。 */
+export async function apiSend<T>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  options: { token: string; body?: unknown; idempotencyKey?: string },
+): Promise<{ status: number; body: T }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Client-Version': API_VERSION,
+    Authorization: `Bearer ${options.token}`,
+    ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+  }
+  const response = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+  const text = await response.text()
+  let body: unknown = text
+  try {
+    body = text === '' ? null : JSON.parse(text)
+  } catch {
+    // 保留原文，让断言在状态码/文本上失败。
   }
   return { status: response.status, body: body as T }
 }
