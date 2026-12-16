@@ -10,6 +10,9 @@ import { defineConfig, devices } from '@playwright/test'
  */
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/global-setup.ts',
+  // 浏览器验收用例会跨多个真实页面与角色上下文，给单测 60s；仍保留 CI 的 2 次重试。
+  timeout: 60_000,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -24,7 +27,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
     locale: 'zh-CN',
-    timezone: 'Asia/Shanghai',
+    // PM10：Playwright 的键名是 timezoneId（没有 use.timezone）；此前写错键时区不生效。
+    timezoneId: 'Asia/Shanghai',
   },
 
   projects: [

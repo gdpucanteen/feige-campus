@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host --port 3100",
     "build": "vue-tsc -b && vite build",
-    "type-check": "vue-tsc --noEmit",
+    "type-check": "vue-tsc --noEmit && tsc -p tsconfig.e2e.json --noEmit",
     "preview": "vite preview --port 3100",
     "lint": "eslint .",
     "test": "vitest run --coverage",
