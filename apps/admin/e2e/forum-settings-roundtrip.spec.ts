@@ -1,0 +1,142 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { installSession } from './support/browser'
+import { apiGet, apiLogin, apiSend, readState } from './support/e2e-env'
+
+interface ForumSettingsView {
+  version: number
+  values: Record<string, number | string | boolean>
+}
+
+const KEY = 'content.anonymousPostingEnabled'
+
+function settingsPath(url: URL): boolean {
+  return url.pathname === '/api/v2/admin/forum/settings'
+}
+
+async function currentSettings(token: string): Promise<ForumSettingsView> {
+  const response = await apiGet<ForumSettingsView>('/api/v2/admin/forum/settings', { token })
+  expect(response.status).toBe(200)
+  return response.body
+}
+
+function switchOf(page: Page) {
+  const item = page.locator('.el-form-item').filter({ hasText: '允许匿名发布' }).first()
+  return { item, toggle: item.locator('.el-switch__core') }
+}
+
+async function switchChecked(page: Page): Promise<boolean> {
+  const cls = (await switchOf(page).item.locator('.el-switch').getAttribute('class')) ?? ''
+  return cls.includes('is-checked')
+}
+
+/**
+ * 14.3 设置保存、回读与恢复（论坛设置，平台级 GLOBAL 单行）：
+ *  - PLATFORM_ADMIN 在 `/v2/forum-settings` 把 `content.anonymousPostingEnabled` 取反并保存（必填变更理由）；
+ *  - 保存响应 version+1、值翻转，页面 tag 回显新版本；
+ *  - 刷新页面后开关状态与 API 值保持翻转结果，变更历史记下理由；
+ *  - 再次取反并保存（恢复原值）：version 再 +1、值回到初态，刷新回读与历史都对齐。
+ *
+ * 只操作一个布尔键并在结束时恢复；清理走接口兜底（即便断言失败也把原值写回）。
+ */
+test('论坛设置保存→刷新回读→恢复原值，版本与变更历史可核', async ({ page }) => {
+  const state = readState()
+  const platformAdmin = state.accounts.platformAdmin
+  // platformAdmin 在 globalSetup 只建号不登录（把 login 桶留给 preflight 的真实登录）；
+  // 这里沿用 apiLogin 的 429/Retry-After 重试，在需要时取自己的令牌。
+  const platformAdminSession = await apiLogin(platformAdmin.phone, `platform-${state.runId}`)
+  const platformAdminToken = platformAdminSession.accessToken
+  const before = await currentSettings(platformAdminToken)
+  const beforeValue = Number(before.values[KEY])
+  expect([0, 1], `${KEY} 必须是 0/1 布尔值`).toContain(beforeValue)
+  const flippedValue = beforeValue === 1 ? 0 : 1
+
+  let restored = false
+  let expectedVersion = before.version
+
+  try {
+    await installSession(page, platformAdminToken)
+    const firstLoad = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.goto('/v2/forum-settings')
+    await firstLoad
+    await expect(page.locator('.v2-forum-settings__title')).toContainText('论坛设置')
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${before.version}`)
+    expect(await switchChecked(page), '页面初始开关必须与 API 当前值一致').toBe(beforeValue === 1)
+
+    // 1) 取反 + 必填理由 → 保存。
+    const reason1 = `E2E 设置回读：临时关闭/开启匿名发布（run=${state.runId}）`
+    await switchOf(page).toggle.click()
+    expect(await switchChecked(page)).toBe(flippedValue === 1)
+    await page.locator('.v2-forum-settings textarea').fill(reason1)
+    const save1 = page.waitForResponse(res =>
+      res.request().method() === 'PUT' && settingsPath(new URL(res.url())))
+    await page.getByRole('button', { name: '保存设置' }).click()
+    const saved1 = await save1
+    expect(saved1.status(), '保存设置应 200').toBe(200)
+    const saved1Body = (await saved1.json()) as ForumSettingsView
+    expect(saved1Body.version, '乐观锁版本必须 +1').toBe(before.version + 1)
+    expect(Number(saved1Body.values[KEY])).toBe(flippedValue)
+    expectedVersion = saved1Body.version
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${expectedVersion}`)
+
+    // 2) 刷新页面：开关与值从服务端回读一致，历史里记有本次理由。
+    const reloadLoad = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.reload()
+    await reloadLoad
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${expectedVersion}`)
+    expect(await switchChecked(page), '刷新后开关必须保持翻转后的值').toBe(flippedValue === 1)
+    const persisted = await currentSettings(platformAdminToken)
+    expect(persisted.version).toBe(expectedVersion)
+    expect(Number(persisted.values[KEY])).toBe(flippedValue)
+
+    // 3) 再取反（恢复原值）+ 理由 → 保存；版本再 +1，值回到初态。
+    const reason2 = `E2E 设置回读：恢复匿名发布原值（run=${state.runId}）`
+    await switchOf(page).toggle.click()
+    expect(await switchChecked(page)).toBe(beforeValue === 1)
+    await page.locator('.v2-forum-settings textarea').fill(reason2)
+    const save2 = page.waitForResponse(res =>
+      res.request().method() === 'PUT' && settingsPath(new URL(res.url())))
+    await page.getByRole('button', { name: '保存设置' }).click()
+    const saved2 = await save2
+    expect(saved2.status(), '恢复保存应 200').toBe(200)
+    const saved2Body = (await saved2.json()) as ForumSettingsView
+    expect(saved2Body.version, '恢复也要走一次版本递增').toBe(expectedVersion + 1)
+    expect(Number(saved2Body.values[KEY])).toBe(beforeValue)
+    expectedVersion = saved2Body.version
+    restored = true
+
+    const reload2 = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.reload()
+    await reload2
+    expect(await switchChecked(page), '恢复后刷新必须回到初态').toBe(beforeValue === 1)
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${expectedVersion}`)
+
+    // 4) 变更历史（append-only）里两条理由都能查到。
+    const history = await apiGet<{ items: unknown[] }>('/api/v2/admin/forum/settings/history?limit=20', {
+      token: platformAdminToken,
+    })
+    expect(history.status).toBe(200)
+    const historyText = JSON.stringify(history.body)
+    expect(historyText, '第一次保存的理由必须进变更历史').toContain(reason1)
+    expect(historyText, '恢复保存的理由必须进变更历史').toContain(reason2)
+  } finally {
+    // 断言中途失败也不把临时翻转留在本地 dev 库：用最新版本把原值写回。
+    if (!restored) {
+      try {
+        const now = await currentSettings(platformAdminToken)
+        if (Number(now.values[KEY]) !== beforeValue) {
+          await apiSend('PUT', '/api/v2/admin/forum/settings', {
+            token: platformAdminToken,
+            idempotencyKey: randomUUID(),
+            body: { expectedVersion: now.version, reason: `E2E 清理恢复匿名发布原值（run=${state.runId}）`, overrides: { [KEY]: beforeValue } },
+          })
+        }
+      } catch {
+        // 清理失败不掩盖主断言错误；证据文件说明由下一次运行/人工核查。
+      }
+    }
+  }
+})

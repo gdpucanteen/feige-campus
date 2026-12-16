@@ -85,13 +85,23 @@ test.describe('14.3 preflight：运行环境、版本、API 目标与登录身�
     expect((await proxiedHealth.json()) as { status: string }).toMatchObject({ status: 'UP' })
 
     // 5) 登录环境：真实表单提交 → 后端登录 200 → /auth/me 返回 SCHOOL_ADMIN + 甲校。
-    const loginResponsePromise = page.waitForResponse(res =>
-      res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/v2/auth/login')
+    // login 桶容量 5/分钟：整跑夹具（globalSetup + 其他用例）可能先把桶打满，
+    // 这里对 429 按 Retry-After 等桶补充后重填表单（验证码行在 429 时未被消费），不绕过限流。
     const meResponsePromise = page.waitForResponse(res =>
       res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v2/auth/me')
-    await submitLoginForm(page, admin)
-    const loginResponse = await loginResponsePromise
-    expect(loginResponse.status(), '真实登录应 200（验证码行答案已知，经 BCrypt 校验）').toBe(200)
+    let loginResponse = null as Awaited<ReturnType<typeof page.waitForResponse>> | null
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const loginResponsePromise = page.waitForResponse(res =>
+        res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/v2/auth/login')
+      await submitLoginForm(page, admin)
+      loginResponse = await loginResponsePromise
+      if (loginResponse.status() !== 429 || attempt === 3) break
+      const retryAfter = Number(loginResponse.headers()['retry-after'] ?? '12')
+      const waitSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(30, Math.ceil(retryAfter) + 1) : 12
+      await page.waitForTimeout(waitSeconds * 1000)
+      await expect(page.locator('[data-test="login-identifier"]')).toBeVisible()
+    }
+    expect(loginResponse?.status(), '真实登录应 200（验证码行答案已知，经 BCrypt 校验）').toBe(200)
     const meResponse = await meResponsePromise
     expect(meResponse.status()).toBe(200)
     const me = (await meResponse.json()) as {

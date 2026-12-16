@@ -35,12 +35,12 @@ export const DB_USER = process.env.E2E_MYSQL_USER ?? 'feige_v2_app'
 export const STATE_FILE = resolve(tmpdir(), 'feige-admin-e2e-state.json')
 
 export interface E2eAccount {
-  key: 'adminA' | 'studentA' | 'adminB' | 'approver'
+  key: 'adminA' | 'studentA' | 'adminB' | 'approver' | 'platformAdmin'
   phone: string
   accountId: string
   nickname: string
   tenantId: string
-  role: 'SCHOOL_ADMIN' | 'STUDENT'
+  role: 'SCHOOL_ADMIN' | 'STUDENT' | 'PLATFORM_ADMIN'
 }
 
 export interface E2eTokens {
@@ -177,15 +177,23 @@ export async function registerAccount(input: {
   return body
 }
 
-/** 把指定账号在指定学校的成员关系提升为校管（幂等；只对合成账号使用）。 */
-export function promoteToSchoolAdmin(accountId: string, tenantId: string): void {
+const PROMOTABLE_ROLES = new Set(['SCHOOL_ADMIN', 'PLATFORM_ADMIN'])
+
+/** 把指定账号在指定学校的成员关系提升为指定内置角色（只对合成账号使用）。 */
+export function promoteRole(accountId: string, tenantId: string, role: 'SCHOOL_ADMIN' | 'PLATFORM_ADMIN'): void {
+  if (!PROMOTABLE_ROLES.has(role)) throw new Error(`不可提升的角色：${role}`)
   const affected = mysqlExec(
-    `UPDATE tenant_membership SET role='SCHOOL_ADMIN' WHERE account_id=UUID_TO_BIN('${accountId}', 0) `
+    `UPDATE tenant_membership SET role='${role}' WHERE account_id=UUID_TO_BIN('${accountId}', 0) `
     + `AND tenant_id=${Number(tenantId)} AND revoked_at IS NULL; SELECT ROW_COUNT();`,
   )
   if (affected !== '1') {
     throw new Error(`角色提升未命中唯一成员关系行（${accountId}@${tenantId}），实际 rows=${affected}`)
   }
+}
+
+/** 14.3 早期夹具的别名（只用于校管提升）。 */
+export function promoteToSchoolAdmin(accountId: string, tenantId: string): void {
+  promoteRole(accountId, tenantId, 'SCHOOL_ADMIN')
 }
 
 export async function apiLogin(identifier: string, deviceSuffix = 'e2e'): Promise<E2eTokens> {
