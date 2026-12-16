@@ -35,7 +35,7 @@ export const DB_USER = process.env.E2E_MYSQL_USER ?? 'feige_v2_app'
 export const STATE_FILE = resolve(tmpdir(), 'feige-admin-e2e-state.json')
 
 export interface E2eAccount {
-  key: 'adminA' | 'studentA' | 'adminB' | 'approver' | 'platformAdmin'
+  key: 'adminA' | 'studentA' | 'adminB' | 'approver' | 'approver2' | 'platformAdmin'
   phone: string
   accountId: string
   nickname: string

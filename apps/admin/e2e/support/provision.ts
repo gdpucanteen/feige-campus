@@ -6,6 +6,7 @@
  *  - studentA：甲校（tenant 1）STUDENT
  *  - adminB：乙校（tenant 2）SCHOOL_ADMIN（跨校隔离对照）
  *  - approver：甲校（tenant 1）SCHOOL_ADMIN（审批中心复核人，与 adminA 构成四眼）
+ *  - approver2：甲校（tenant 1）SCHOOL_ADMIN（双票门槛的第二名复核人；只建号不预登录）
  *  - platformAdmin：甲校（tenant 1）PLATFORM_ADMIN（平台级 GLOBAL 设置/论坛设置消费方）
  *  - bulkCount 个甲校普通用户，昵称统一带本次 runId 关键字（搜索/分页对照）
  */
@@ -69,6 +70,8 @@ export async function provisionE2eState(): Promise<E2eState> {
   const adminB = await createAccount('adminB', `${prefix}-AdminB`, '2', 'SCHOOL_ADMIN')
   // 同校第二位校管：审批中心四眼复核需要“申请人之外的另一位同校校管”。
   const approver = await createAccount('approver', `${prefix}-Approver`, '1', 'SCHOOL_ADMIN')
+  // 同校第三位校管：金额 ≥ ¥1000 的双票门槛需要两名不同复核人；只建号不预登录（登录留给用例）。
+  const approver2 = await createAccount('approver2', `${prefix}-Approver2`, '1', 'SCHOOL_ADMIN', false)
 
   const bulkKeyword = `E2EBulk${runId}`
   const bulkNicknames: string[] = []
@@ -90,7 +93,7 @@ export async function provisionE2eState(): Promise<E2eState> {
 
   const state: E2eState = {
     runId,
-    accounts: { adminA, studentA, adminB, approver, platformAdmin },
+    accounts: { adminA, studentA, adminB, approver, approver2, platformAdmin },
     bulkKeyword,
     bulkCount: BULK_COUNT,
     bulkNicknames,
