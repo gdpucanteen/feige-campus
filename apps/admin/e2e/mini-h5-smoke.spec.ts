@@ -62,6 +62,7 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - H5 发帖：进 `/v2/pages/publish/index` 填正文点“发布”→ 真实 POST `/api/v2/contents` 201 → 校管审核通过 → 回广场可见新帖；
  *  - H5 表态：打开新帖详情 → 点主按钮点赞 → `POST /api/v2/reactions` 成功（计数 ≥1）→ 再点取消 → `DELETE /reactions/{id}`。
  *  - H5 收藏：详情「更多」→「收藏」→ 选本 run 新建的收藏夹 → `POST /favorites/folders/{id}/items` 成功（目标=该帖）。
+ *  - H5 评论：详情底部回复条打开回复面板 → 填评论 → 发布 → `POST /contents/{id}/comments` 成功，详情出现该评论。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
 test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () => {
@@ -206,6 +207,25 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       expect(favorite.targetType ?? 'CONTENT').toBe('CONTENT')
       if (favorite.targetId) expect(favorite.targetId).toBe(createdPost.id)
       if (favorite.folderId) expect(favorite.folderId).toBe(folderId)
+
+      // H5 评论：底部回复条打开回复面板 → 填评论 → 发布 → 真实 POST /contents/{id}/comments，详情出现评论。
+      const commentText = `H5评论E2E-${runId}-${randomUUID().slice(0, 6)}`
+      await page.locator('.v2-detail__replybar').click()
+      // Taro H5 的 textarea 外壳是 taro-textarea-core，真正可编辑的是内部原生 textarea。
+      const composerInput = page.locator('.v2-detail__sheet-input textarea').first()
+      await expect(composerInput).toBeVisible()
+      await composerInput.fill(commentText)
+      const commentResponse = page.waitForResponse(res =>
+        res.request().method() === 'POST'
+        && new URL(res.url()).pathname === `/api/v2/contents/${createdPost.id}/comments`)
+      await page.locator('.v2-detail__sheet-post').click()
+      const commented = await commentResponse
+      expect(commented.status(), 'H5 评论 POST /contents/{id}/comments 应 2xx').toBeLessThan(300)
+      const comment = (await commented.json()) as { id?: string; body?: string; content?: string }
+      if (comment.id) expect(comment.id).toMatch(/^[0-9a-f-]{36}$/)
+      // 发布成功会 toast“评论已发布”并更新回复数，但评论列表可能仍是旧快照；整页刷新后回读正文。
+      await page.reload()
+      await expect(page.locator('body'), '发布后详情应出现评论正文').toContainText(commentText, { timeout: 10000 })
       expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
     } finally {
       await context?.close()
