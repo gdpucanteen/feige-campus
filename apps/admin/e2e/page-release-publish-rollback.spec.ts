@@ -26,13 +26,13 @@ const TARGET_PAGE_KEY = 'settings-lowcode'
 const TARGET_PAGE_NAME = '设置页整页方案（staging 实发）'
 const PAGES_PATH = '/api/v2/admin/pages'
 
-async function pageRow(token: string, pageKey: string): Promise<PageRow> {
+async function pageRow(token: string, pageKey: string, state: string = 'PUBLISHED'): Promise<PageRow> {
   let cursor: string | null | undefined
   for (let attempt = 0; attempt < 6; attempt++) {
     const query = `/api/v2/admin/pages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
     const response = await apiGet<{ items: PageRow[]; hasMore: boolean; nextCursor?: string | null }>(query, { token })
     expect(response.status).toBe(200)
-    const found = response.body.items.find(item => item.pageKey === pageKey && item.state === 'PUBLISHED')
+    const found = response.body.items.find(item => item.pageKey === pageKey && (state === 'ANY' || item.state === state))
     if (found) return found
     if (!response.body.hasMore || !response.body.nextCursor) break
     cursor = response.body.nextCursor
@@ -55,7 +55,9 @@ async function releases(token: string, pageId: string): Promise<ReleaseRow[]> {
  *  3) 在 UI 点「回滚」→ 弹窗「回滚页面版本」→ 修订列表载入并可点选 r1 → 填必填说明 → 提交发布单：
  *     202，列表刷新，卡片回到“草稿 v2 · 线上 v1”；API 复核 publishedRevision 恢复为 1、version 再 +1、state 仍 PUBLISHED；
  *  4) 发布历史（append-only）可核：原线上 release 标 ROLLED_BACK，新回滚 release 带 rollbackOf 指向它；
- *  5) finally：若中途失败且线上修订未恢复，用接口 ROLLBACK 到原线上修订（期望 version 取当前值）。
+ *  5) 在 UI 点「下线」→ 必填说明 → 202：卡片变“已归档”、当前应用标记消失；API state=ARCHIVED 且指针仍保留；
+ *  6) 在 UI 再「发布」head 修订 → 202：重新上线；再「回滚」到原线上修订 → 恢复原值；
+ *  7) finally：若中途失败（包括停在下线/已重发布状态），用接口先 PUBLISH head、再 ROLLBACK 到原线上修订。
  *
  * 只触碰 `settings-lowcode` 的发布指针（发布后立即回滚到原线上修订）；不创建/删除模板或修订。
  */
@@ -133,7 +135,6 @@ test('页面模板发布 head → 线上切换；回滚到原线上修订 → �
     const rollbackResponse = await rollbackPost
     expect(rollbackResponse.status(), '回滚页面版本应 202 Accepted').toBe(202)
     await rollbackReload
-    restored = true
     await expect(card).toContainText(`草稿 v${before.headRevision} · 线上 v${originalPublished}`)
     await expect(card.locator('.v2-pages__applied')).toContainText('当前应用')
 
@@ -154,11 +155,90 @@ test('页面模板发布 head → 线上切换；回滚到原线上修订 → �
       && release.state === 'PUBLISHED' && Boolean(release.rollbackOf))
     expect(rollbackRow, '应新增一条 rollbackOf 非空的 PUBLISHED 回滚行').toBeTruthy()
     expect(afterReleases.length, '历史接口 limit=20，至少应仍满页且包含上述两条新行').toBeGreaterThan(1)
+
+    // 4) 下线：必填说明；模板转 ARCHIVED，线上指针保留但“当前应用”消失。
+    await card.getByRole('button', { name: '下线', exact: true }).click()
+    const offlineDialog = page.locator('.el-dialog:visible')
+    await expect(offlineDialog).toContainText('下线页面')
+    await offlineDialog.locator('textarea').fill(`E2E 页面下线：先撤回当前线上入口（run=${state.runId}）`)
+    const offlinePost = page.waitForResponse(res =>
+      res.request().method() === 'POST' && new URL(res.url()).pathname === PAGES_PATH)
+    const offlineReload = listReload()
+    await offlineDialog.getByRole('button', { name: '提交发布单', exact: true }).click()
+    const offlineResponse = await offlinePost
+    expect(offlineResponse.status(), '下线页面应 202 Accepted').toBe(202)
+    await offlineReload
+    await expect(card).toContainText('已归档')
+    await expect(card).not.toContainText('当前应用')
+    const afterOffline = await pageRow(token, TARGET_PAGE_KEY, 'ARCHIVED')
+    expect(afterOffline.state, '下线后模板应归档').toBe('ARCHIVED')
+    expect(afterOffline.publishedRevision, '下线保留线上修订指针').toBe(originalPublished)
+    expect(afterOffline.headRevision).toBe(before.headRevision)
+    expect(afterOffline.version, '下线使模板乐观锁版本 +1').toBe(before.version + 3)
+
+    // 5) 重新发布 head 修订：归档模板可重新上线（管理端发布按钮对归档行同样可用）。
+    await card.getByRole('button', { name: '发布', exact: true }).click()
+    const republishDialog = page.locator('.el-dialog:visible')
+    await expect(republishDialog).toContainText('发布页面版本')
+    await expect(republishDialog.locator('.el-input__inner').first()).toHaveValue(String(targetPublish))
+    await republishDialog.locator('textarea').fill(`E2E 重新上线：发布 head 修订 ${targetPublish}（run=${state.runId}）`)
+    const republishPost = page.waitForResponse(res =>
+      res.request().method() === 'POST' && new URL(res.url()).pathname === PAGES_PATH)
+    const republishReload = listReload()
+    await republishDialog.getByRole('button', { name: '提交发布单', exact: true }).click()
+    const republishResponse = await republishPost
+    expect(republishResponse.status(), '归档后重新发布应 202 Accepted').toBe(202)
+    await republishReload
+    await expect(card).toContainText(`草稿 v${before.headRevision} · 线上 v${targetPublish}`)
+    await expect(card.locator('.v2-pages__applied')).toContainText('当前应用')
+    const afterRepublish = await pageRow(token, TARGET_PAGE_KEY)
+    expect(afterRepublish.state).toBe('PUBLISHED')
+    expect(afterRepublish.publishedRevision).toBe(targetPublish)
+    expect(afterRepublish.version, '重新发布使版本 +1').toBe(before.version + 4)
+
+    // 6) 再回滚到原线上修订，回到与开始时相同的线上指针（state=PUBLISHED, published=1, head=2）。
+    await card.getByRole('button', { name: '回滚', exact: true }).click()
+    const finalRollbackDialog = page.locator('.el-dialog:visible')
+    await expect(finalRollbackDialog).toContainText('回滚页面版本')
+    const finalOption = finalRollbackDialog.locator(`[data-test="rollback-revision-${originalPublished}"]`)
+    await expect(finalOption).toBeVisible()
+    await finalOption.click()
+    await finalRollbackDialog.locator('textarea').fill(`E2E 最终回滚：恢复原线上修订 ${originalPublished}（run=${state.runId}）`)
+    const finalPost = page.waitForResponse(res =>
+      res.request().method() === 'POST' && new URL(res.url()).pathname === PAGES_PATH)
+    const finalReload = listReload()
+    await finalRollbackDialog.getByRole('button', { name: '提交发布单', exact: true }).click()
+    const finalResponse = await finalPost
+    expect(finalResponse.status(), '最终回滚应 202 Accepted').toBe(202)
+    await finalReload
+    restored = true
+    await expect(card).toContainText(`草稿 v${before.headRevision} · 线上 v${originalPublished}`)
+    await expect(card.locator('.v2-pages__applied')).toContainText('当前应用')
+    const finalRow = await pageRow(token, TARGET_PAGE_KEY)
+    expect(finalRow.state).toBe('PUBLISHED')
+    expect(finalRow.publishedRevision).toBe(originalPublished)
+    expect(finalRow.headRevision).toBe(before.headRevision)
+    expect(finalRow.version, '共发布/回滚/下线/重发/再回滚 5 次版本推进').toBe(before.version + 5)
   } finally {
     // 失败时把线上指针恢复到原值（正常路径已在上面回滚并 restored=true）。
+    // 停在 ARCHIVED 时先 PUBLISH head 重新上线，再 ROLLBACK 到原线上修订。
     if (!restored) {
       try {
-        const now = await pageRow(token, TARGET_PAGE_KEY)
+        let now = await pageRow(token, TARGET_PAGE_KEY, 'ANY')
+        if (now.state !== 'PUBLISHED') {
+          await apiSend('POST', PAGES_PATH, {
+            token,
+            idempotencyKey: randomUUID(),
+            body: {
+              pageId: now.id,
+              action: 'PUBLISH',
+              targetVersion: now.headRevision,
+              expectedVersion: now.version,
+              reason: `E2E 清理：重新上线 settings-lowcode head 修订（run=${state.runId}）`,
+            },
+          })
+          now = await pageRow(token, TARGET_PAGE_KEY, 'ANY')
+        }
         if (now.publishedRevision !== originalPublished) {
           await apiSend('POST', PAGES_PATH, {
             token,
