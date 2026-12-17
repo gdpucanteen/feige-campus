@@ -191,6 +191,14 @@ test('申诉裁决：成立恢复内容、维持保留折叠，权限/跨校/短
   expect(await contentCollapsed(admin.accessToken, first.contentId), '成立后内容应解除折叠').toBe(false)
   const mineAfter = await apiGet<{ items: AppealRow[] }>('/api/v2/appeals/mine?limit=20', { token: student.accessToken })
   expect(mineAfter.body.items.some(item => item.id === appealId && item.status === 'UPHELD'), '本人列表应读到 UPHELD 终态').toBe(true)
+  // 裁决同时给申诉人下发 SYSTEM 通知（通知中心回查：目标=被申诉内容、route=我的帖子、未读）。
+  const notices = await apiGet<{ items: Array<{ id: string; category: string; targetType?: string; targetId?: string; route?: string; read: boolean }> }>(
+    '/api/v2/notifications?limit=50', { token: student.accessToken })
+  expect(notices.status).toBe(200)
+  const appealNotice = notices.body.items.find(item =>
+    item.targetId === first.contentId && item.category === 'SYSTEM' && item.route === '/v2/pages/my-posts/index')
+  expect(appealNotice, '申诉成立裁决应给申诉人一条可回查的 SYSTEM 通知').toBeTruthy()
+  expect(appealNotice!.read, '新下发的申诉结果通知应未读').toBe(false)
 
   // ── B. 维持原判 ──
   const second = await foldAsGovernedContent(admin.accessToken, student.accessToken, runId, '维持')
