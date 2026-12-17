@@ -244,12 +244,13 @@ test('校级处分申诉：MFA 绑定、下处分→学生申诉→独立校管�
   const decisionRes = await decisionPost
   expect(decisionRes.status(), '带 OTP 的采纳裁决应 200').toBe(200)
   const receipt = (await decisionRes.json()) as {
-    sanctionId?: string; appealStatus?: string; appealVersion?: number; sanctionVersion?: number
-    appealReviewReason?: string; active?: boolean; auditLogId?: string
+    status?: string; reason?: string; reviewReason?: string; revokedAt?: string | null
+    appealVersion?: number; sanctionVersion?: number; auditLogId?: string
   }
-  // 回执形状与台架 HTTP 用例相同（Admin 视图字段）：status/appealVersion/sanctionVersion 或类似字段。
-  const receiptText = JSON.stringify(receipt)
-  expect(receiptText, '采纳裁决回执应标 UPHELD').toContain('UPHELD')
+  // 回执形状与台架 HTTP 用例一致（AdminSchoolSanctionAppeal 视图）：status=UPHELD、裁决理由、revokedAt 落值。
+  expect(receipt.status, '采纳裁决回执状态').toBe('UPHELD')
+  expect(receipt.reviewReason ?? receipt.reason ?? '', '回执应带回裁决理由').toContain('E2E 采纳申诉')
+  expect(receipt.revokedAt ?? '', '采纳解除后处分应记录解除时刻').not.toBe('')
   await listAfter
   await expect(page.locator('.v2-sanction-appeals__table .el-table__row').filter({ hasText: appealReason }), '已裁申诉应离开队列').toHaveCount(0)
 
@@ -268,4 +269,62 @@ test('校级处分申诉：MFA 绑定、下处分→学生申诉→独立校管�
   const finalText = JSON.stringify(finalItem)
   expect(finalText, '本人视图也不得泄露内部证据/案号').not.toContain(internalEvidence)
   expect(finalText).not.toContain(caseReference)
+
+  // 6) 驳回分支：第二张合成处分→申诉→同一独立复核人 UI「驳回申诉」+ OTP → REJECTED 且处分继续生效。
+  const publicReason2 = `E2E 合成处分（第二单）：限制论坛发帖（${runId}）`
+  const created2 = await apiSend<{ sanctionId: string }>('POST', `/api/v2/admin/users/${subject.accountId}/sanctions`, {
+    token: creator.accessToken,
+    idempotencyKey: randomUUID(),
+    body: {
+      sourceType: 'ADMIN_USER_DIRECTORY',
+      sourceId: subject.accountId,
+      sourceRole: 'SUBJECT',
+      startsAt: new Date(Date.now() - 2000).toISOString(),
+      publicReason: publicReason2,
+      internalEvidence: `private-internal-evidence-2-${runId}`,
+      caseReference: `private-case-ref-2-${runId}`,
+      otpCode: await creatorCodes.next(),
+      actions: ['forum.post.normal'],
+    },
+  })
+  expect(created2.status, '带 OTP 下第二张合成处分应 201').toBe(201)
+  const sanctionId2 = created2.body.sanctionId
+  const appealReason2 = `E2E 第二次处分申诉：限制发帖偏重，申请复核（${runId}）`
+  const submitted2 = await apiSend<unknown>('POST', `/api/v2/me/sanctions/${sanctionId2}/appeals`, {
+    token: subject.accessToken,
+    idempotencyKey: randomUUID(),
+    body: { reason: appealReason2 },
+  })
+  expect(submitted2.status, '学生提交第二张处分申诉应 201').toBe(201)
+  const item2 = await findQueueItem(reviewerToken, sanctionId2)
+  expect(item2, '第二张 OPEN 申诉应进入队列').toBeTruthy()
+
+  const reload2 = waitSanctionQueue(page)
+  await page.reload()
+  await reload2
+  const row2 = page.locator('.v2-sanction-appeals__table .el-table__row').filter({ hasText: appealReason2 }).first()
+  await expect(row2, '驳回分支的申诉行应可见').toBeVisible()
+  await row2.locator('button[data-test="appeal-reject"]').click()
+  const rejectDialog = page.locator('.el-dialog:visible')
+  await expect(rejectDialog).toContainText('驳回申诉')
+  await expect(rejectDialog).toContainText(publicReason2)
+  const rejectReason = `E2E 驳回申诉：处分依据充分，维持原处分（${runId}）`
+  await rejectDialog.locator('textarea').fill(rejectReason)
+  await rejectDialog.locator('input').last().fill(await reviewerCodes.next())
+  const rejectPost = page.waitForResponse(res =>
+    res.request().method() === 'POST' && new URL(res.url()).pathname === `/api/v2/admin/sanction-appeals/${item2!.appealId}/decision`)
+  const listAfterReject = waitSanctionQueue(page)
+  await rejectDialog.locator('[data-test="appeal-confirm"]').click()
+  const rejectRes = await rejectPost
+  expect(rejectRes.status(), '带 OTP 的驳回裁决应 200').toBe(200)
+  const rejectReceipt = (await rejectRes.json()) as { status?: string; reason?: string; reviewReason?: string; revokedAt?: string | null }
+  expect(rejectReceipt.status, '驳回回执应标 REJECTED').toBe('REJECTED')
+  expect(rejectReceipt.revokedAt ?? null, '驳回后处分不应被解除（无 revokedAt）').toBeNull()
+  await listAfterReject
+  await expect(page.locator('.v2-sanction-appeals__table .el-table__row').filter({ hasText: appealReason2 }), '已驳回申诉应离开队列').toHaveCount(0)
+  expect((await findQueueItem(reviewerToken, sanctionId2)), '队列不得残留已驳回申诉').toBeFalsy()
+  const mineAfter2 = await apiGet<{ items: Array<Record<string, unknown>> }>('/api/v2/me/sanctions', { token: subject.accessToken })
+  const finalItem2 = mineAfter2.body.items.find(i => (i.sanctionId ?? i.id) === sanctionId2)
+  expect(finalItem2, '第二张处分本人记录仍在').toBeTruthy()
+  expect(finalItem2).toMatchObject({ appealStatus: 'REJECTED', appealReviewReason: rejectReason, active: true })
 })
