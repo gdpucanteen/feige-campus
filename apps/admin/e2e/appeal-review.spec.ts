@@ -199,6 +199,23 @@ test('申诉裁决：成立恢复内容、维持保留折叠，权限/跨校/短
     item.targetId === first.contentId && item.category === 'SYSTEM' && item.route === '/v2/pages/my-posts/index')
   expect(appealNotice, '申诉成立裁决应给申诉人一条可回查的 SYSTEM 通知').toBeTruthy()
   expect(appealNotice!.read, '新下发的申诉结果通知应未读').toBe(false)
+  // 单条已读：PUT /notifications/{id}/read 成功，列表回读 read=true 且未读总数减少；重复标记仍幂等 2xx。
+  const unreadBefore = await apiGet<{ total: number }>('/api/v2/notifications/unread-counts', { token: student.accessToken })
+  expect(unreadBefore.status).toBe(200)
+  expect(unreadBefore.body.total, '刚收到未读通知后未读总数应 >0').toBeGreaterThan(0)
+  const readNotice = await apiSend<unknown>('PUT', `/api/v2/notifications/${appealNotice!.id}/read`, {
+    token: student.accessToken, idempotencyKey: randomUUID(),
+  })
+  expect(readNotice.status, '单条通知标记已读应 2xx').toBeLessThan(300)
+  const noticesAfterRead = await apiGet<{ items: Array<{ id: string; read: boolean }> }>(
+    '/api/v2/notifications?limit=50', { token: student.accessToken })
+  expect(noticesAfterRead.body.items.find(item => item.id === appealNotice!.id)?.read, '已读后列表应回读 read=true').toBe(true)
+  const unreadAfter = await apiGet<{ total: number }>('/api/v2/notifications/unread-counts', { token: student.accessToken })
+  expect(unreadAfter.body.total, '标记已读后未读总数应减少').toBeLessThan(unreadBefore.body.total)
+  const readAgain = await apiSend<unknown>('PUT', `/api/v2/notifications/${appealNotice!.id}/read`, {
+    token: student.accessToken, idempotencyKey: randomUUID(),
+  })
+  expect(readAgain.status, '已读通知再次标记应幂等 2xx').toBeLessThan(300)
 
   // ── B. 维持原判 ──
   const second = await foldAsGovernedContent(admin.accessToken, student.accessToken, runId, '维持')
