@@ -1,0 +1,124 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { CAPTCHA_CODE, E2E_PASSWORD, apiSend, insertCaptchaRow, readState, uuidv7 } from './support/e2e-env'
+
+const H5_ORIGIN = (process.env.E2E_H5_ORIGIN ?? 'http://h5.localhost:8080').replace(/\/$/, '')
+const H5_PROBE_BASE = (process.env.E2E_H5_PROBE_BASE ?? 'http://127.0.0.1:8080').replace(/\/$/, '')
+const H5_HOST = process.env.E2E_H5_HOST ?? 'h5.localhost:8080'
+const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+
+async function h5Reachable(): Promise<boolean> {
+  try {
+    const response = await fetch(`${H5_PROBE_BASE}/`, {
+      headers: { Host: H5_HOST },
+      signal: AbortSignal.timeout(3000),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promise<void> {
+  // 与 admin preflight 同款：真实验证码接口替换为一张答案已知的图（对应行写隔离库），登录本身仍打真接口。
+  const captchaId = uuidv7()
+  insertCaptchaRow(captchaId)
+  await page.route('**/api/v2/auth/captcha', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ captchaId, imagePngDataUrl: TINY_PNG, expiresInSeconds: 300 }),
+    })
+  })
+  await page.goto('/#/v2/pages/auth/index')
+  await expect(page.locator('input[placeholder="手机号 / 账号"]')).toBeVisible()
+
+  let lastStatus = 0
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const loginResponse = page.waitForResponse(res =>
+      res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/v2/auth/login')
+    await page.locator('input[placeholder="手机号 / 账号"]').fill(phone)
+    await page.locator('input[placeholder="登录口令"]').fill(E2E_PASSWORD)
+    await page.locator('input[placeholder="图中 4 位字符"]').fill(CAPTCHA_CODE)
+    await page.locator('.v2-auth__primary').click()
+    const response = await loginResponse
+    lastStatus = response.status()
+    if (lastStatus !== 429 || attempt === 3) break
+    const retryAfter = Number(response.headers()['retry-after'] ?? '12')
+    await page.waitForTimeout((Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(30, Math.ceil(retryAfter) + 1) : 12) * 1000)
+    // 429 发生在限流层，验证码行未被消费；页面若已刷新验证码，路由仍返回同一 captchaId。
+  }
+  expect(lastStatus, `H5 真实登录应 200（run=${runId}）`).toBe(200)
+  await expect(page).toHaveURL(/#\/v2\/pages\/feed\/index/, { timeout: 15000 })
+}
+
+/**
+ * 14.3 小程序 H5 站点（真实 nginx 同源 `h5.localhost:8080`）冒烟：学生真实登录 → 广场 → 通知中心 → 我的。
+ *  - 登录：手机号/口令/图形验证码真实 POST `/auth/login`，成功后落到广场并持有 V2 会话；
+ *  - 广场：先经真实接口发一篇本 run 唯一标题的合成帖并由校管审核通过；H5 登录态下真实拉到它（不依赖其他 spec 的执行顺序）；
+ *  - 通知中心（底部“通知”tab → `/v2/pages-trade/notifications/index`）：显示通知中心未读数与系统通知；
+ *  - 我的（底部“我的”tab → `/v2/pages/profile/index`）：显示学生昵称、认证状态与“校级处分”等本人入口。
+ * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
+ */
+test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () => {
+  test('学生真实登录→广场→通知中心→我的，能看到本 run 的合成帖与通知中心', async ({ browser }) => {
+    test.skip(!(await h5Reachable()), `H5 站点不可用（${H5_ORIGIN}）：需 nginx 与 apps/mini-program/dist 已构建`)
+    const state = readState()
+    const student = state.accounts.studentA
+    const admin = state.accounts.adminA
+    const runId = state.runId
+    // 自包含前置：本 run 合成帖 + 校管审核通过（feed 首屏可预期出现，不依赖其他 spec 是否先跑过）。
+    const title = `E2E H5冒烟-${runId}-${randomUUID().slice(0, 6)}`
+    const created = await apiSend<{ id: string }>('POST', '/api/v2/contents', {
+      token: student.accessToken,
+      idempotencyKey: randomUUID(),
+      body: { kind: 'POST', title, body: `H5 冒烟合成正文（${runId}）。`, visibility: 'SCHOOL_ONLY' },
+    })
+    expect(created.status, '合成帖创建应 201').toBe(201)
+    const approved = await apiSend<{ state: string }>('POST', '/api/v2/admin/contents', {
+      token: admin.accessToken,
+      idempotencyKey: randomUUID(),
+      body: { contentId: created.body.id, action: 'APPROVE', reason: 'E2E H5 冒烟前置审核通过', notifyAuthor: false },
+    })
+    expect(approved.status, '合成帖审核通过应 200').toBe(200)
+    let context: BrowserContext | undefined
+    const pageErrors: string[] = []
+    try {
+      context = await browser.newContext({
+        baseURL: H5_ORIGIN,
+        locale: 'zh-CN',
+        timezoneId: 'Asia/Shanghai',
+        viewport: { width: 390, height: 844 },
+      })
+      const page = await context.newPage()
+      page.on('pageerror', error => pageErrors.push(String(error).slice(0, 200)))
+      await h5LoginAsStudent(page, student.phone, runId)
+
+      // 登录态：会话落盘（不打印 token），广场出现本 run 的合成帖。
+      const session = await page.evaluate(() => ({
+        access: Boolean(window.localStorage.getItem('v2_access_token') ?? window.sessionStorage.getItem('v2_access_token')),
+        refresh: Boolean(window.localStorage.getItem('v2_refresh_token')),
+      }))
+      expect(session.access, 'H5 登录后应保存 V2 access token').toBe(true)
+      await expect(page.locator('body'), '广场应加载出本 run 的合成帖').toContainText(title, { timeout: 12000 })
+      await expect(page.locator('body')).toContainText('搜索帖子/二手/跑腿')
+
+      // 通知中心（底部 tab）：经 Taro 页面路由进入通知中心，展示未读与系统通知。
+      await page.getByText('通知', { exact: true }).last().click({ force: true })
+      await expect(page).toHaveURL(/#\/v2\/pages-trade\/notifications\/index/, { timeout: 10000 })
+      await expect(page.locator('body')).toContainText('通知中心')
+      await expect(page.locator('body')).toContainText(/未读\s*\d+\s*条/)
+      await expect(page.locator('body')).toContainText('系统通知')
+
+      // 我的：本人资料与校级处分入口可见。
+      await page.getByText('我的', { exact: true }).last().click({ force: true })
+      await expect(page).toHaveURL(/#\/v2\/pages\/profile\/index/, { timeout: 10000 })
+      await expect(page.locator('body')).toContainText(student.nickname)
+      await expect(page.locator('body')).toContainText('校级处分')
+      await expect(page.locator('body')).toContainText('未认证')
+      expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
+    } finally {
+      await context?.close()
+    }
+  })
+})
