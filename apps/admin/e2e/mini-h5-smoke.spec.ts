@@ -58,7 +58,8 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - 广场：先经真实接口发一篇本 run 唯一标题的合成帖并由校管审核通过；H5 登录态下真实拉到它（不依赖其他 spec 的执行顺序）；
  *  - 通知中心（底部“通知”tab → `/v2/pages-trade/notifications/index`）：显示通知中心未读数与系统通知；
  *    整套运行中前面用例已产生未读通知时，点“全部已读”→ `PUT /notifications/read-all` → API 未读总数归 0、UI 未读 0 条；
- *  - 我的（底部“我的”tab → `/v2/pages/profile/index`）：显示学生昵称、认证状态与“校级处分”等本人入口。
+ *  - 我的（底部“我的”tab → `/v2/pages/profile/index`）：显示学生昵称、认证状态与“校级处分”等本人入口；
+ *  - H5 发帖：进 `/v2/pages/publish/index` 填正文点“发布”→ 真实 POST `/api/v2/contents` 201 → 校管审核通过 → 回广场可见新帖。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
 test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () => {
@@ -135,6 +136,31 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       await expect(page.locator('body')).toContainText(student.nickname)
       await expect(page.locator('body')).toContainText('校级处分')
       await expect(page.locator('body')).toContainText('未认证')
+      expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
+
+      // H5 发帖：编辑器真实提交 → 校管审核通过 → 回广场看到新帖正文。
+      const postBody = `H5发帖E2E-${runId}-${randomUUID().slice(0, 6)}`
+      await page.goto('/#/v2/pages/publish/index')
+      const editor = page.locator('textarea[placeholder="有什么新鲜事？"]')
+      await expect(editor).toBeVisible()
+      await editor.fill(postBody)
+      const publishResponse = page.waitForResponse(res =>
+        res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/v2/contents')
+      await page.locator('.v2-publish__post-btn').click()
+      const published = await publishResponse
+      expect(published.status(), 'H5 发帖 POST /contents 应 201').toBe(201)
+      const createdPost = (await published.json()) as { id: string; state?: string }
+      expect(createdPost.id).toMatch(/^[0-9a-f-]{36}$/)
+      const approvePost = await apiSend<{ action: string; state: string }>('POST', '/api/v2/admin/contents', {
+        token: admin.accessToken,
+        idempotencyKey: randomUUID(),
+        body: { contentId: createdPost.id, action: 'APPROVE', reason: `E2E H5 发帖审核通过（${runId}）`, notifyAuthor: false },
+      })
+      expect(approvePost.status, 'H5 新帖审核通过应 200').toBe(200)
+      await page.goto('/#/v2/pages/feed/index')
+      // 同一 SPA 的 hash 返回可能复用已缓存的广场页；整页刷新一次，确保真正重新拉取审核后的内容。
+      await page.reload()
+      await expect(page.locator('body'), 'H5 发帖经审核通过后应出现在广场').toContainText(postBody, { timeout: 12000 })
       expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
     } finally {
       await context?.close()
