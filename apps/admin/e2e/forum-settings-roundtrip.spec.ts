@@ -9,6 +9,15 @@ interface ForumSettingsView {
 }
 
 const KEY = 'content.anonymousPostingEnabled'
+const NUMERIC_KEY = 'social.commentIntervalSeconds'
+const SWITCH_KEY = 'social.commentMachineReviewEnabled'
+const SELECT_KEY = 'notifications.layoutMode'
+const SELECT_LABELS: Record<number, string> = {
+  0: '横滚胶囊（旧版）',
+  1: '4×2 图标宫格（推荐）',
+  2: '2×4 横向卡片',
+  3: '5×2 图标 Dock',
+}
 
 function settingsPath(url: URL): boolean {
   return url.pathname === '/api/v2/admin/forum/settings'
@@ -136,6 +145,143 @@ test('论坛设置保存→刷新回读→恢复原值，版本与变更历史�
         }
       } catch {
         // 清理失败不掩盖主断言错误；证据文件说明由下一次运行/人工核查。
+      }
+    }
+  }
+})
+
+/**
+ * 14.3 其它设置控件的保存/回读/恢复（数值 / 下拉 / 布尔开关各一项）：
+ *  - `social.commentIntervalSeconds`（0~600 数值）：10 → 11；
+ *  - `notifications.layoutMode`（类目入口版式下拉）：1 → 3；
+ *  - `social.commentMachineReviewEnabled`（布尔开关）：1 → 0；
+ * 三项一次保存（version+1），刷新页面从服务端回读，全部恢复后 version 再 +1。
+ * 只改这 3 个键；finally 用接口按当前 version 兜底写回，避免留下临时状态。
+ */
+test('数值/下拉/开关三类设置一次保存、刷新回读并恢复', async ({ page }) => {
+  const state = readState()
+  const platformAdmin = state.accounts.platformAdmin
+  const session = await apiLogin(platformAdmin.phone, `platform-controls-${state.runId}`)
+  const token = session.accessToken
+  const before = await currentSettings(token)
+  const beforeNumeric = Number(before.values[NUMERIC_KEY])
+  const beforeSwitch = Number(before.values[SWITCH_KEY])
+  const beforeSelect = Number(before.values[SELECT_KEY])
+  expect(beforeNumeric, `${NUMERIC_KEY} 应为 0~600 整数`).toBeGreaterThanOrEqual(0)
+  expect(beforeNumeric).toBeLessThanOrEqual(600)
+  expect([0, 1]).toContain(beforeSwitch)
+  expect([0, 1, 2, 3]).toContain(beforeSelect)
+  const targetNumeric = beforeNumeric === 11 ? 12 : 11
+  const targetSwitch = beforeSwitch === 1 ? 0 : 1
+  const targetSelect = beforeSelect === 3 ? 2 : 3
+  if (targetNumeric > 600) throw new Error('测试目标数值超出设置范围')
+
+  let restored = false
+
+  function itemOf(label: string) {
+    return page.locator('.el-form-item').filter({ hasText: label }).first()
+  }
+
+  async function switchOf(key: string, label: string): Promise<boolean> {
+    const cls = (await itemOf(label).locator('.el-switch').getAttribute('class')) ?? ''
+    return cls.includes('is-checked')
+  }
+
+  async function chooseLayout(label: string): Promise<void> {
+    const item = itemOf('类目入口版式')
+    await item.locator('.el-select').click()
+    const option = page.locator('.el-select-dropdown__item:visible').filter({ hasText: label }).first()
+    await expect(option, `下拉应出现选项「${label}」`).toBeVisible()
+    await option.click()
+    await expect(item.locator('.el-select')).toContainText(label)
+  }
+
+  try {
+    await installSession(page, token)
+    const firstLoad = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.goto('/v2/forum-settings')
+    await firstLoad
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${before.version}`)
+
+    // 1) 三类控件改为目标值。
+    const numericItem = itemOf('评论发表间隔（秒）')
+    const numericInput = numericItem.locator('.el-input-number input')
+    await expect(numericInput).toHaveValue(String(beforeNumeric))
+    await numericInput.fill(String(targetNumeric))
+    await numericInput.press('Tab')
+    await chooseLayout(SELECT_LABELS[targetSelect]!)
+    expect(await switchOf(SWITCH_KEY, '评论机审（敏感词）')).toBe(beforeSwitch === 1)
+    await itemOf('评论机审（敏感词）').locator('.el-switch__core').click()
+    expect(await switchOf(SWITCH_KEY, '评论机审（敏感词）')).toBe(targetSwitch === 1)
+
+    const reason1 = `E2E 三类设置回读：数值/下拉/开关（run=${state.runId}）`
+    await page.locator('.v2-forum-settings textarea').fill(reason1)
+    const save1 = page.waitForResponse(res =>
+      res.request().method() === 'PUT' && settingsPath(new URL(res.url())))
+    await page.getByRole('button', { name: '保存设置' }).click()
+    const saved1 = await save1
+    expect(saved1.status(), '保存三类设置应 200').toBe(200)
+    const saved1Body = (await saved1.json()) as ForumSettingsView
+    expect(saved1Body.version, '一次保存只应推进一个版本').toBe(before.version + 1)
+    expect(Number(saved1Body.values[NUMERIC_KEY])).toBe(targetNumeric)
+    expect(Number(saved1Body.values[SWITCH_KEY])).toBe(targetSwitch)
+    expect(Number(saved1Body.values[SELECT_KEY])).toBe(targetSelect)
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${before.version + 1}`)
+
+    // 2) 刷新页面：三类控件从服务端回读为目标值。
+    const reload1 = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.reload()
+    await reload1
+    await expect(itemOf('评论发表间隔（秒）').locator('.el-input-number input')).toHaveValue(String(targetNumeric))
+    await expect(itemOf('类目入口版式').locator('.el-select')).toContainText(SELECT_LABELS[targetSelect]!)
+    expect(await switchOf(SWITCH_KEY, '评论机审（敏感词）')).toBe(targetSwitch === 1)
+
+    // 3) 三项全部恢复原值并保存：version 再 +1，刷新后回到初态。
+    await itemOf('评论发表间隔（秒）').locator('.el-input-number input').fill(String(beforeNumeric))
+    await itemOf('评论发表间隔（秒）').locator('.el-input-number input').press('Tab')
+    await chooseLayout(SELECT_LABELS[beforeSelect]!)
+    await itemOf('评论机审（敏感词）').locator('.el-switch__core').click()
+    expect(await switchOf(SWITCH_KEY, '评论机审（敏感词）')).toBe(beforeSwitch === 1)
+    const reason2 = `E2E 三类设置恢复原值（run=${state.runId}）`
+    await page.locator('.v2-forum-settings textarea').fill(reason2)
+    const save2 = page.waitForResponse(res =>
+      res.request().method() === 'PUT' && settingsPath(new URL(res.url())))
+    await page.getByRole('button', { name: '保存设置' }).click()
+    const saved2 = await save2
+    expect(saved2.status(), '恢复三类设置应 200').toBe(200)
+    const saved2Body = (await saved2.json()) as ForumSettingsView
+    expect(saved2Body.version).toBe(before.version + 2)
+    expect(Number(saved2Body.values[NUMERIC_KEY])).toBe(beforeNumeric)
+    expect(Number(saved2Body.values[SWITCH_KEY])).toBe(beforeSwitch)
+    expect(Number(saved2Body.values[SELECT_KEY])).toBe(beforeSelect)
+    restored = true
+
+    const reload2 = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.reload()
+    await reload2
+    await expect(itemOf('评论发表间隔（秒）').locator('.el-input-number input')).toHaveValue(String(beforeNumeric))
+    await expect(itemOf('类目入口版式').locator('.el-select')).toContainText(SELECT_LABELS[beforeSelect]!)
+    expect(await switchOf(SWITCH_KEY, '评论机审（敏感词）')).toBe(beforeSwitch === 1)
+  } finally {
+    if (!restored) {
+      try {
+        const now = await currentSettings(token)
+        const overrides: Record<string, number | string> = {}
+        if (Number(now.values[NUMERIC_KEY]) !== beforeNumeric) overrides[NUMERIC_KEY] = beforeNumeric
+        if (Number(now.values[SWITCH_KEY]) !== beforeSwitch) overrides[SWITCH_KEY] = beforeSwitch
+        if (Number(now.values[SELECT_KEY]) !== beforeSelect) overrides[SELECT_KEY] = beforeSelect
+        if (Object.keys(overrides).length > 0) {
+          await apiSend('PUT', '/api/v2/admin/forum/settings', {
+            token,
+            idempotencyKey: randomUUID(),
+            body: { expectedVersion: now.version, reason: `E2E 清理恢复三类设置原值（run=${state.runId}）`, overrides },
+          })
+        }
+      } catch {
+        // 清理失败不掩盖主断言错误。
       }
     }
   }
