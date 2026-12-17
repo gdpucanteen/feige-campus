@@ -356,7 +356,7 @@ public final class JooqReactionRepository implements ReactionRepository {
                 .and(field(name("i", "target_type"), String.class).eq(ReactionTargetType.CONTENT.name())
                         .or(field(name("i", "target_type"), String.class)
                                 .eq(ReactionTargetType.LISTING.name()))
-                        .or(field(name("c", "status"), String.class).eq(CommentStatus.VISIBLE.name())))
+                        .or(field(name("c", "state"), String.class).eq(JooqCommentRepository.STATE_PUBLISHED)))
                 .orderBy(field(name("i", "created_at"), LocalDateTime.class).asc(),
                         field(name("i", "content_id"), byte[].class).asc())
                 .limit(bounded + 1)

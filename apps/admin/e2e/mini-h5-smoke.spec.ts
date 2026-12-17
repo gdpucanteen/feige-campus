@@ -62,7 +62,7 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - H5 发帖：进 `/v2/pages/publish/index` 填正文点“发布”→ 真实 POST `/api/v2/contents` 201 → 校管审核通过 → 回广场可见新帖；
  *  - H5 表态：打开新帖详情 → 点主按钮点赞 → `POST /api/v2/reactions` 成功（计数 ≥1）→ 再点取消 → `DELETE /reactions/{id}`。
  *  - H5 收藏：详情「更多」→「收藏」→ 选本 run 新建的收藏夹 → `POST /favorites/folders/{id}/items` 成功（目标=该帖）。
- *  - H5 取消收藏：再开「更多」→「取消收藏」→ `DELETE /reactions/{favoriteItemId}` 成功（不回读已损坏的 items API，见 B-19）。
+ *  - H5 取消收藏：再开「更多」→「取消收藏」→ `DELETE /reactions/{favoriteItemId}` 成功；B-19 修复后 items API 回读存在→取消后消失。
  *  - H5 评论：详情底部回复条打开回复面板 → 填评论 → 发布 → `POST /contents/{id}/comments` 成功，详情出现该评论。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
@@ -208,6 +208,10 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       expect(favorite.targetType ?? 'CONTENT').toBe('CONTENT')
       if (favorite.targetId) expect(favorite.targetId).toBe(createdPost.id)
       if (favorite.folderId) expect(favorite.folderId).toBe(folderId)
+      const itemsBeforeCancel = await apiGet<{ items: Array<{ id: string }> }>(
+        `/api/v2/favorites/folders/${folderId}/items?limit=20`, { token: student.accessToken })
+      expect(itemsBeforeCancel.status, 'B-19 修复后收藏夹 items GET 应 200').toBe(200)
+      expect(itemsBeforeCancel.body.items.some(item => item.id === favorite.id), '收藏后 items 列表应含该条').toBe(true)
 
       // H5 取消收藏：会话内仍持有 favoriteItemId → 更多菜单显示「取消收藏」→ DELETE /reactions/{id}。
       await page.locator('.v2-detail__author-more').click()
@@ -217,8 +221,10 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       await page.getByText('取消收藏', { exact: true }).last().click()
       const unfavorited = await unfavoriteResponse
       expect(unfavorited.status(), 'H5 取消收藏 DELETE /reactions/{id} 应 2xx').toBeLessThan(300)
-      // 注：取消后未用 GET /favorites/folders/{id}/items 做回读——该端点在本次验收中实测 500
-      // `Unknown column 'c.status'`（见进度表 B-19）；这里只断言真实 DELETE 2xx，不掩盖该缺陷。
+      const itemsAfterCancel = await apiGet<{ items: Array<{ id: string }> }>(
+        `/api/v2/favorites/folders/${folderId}/items?limit=20`, { token: student.accessToken })
+      expect(itemsAfterCancel.status, 'B-19 修复后收藏夹 items GET 应 200').toBe(200)
+      expect(itemsAfterCancel.body.items.some(item => item.id === favorite.id), '取消收藏后 items 列表不应再含该条').toBe(false)
 
       // H5 评论：底部回复条打开回复面板 → 填评论 → 发布 → 真实 POST /contents/{id}/comments，详情出现评论。
       const commentText = `H5评论E2E-${runId}-${randomUUID().slice(0, 6)}`
