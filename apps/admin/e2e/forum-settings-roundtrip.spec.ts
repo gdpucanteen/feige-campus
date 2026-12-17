@@ -18,6 +18,15 @@ const SELECT_LABELS: Record<number, string> = {
   2: '2×4 横向卡片',
   3: '5×2 图标 Dock',
 }
+const REACTION_KEY = 'reaction.publicKinds'
+const PRIMARY_REACTION_KEY = 'reaction.primaryKind'
+const KIND_LABELS: Record<string, string> = {
+  LIKE: '赞',
+  AGREE: '赞同',
+  INSIGHTFUL: '有启发',
+  FUNNY: '有趣',
+  SAD: '难过',
+}
 
 function settingsPath(url: URL): boolean {
   return url.pathname === '/api/v2/admin/forum/settings'
@@ -278,6 +287,120 @@ test('数值/下拉/开关三类设置一次保存、刷新回读并恢复', asy
             token,
             idempotencyKey: randomUUID(),
             body: { expectedVersion: now.version, reason: `E2E 清理恢复三类设置原值（run=${state.runId}）`, overrides },
+          })
+        }
+      } catch {
+        // 清理失败不掩盖主断言错误。
+      }
+    }
+  }
+})
+
+/**
+ * 14.3 其余设置控件：多选（表态档位可见集合）保存/回读/恢复。
+ *  - `reaction.publicKinds`（逗号分隔多选）：取消勾选一个非主按钮档位 → 保存（version+1）→ 刷新后勾选状态一致、
+ *    primaryKind 仍在可见集合内且保持原值 → 重新勾选恢复原集合 → 保存（version+1）→ 刷新回读。
+ *  - 只改这一个多选键；finally 用接口兜底恢复。
+ */
+test('多选表态档位：取消勾选保存→刷新回读→重新勾选恢复', async ({ page }) => {
+  const state = readState()
+  const platformAdmin = state.accounts.platformAdmin
+  const session = await apiLogin(platformAdmin.phone, `platform-reaction-${state.runId}`)
+  const token = session.accessToken
+  const before = await currentSettings(token)
+  const beforeKinds = String(before.values[REACTION_KEY] ?? '').split(',').filter(Boolean)
+  const beforePrimary = String(before.values[PRIMARY_REACTION_KEY] ?? '')
+  expect(beforeKinds.length, '初始表态档位应至少两档').toBeGreaterThanOrEqual(2)
+  expect(beforeKinds, '主按钮档位必须在可见集合内').toContain(beforePrimary)
+  const removedKind = beforeKinds.find(kind => kind !== beforePrimary)
+  expect(removedKind, '应有一个非主按钮档位可取消勾选').toBeTruthy()
+  const targetKinds = beforeKinds.filter(kind => kind !== removedKind)
+  let restored = false
+
+  function itemOf(label: string) {
+    return page.locator('.el-form-item').filter({ hasText: label }).first()
+  }
+
+  async function chooseReactionKinds(selected: string[]): Promise<void> {
+    const group = itemOf('面板可见档位')
+    for (const kind of beforeKinds) {
+      const checkbox = group.locator('.el-checkbox').filter({ hasText: KIND_LABELS[kind]! }).first()
+      await expect(checkbox, `应存在表态档位「${KIND_LABELS[kind]}」`).toBeVisible()
+      const checked = (await checkbox.getAttribute('class') ?? '').includes('is-checked')
+      if (checked !== selected.includes(kind)) await checkbox.click()
+    }
+  }
+
+  try {
+    await installSession(page, token)
+    const firstLoad = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.goto('/v2/forum-settings')
+    await firstLoad
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${before.version}`)
+    const primaryItem = itemOf('主按钮档位（单击表态）')
+    await expect(primaryItem.locator('.el-select')).toContainText(KIND_LABELS[beforePrimary]!)
+
+    // 1) 取消一个非主档位并保存。
+    const reason1 = `E2E 多选表态档位：取消一个非主档（run=${state.runId}）`
+    await chooseReactionKinds(targetKinds)
+    await page.locator('.v2-forum-settings textarea').fill(reason1)
+    const save1 = page.waitForResponse(res =>
+      res.request().method() === 'PUT' && settingsPath(new URL(res.url())))
+    await page.getByRole('button', { name: '保存设置' }).click()
+    const saved1 = await save1
+    expect(saved1.status(), '保存表态档位应 200').toBe(200)
+    const saved1Body = (await saved1.json()) as ForumSettingsView
+    expect(saved1Body.version).toBe(before.version + 1)
+    expect(String(saved1Body.values[REACTION_KEY]).split(',').filter(Boolean).sort()).toEqual([...targetKinds].sort())
+    expect(String(saved1Body.values[PRIMARY_REACTION_KEY])).toBe(beforePrimary)
+    await expect(page.locator('.v2-forum-settings__bar .el-tag')).toContainText(`配置版本 ${before.version + 1}`)
+
+    // 2) 刷新回读：取消的档位未勾选，其余仍勾选，主按钮仍原档。
+    const reload1 = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.reload()
+    await reload1
+    const removedCheckbox = itemOf('面板可见档位').locator('.el-checkbox').filter({ hasText: KIND_LABELS[removedKind!]! }).first()
+    expect((await removedCheckbox.getAttribute('class') ?? '').includes('is-checked'), '刷新后取消的档位应保持未勾选').toBe(false)
+    for (const kind of targetKinds) {
+      const cb = itemOf('面板可见档位').locator('.el-checkbox').filter({ hasText: KIND_LABELS[kind]! }).first()
+      expect((await cb.getAttribute('class') ?? '').includes('is-checked'), `刷新后 ${KIND_LABELS[kind]} 仍应勾选`).toBe(true)
+    }
+    await expect(itemOf('主按钮档位（单击表态）').locator('.el-select')).toContainText(KIND_LABELS[beforePrimary]!)
+
+    // 3) 重新勾选恢复原集合并保存。
+    const reason2 = `E2E 多选表态档位：恢复原集合（run=${state.runId}）`
+    await chooseReactionKinds(beforeKinds)
+    await page.locator('.v2-forum-settings textarea').fill(reason2)
+    const save2 = page.waitForResponse(res =>
+      res.request().method() === 'PUT' && settingsPath(new URL(res.url())))
+    await page.getByRole('button', { name: '保存设置' }).click()
+    const saved2 = await save2
+    expect(saved2.status(), '恢复表态档位应 200').toBe(200)
+    const saved2Body = (await saved2.json()) as ForumSettingsView
+    expect(saved2Body.version).toBe(before.version + 2)
+    expect(String(saved2Body.values[REACTION_KEY]).split(',').filter(Boolean).sort()).toEqual([...beforeKinds].sort())
+    expect(String(saved2Body.values[PRIMARY_REACTION_KEY])).toBe(beforePrimary)
+    restored = true
+    const reload2 = page.waitForResponse(res =>
+      res.request().method() === 'GET' && settingsPath(new URL(res.url())) && res.status() === 200)
+    await page.reload()
+    await reload2
+    const restoredCb = itemOf('面板可见档位').locator('.el-checkbox').filter({ hasText: KIND_LABELS[removedKind!]! }).first()
+    expect((await restoredCb.getAttribute('class') ?? '').includes('is-checked'), '恢复后刷新应重新勾选').toBe(true)
+  } finally {
+    if (!restored) {
+      try {
+        const now = await currentSettings(token)
+        const overrides: Record<string, number | string> = {}
+        if (String(now.values[REACTION_KEY] ?? '') !== beforeKinds.join(',')) overrides[REACTION_KEY] = beforeKinds.join(',')
+        if (String(now.values[PRIMARY_REACTION_KEY] ?? '') !== beforePrimary) overrides[PRIMARY_REACTION_KEY] = beforePrimary
+        if (Object.keys(overrides).length > 0) {
+          await apiSend('PUT', '/api/v2/admin/forum/settings', {
+            token,
+            idempotencyKey: randomUUID(),
+            body: { expectedVersion: now.version, reason: `E2E 清理恢复表态档位（run=${state.runId}）`, overrides },
           })
         }
       } catch {
