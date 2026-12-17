@@ -62,6 +62,7 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - H5 发帖：进 `/v2/pages/publish/index` 填正文点“发布”→ 真实 POST `/api/v2/contents` 201 → 校管审核通过 → 回广场可见新帖；
  *  - H5 表态：打开新帖详情 → 点主按钮点赞 → `POST /api/v2/reactions` 成功（计数 ≥1）→ 再点取消 → `DELETE /reactions/{id}`。
  *  - H5 收藏：详情「更多」→「收藏」→ 选本 run 新建的收藏夹 → `POST /favorites/folders/{id}/items` 成功（目标=该帖）。
+ *  - H5 取消收藏：再开「更多」→「取消收藏」→ `DELETE /reactions/{favoriteItemId}` 成功（不回读已损坏的 items API，见 B-19）。
  *  - H5 评论：详情底部回复条打开回复面板 → 填评论 → 发布 → `POST /contents/{id}/comments` 成功，详情出现该评论。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
@@ -207,6 +208,17 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       expect(favorite.targetType ?? 'CONTENT').toBe('CONTENT')
       if (favorite.targetId) expect(favorite.targetId).toBe(createdPost.id)
       if (favorite.folderId) expect(favorite.folderId).toBe(folderId)
+
+      // H5 取消收藏：会话内仍持有 favoriteItemId → 更多菜单显示「取消收藏」→ DELETE /reactions/{id}。
+      await page.locator('.v2-detail__author-more').click()
+      const unfavoriteResponse = page.waitForResponse(res =>
+        res.request().method() === 'DELETE'
+        && new URL(res.url()).pathname === `/api/v2/reactions/${favorite.id}`)
+      await page.getByText('取消收藏', { exact: true }).last().click()
+      const unfavorited = await unfavoriteResponse
+      expect(unfavorited.status(), 'H5 取消收藏 DELETE /reactions/{id} 应 2xx').toBeLessThan(300)
+      // 注：取消后未用 GET /favorites/folders/{id}/items 做回读——该端点在本次验收中实测 500
+      // `Unknown column 'c.status'`（见进度表 B-19）；这里只断言真实 DELETE 2xx，不掩盖该缺陷。
 
       // H5 评论：底部回复条打开回复面板 → 填评论 → 发布 → 真实 POST /contents/{id}/comments，详情出现评论。
       const commentText = `H5评论E2E-${runId}-${randomUUID().slice(0, 6)}`
