@@ -59,7 +59,8 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - 通知中心（底部“通知”tab → `/v2/pages-trade/notifications/index`）：显示通知中心未读数与系统通知；
  *    整套运行中前面用例已产生未读通知时，点“全部已读”→ `PUT /notifications/read-all` → API 未读总数归 0、UI 未读 0 条；
  *  - 我的（底部“我的”tab → `/v2/pages/profile/index`）：显示学生昵称、认证状态与“校级处分”等本人入口；
- *  - H5 发帖：进 `/v2/pages/publish/index` 填正文点“发布”→ 真实 POST `/api/v2/contents` 201 → 校管审核通过 → 回广场可见新帖。
+ *  - H5 发帖：进 `/v2/pages/publish/index` 填正文点“发布”→ 真实 POST `/api/v2/contents` 201 → 校管审核通过 → 回广场可见新帖；
+ *  - H5 表态：打开新帖详情 → 点主按钮点赞 → `POST /api/v2/reactions` 成功（计数 ≥1）→ 再点取消 → `DELETE /reactions/{id}`。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
 test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () => {
@@ -161,6 +162,26 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       // 同一 SPA 的 hash 返回可能复用已缓存的广场页；整页刷新一次，确保真正重新拉取审核后的内容。
       await page.reload()
       await expect(page.locator('body'), 'H5 发帖经审核通过后应出现在广场').toContainText(postBody, { timeout: 12000 })
+
+      // H5 表态：广场点击新帖 → 详情页主按钮（默认 LIKE 档）点赞/再点取消，走真实 reactions 接口。
+      await page.getByText(postBody, { exact: true }).first().click()
+      await expect(page).toHaveURL(/#\/v2\/pages\/content-detail\/index\?id=/, { timeout: 10000 })
+      const reactButton = page.locator('.v2-detail__actrow .v2-detail__act').first()
+      await expect(reactButton).toBeVisible()
+      const reactResponse = page.waitForResponse(res =>
+        res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/v2/reactions')
+      await reactButton.click({ force: true })
+      const reacted = await reactResponse
+      expect(reacted.status(), 'H5 点赞 POST /reactions 应 2xx').toBeLessThan(300)
+      const reaction = (await reacted.json()) as { id: string; targetId?: string; reactionCount?: number }
+      expect(reaction.id, '点赞回执应带 reaction id').toMatch(/^[0-9a-f-]{36}$/)
+      if (reaction.targetId) expect(reaction.targetId).toBe(createdPost.id)
+      if (typeof reaction.reactionCount === 'number') expect(reaction.reactionCount).toBeGreaterThanOrEqual(1)
+      const unreactResponse = page.waitForResponse(res =>
+        res.request().method() === 'DELETE' && new URL(res.url()).pathname.startsWith('/api/v2/reactions/'))
+      await reactButton.click({ force: true })
+      const unreacted = await unreactResponse
+      expect(unreacted.status(), 'H5 取消点赞 DELETE /reactions/{id} 应 2xx').toBeLessThan(300)
       expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
     } finally {
       await context?.close()
