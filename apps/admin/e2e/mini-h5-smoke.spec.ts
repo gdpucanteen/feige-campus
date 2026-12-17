@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { CAPTCHA_CODE, E2E_PASSWORD, apiSend, insertCaptchaRow, readState, uuidv7 } from './support/e2e-env'
+import { CAPTCHA_CODE, E2E_PASSWORD, apiGet, apiSend, insertCaptchaRow, readState, uuidv7 } from './support/e2e-env'
 
 const H5_ORIGIN = (process.env.E2E_H5_ORIGIN ?? 'http://h5.localhost:8080').replace(/\/$/, '')
 const H5_PROBE_BASE = (process.env.E2E_H5_PROBE_BASE ?? 'http://127.0.0.1:8080').replace(/\/$/, '')
@@ -57,6 +57,7 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - 登录：手机号/口令/图形验证码真实 POST `/auth/login`，成功后落到广场并持有 V2 会话；
  *  - 广场：先经真实接口发一篇本 run 唯一标题的合成帖并由校管审核通过；H5 登录态下真实拉到它（不依赖其他 spec 的执行顺序）；
  *  - 通知中心（底部“通知”tab → `/v2/pages-trade/notifications/index`）：显示通知中心未读数与系统通知；
+ *    整套运行中前面用例已产生未读通知时，点“全部已读”→ `PUT /notifications/read-all` → API 未读总数归 0、UI 未读 0 条；
  *  - 我的（底部“我的”tab → `/v2/pages/profile/index`）：显示学生昵称、认证状态与“校级处分”等本人入口。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
@@ -109,6 +110,24 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       await expect(page.locator('body')).toContainText('通知中心')
       await expect(page.locator('body')).toContainText(/未读\s*\d+\s*条/)
       await expect(page.locator('body')).toContainText('系统通知')
+
+      // 通知已读：整套运行时前面用例会留下未读系统通知；点“全部已读”走真实 read-all，再核 API 未读总数归 0。
+      const countsBefore = await apiGet<{ total: number }>('/api/v2/notifications/unread-counts', { token: student.accessToken })
+      expect(countsBefore.status).toBe(200)
+      if (countsBefore.body.total > 0) {
+        const markAll = page.getByText('全部已读', { exact: true }).first()
+        await expect(markAll, '存在未读时通知中心应提供“全部已读”').toBeVisible()
+        const readAllResponse = page.waitForResponse(res =>
+          res.request().method() === 'PUT' && new URL(res.url()).pathname === '/api/v2/notifications/read-all')
+        await markAll.click({ force: true })
+        const marked = await readAllResponse
+        expect(marked.status(), '全部已读应 200').toBe(200)
+        await expect.poll(async () => {
+          const counts = await apiGet<{ total: number }>('/api/v2/notifications/unread-counts', { token: student.accessToken })
+          return counts.body.total
+        }, { message: '“全部已读”后服务端未读总数应归 0' }).toBe(0)
+        await expect(page.locator('body')).toContainText(/未读\s*0\s*条|没有未读通知了/)
+      }
 
       // 我的：本人资料与校级处分入口可见。
       await page.getByText('我的', { exact: true }).last().click({ force: true })
