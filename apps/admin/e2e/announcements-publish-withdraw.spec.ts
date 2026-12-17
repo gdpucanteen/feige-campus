@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { installSession } from './support/browser'
-import { readState } from './support/e2e-env'
+import { apiGet, readState } from './support/e2e-env'
 
 /**
  * 14.3 发布与撤回（公告管理，真实写链路）：
@@ -23,6 +23,18 @@ test('新建并发布公告 → 列表回显 → 撤回并回读 withdrawn', asy
   await initialList
   await expect(page.getByRole('button', { name: '新建并发布' })).toBeVisible()
 
+  // 历史合成公告已累积超过一页（默认“全部状态”下最新行可能落到第 2 页）；用服务端 state 筛选到「已发布」，
+  // 让本次新建/撤回的 PUBLISHED 行稳定落在首屏，不依赖历史数据量。
+  const stateSelect = page.locator('.v2-announcements__bar .v2-announcements__select').first()
+  await stateSelect.click()
+  const publishedFilter = page.waitForResponse(res =>
+    res.request().method() === 'GET'
+    && new URL(res.url()).pathname === '/api/v2/admin/announcements'
+    && new URL(res.url()).searchParams.get('state') === 'PUBLISHED'
+    && res.status() === 200)
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '已发布' }).first().click()
+  await publishedFilter
+
   // 1) 新建并发布：弹窗 → 填标题/正文 → 发布 → 二次确认。
   await page.getByRole('button', { name: '新建并发布' }).click()
   const dialog = page.locator('.el-dialog:visible')
@@ -39,7 +51,8 @@ test('新建并发布公告 → 列表回显 → 撤回并回读 withdrawn', asy
   await expect(confirmBox).toContainText(title)
   const reloadAfterCreate = page.waitForResponse(res =>
     res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v2/admin/announcements'
-    && res.status() === 200 && res.url().includes('cursor=') === false && res.url().includes('limit='))
+    && res.status() === 200 && res.url().includes('cursor=') === false
+    && new URL(res.url()).searchParams.get('state') === 'PUBLISHED')
   await confirmBox.locator('.el-message-box__btns .el-button--primary').click()
   const created = await createResponse
   expect(created.status(), '发布公告应 2xx').toBeGreaterThanOrEqual(200)
@@ -59,7 +72,8 @@ test('新建并发布公告 → 列表回显 → 撤回并回读 withdrawn', asy
     res.request().method() === 'POST'
     && new URL(res.url()).pathname === `/api/v2/admin/announcements/${createdBody.id}/withdraw`)
   const reloadAfterWithdraw = page.waitForResponse(res =>
-    res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v2/admin/announcements' && res.status() === 200)
+    res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v2/admin/announcements' && res.status() === 200
+    && new URL(res.url()).searchParams.get('state') === 'PUBLISHED')
   await withdrawButton.click()
   const withdrawConfirm = page.locator('.el-message-box')
   await expect(withdrawConfirm).toBeVisible()
@@ -72,7 +86,11 @@ test('新建并发布公告 → 列表回显 → 撤回并回读 withdrawn', asy
   expect(withdrawnBody.state, '撤回后状态必须是 WITHDRAWN').toBe('WITHDRAWN')
   await reloadAfterWithdraw
 
-  const rowAfter = page.locator('.el-table__row').filter({ hasText: title }).first()
-  await expect(rowAfter).toBeVisible()
-  await expect(rowAfter.getByRole('button', { name: '撤回', exact: true })).toBeDisabled()
+  // 已撤回的公告不再满足「已发布」筛选；用服务端 WITHDRAWN 列表回读状态（避免“已撤回历史”超一页再次分页失焦）。
+  await expect(page.locator('.el-table__row').filter({ hasText: title }), '撤回后应离开已发布筛选').toHaveCount(0)
+  const withdrawnList = await apiGet<{ items: Array<{ id: string; state: string; title: string }> }>(
+    '/api/v2/admin/announcements?state=WITHDRAWN&limit=100', { token: admin.accessToken })
+  expect(withdrawnList.status).toBe(200)
+  expect(withdrawnList.body.items.some(item => item.id === createdBody.id && item.state === 'WITHDRAWN' && item.title === title),
+    '服务端 WITHDRAWN 列表应能查到新撤回的公告').toBe(true)
 })
