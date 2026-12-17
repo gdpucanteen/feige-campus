@@ -32,7 +32,7 @@ if (!-f /etc/nginx/gate/write-enabled) {
 if ($v2_is_write) {
     set $v2_gate_block "${v2_gate_block}W";
 }
-if ($v2_gate_block = "WF") {
+if ($v2_gate_block = "FW") {
     # 10007 = ErrorCode.WRITE_FROZEN；客户端只能退避重试，不得改写请求
     return 503 '{"code":10007,"errorCode":"WRITE_FROZEN","message":"系统冻结写入中，请稍后重试","retryable":true,"traceId":"$request_id"}';
 }

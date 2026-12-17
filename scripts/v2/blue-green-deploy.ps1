@@ -96,6 +96,7 @@ $transcript = Join-Path $evidenceDir 'transcript.txt'
 
 $script:StepIndex = 0
 $script:Aborted = $false
+$script:InsecureTlsCallback = $null
 
 function Write-Log {
     param([string] $Message, [string] $Level = 'INFO')
@@ -111,6 +112,23 @@ function Start-Step {
     Write-Log ("[{0}/8] {1}" -f $script:StepIndex, $Title) 'STEP'
 }
 
+function Get-InsecureTlsCallback {
+    # PowerShell 5.1 的 TLS 校验线程上没有 PowerShell Runspace，ScriptBlock 回调会抛
+    # "此线程中没有可用于运行脚本的运行空间"；-AllowInsecureTls 必须用编译后的 .NET 委托。
+    if ($null -eq $script:InsecureTlsCallback) {
+        Add-Type -TypeDefinition @"
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class FeigeTlsAcceptAll {
+    public static bool Validate(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors) { return true; }
+}
+"@ -ErrorAction Stop
+        $method = [FeigeTlsAcceptAll].GetMethod('Validate')
+        $script:InsecureTlsCallback = [System.Net.Security.RemoteCertificateValidationCallback]$method.CreateDelegate([System.Net.Security.RemoteCertificateValidationCallback])
+    }
+    return $script:InsecureTlsCallback
+}
+
 function Invoke-HttpGet {
     param([string] $Url, [int] $TimeoutSec = 15)
     # -AllowInsecureTls 的豁免必须按调用即用即还（fullaudit-20261006 D-FA-086）：
@@ -120,7 +138,7 @@ function Invoke-HttpGet {
     $previousCallback = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
     try {
         if ($AllowInsecureTls) {
-            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = (Get-InsecureTlsCallback)
         }
         $resp = Invoke-WebRequest -Uri $Url -Method Get -TimeoutSec $TimeoutSec -UseBasicParsing
         return @{ Status = [int] $resp.StatusCode; Body = $resp.Content }
@@ -150,16 +168,27 @@ function Invoke-WriteProbe {
     # 缺这个头会先拿到 426 CLIENT_UPGRADE_REQUIRED，而 426 不等于 503，
     # 于是停写窗口里探测会把"已经冻结"读成"还没冻结"，脚本照着这个判断开写。
     $url = $BaseUrl.TrimEnd('/') + '/api/v2/__cutover_write_probe'
+    # -AllowInsecureTls 必须同样作用于写探测（与 Invoke-HttpGet 同源、即用即还），否则对
+    # 本地/staging 自签 HTTPS 发探测会先死在证书校验上（Status=0/Frozen=false），把"闸门已冻结"
+    # 误判成"闸门未生效"并拒绝继续切换。本函数只收窄证书校验，不改变冻结判据。
+    $previousCallback = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
     try {
-        $resp = Invoke-WebRequest -Uri $url -Method Post -Body '{}' -ContentType 'application/json' `
-            -Headers @{ 'X-Client-Version' = $MinimumClientVersion } -TimeoutSec 15 -UseBasicParsing
-        return @{ Status = [int] $resp.StatusCode; Frozen = $false }
-    } catch {
-        if ($_.Exception.Response -ne $null) {
-            $code = [int] $_.Exception.Response.StatusCode
-            return @{ Status = $code; Frozen = ($code -eq 503) }
+        if ($AllowInsecureTls) {
+            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = (Get-InsecureTlsCallback)
         }
-        return @{ Status = 0; Frozen = $false }
+        try {
+            $resp = Invoke-WebRequest -Uri $url -Method Post -Body '{}' -ContentType 'application/json' `
+                -Headers @{ 'X-Client-Version' = $MinimumClientVersion } -TimeoutSec 15 -UseBasicParsing
+            return @{ Status = [int] $resp.StatusCode; Frozen = $false }
+        } catch {
+            if ($_.Exception.Response -ne $null) {
+                $code = [int] $_.Exception.Response.StatusCode
+                return @{ Status = $code; Frozen = ($code -eq 503) }
+            }
+            return @{ Status = 0; Frozen = $false }
+        }
+    } finally {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $previousCallback
     }
 }
 
