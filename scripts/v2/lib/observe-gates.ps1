@@ -3,7 +3,7 @@
     切换观察窗口的门禁表与"单条采样 → 判定"纯函数（被 blue-green-deploy.ps1 引用）。
 
 .DESCRIPTION
-    存在的理由（台账 §29.17）：观察窗口的 6 条 PromQL 里有 4 条点名的指标
+    存在的理由（台账 §29.17；2026-12-19 补充：计数器已在启动时零值预注册，tenant/payment 两条改用 sum(rate()) 聚合）：观察窗口的 6 条 PromQL 里有 4 条点名的指标
     （feige_v2_ledger_imbalance_total / feige_v2_tenant_mismatch_total / feige_v2_http_requests_total /
     feige_v2_payment_callback_signature_failure_total / feige_v2_payment_callback_received_total /
     feige_v2_cursor_decode_failure_total）在应用侧**没有发射点**（对账见
@@ -37,9 +37,9 @@ $script:V2ObservationGates = @(
     @{ Name = 'outbox 最老未投递(秒)'; Metric = 'feige_v2_outbox_oldest_pending_seconds';
        Query = 'max(feige_v2_outbox_oldest_pending_seconds)'; Max = 300 },
     @{ Name = 'TENANT_MISMATCH 命中率'; Metric = 'feige_v2_tenant_mismatch_total';
-       Query = 'rate(feige_v2_tenant_mismatch_total[5m]) / clamp_min(rate(feige_v2_http_requests_total[5m]),1)'; Max = 0.02 },
+       Query = 'sum(rate(feige_v2_tenant_mismatch_total[5m])) / clamp_min(sum(rate(feige_v2_http_requests_total[5m])),1)'; Max = 0.02 },
     @{ Name = '回调验签失败率'; Metric = 'feige_v2_payment_callback_signature_failure_total';
-       Query = 'rate(feige_v2_payment_callback_signature_failure_total[5m]) / clamp_min(rate(feige_v2_payment_callback_received_total[5m]),1)'; Max = 0.01 },
+       Query = 'sum(rate(feige_v2_payment_callback_signature_failure_total[5m])) / clamp_min(sum(rate(feige_v2_payment_callback_received_total[5m])),1)'; Max = 0.01 },
     @{ Name = '死信新增(10m)'; Metric = 'feige_v2_dead_letter_total';
        Query = 'sum(increase(feige_v2_dead_letter_total[10m]))'; Max = 0 },
     @{ Name = '游标解码失败速率'; Metric = 'feige_v2_cursor_decode_failure_total';

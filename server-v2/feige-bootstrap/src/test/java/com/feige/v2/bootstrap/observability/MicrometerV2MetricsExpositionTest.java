@@ -117,6 +117,19 @@ class MicrometerV2MetricsExpositionTest {
         assertThat(gaugeValue("feige_v2_external_call_circuit_open")).isZero();
     }
 
+    @Test
+    @DisplayName("异常与支付回调计数器在启动时预注册零值样本（观察窗口 PromQL 可判定 0 而非 NODATA）")
+    void preRegistersObservationZeroSamples() {
+        String scraped = registry.scrape();
+        assertThat(scraped)
+                .contains("feige_v2_ledger_imbalance_total 0.0")
+                .contains("feige_v2_tenant_mismatch_total 0.0")
+                .contains("feige_v2_cursor_decode_failure_total 0.0")
+                .contains("feige_v2_payment_callback_received_total{")
+                .contains("channel=\"WECHAT\"")
+                .contains("feige_v2_payment_callback_signature_failure_total{");
+    }
+
     private double gaugeValue(String name) {
         for (String line : registry.scrape().split("\n")) {
             String trimmed = line.trim();

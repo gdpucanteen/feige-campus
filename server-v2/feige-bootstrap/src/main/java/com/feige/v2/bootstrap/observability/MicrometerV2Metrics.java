@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.kernel.observability.V2Metrics;
+import com.feige.v2.money.domain.payment.PaymentChannel;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -24,6 +25,17 @@ public final class MicrometerV2Metrics implements V2Metrics {
         Gauge.builder("feige_v2_ws_online_sessions", onlineSessions, AtomicInteger::doubleValue)
                 .description("Online WebSocket sessions on this instance")
                 .register(registry);
+        // 把只在异常时递增的计数器在启动时预注册为零值样本。否则 Prometheus 在第一次异常
+        // 事件之前没有该序列，观察窗口的 increase()/rate() 只能得到空向量（NODATA），
+        // 无法用“0 增量/0 命中率”证明当前健康（见 2026-12-19 120 分钟观察窗口记录）。
+        registry.counter("feige_v2_ledger_imbalance_total");
+        registry.counter("feige_v2_tenant_mismatch_total");
+        registry.counter("feige_v2_cursor_decode_failure_total");
+        for (PaymentChannel channel : PaymentChannel.values()) {
+            String label = channel.name();
+            registry.counter("feige_v2_payment_callback_received_total", "channel", label);
+            registry.counter("feige_v2_payment_callback_signature_failure_total", "channel", label);
+        }
     }
 
     @Override public void contentRead(String surface) {
