@@ -22,15 +22,15 @@
     <!--
       CVE-2019-3826 is a stored DOM-XSS issue in the Prometheus server web UI
       before 2.7.1. This application uses the Java client library
-      io.prometheus:prometheus-metrics-core:1.3.10, not the Prometheus server.
+      io.prometheus:prometheus-metrics-core:1.7.0, not the Prometheus server.
     -->
-    <suppress until="2026-12-31Z">
+    <suppress until="2027-06-30Z">
         <notes><![CDATA[
-            Reviewed 2026-09-25. The matched CPE is prometheus:prometheus, while
-            the resolved package URL is the Java client io.prometheus:prometheus-metrics-core:1.3.10;
+            Reviewed 2026-12-19. The matched CPE is prometheus:prometheus, while
+            the resolved package URL is the Java client io.prometheus:prometheus-metrics-core:1.7.0;
             the vulnerable server UI is not present in this artifact.
         ]]></notes>
-        <packageUrl regex="true">^pkg:maven/io\.prometheus/prometheus-metrics-(?:core|model|config|tracer-common|exposition-formats|exposition-textformats)@1\.3\.10$</packageUrl>
+        <packageUrl regex="true">^pkg:maven/io\.prometheus/prometheus-metrics-(?:core|model|config|tracer-common|exposition-formats|exposition-textformats)@1\.7\.0$</packageUrl>
         <cve>CVE-2019-3826</cve>
     </suppress>
     <suppress until="2026-12-31Z">
@@ -42,5 +42,23 @@
         ]]></notes>
         <packageUrl regex="true">^pkg:maven/(?:io\.micrometer/micrometer-registry-prometheus@1\.17\.3|io\.prometheus/prometheus-metrics-(?:core|model|config|tracer-common|exposition-formats|exposition-textformats)@1\.7\.0)$</packageUrl>
         <cve>CVE-2026-42154</cve>
+    </suppress>
+    <!--
+      CVE-2025-15104 is an SSRF/restriction-bypass in Nu Html Checker
+      (validator.nu, a separate online HTML validator), not in Hibernate Validator.
+      Dependency-Check maps hibernate-validator to the CPE validator:validator.
+      Upstream false-positive report: dependency-check/DependencyCheck#8249
+      (closed, labels: FP Report, maven).
+    -->
+    <suppress until="2027-06-30Z">
+        <notes><![CDATA[
+            Reviewed 2026-12-19. NVD CVE-2025-15104 describes Nu Html Checker
+            (validator.nu) SSRF via DNS rebinding; hibernate-validator:9.1.6.Final is
+            the Java Bean Validation engine, contains no validator.nu server code,
+            and Snyk reports no direct vulnerability for this version. Package-exact,
+            time-bounded false-positive suppression; re-check upstream CPE mappings.
+        ]]></notes>
+        <packageUrl regex="true">^pkg:maven/org\.hibernate\.validator/hibernate-validator@9\.1\.6\.Final$</packageUrl>
+        <cve>CVE-2025-15104</cve>
     </suppress>
 </suppressions>
