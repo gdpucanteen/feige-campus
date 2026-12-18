@@ -64,10 +64,13 @@ async function h5LoginAsStudent(page: Page, phone: string, runId: string): Promi
  *  - H5 收藏：详情「更多」→「收藏」→ 选本 run 新建的收藏夹 → `POST /favorites/folders/{id}/items` 成功（目标=该帖）。
  *  - H5 取消收藏：再开「更多」→「取消收藏」→ `DELETE /reactions/{favoriteItemId}` 成功；B-19 修复后 items API 回读存在→取消后消失。
  *  - H5 评论：详情底部回复条打开回复面板 → 填评论 → 发布 → `POST /contents/{id}/comments` 成功，详情出现该评论。
+ *  - H5 楼中楼回复：点该评论的回复按钮 → 回复面板填唯一回复 → 发布 `POST /contents/{id}/comments` → 刷新/展开后能看到回复。
  * nginx/ H5 站点不可达时自动 skip，不拖垮 3100 后台套件；不覆盖 H5 内发帖、私信、订单等授权后写操作（另记剩余）。
  */
 test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () => {
   test('学生真实登录→广场→通知中心→我的，能看到本 run 的合成帖与通知中心', async ({ browser }) => {
+    // 完整 H5 冒烟含 2 次提交（评论 + 楼中楼），并且评论接口有冷却；整套与全量 IT 并行时放宽总超时。
+    test.setTimeout(120_000)
     test.skip(!(await h5Reachable()), `H5 站点不可用（${H5_ORIGIN}）：需 nginx 与 apps/mini-program/dist 已构建`)
     const state = readState()
     const student = state.accounts.studentA
@@ -244,9 +247,44 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
       // 发布成功会 toast“评论已发布”并更新回复数，但评论列表可能仍是旧快照；整页刷新后回读正文。
       await page.reload()
       await expect(page.locator('body'), '发布后详情应出现评论正文').toContainText(commentText, { timeout: 10000 })
+
+      // 评论接口有频率限制（实测提示“回复太快了，请休息 9 秒再发表”）；等冷却后再发楼中楼。
+      await page.waitForTimeout(10_000)
+      // H5 楼中楼：定位刚发的评论行 → 点回复按钮 → 填唯一回复 → 发布 → 刷新/展开后看到回复。
+      const commentItem = page.locator('.v2-detail__comment').filter({ hasText: commentText }).first()
+      await expect(commentItem, '刷新后应定位到刚发的评论行').toBeVisible()
+      await commentItem.locator('.v2-detail__comment-act').last().click()
+      const replyInput = page.locator('.v2-detail__sheet-input textarea').first()
+      await expect(replyInput).toBeVisible()
+      const replyText = `H5楼中楼E2E-${runId}-${randomUUID().slice(0, 6)}`
+      await replyInput.fill(replyText)
+      // 楼中楼走独立端点 POST /api/v2/comments/{父评论 id}/replies（不是 contents/{id}/comments）。
+      const replyResponse = page.waitForResponse(res =>
+        res.request().method() === 'POST'
+        && /^\/api\/v2\/comments\/[^/]+\/replies$/.test(new URL(res.url()).pathname))
+      await page.locator('.v2-detail__sheet-post').click()
+      const replied = await replyResponse
+      expect(replied.status(), 'H5 楼中楼 POST /contents/{id}/comments 应 2xx').toBeLessThan(300)
+      const replyBody = (await replied.json()) as { id?: string; parentId?: string }
+      if (replyBody.parentId) expect(replyBody.parentId).toMatch(/^[0-9a-f-]{36}$/)
+      await page.reload()
+      const commentItemAfterReply = page.locator('.v2-detail__comment').filter({ hasText: commentText }).first()
+      await expect(commentItemAfterReply, '刷新后应重新加载到目标评论行').toBeVisible()
+      if (!(await page.getByText(replyText, { exact: true }).first().isVisible().catch(() => false))) {
+        const toggle = commentItemAfterReply.locator('.v2-detail__replies-toggle').first()
+        await expect(toggle, '折叠的楼中楼应显示“显示回复”开关').toBeVisible()
+        await toggle.click()
+      }
+      await expect(page.locator('body'), '刷新/展开后应出现楼中楼回复').toContainText(replyText, { timeout: 10000 })
       expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
     } finally {
-      await context?.close()
+      if (context) {
+        // 嵌套回复后 BrowserContext.close 在本机偶发长时间不返回；限时收尾，避免把已完成的断言拖成总超时。
+        await Promise.race([
+          context.close().catch(() => undefined),
+          new Promise<void>(resolve => setTimeout(resolve, 5000)),
+        ])
+      }
     }
   })
 })
