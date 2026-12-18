@@ -276,6 +276,19 @@ test.describe('14.3 小程序 H5 真实站点冒烟（h5.localhost:8080）', () 
         await toggle.click()
       }
       await expect(page.locator('body'), '刷新/展开后应出现楼中楼回复').toContainText(replyText, { timeout: 10000 })
+
+      // H5 收藏夹页：B-19 修复后的 items GET 也从 UI 读回（取消后文件夹为空，不再 500）。
+      const favoritesLoad = page.waitForResponse(res =>
+        res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v2/favorites/folders' && res.status() === 200)
+      await page.goto('/#/v2/pages-trade/favorites/index')
+      await favoritesLoad
+      await expect(page.locator('body')).toContainText(folderName)
+      const favoriteItemsRead = page.waitForResponse(res =>
+        res.request().method() === 'GET' && new URL(res.url()).pathname === `/api/v2/favorites/folders/${folderId}/items` && res.status() === 200)
+      await page.getByText(folderName, { exact: true }).first().click()
+      const favoriteItemsRes = await favoriteItemsRead
+      expect(favoriteItemsRes.status(), 'H5 收藏夹条目 GET 应 200').toBe(200)
+      await expect(page.locator('body')).toContainText('这个收藏夹还是空的')
       expect(pageErrors, `H5 页面运行错误：${pageErrors.join(' | ')}`).toHaveLength(0)
     } finally {
       if (context) {
