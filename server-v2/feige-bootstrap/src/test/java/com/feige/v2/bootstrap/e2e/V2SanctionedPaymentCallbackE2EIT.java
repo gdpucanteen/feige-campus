@@ -28,7 +28,11 @@ class V2SanctionedPaymentCallbackE2EIT extends V2EndToEndFixture {
                 "feige.v2.payment.tianque.merchant-key", MERCHANT_KEY,
                 // legacy-md5 only receives callbacks; inbound merchant ownership is still pinned here.
                 "feige.v2.payment.wechat.merchant-tenants[" + MERCHANT + "]", Long.toString(SCHOOL_A),
-                "feige.v2.payment.callback-ips", "127.0.0.1"));
+                "feige.v2.payment.callback-ips", "127.0.0.1",
+                // Seeded in-flight order must not be closed by the PAYMENT_TIMEOUT scheduler
+                // between seed and the sanctioned-pay assertion (GitHub hosted CI 2026-12-20:
+                // 二手超时任务处理完成 kind=PAYMENT_TIMEOUT handled=1 -> order CLOSED -> 409).
+                "feige.v2.commerce.timeout.poll-interval", "1h"));
     }
 
     @Test
