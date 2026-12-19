@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 
+import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.platform.event.EventBusMetrics;
 
 /**
@@ -26,6 +27,17 @@ public final class MicrometerEventBusMetrics implements EventBusMetrics {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.outboxBatchHealthy = new AtomicLong(1);
         registry.gauge(GAUGE_OUTBOX_BATCH_HEALTHY, outboxBatchHealthy);
+        // 预注册死信计数器的零值样本（每个事件类型 × INBOX/OUTBOX），否则正常启动时
+        // feige_v2_dead_letter_total 在第一次死信前不存在，观察窗口的 increase() 会得到
+        // 空向量 NODATA（2026-12-19 观察窗口实测）；死信是零容忍门禁，不能让“未发生”
+        // 变成“无法判定”。
+        for (EventKind kind : EventKind.values()) {
+            for (String sourceTable : new String[] {"INBOX", "OUTBOX"}) {
+                registry.counter("feige_v2_dead_letter_total",
+                        "source_table", sourceTable,
+                        "event_type", kind.eventType());
+            }
+        }
     }
 
     @Override
