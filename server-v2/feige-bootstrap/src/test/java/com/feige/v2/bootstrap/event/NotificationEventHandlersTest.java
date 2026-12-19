@@ -703,10 +703,12 @@ class NotificationEventHandlersTest {
         InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
                 .businessEventConsumerRegistry(social, trade, payment, new SearchIndexMirrorHandler(
                         new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
-                        "alias"), stats, accessPolicy, contentReview, contentModeration, studentVerification);
+                        "alias"), stats, accessPolicy, contentReview, contentModeration, studentVerification,
+                        org.mockito.Mockito.mock(com.feige.v2.bootstrap.event.AnnouncementPublishedNotificationHandler.class));
 
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue"))
-                .containsExactly("notification.issued", "content.reviewed", "content.moderated");
+                .containsExactly("notification.issued", "content.reviewed", "content.moderated",
+                        "announcement.published");
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly(
                 "payment.succeeded", "refund.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
@@ -739,8 +741,8 @@ class NotificationEventHandlersTest {
                 EventConsumerTestSupport.payloadHash(completed))))
                 .isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
         assertThat(wiring.facts.rows).hasSize(1);
-        // 其余 3 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
-        // announcement.published(租户扇出待决策)——WARN 继续点名；ai+job+cache 各自 Task 领域；
+        // 其余保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)
+        // ——WARN 继续点名；announcement.published 已于 2026-12-19 接入租户扇出；ai+job+cache 各自 Task 领域；
         // money 队列只接 payment.succeeded + refund.succeeded（AC-08 退款联动权益回收）；
         // payment.failed/requested/settlement.* 归资金 worker 领域，未接
         assertThat(registry.registeredEventTypes("feige.v2.ai.queue")).isEmpty();

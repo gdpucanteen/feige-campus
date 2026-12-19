@@ -64,6 +64,16 @@ test('新建并发布公告 → 列表回显 → 撤回并回读 withdrawn', asy
 
   const row = page.locator('.el-table__row').filter({ hasText: title }).first()
   await expect(row, '列表刷新后应回显新公告').toBeVisible()
+
+  // 2026-12-19：公告发布事件不再落 INBOX 死信，而是扇出给本校有效账号的站内 SYSTEM_ANNOUNCEMENT 通知。
+  await expect.poll(async () => {
+    const notices = await apiGet<{ items: Array<{ targetType?: string; targetId?: string; category: string; route?: string; title: string }> }>(
+      '/api/v2/notifications/platform?limit=100&category=SYSTEM&unreadOnly=false',
+      { token: state.accounts.studentA.accessToken })
+    return notices.body.items.find(item =>
+      item.targetType === 'ANNOUNCEMENT' && item.targetId === createdBody.id)
+  }, { timeout: 20000 }).toBeTruthy()
+
   const withdrawButton = row.getByRole('button', { name: '撤回', exact: true })
   await expect(withdrawButton).toBeEnabled()
 

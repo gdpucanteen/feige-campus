@@ -109,6 +109,21 @@ public class V2EventBusinessHandlerConfiguration {
         return new com.feige.v2.bootstrap.event.StudentVerificationChangeHandler(contents);
     }
 
+    /**
+     * announcement.published → 本校租户级站内通知扇出（2026-12-19 产品确认选项 A）。
+     * 有效账号口径、audience=VERIFIED_ONLY 过滤、退订/免打扰/幂等均由处理器与通知服务分工承担。
+     */
+    @Bean
+    public com.feige.v2.bootstrap.event.AnnouncementPublishedNotificationHandler announcementPublishedNotificationHandler(
+            com.feige.v2.platform.port.AnnouncementRepository announcements,
+            com.feige.v2.platform.port.AdminPushTargetGateway targets,
+            com.feige.v2.identity.application.StudentVerificationApplicationService verifications,
+            NotificationApplicationService notifications,
+            com.feige.v2.kernel.time.TimeProvider time) {
+        return new com.feige.v2.bootstrap.event.AnnouncementPublishedNotificationHandler(
+                announcements, targets, verifications, notifications, time);
+    }
+
     /** content.reviewed → 审核结论通知作者本人（事件不带作者 ID，按 contentId 回查）。 */
     @Bean
     public com.feige.v2.bootstrap.event.ContentReviewNotificationHandler contentReviewNotificationHandler(
@@ -138,7 +153,8 @@ public class V2EventBusinessHandlerConfiguration {
                                                                 com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy,
                                                                 com.feige.v2.bootstrap.event.ContentReviewNotificationHandler contentReview,
                                                                 com.feige.v2.bootstrap.event.ContentModerationNotificationHandler contentModeration,
-                                                                com.feige.v2.bootstrap.event.StudentVerificationChangeHandler studentVerification) {
+                                                                com.feige.v2.bootstrap.event.StudentVerificationChangeHandler studentVerification,
+                                                                com.feige.v2.bootstrap.event.AnnouncementPublishedNotificationHandler announcementPublished) {
         InboxEventDispatcher.Registry registry = new InboxEventDispatcher.Registry();
         // ---- feige.v2.notify.queue：社交动作 → 站内通知 ----
         registry.register(EventKind.NOTIFICATION_ISSUED.queueName(), EventKind.NOTIFICATION_ISSUED.eventType(),
@@ -149,6 +165,9 @@ public class V2EventBusinessHandlerConfiguration {
         // ---- feige.v2.notify.queue：管理动作（置顶/加精/折叠/隐藏/恢复）→ 作者本人
         registry.register(EventKind.CONTENT_MODERATED.queueName(), EventKind.CONTENT_MODERATED.eventType(),
                 contentModeration::onContentModerated);
+        // ---- feige.v2.notify.queue：公告发布 → 本校有效账号（按 audience）→ 站内通知（系统公告）----
+        registry.register(EventKind.ANNOUNCEMENT_PUBLISHED.queueName(), EventKind.ANNOUNCEMENT_PUBLISHED.eventType(),
+                announcementPublished::onAnnouncementPublished);
         // ---- feige.v2.money.queue：渠道扣款成功 → 交易域推进到已付款 ----
         registry.register(EventKind.PAYMENT_SUCCEEDED.queueName(), EventKind.PAYMENT_SUCCEEDED.eventType(),
                 payment::onPaymentSucceeded);
