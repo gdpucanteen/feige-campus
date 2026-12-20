@@ -570,11 +570,16 @@ class V2ForumImageReadE2EIT extends V2EndToEndFixture {
             assertThat(deniedHistory.body().toString()).doesNotContain("用途验证");
             assertThat(deniedHistory.body().path("items").toString()).contains("权限变更时积压的普通正文");
 
+            // 断线重连前清空旧连接遗留帧；WS 推送按 at-least-once 设计，旧的首条允许帧可能被重投。
+            // 真正要验的是“积压的普通正文”重连帧必须掩码；已消费过的首条允许帧副本跳过，
+            // 不能让它把后续断言误判为权限变更后仍外泄原文（CI run #29 的偶发）。
+            receivedFrames.clear();
             readerSocket = chatSocket(quoteReader, receivedFrames);
             String queuedFrameBody = null;
-            for (int attempt = 0; attempt < 5 && queuedFrameBody == null; attempt++) {
+            for (int attempt = 0; attempt < 10 && queuedFrameBody == null; attempt++) {
                 var deniedFrame = nextChatFrame(receivedFrames, conversationId);
                 String frameBody = deniedFrame.path("message").path("body").asText();
+                if (frameBody.contains("普通私信正文")) continue;
                 assertThat(frameBody).doesNotContain("用途验证");
                 assertThat(frameBody).contains(com.feige.v2.contracts.access.AccessDecision.MASKED_EXCERPT);
                 if (frameBody.contains("权限变更时积压的普通正文")) queuedFrameBody = frameBody;
