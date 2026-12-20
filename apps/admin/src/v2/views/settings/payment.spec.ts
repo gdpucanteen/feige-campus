@@ -14,12 +14,16 @@ import { createGlobalConfig } from '@/test/mount-helper'
 const ElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 const confirmMock = vi.fn()
 const promptMock = vi.fn()
+const permissionState = vi.hoisted(() => ({ canManageVault: true }))
 vi.mock('element-plus', () => ({
   ElMessage,
   ElMessageBox: {
     confirm: (...args: unknown[]) => confirmMock(...args),
     prompt: (...args: unknown[]) => promptMock(...args),
   },
+}))
+vi.mock('../../shared/permissions', () => ({
+  usePermissions: () => ({ has: (key: string) => key !== 'settings.payment.manage' || permissionState.canManageVault }),
 }))
 
 const getPaymentChannelSettings = vi.fn()
@@ -92,6 +96,7 @@ async function mountPage() {
 }
 
 beforeEach(() => {
+  permissionState.canManageVault = true
   getPaymentChannelSettings.mockReset()
   getPaymentChannelSettings.mockResolvedValue(VIEW)
   getPaymentChannelRuntime.mockReset()
@@ -160,7 +165,18 @@ describe('支付渠道配置页（V2）', () => {
   it('环境变量口径说明原样在场（保险柜之外，部署环境仍是第一等配置面）', async () => {
     const wrapper = await mountPage()
     const html = wrapper.html()
-    expect(html).toContain('出于密钥安全（只从环境变量/密钥服务读取），本页面不提供在线填写与保存；请把变量填入部署环境 docker-v2/.env 后重启服务，本页实时反映配置状态。')
+    expect(html).toContain('环境变量状态区只读；凭据也可由平台管理员在下方「凭据保险柜」上传/更新，保存后立即生效且不回显明文。未使用保险柜时仍从部署环境读取变量。')
+    wrapper.unmount()
+  })
+
+  it('无凭据管理权限的校管看到平台管理员提示，不渲染上传/启停按钮', async () => {
+    permissionState.canManageVault = false
+    const wrapper = await mountPage()
+    const html = wrapper.html()
+    expect(html).toContain('data-test="vault-no-manage-permission"')
+    expect(html).toContain('当前账号没有凭据保险柜写权限')
+    expect(wrapper.text()).not.toContain('上传/更新凭据')
+    expect(wrapper.findAll('button').map(button => button.text())).not.toContain('启用收款')
     wrapper.unmount()
   })
 

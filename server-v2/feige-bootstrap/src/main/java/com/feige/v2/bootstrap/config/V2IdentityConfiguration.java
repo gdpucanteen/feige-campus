@@ -641,9 +641,10 @@ public class V2IdentityConfiguration {
                                                           com.feige.v2.identity.port.LoginAuditPort loginAudit,
                                                           com.feige.v2.identity.domain.LoginLockPolicySource lockPolicySource,
                                                           com.feige.v2.identity.port.SecurityPolicyPort securityPolicy,
-                                                          com.feige.v2.identity.port.TenantMembershipRepository memberships,
-                                                          com.feige.v2.platform.notification.NotificationApplicationService notifications,
-                                                          com.feige.v2.kernel.observability.V2Metrics metrics,
+                                                           com.feige.v2.identity.port.TenantMembershipRepository memberships,
+                                                           com.feige.v2.platform.notification.NotificationApplicationService notifications,
+                                                           com.feige.v2.platform.port.NotificationChannelConfigPort notificationChannelConfig,
+                                                           com.feige.v2.kernel.observability.V2Metrics metrics,
                                                           com.feige.v2.platform.operation.ForumSettingsService forumSettings,
                                                           @org.springframework.beans.factory.annotation.Value(
                                                                   "${feige.v2.identity.wechat.default-school-id:1}") long defaultSchoolId) {
@@ -661,7 +662,7 @@ public class V2IdentityConfiguration {
         // V91：新设备/新 IP 登录告警——sink 把异常登录转成租户管理员的站内通知；
         // 开关直接读 security_policy（与 V88 同一 key，缺行/解析失败回落 true，不阻断登录）。
         identity.setSecurityAlertSink(new com.feige.v2.bootstrap.event.AdminSecurityAlertNotifier(
-                notifications, memberships));
+                notifications, memberships, notificationChannelConfig));
         identity.setAlertSwitchSources(
                 () -> readBool(securityPolicy,
                         com.feige.v2.identity.domain.SecurityPolicyDefaults.ALERT_ON_NEW_DEVICE, true),

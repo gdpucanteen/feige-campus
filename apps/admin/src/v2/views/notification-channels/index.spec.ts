@@ -28,6 +28,9 @@ function row(overrides: Partial<ChannelRow> = {}): ChannelRow {
     kind: 'TRADE_ORDER',
     subscribeTemplateId: 'sub-tpl-1',
     officialTemplateId: null,
+    routeTemplate: '',
+    subscribe: true,
+    official: false,
     inApp: true,
     titleField: 'thing1',
     bodyField: 'thing2',
@@ -146,6 +149,53 @@ describe('通知渠道配置页（V111）', () => {
     await vm.save()
     await flushPromises()
     expect(api.listNotificationChannels).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('按收件对象分「用户通知 / 管理人员通知」两组，管理人员类型不被混到用户组', async () => {
+    api.listNotificationChannels.mockResolvedValue({
+      items: [
+        row({ kind: 'TRADE_ORDER' }),
+        row({ kind: 'SECURITY_ALERT', subscribeTemplateId: null }),
+        row({ kind: 'REMINDER_APPROVAL', subscribeTemplateId: null }),
+      ],
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const userGroup = wrapper.find('[data-test="notification-group-USER"]')
+    const adminGroup = wrapper.find('[data-test="notification-group-ADMIN"]')
+    expect(userGroup.exists()).toBe(true)
+    expect(adminGroup.exists()).toBe(true)
+    expect(userGroup.text()).toContain('订单状态')
+    expect(userGroup.text()).not.toContain('审批待复核提醒')
+    expect(adminGroup.text()).toContain('安全告警')
+    expect(adminGroup.text()).toContain('审批待复核提醒')
+    expect(adminGroup.text()).toContain('小程序订阅')
+    expect(adminGroup.text()).toContain('服务号')
+    expect(adminGroup.text()).toContain('必达，始终开启')
+    wrapper.unmount()
+  })
+
+  it('卡片内直接拨订阅开关：走 update 且保留其它字段，成功后刷新', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    api.updateNotificationChannel.mockClear()
+    api.listNotificationChannels.mockClear()
+    const vm = wrapper.vm as unknown as {
+      quickToggle: (r: ChannelRow, channel: 'subscribe' | 'official', next: boolean) => Promise<void>
+    }
+    await vm.quickToggle(row({
+      kind: 'TRADE_ORDER', subscribe: true, official: false,
+      subscribeTemplateId: 'sub-tpl-1', titleField: 'thing1', bodyField: 'thing2',
+    }), 'subscribe', false)
+    await flushPromises()
+    expect(api.updateNotificationChannel).toHaveBeenCalledWith('TRADE_ORDER',
+      expect.objectContaining({ subscribeTemplateId: 'sub-tpl-1', officialTemplateId: '', routeTemplate: '' }))
+    const payload = api.updateNotificationChannel.mock.calls[0][1] as Record<string, string>
+    expect(JSON.parse(payload.channelFlagsJson)).toEqual({ subscribe: false, official: false, inApp: true })
+    expect(JSON.parse(payload.fieldMappingJson)).toEqual({ title: 'thing1', body: 'thing2' })
+    expect(ElMessage.success).toHaveBeenCalled()
+    expect(api.listNotificationChannels).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

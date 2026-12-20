@@ -864,8 +864,10 @@ public class V2PlatformConfiguration {
     @Bean
     com.feige.v2.bootstrap.event.ApprovalReviewNotifier approvalReviewNotifier(
             com.feige.v2.platform.notification.NotificationApplicationService notifications,
-            com.feige.v2.identity.port.TenantMembershipRepository memberships) {
-        return new com.feige.v2.bootstrap.event.ApprovalReviewNotifier(notifications, memberships);
+            com.feige.v2.identity.port.TenantMembershipRepository memberships,
+            com.feige.v2.platform.port.NotificationChannelConfigPort channelConfig) {
+        return new com.feige.v2.bootstrap.event.ApprovalReviewNotifier(notifications, memberships,
+                channelConfig);
     }
 
     /** 客户端错误上报服务（V120）：校验+软限流+脱敏落库；管理端浏览/标记已处理。 */

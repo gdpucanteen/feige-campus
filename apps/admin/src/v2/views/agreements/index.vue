@@ -22,6 +22,15 @@
         :closable="false"
         :title="t('admin.v2.agreements.notice')"
       />
+      <el-alert
+        v-if="!canPublish"
+        class="v2-agreements__alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        data-test="agreements-no-publish-permission"
+        :title="t('admin.v2.agreements.noPublishPermission')"
+      />
 
       <div v-if="list.phase.value === 'loading' && list.rows.value.length === 0" class="v2-agreements__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error' && list.rows.value.length === 0" class="v2-agreements__phase v2-agreements__phase--error">

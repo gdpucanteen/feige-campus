@@ -134,6 +134,15 @@
           class="v2-payment-settings__alert"
           :title="t('admin.v2.paymentVault.noteTitle')"
         />
+        <el-alert
+          v-if="!canManageVault"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="v2-payment-settings__alert"
+          data-test="vault-no-manage-permission"
+          :title="t('admin.v2.paymentVault.noManagePermission')"
+        />
         <div v-if="runtimePhase === 'loading'" class="v2-payment-settings__phase">{{ t('admin.v2.common.loading') }}</div>
         <!-- 拉取失败不再静默：给出失败原因 + 重试入口（写权限者可重试），否则管理区一片空白像没这功能 -->
         <div v-else-if="runtimePhase === 'error'" class="v2-payment-settings__phase v2-payment-settings__phase--error" data-test="vault-runtime-error">

@@ -1,9 +1,12 @@
 <template>
   <div class="v2-notification-channels">
-    <el-card>
+    <el-card class="v2-notification-channels__card" shadow="never">
       <template #header>
         <div class="v2-notification-channels__bar">
-          <span class="v2-notification-channels__title">{{ t('admin.v2.notificationChannels.title') }}</span>
+          <div>
+            <span class="v2-notification-channels__title">{{ t('admin.v2.notificationChannels.title') }}</span>
+            <span class="v2-notification-channels__subtitle">{{ t('admin.v2.notificationChannels.subtitle') }}</span>
+          </div>
           <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
@@ -12,6 +15,7 @@
         class="v2-notification-channels__alert"
         type="info"
         :closable="false"
+        show-icon
         :title="t('admin.v2.notificationChannels.notice')"
       />
 
@@ -23,64 +27,116 @@
       <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.notificationChannels.empty')" />
 
       <template v-else>
-        <el-table :data="list.rows.value" class="v2-notification-channels__table" table-layout="fixed">
-          <el-table-column :label="t('admin.v2.notificationChannels.colKind')" min-width="140">
-            <template #default="{ row }">
-              <div class="v2-notification-channels__kind">
-                <span class="v2-notification-channels__kind-name">{{ kindText(asRow(row).kind) }}</span>
-                <span class="v2-notification-channels__kind-key">{{ asRow(row).kind }}</span>
+        <section
+          v-for="group in groups"
+          :key="group.audience"
+          class="v2-notification-channels__group"
+          :data-test="`notification-group-${group.audience}`"
+        >
+          <div class="v2-notification-channels__group-head">
+            <div>
+              <h2 class="v2-notification-channels__group-title">{{ group.title }}</h2>
+              <p class="v2-notification-channels__group-hint">{{ group.hint }}</p>
+            </div>
+            <el-tag type="info" round>{{ t('admin.v2.notificationChannels.groupCount', { count: group.rows.length }) }}</el-tag>
+          </div>
+
+          <p v-if="group.rows.length === 0" class="v2-notification-channels__group-empty">
+            {{ t('admin.v2.notificationChannels.groupEmpty') }}
+          </p>
+
+          <div v-else class="v2-notification-channels__grid">
+            <article
+              v-for="row in group.rows"
+              :key="row.kind"
+              class="v2-notification-channels__item"
+              :data-test="`notification-channel-${row.kind}`"
+            >
+              <header class="v2-notification-channels__item-head">
+                <div class="v2-notification-channels__kind">
+                  <span class="v2-notification-channels__kind-name">{{ kindText(row.kind) }}</span>
+                  <code class="v2-notification-channels__kind-key">{{ row.kind }}</code>
+                </div>
+                <el-tag size="small" :type="group.audience === 'ADMIN' ? 'warning' : 'primary'">
+                  {{ group.tag }}
+                </el-tag>
+              </header>
+
+              <div class="v2-notification-channels__channels">
+                <div class="v2-notification-channels__channel-row">
+                  <div>
+                    <span class="v2-notification-channels__channel-label">{{ t('admin.v2.notificationChannels.channelSubscribe') }}</span>
+                    <span class="v2-notification-channels__channel-state">{{ row.subscribe ? t('admin.v2.notificationChannels.switchOn') : t('admin.v2.notificationChannels.switchOff') }}</span>
+                  </div>
+                  <el-switch
+                    :model-value="row.subscribe"
+                    :disabled="list.busy.value || togglingKey !== ''"
+                    :loading="togglingKey === `${row.kind}:subscribe`"
+                    :aria-label="`${kindText(row.kind)} ${t('admin.v2.notificationChannels.channelSubscribe')}`"
+                    @change="(value: string | number | boolean) => quickToggle(row, 'subscribe', value === true)"
+                  />
+                </div>
+                <div class="v2-notification-channels__channel-row">
+                  <div>
+                    <span class="v2-notification-channels__channel-label">{{ t('admin.v2.notificationChannels.channelOfficial') }}</span>
+                    <span class="v2-notification-channels__channel-state">{{ row.official ? t('admin.v2.notificationChannels.switchOn') : t('admin.v2.notificationChannels.switchOff') }}</span>
+                  </div>
+                  <el-switch
+                    :model-value="row.official"
+                    :disabled="list.busy.value || togglingKey !== ''"
+                    :loading="togglingKey === `${row.kind}:official`"
+                    :aria-label="`${kindText(row.kind)} ${t('admin.v2.notificationChannels.channelOfficial')}`"
+                    @change="(value: string | number | boolean) => quickToggle(row, 'official', value === true)"
+                  />
+                </div>
+                <div class="v2-notification-channels__channel-row v2-notification-channels__channel-row--fixed">
+                  <div>
+                    <span class="v2-notification-channels__channel-label">{{ t('admin.v2.notificationChannels.channelInApp') }}</span>
+                    <span class="v2-notification-channels__channel-state">{{ t('admin.v2.notificationChannels.inAppFixed') }}</span>
+                  </div>
+                  <el-switch :model-value="true" disabled />
+                </div>
               </div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colSubscribeTemplate')" min-width="145">
-            <template #default="{ row }">
-              <code v-if="asRow(row).subscribeTemplateId" class="v2-notification-channels__code">{{ asRow(row).subscribeTemplateId }}</code>
-              <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colOfficialTemplate')" min-width="145">
-            <template #default="{ row }">
-              <code v-if="asRow(row).officialTemplateId" class="v2-notification-channels__code">{{ asRow(row).officialTemplateId }}</code>
-              <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colRoute')" min-width="150">
-            <template #default="{ row }">
-              <code v-if="asRow(row).routeTemplate" class="v2-notification-channels__code v2-notification-channels__code--route">{{ asRow(row).routeTemplate }}</code>
-              <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colChannels')" min-width="180">
-            <template #default="{ row }">
-              <el-tag size="small" :type="asRow(row).subscribe ? 'success' : 'info'" class="v2-notification-channels__tag">
-                {{ t('admin.v2.notificationChannels.channelSubscribe') }}
-              </el-tag>
-              <el-tag size="small" :type="asRow(row).official ? 'success' : 'info'" class="v2-notification-channels__tag">
-                {{ t('admin.v2.notificationChannels.channelOfficial') }}
-              </el-tag>
-              <el-tag size="small" type="success" class="v2-notification-channels__tag">
-                {{ t('admin.v2.notificationChannels.channelInApp') }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colUpdatedAt')" min-width="130">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).updatedAt ?? undefined) || '—' }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.notificationChannels.colUpdatedBy')" min-width="100" show-overflow-tooltip>
-            <template #default="{ row }">{{ asRow(row).updatedBy ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column :label="t('admin.v2.common.colActions')" width="90" fixed="right">
-            <template #default="{ row }">
-              <el-button size="small" :disabled="list.busy.value" @click="openEdit(asRow(row))">
-                {{ t('admin.v2.notificationChannels.actionEdit') }}
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+
+              <dl class="v2-notification-channels__meta">
+                <div class="v2-notification-channels__meta-row">
+                  <dt>{{ t('admin.v2.notificationChannels.labelSubscribeTemplate') }}</dt>
+                  <dd>
+                    <code v-if="row.subscribeTemplateId" class="v2-notification-channels__code">{{ row.subscribeTemplateId }}</code>
+                    <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
+                  </dd>
+                </div>
+                <div class="v2-notification-channels__meta-row">
+                  <dt>{{ t('admin.v2.notificationChannels.labelOfficialTemplate') }}</dt>
+                  <dd>
+                    <code v-if="row.officialTemplateId" class="v2-notification-channels__code">{{ row.officialTemplateId }}</code>
+                    <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.unspecified') }}</span>
+                  </dd>
+                </div>
+                <div class="v2-notification-channels__meta-row">
+                  <dt>{{ t('admin.v2.notificationChannels.labelRoute') }}</dt>
+                  <dd>
+                    <code v-if="row.routeTemplate" class="v2-notification-channels__code v2-notification-channels__code--route">{{ row.routeTemplate }}</code>
+                    <span v-else class="v2-notification-channels__muted">{{ t('admin.v2.notificationChannels.routeFallback') }}</span>
+                  </dd>
+                </div>
+              </dl>
+
+              <footer class="v2-notification-channels__item-footer">
+                <span class="v2-notification-channels__updated">
+                  {{ t('admin.v2.notificationChannels.lastUpdated', { by: row.updatedBy ?? '—', at: formatRfc3339(row.updatedAt ?? undefined) || '—' }) }}
+                </span>
+                <el-button size="small" :disabled="list.busy.value" @click="openEdit(row)">
+                  {{ t('admin.v2.notificationChannels.editTemplate') }}
+                </el-button>
+              </footer>
+            </article>
+          </div>
+        </section>
       </template>
     </el-card>
 
-    <!-- 编辑弹窗：模板 ID（空=关闭）+ 路由模板 + 三路开关 + 高级字段映射 -->
+    <!-- 编辑弹窗：模板 ID（空 = 该渠道未配置/关闭）+ 路由模板 + 三路开关 + 字段映射 -->
     <el-dialog
       v-model="editVisible"
       :title="t('admin.v2.notificationChannels.dialogTitle')"
@@ -88,7 +144,7 @@
       :close-on-click-modal="false"
       destroy-on-close
     >
-      <el-form label-width="128px">
+      <el-form label-width="150px">
         <el-form-item :label="t('admin.v2.notificationChannels.labelKind')">
           <el-input :model-value="editingKind" disabled />
         </el-form-item>
@@ -116,9 +172,27 @@
         </el-form-item>
         <el-form-item :label="t('admin.v2.notificationChannels.labelChannels')">
           <div class="v2-notification-channels__switches">
-            <el-switch v-model="form.subscribe" :active-text="t('admin.v2.notificationChannels.channelSubscribe')" />
-            <el-switch v-model="form.official" :active-text="t('admin.v2.notificationChannels.channelOfficial')" />
-            <el-switch v-model="form.inApp" disabled :active-text="t('admin.v2.notificationChannels.channelInApp')" />
+            <div class="v2-notification-channels__switch-row">
+              <span class="v2-notification-channels__switch-name">{{ t('admin.v2.notificationChannels.channelSubscribe') }}</span>
+              <el-switch
+                v-model="form.subscribe"
+                :active-text="t('admin.v2.notificationChannels.switchOn')"
+                :inactive-text="t('admin.v2.notificationChannels.switchOff')"
+              />
+            </div>
+            <div class="v2-notification-channels__switch-row">
+              <span class="v2-notification-channels__switch-name">{{ t('admin.v2.notificationChannels.channelOfficial') }}</span>
+              <el-switch
+                v-model="form.official"
+                :active-text="t('admin.v2.notificationChannels.switchOn')"
+                :inactive-text="t('admin.v2.notificationChannels.switchOff')"
+              />
+            </div>
+            <div class="v2-notification-channels__switch-row">
+              <span class="v2-notification-channels__switch-name">{{ t('admin.v2.notificationChannels.channelInApp') }}</span>
+              <el-switch v-model="form.inApp" disabled />
+              <span class="v2-notification-channels__hint v2-notification-channels__hint--inline">{{ t('admin.v2.notificationChannels.inAppFixed') }}</span>
+            </div>
           </div>
           <div class="v2-notification-channels__hint">{{ t('admin.v2.notificationChannels.inAppFixedNotice') }}</div>
         </el-form-item>
@@ -153,17 +227,21 @@
 
 <script setup lang="ts">
 /**
- * V111 通知渠道配置管理（Admin 端）。
+ * V111 通知渠道配置管理（Admin 端；2026-12-20 运营可读性/分对象改造）。
  *
- * 契约事实（packages/api-contract/openapi.yaml，2026-10）：
- *  - 列表 GET /admin/notification-channels 返回 { items, count }；按 kind 展示模板 ID/路由/三路开关。
- *  - 更新 PUT /admin/notification-channels/{kind}：模板 ID 传空串 = 清空（fail-closed 降级站内信）；
- *    channelFlagsJson / fieldMappingJson 是 JSON 对象字符串，由页面序列化三个 switch 与两个字段名。
+ * 契约事实（packages/api-contract/openapi.yaml）：
+ *  - GET /admin/notification-channels → { items, count }；按 kind 返回模板 ID/路由/三路开关。
+ *  - PUT /admin/notification-channels/{kind} → 更新模板、路由、渠道开关与字段映射。
+ *
+ * 页面呈现：
+ *  - 按收件对象分成「用户通知」「管理人员通知」两组（kind 本身决定收件对象；
+ *    SECURITY_ALERT / REMINDER_APPROVAL 只发管理人员，其余发普通用户）；
+ *  - 订阅、服务号为卡片内直接开关（保存即生效）；站内信是通知事实与兜底，恒开、不可关闭；
+ *  - 模板 ID / 路由 / 字段映射进入编辑弹窗；历史带 {id} 的占位路由由 V291 清理，保存不再被卡。
  *
  * 失败语义：模板 ID 留空不报错，服务端投递时 fail-closed——该渠道不发送，自动降级仅站内信。
- * 页面顶部 alert 明确告知管理员这一行为，避免"填了 ID 却没收到推送"的误判。
  */
-import { onMounted, ref, type Ref } from 'vue'
+import { computed, onMounted, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
@@ -176,6 +254,10 @@ import { V2ApiError } from '../../api/client'
 
 const { t, te } = useI18n()
 
+/** 仅发给管理人员的通知类型：安全告警（新设备/新 IP）、审批待复核提醒。 */
+const ADMIN_KINDS = new Set(['SECURITY_ALERT', 'REMINDER_APPROVAL'])
+type Audience = 'USER' | 'ADMIN'
+
 // ---------- 列表 ----------
 
 interface ListState {
@@ -187,10 +269,6 @@ interface ListState {
 }
 
 const list = createListState()
-
-function asRow(row: unknown): NotificationChannelConfig {
-  return row as NotificationChannelConfig
-}
 
 function createListState(): ListState {
   const phase = ref<'loading' | 'error' | 'empty' | 'ready'>('loading')
@@ -216,13 +294,82 @@ function createListState(): ListState {
   return { phase, rows, busy, errorText, reload }
 }
 
-// ---------- kind 展示名（未登记的值原样回退，与 format.ts 同口径） ----------
+// ---------- kind 展示名（未登记的值原样回退） ----------
 
 function kindText(kind: string | undefined): string {
   if (!kind) return '—'
-  const key = `admin.v2.notificationChannels.kind.${kind}`
-  // te 判定未登记的 kind：服务端新增 kind 时页面不至于把整行渲染成一串 key
+  const key = `admin.v2.notificationChannels.kind.${kind.replace(/[^A-Za-z0-9_]/g, '_')}`
   return te(key) ? t(key) : kind
+}
+
+// ---------- 按收件对象分组 ----------
+
+const groups = computed(() => {
+  const user: NotificationChannelConfig[] = []
+  const admin: NotificationChannelConfig[] = []
+  for (const row of list.rows.value) {
+    (ADMIN_KINDS.has(row.kind) ? admin : user).push(row)
+  }
+  return [
+    {
+      audience: 'USER' as Audience,
+      title: t('admin.v2.notificationChannels.groupUserTitle'),
+      hint: t('admin.v2.notificationChannels.groupUserHint'),
+      tag: t('admin.v2.notificationChannels.audienceUser'),
+      rows: user,
+    },
+    {
+      audience: 'ADMIN' as Audience,
+      title: t('admin.v2.notificationChannels.groupAdminTitle'),
+      hint: t('admin.v2.notificationChannels.groupAdminHint'),
+      tag: t('admin.v2.notificationChannels.audienceAdmin'),
+      rows: admin,
+    },
+  ]
+})
+
+// ---------- 卡片内直接开关（订阅/服务号） ----------
+
+const togglingKey = ref('')
+
+async function quickToggle(row: NotificationChannelConfig, channel: 'subscribe' | 'official', next: boolean): Promise<void> {
+  if (togglingKey.value !== '') return
+  togglingKey.value = `${row.kind}:${channel}`
+  const label = channel === 'subscribe'
+    ? t('admin.v2.notificationChannels.channelSubscribe')
+    : t('admin.v2.notificationChannels.channelOfficial')
+  try {
+    await updateNotificationChannel(row.kind, {
+      subscribeTemplateId: row.subscribeTemplateId ?? '',
+      officialTemplateId: row.officialTemplateId ?? '',
+      routeTemplate: row.routeTemplate ?? '',
+      channelFlagsJson: JSON.stringify({
+        subscribe: channel === 'subscribe' ? next : row.subscribe,
+        official: channel === 'official' ? next : row.official,
+        inApp: row.inApp,
+      }),
+      fieldMappingJson: JSON.stringify({
+        title: row.titleField || 'thing1',
+        body: row.bodyField || 'thing2',
+      }),
+    })
+    ElMessage.success(t('admin.v2.notificationChannels.quickToggleSaved', {
+      kind: kindText(row.kind), channel: label, state: next
+        ? t('admin.v2.notificationChannels.switchOn')
+        : t('admin.v2.notificationChannels.switchOff'),
+    }))
+    const templateMissing = channel === 'subscribe'
+      ? !row.subscribeTemplateId?.trim()
+      : !row.officialTemplateId?.trim()
+    if (next && templateMissing) {
+      ElMessage.warning(t('admin.v2.notificationChannels.quickToggleNeedsTemplate', { channel: label }))
+    }
+    await list.reload()
+  } catch (cause) {
+    ElMessage.error(cause instanceof V2ApiError ? cause.message : String(cause))
+  } finally {
+    togglingKey.value = ''
+  }
 }
 
 // ---------- 编辑弹窗 ----------
@@ -261,14 +408,13 @@ function openEdit(row: NotificationChannelConfig): void {
 async function save(): Promise<void> {
   if (!editingKind.value || saving.value) return
   // 占位符闸（与服务端 JooqNotificationChannelConfigRepository#enforceNoPlaceholder 同口径）：
-  // 投递链路不携带 targetId，{id} 会被渲染成空串，保存成功等于生成坏链接，本地先拦住。
+  // 投递链路不携带业务 ID，{id} 会被渲染成空串，保存成功等于生成坏链接，本地先拦住。
   if (form.value.routeTemplate.includes('{') || form.value.routeTemplate.includes('}')) {
     ElMessage.warning(t('admin.v2.notificationChannels.routePlaceholderRejected'))
     return
   }
   saving.value = true
   try {
-    // 模板 ID 空串 = 清空（服务端语义）；JSON 串必须是对象形状，与 @Pattern(^{.*}$) 对齐。
     await updateNotificationChannel(editingKind.value, {
       subscribeTemplateId: form.value.subscribeTemplateId.trim(),
       officialTemplateId: form.value.officialTemplateId.trim(),
@@ -302,30 +448,102 @@ onMounted(() => {
 .v2-notification-channels {
   padding: 0;
 
-  &__bar { display: flex; align-items: center; justify-content: space-between; }
-  &__title { font-size: 16px; font-weight: 600; }
-  &__alert { margin-bottom: 12px; }
+  &__card {
+    border-radius: 14px;
+
+    :deep(.el-card__header) {
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--el-border-color-lighter);
+    }
+
+    :deep(.el-card__body) {
+      padding: 20px;
+      background: var(--el-fill-color-extra-light);
+    }
+  }
+
+  &__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  &__title { font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); }
+  &__subtitle { margin-left: 10px; font-size: 12px; color: var(--el-text-color-secondary); }
+  &__alert { margin-bottom: 16px; border-radius: 10px; }
   &__phase { padding: 48px 0; text-align: center; color: var(--el-text-color-secondary); &--error { color: var(--el-color-danger); } }
-  &__table { width: 100%; }
-  &__kind { display: flex; flex-direction: column; line-height: 1.3; }
-  &__kind-name { font-weight: 600; }
-  &__kind-key { font-size: 12px; color: var(--el-text-color-secondary); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  &__group { margin-bottom: 24px; &:last-child { margin-bottom: 0; } }
+  &__group-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+  &__group-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); }
+  &__group-hint { margin: 4px 0 0; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; }
+  &__group-empty { margin: 0; padding: 22px; border: 1px dashed var(--el-border-color); border-radius: 10px; color: var(--el-text-color-secondary); font-size: 13px; text-align: center; background: var(--el-bg-color); }
+  &__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 14px; }
+
+  &__item {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    background: var(--el-bg-color);
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+
+    &:hover {
+      border-color: var(--el-border-color);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+    }
+  }
+  &__item-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  &__kind { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  &__kind-name { font-size: 14px; font-weight: 600; color: var(--el-text-color-primary); }
+  &__kind-key { font-size: 11px; color: var(--el-text-color-secondary); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  &__channels {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 0;
+    border-top: 1px dashed var(--el-border-color-lighter);
+    border-bottom: 1px dashed var(--el-border-color-lighter);
+  }
+  &__channel-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
+  &__channel-row--fixed { opacity: 0.85; }
+  &__channel-label { font-size: 13px; font-weight: 500; color: var(--el-text-color-regular); }
+  &__channel-state { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+
+  &__meta { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+  &__meta-row { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 8px; align-items: start; }
+  &__meta-row dt { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
+  &__meta-row dd { margin: 0; min-width: 0; font-size: 12px; line-height: 1.6; }
   &__muted { color: var(--el-text-color-secondary); }
-  // 模板 ID / 路由很长，单行省略会把所有 ID 截成同一个前缀；改为等宽两行断词，整值可读。
   &__code {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    white-space: normal;
-    word-break: break-all;
+    display: inline-block;
+    max-width: 100%;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--el-fill-color-light);
+    color: var(--el-text-color-regular);
     font-family: monospace;
     font-size: 11px;
-    line-height: 1.35;
+    line-height: 1.45;
+    word-break: break-all;
+    white-space: normal;
   }
-  &__code--route { -webkit-line-clamp: 3; }
-  &__tag { margin-right: 4px; }
-  &__switches { display: flex; flex-direction: column; gap: 8px; }
-  &__hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.4; margin-top: 4px; &--block { margin: 0 0 12px 140px; } }
+  &__code--route { -webkit-line-clamp: 2; }
+
+  &__item-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--el-border-color-extra-light); }
+  &__updated { font-size: 11px; color: var(--el-text-color-secondary); line-height: 1.5; }
+
+  &__switches { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+  &__switch-row { display: flex; align-items: center; gap: 10px; }
+  &__switch-name { width: 92px; font-size: 13px; color: var(--el-text-color-regular); }
+  &__hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.4; margin-top: 4px; }
+  &__hint--inline { margin-top: 0; }
+  &__hint--block { margin: 0 0 12px 150px; }
+}
+
+@media (max-width: 720px) {
+  .v2-notification-channels {
+    &__subtitle { display: block; margin-left: 0; margin-top: 2px; }
+    &__grid { grid-template-columns: 1fr; }
+  }
 }
 </style>

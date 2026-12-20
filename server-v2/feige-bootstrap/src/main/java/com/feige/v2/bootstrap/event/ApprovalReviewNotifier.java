@@ -18,6 +18,7 @@ import com.feige.v2.kernel.money.Money;
 import com.feige.v2.platform.notification.NotificationApplicationService;
 import com.feige.v2.platform.operation.ApprovalReminderPort;
 import com.feige.v2.platform.operation.ApprovalRequest;
+import com.feige.v2.platform.port.NotificationChannelConfigPort;
 
 /**
  * 审批到达提醒（零新迁移，卡 #44）：把"这张审批单等你复核"写成复核人的**站内平台通知**。
@@ -59,11 +60,19 @@ public final class ApprovalReviewNotifier implements ApprovalReminderPort {
 
     private final NotificationApplicationService notifications;
     private final TenantMembershipRepository memberships;
+    private final NotificationChannelConfigPort channelConfig;
 
     public ApprovalReviewNotifier(NotificationApplicationService notifications,
                                   TenantMembershipRepository memberships) {
+        this(notifications, memberships, null);
+    }
+
+    public ApprovalReviewNotifier(NotificationApplicationService notifications,
+                                  TenantMembershipRepository memberships,
+                                  NotificationChannelConfigPort channelConfig) {
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.memberships = Objects.requireNonNull(memberships, "memberships");
+        this.channelConfig = channelConfig;
     }
 
     @Override
@@ -88,7 +97,9 @@ public final class ApprovalReviewNotifier implements ApprovalReminderPort {
                         request.tenantId(), reviewerId, request.requestedBy(), action, KIND,
                         "operation_approval", request.id(), null,
                         "approval-review:" + request.id().value() + ":" + reason.name(),
-                        title, body, null, null, null, Set.of(), null, null));
+                        title, body, null, null, null,
+                        NotificationRequestedChannels.forKind(channelConfig, KIND, false),
+                        null, null));
             } catch (RuntimeException ex) {
                 // 逐收件人隔离：一个人写不进去不该让后面几个复核人静默收不到。
                 // 调用方（ApprovalApplicationService）已经在这一层之外再兜一次，审批写入不受影响。

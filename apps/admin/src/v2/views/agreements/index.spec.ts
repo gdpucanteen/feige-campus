@@ -391,6 +391,7 @@ describe('协议/政策文档管控页（V109）', () => {
     expect(wrapper.text()).not.toContain('编辑')
     expect(wrapper.text()).not.toContain('发布')
     expect(wrapper.text()).not.toContain('下线')
+    expect(wrapper.html()).toContain('data-test="agreements-no-publish-permission"')
     wrapper.unmount()
   })
 

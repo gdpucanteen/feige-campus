@@ -13,7 +13,7 @@ import com.feige.v2.identity.port.SecurityAlertPort;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.notification.NotificationApplicationService;
-import com.feige.v2.platform.notification.NotificationDelivery;
+import com.feige.v2.platform.port.NotificationChannelConfigPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,11 +41,19 @@ public final class AdminSecurityAlertNotifier implements SecurityAlertPort {
 
     private final NotificationApplicationService notifications;
     private final TenantMembershipRepository memberships;
+    private final NotificationChannelConfigPort channelConfig;
 
     public AdminSecurityAlertNotifier(NotificationApplicationService notifications,
                                       TenantMembershipRepository memberships) {
+        this(notifications, memberships, null);
+    }
+
+    public AdminSecurityAlertNotifier(NotificationApplicationService notifications,
+                                      TenantMembershipRepository memberships,
+                                      NotificationChannelConfigPort channelConfig) {
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.memberships = Objects.requireNonNull(memberships, "memberships");
+        this.channelConfig = channelConfig;
     }
 
     @Override
@@ -78,7 +86,8 @@ public final class AdminSecurityAlertNotifier implements SecurityAlertPort {
                         // 安全中心在 pages-trade 分包（app.config.ts 的 v2/pages-trade/security）。
                         "/v2/pages-trade/security/index",
                         null, null,
-                        Set.of(NotificationDelivery.Channel.WEBSOCKET), alert.traceId(), null));
+                        NotificationRequestedChannels.forKind(channelConfig, KIND, true),
+                        alert.traceId(), null));
             }
         } catch (RuntimeException ex) {
             // 告警是旁路：不能让一次成功登录变成 500；但失败不再静默吞——留一条不含 PII 的
