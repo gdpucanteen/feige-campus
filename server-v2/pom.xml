@@ -273,7 +273,11 @@
                          注意：这里必须走属性而不是写死 <excludedGroups>，写死后 CLI 的
                          -Dgroups=integration 会被静默覆盖，集成测试在结构上就永远跑不到。 -->
                     <excludedGroups>${v2.default.excludedGroups}</excludedGroups>
-                    <argLine>@{argLine} -Dfile.encoding=UTF-8</argLine>
+          <!-- 生产容器 TZ=Asia/Shanghai 且 JDBC serverTimezone=Asia/Shanghai（application.yml）；
+               托管 Ubuntu runner 的 JVM 默认 UTC，会让骑手“今日收益”等本地日界断言与生产口径不一致
+               （2026-12-21 CI run #28：ErrandRiderEarningsHttpIT 在 UTC runner 的 00:35 本地日边界双失败，
+               本地 Asia/Shanghai 全绿）。测试 JVM 与生产对齐，禁止依赖 runner 默认时区。 -->
+          <argLine>@{argLine} -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai</argLine>
                 </configuration>
             </plugin>
         </plugins>

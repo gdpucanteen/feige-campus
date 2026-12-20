@@ -10,6 +10,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -23,6 +25,22 @@ class ErrandRiderEarningsHttpIT extends V2EndToEndFixture {
     @Autowired
     private com.feige.v2.commerce.port.ErrandOrderRepository errandOrders;
 
+    /**
+     * 共享 E2E 数据库下，上一轮/上一个方法留下的 SCHOOL_A 校内时区会影响“今日”桶；
+     * 每个方法从明确的默认状态（无行 = UTC）开始，并在结束后清掉本类写入的策略。
+     */
+    @BeforeEach
+    void clearSchoolTimeZonePolicy() {
+        jdbc.update("DELETE FROM errand_school_policy WHERE tenant_id = ?", SCHOOL_A);
+        jdbc.update("DELETE FROM errand_school_policy_audit WHERE tenant_id = ?", SCHOOL_A);
+    }
+
+    @AfterEach
+    void restoreSchoolTimeZonePolicy() {
+        jdbc.update("DELETE FROM errand_school_policy WHERE tenant_id = ?", SCHOOL_A);
+        jdbc.update("DELETE FROM errand_school_policy_audit WHERE tenant_id = ?", SCHOOL_A);
+    }
+
     @DynamicPropertySource
     static void middleware(DynamicPropertyRegistry properties) {
         registerMiddleware(properties, Map.of("feige.v2.commerce.timeout.poll-interval", "1h",
@@ -35,13 +53,22 @@ class ErrandRiderEarningsHttpIT extends V2EndToEndFixture {
         var riderB = registerAndLogin(SCHOOL_A);
         PublicId riderAId = PublicId.parse(riderA.accountId);
         PublicId riderBId = PublicId.parse(riderB.accountId);
-
-        completedOrder(SCHOOL_A, riderAId, 1_000, "SETTLED", "COMPLETED_MANUAL");
-        completedOrder(SCHOOL_A, riderAId, 500, "SETTLEMENT_REQUESTED", "COMPLETED_RECEIPT_CODE");
-        completedOrder(SCHOOL_A, riderAId, 700, "SETTLED", "POST_COMPLETION_DISPUTE");
-        completedOrder(SCHOOL_A, riderBId, 900, "SETTLED", "COMPLETED_MANUAL");
+        Instant now = Instant.now();
+        // 2026-12-21 修：不再用 now-3100s 猜“今天”。共享库跑在零点后 52 分钟内时，
+        // 这个时间会落到学校时区的昨天，导致 today 断言随机器时钟翻红。明确 UTC 日界，
+        // 把完成事实钉在当日 00:00 之后，both today/lifetime 口径与运行时刻无关。
+        Instant todayStartUtc = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+        completedOrder(SCHOOL_A, riderAId, 1_000, "SETTLED", "COMPLETED_MANUAL",
+                todayStartUtc.plusSeconds(60));
+        completedOrder(SCHOOL_A, riderAId, 500, "SETTLEMENT_REQUESTED", "COMPLETED_RECEIPT_CODE",
+                todayStartUtc.plusSeconds(120));
+        completedOrder(SCHOOL_A, riderAId, 700, "SETTLED", "POST_COMPLETION_DISPUTE",
+                todayStartUtc.plusSeconds(180));
+        completedOrder(SCHOOL_A, riderBId, 900, "SETTLED", "COMPLETED_MANUAL",
+                todayStartUtc.plusSeconds(240));
         // Same rider UUID in another tenant must never contribute to the authenticated school's bucket.
-        completedOrder(SCHOOL_B, riderAId, 8_000, "SETTLED", "COMPLETED_MANUAL");
+        completedOrder(SCHOOL_B, riderAId, 8_000, "SETTLED", "COMPLETED_MANUAL",
+                todayStartUtc.plusSeconds(300));
 
         var earningsA = riderA.get("/api/v2/errand/riders/me/earnings");
         assertThat(earningsA.status()).as("authenticated rider A earnings: %s", earningsA.body()).isEqualTo(200);
