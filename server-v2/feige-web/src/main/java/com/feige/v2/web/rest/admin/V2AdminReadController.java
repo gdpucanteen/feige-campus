@@ -80,15 +80,48 @@ public class V2AdminReadController {
                                          @RequestParam(required = false) String state,
                                          @RequestParam(required = false) Boolean reviewOnly,
                                          @RequestParam(required = false) String authorId,
+                                         @RequestParam(required = false) String keyword,
+                                         @RequestParam(required = false) String createdFrom,
+                                         @RequestParam(required = false) String createdTo,
+                                         @RequestParam(required = false) String kind,
+                                         @RequestParam(required = false) Boolean pinned,
+                                         @RequestParam(required = false) String machine,
                                          HttpServletRequest request) {
         // authorId（V69）：用户档案页"看这个人的帖子"按 SQL 下推过滤，不再拉全量内存筛。
         // 形状守卫：非法 UUIDv7 在 AdminFilter 构造后的网关谓词里就地 400。
-        AdminFilter filter = authorId == null || authorId.isBlank()
-                ? new AdminFilter(state, null, null, reviewOnly)
-                : new AdminFilter(state, null, null, reviewOnly, null, authorId);
+        Instant createdFromAt = parseContentInstant("createdFrom", createdFrom);
+        Instant createdToAt = parseContentInstant("createdTo", createdTo);
+        if (createdFromAt != null && createdToAt != null && !createdFromAt.isBefore(createdToAt)) {
+            throw ErrorCode.VALIDATION_FAILED.of("createdFrom 必须早于 createdTo");
+        }
+        String normalizedKind = kind == null || kind.isBlank() ? null : kind.trim();
+        if (normalizedKind != null && !AdminStateVocabulary.CONTENT_KIND.contains(normalizedKind)) {
+            throw ErrorCode.VALIDATION_FAILED.of("kind 不在内容类型域内: " + normalizedKind);
+        }
+        String normalizedMachine = machine == null || machine.isBlank() ? null : machine.trim();
+        if (normalizedMachine != null && !"NONE".equals(normalizedMachine)
+                && !AdminStateVocabulary.MACHINE_DECISION.contains(normalizedMachine)) {
+            throw ErrorCode.VALIDATION_FAILED.of("machine 必须是 NONE/PASS/RISKY/ERROR，收到: "
+                    + normalizedMachine);
+        }
+        AdminFilter filter = new AdminFilter(state, requireKeyword(keyword), null, reviewOnly,
+                null, authorId, null, null, null,
+                createdFromAt, createdToAt, normalizedKind, pinned, normalizedMachine);
         CursorPage<AdminRow> page = page("content", cursor, limit, filter, request);
         return new AdminContentListView(page.items().stream().map(this::contentView).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /** 内容日期筛选参数：显式按 RFC3339 Instant 解析，非法值 400 而不是静默当成"没筛"。 */
+    private static Instant parseContentInstant(String name, String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(raw.trim());
+        } catch (java.time.format.DateTimeParseException invalid) {
+            throw ErrorCode.VALIDATION_FAILED.of(name + " 必须是 RFC3339 时刻（如 2026-12-19T16:00:00Z）");
+        }
     }
 
     /**
@@ -393,7 +426,8 @@ public class V2AdminReadController {
                 requireKeyword(filter.keyword()),
                 AdminStateVocabulary.requireBizType(filter.bizType()), filter.reviewOnly(),
                 filter.verification(), filter.authorId(), filter.freeGift(), filter.feedbackOverdueAt(),
-                filter.resolutionOverdueAt());
+                filter.resolutionOverdueAt(), filter.createdFrom(), filter.createdTo(),
+                filter.contentKind(), filter.pinned(), filter.machineDecision());
     }
 
     /** 契约给 keyword 定了 maxLength: 64；Spring 不校验查询参数长度，所以在这里收口成 400。 */

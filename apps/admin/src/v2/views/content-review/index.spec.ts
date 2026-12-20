@@ -327,12 +327,66 @@ describe('内容审核与处置页（V2）', () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
       state: undefined, limit: 20, pinned: undefined, kind: undefined, machine: undefined, authorId: undefined,
+      keyword: undefined, createdFrom: undefined, createdTo: undefined,
     })
-    // 台账 §69：state 已进 SQL ⇒ 不挂本地谓词；reviewOnly 复选框已退役（≡ state=UNDER_REVIEW）。
-    // 置顶/类型/机审三维是仍在浏览器里筛的本地谓词：localNote 只许说明，不许提 state。
-    expect(wrapper.vm.list.localNote.value).toContain('置顶')
-    expect(wrapper.vm.list.localNote.value).not.toContain('state')
+    // 2026-12-20：置顶/类型/机审/日期/关键词均已下推 SQL ⇒ 不再挂本地谓词/localNote。
+    expect(wrapper.vm.list.localNote.value).toBe('')
     expect(wrapper.vm.notifyAuthor).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('按日期快捷预设发 createdFrom/createdTo：本地日界换算 UTC、上界取次日零点（不含）', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    mockAdminApi.listAdminContents.mockClear()
+    const vm = wrapper.vm as unknown as {
+      onDateRangeChange: (value: [string, string] | null) => void
+      onDatePresetChange: (value: string) => void
+    }
+    vm.onDateRangeChange(['2026-12-19', '2026-12-19'])
+    await flushPromises()
+    const sent = mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    const expectedFrom = new Date(2026, 11, 19, 0, 0, 0, 0).toISOString()
+    const expectedTo = new Date(2026, 11, 20, 0, 0, 0, 0).toISOString()
+    expect(sent.createdFrom).toBe(expectedFrom)
+    expect(sent.createdTo).toBe(expectedTo)
+    expect(sent.keyword).toBeUndefined()
+    // 快捷“今天”也会换算成当天区间
+    mockAdminApi.listAdminContents.mockClear()
+    vm.onDatePresetChange('today')
+    await flushPromises()
+    const today = mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(typeof today.createdFrom).toBe('string')
+    expect(typeof today.createdTo).toBe('string')
+    expect(new Date(today.createdFrom as string).getTime()).toBeLessThan(new Date(today.createdTo as string).getTime())
+    wrapper.unmount()
+  })
+
+  it('关键词/置顶/类型/机审均由服务端下推（同一次查询带齐）', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    mockAdminApi.listAdminContents.mockClear()
+    const vm = wrapper.vm as unknown as {
+      keywordFilter: string
+      applyKeywordFilter: () => void
+      pinnedFilter: string
+      kindFilter: string
+      machineFilter: string
+    }
+    vm.keywordFilter = ' 失物招领 '
+    vm.applyKeywordFilter()
+    await flushPromises()
+    expect(mockAdminApi.listAdminContents).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: '失物招领',
+    }))
+    vm.kindFilter = 'LOST_AND_FOUND'
+    vm.pinnedFilter = 'pinned'
+    vm.machineFilter = 'NONE'
+    await flushPromises()
+    const sent = mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(sent).toMatchObject({
+      keyword: '失物招领', kind: 'LOST_AND_FOUND', pinned: true, machine: 'NONE',
+    })
     wrapper.unmount()
   })
 

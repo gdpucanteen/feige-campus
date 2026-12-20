@@ -256,13 +256,16 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
     wrapper.unmount()
   })
 
-  it('content-review：状态筛已按钮排化，渲染出的按钮值与契约枚举逐字相等', async () => {
+  it('content-review：状态筛已按钮排化，契约筛选项渲染值与契约枚举逐字相等（日期预设另组）', async () => {
     // 2026-11-28：内容审核筛选从下拉改为按钮排（运营反馈：下拉要两次点击才换一档）。
-    // 四行按钮 = 状态（服务端）+ 置顶/类型/机审（本地骨架筛），每行首枚是空串"全部"。
+    // 2026-12-20：新增「发帖日期」预设行（all/today/yesterday/last7/last30/custom，不是契约枚举值域）；
+    // 其余状态/置顶/类型/机审四行仍按契约值域逐字渲染，每行首枚是空串"全部"。
     const mod = await import('../content-review/index.vue')
     const wrapper = mount(mod.default, createGlobalConfig())
     await flushPromises()
-    const rendered = wrapper.findAll('.el-radio-button').map((item) => item.attributes('value') ?? '')
+    const rendered = wrapper.findAll('.el-radio-button')
+      .filter((item) => item.element.closest('[data-test="date-filter-row"]') === null)
+      .map((item) => item.attributes('value') ?? '')
     expect(rendered, '多一枚 = 编了一个服务端收不下的值；少一枚 = 有一个真值筛不出来').toEqual([
       '', ...CONTENT_STATE_DOMAIN,
       '', 'pinned', 'unpinned',
@@ -273,6 +276,8 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
     for (const item of wrapper.findAll('.el-radio-button')) {
       expect((item.text() || '').trim(), 'content-review 有一枚筛选按钮没有文案').not.toBe('')
     }
+    expect(wrapper.find('[data-test="date-filter-row"]').findAll('.el-radio-button')
+      .map((item) => item.attributes('value'))).toEqual(['all', 'today', 'yesterday', 'last7', 'last30', 'custom'])
     wrapper.unmount()
   })
 

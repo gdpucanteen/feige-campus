@@ -49,7 +49,17 @@ public interface AdminReadGateway {
      * 把编造的状态值筛成空页，和把它收下当没看见，是同一件事的两种做法。
      */
     record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
-                       String authorId, Boolean freeGift, Instant feedbackOverdueAt, Instant resolutionOverdueAt) {
+                       String authorId, Boolean freeGift, Instant feedbackOverdueAt, Instant resolutionOverdueAt,
+                       Instant createdFrom, Instant createdTo, String contentKind, Boolean pinned,
+                       String machineDecision) {
+
+        /** 旧九参形状（其它队列与既有调用方保持不变）。 */
+        public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
+                           String authorId, Boolean freeGift, Instant feedbackOverdueAt,
+                           Instant resolutionOverdueAt) {
+            this(state, keyword, bizType, reviewOnly, verification, authorId, freeGift,
+                    feedbackOverdueAt, resolutionOverdueAt, null, null, null, null, null);
+        }
 
         public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification,
                            String authorId, Boolean freeGift) {
@@ -82,6 +92,9 @@ public interface AdminReadGateway {
         public AdminFilter {
             reviewOnly = Boolean.TRUE.equals(reviewOnly) ? Boolean.TRUE : null;
             authorId = authorId == null || authorId.isBlank() ? null : authorId.trim();
+            contentKind = contentKind == null || contentKind.isBlank() ? null : contentKind.trim();
+            machineDecision = machineDecision == null || machineDecision.isBlank()
+                    ? null : machineDecision.trim();
         }
 
         public boolean hasState() {
@@ -102,6 +115,14 @@ public interface AdminReadGateway {
 
         public boolean hasAuthorId() {
             return authorId != null && !authorId.isBlank();
+        }
+
+        public boolean hasContentKind() {
+            return contentKind != null && !contentKind.isBlank();
+        }
+
+        public boolean hasMachineDecision() {
+            return machineDecision != null && !machineDecision.isBlank();
         }
     }
 

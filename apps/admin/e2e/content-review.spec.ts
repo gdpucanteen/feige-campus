@@ -46,7 +46,8 @@ async function applyAuthorFilter(page: Page, authorId: string): Promise<void> {
     && new URL(res.url()).searchParams.get('authorId') === authorId
     && res.status() === 200)
   await page.locator('.v2-content-review__author-input input').fill(authorId)
-  await page.getByRole('button', { name: '确认', exact: true }).click()
+  // 2026-12-20：新增「标题关键词」筛选行也有一个“确认”按钮，须在本行内定位作者筛选的确认。
+  await page.locator('[data-test="author-filter-row"]').getByRole('button', { name: '确认', exact: true }).click()
   await filtered
 }
 

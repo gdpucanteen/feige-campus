@@ -633,6 +633,40 @@ class V2AdminReadControllerTest {
     }
 
     @Test
+    @DisplayName("GET /contents：日期区间/标题关键词/类型/置顶/机审全部穿进下推过滤器，非法值 400")
+    void contentsNewFiltersReachQueryAndValidate() throws Exception {
+        stubEmpty();
+        mvc.perform(get("/api/v2/admin/contents?createdFrom=2026-12-19T16:00:00Z"
+                        + "&createdTo=2026-12-20T16:00:00Z&keyword=lost&kind=LOST_AND_FOUND&pinned=true&machine=NONE")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        AdminReadGateway.AdminFilter filter = capturedFilter("content");
+        org.assertj.core.api.Assertions.assertThat(filter.createdFrom())
+                .isEqualTo(java.time.Instant.parse("2026-12-19T16:00:00Z"));
+        org.assertj.core.api.Assertions.assertThat(filter.createdTo())
+                .isEqualTo(java.time.Instant.parse("2026-12-20T16:00:00Z"));
+        org.assertj.core.api.Assertions.assertThat(filter.keyword()).isEqualTo("lost");
+        org.assertj.core.api.Assertions.assertThat(filter.contentKind()).isEqualTo("LOST_AND_FOUND");
+        org.assertj.core.api.Assertions.assertThat(filter.pinned()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(filter.machineDecision()).isEqualTo("NONE");
+
+        // 日期上界必须晚于下界；kind / machine 域外值、超长关键词都在进 SQL 前 400。
+        mvc.perform(get("/api/v2/admin/contents?createdFrom=2026-12-20T16:00:00Z"
+                        + "&createdTo=2026-12-20T16:00:00Z")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v2/admin/contents?kind=NOT_A_CONTENT_KIND")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v2/admin/contents?machine=MAYBE")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v2/admin/contents?keyword=" + "x".repeat(65))
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("GET /contents?state=PENDING_REVIEW → 400：那是公开读路径折叠出来的词，列里写不出它")
     void contentsRefuseTheFabricatedState() throws Exception {
         stubEmpty();

@@ -181,7 +181,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         }
     }
 
-    /** 只有 order 的联合派生表有 biz_type 常量列；course 的两个明文列可搜。 */
+    /** 只有 order 的联合派生表有 biz_type 常量列；course 的两个明文列、content 的标题明文可搜。 */
     private static final Map<String, Filterable> FILTERABLE = Map.of(
             "order", new Filterable(field(name("ord", "state"), String.class), List.of(),
                     field(name("ord", "biz_type"), String.class), null, null, null,
@@ -190,7 +190,8 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             // content 的 state 是真实列；"只看送审队列"= state = UNDER_REVIEW（ContentStatus 的唯一队列态，
             // 出处 feige-content/ContentStatus#submitForReview；真库复现见 AdminReadModelIT 的 reviewOnly 段）。
             // V69 起登记 authorId：用户档案页"看这个人的帖子"按下推过滤取队列，不再拉全量内存筛。
-            "content", new Filterable(F_STATE, List.of(), null, "UNDER_REVIEW", null,
+            // 2026-12-20：标题是明文列（正文才是密文），运营可按标题关键词下推搜索。
+            "content", new Filterable(F_STATE, List.of(F_TITLE), null, "UNDER_REVIEW", null,
                     field(name("author_id"), byte[].class)),
             // user 的 state（= account.status）与认证状态是两件事：前者可按值筛的是账号状态列，
             // 后者是下面那枚推导表达式。两格各登记各的，谁也不替谁。
@@ -1220,6 +1221,34 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 throw ErrorCode.VALIDATION_FAILED.of("结案逾期筛选仅适用于反馈工单");
             }
             condition = condition.and(FeedbackSlaSql.resolutionOverdue(filter.resolutionOverdueAt()));
+        }
+        // 2026-12-20 运营反馈：内容审核台需要按具体日期/更多维度下推筛选（而不是只筛当前已加载页）。
+        // 这些维度只对 content 队列有意义；其它 subject 拿到必须响亮拒绝，不能静默忽略成"筛过"。
+        if (filter.createdFrom() != null || filter.createdTo() != null) {
+            if (!"content".equals(subjectType)) {
+                throw ErrorCode.VALIDATION_FAILED.of("createdFrom/createdTo 仅适用于内容审核队列");
+            }
+            condition = condition.and(timeWindow(spec, filter.createdFrom(), filter.createdTo()));
+        }
+        if (filter.hasContentKind()) {
+            if (!"content".equals(subjectType)) {
+                throw ErrorCode.VALIDATION_FAILED.of("kind 筛选仅适用于内容审核队列");
+            }
+            condition = condition.and(F_KIND.eq(filter.contentKind().trim()));
+        }
+        if (filter.pinned() != null) {
+            if (!"content".equals(subjectType)) {
+                throw ErrorCode.VALIDATION_FAILED.of("pinned 筛选仅适用于内容审核队列");
+            }
+            condition = condition.and(field(name("pinned"), Boolean.class).eq(filter.pinned()));
+        }
+        if (filter.hasMachineDecision()) {
+            if (!"content".equals(subjectType)) {
+                throw ErrorCode.VALIDATION_FAILED.of("machine 筛选仅适用于内容审核队列");
+            }
+            Field<String> machine = field(name("machine_decision"), String.class);
+            String wanted = filter.machineDecision().trim();
+            condition = condition.and("NONE".equals(wanted) ? machine.isNull() : machine.eq(wanted));
         }
         return condition;
     }

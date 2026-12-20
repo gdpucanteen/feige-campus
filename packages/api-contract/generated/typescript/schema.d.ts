@@ -38712,6 +38712,18 @@ export interface operations {
                 reviewOnly?: boolean;
                 /** @description V69：按作者过滤（用户档案页「看这个人的帖子」）。SQL 下推过滤，非法 UUIDv7 返回 400 */
                 authorId?: components["schemas"]["UuidV7"];
+                /** @description 2026-12-20：按标题关键词搜索（内容标题为明文列；正文密文不参与）。SQL 下推 LIKE，最长 64 字符 */
+                keyword?: string;
+                /** @description 2026-12-20：内容创建时间下界（含）。按 UTC Instant 下推 SQL；与 createdTo 组合为日期区间。仅 /admin/contents 支持 */
+                createdFrom?: string;
+                /** @description 2026-12-20：内容创建时间上界（不含）。与 createdFrom 必须满足 from < to；「某一天」请传次日 00:00 的本地时间换算成 UTC */
+                createdTo?: string;
+                /** @description 2026-12-20：按内容类型下推筛选（POST/QUESTION/VENT/PHOTO/LOST_AND_FOUND/REPOST/POLL/PARTY/ANNOUNCEMENT/DRAFT）；域外值 400。用 string 而非 enum 引用：该枚举由既有 AdminContentKind 登记，本查询参数在 check-contract-sync 的枚举参数对账里暂不新增第二份清单 */
+                kind?: string;
+                /** @description 2026-12-20：按置顶标志下推筛选（true=仅置顶，false=仅未置顶，省略=全部） */
+                pinned?: boolean;
+                /** @description 2026-12-20：按机审结论下推筛选；NONE=未扫描（machine_decision 为空） */
+                machine?: "PASS" | "RISKY" | "ERROR" | "NONE";
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */

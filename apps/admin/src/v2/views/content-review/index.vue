@@ -1,5 +1,5 @@
 <template>
-  <div class="v2-content-review">
+  <div class="v2-content-review v2-content-review--wide">
     <el-card>
       <template #header>
         <div class="v2-content-review__bar">
@@ -17,49 +17,97 @@
                              :data-test="`state-${value}`">{{ contentStateText(value) }}</el-radio-button>
           </el-radio-group>
         </div>
-        <!-- 置顶/类型/机审三行均为本地筛（契约未登记对应查询参数），沿用置顶筛选的
-             「发参数+本地筛+localNote 如实说明」三件套口径；服务端登记后删本地谓词即切回。 -->
-        <div class="v2-content-review__filters">
-          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.allPinned') }}</span>
-          <el-radio-group v-model="pinnedFilter" size="small">
-            <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
-            <el-radio-button value="pinned">{{ t('admin.v2.contentReview.pinnedOnly') }}</el-radio-button>
-            <el-radio-button value="unpinned">{{ t('admin.v2.contentReview.unpinnedOnly') }}</el-radio-button>
-          </el-radio-group>
-        </div>
-        <div class="v2-content-review__filters">
-          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.kindLabel') }}</span>
-          <el-radio-group v-model="kindFilter" size="small">
-            <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
-            <el-radio-button v-for="value in ADMIN_CONTENT_KIND_DOMAIN" :key="value" :value="value">
-              {{ contentKindText(value) }}
-            </el-radio-button>
-          </el-radio-group>
-        </div>
-        <div class="v2-content-review__filters">
-          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.machineLabel') }}</span>
-          <el-radio-group v-model="machineFilter" size="small">
-            <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
-            <el-radio-button value="RISKY">{{ t('admin.v2.contentReview.machineRisky') }}</el-radio-button>
-            <el-radio-button value="ERROR">{{ t('admin.v2.contentReview.machineError') }}</el-radio-button>
-            <el-radio-button value="PASS">{{ t('admin.v2.contentReview.machinePass') }}</el-radio-button>
-            <el-radio-button value="NONE">{{ t('admin.v2.contentReview.machineNone') }}</el-radio-button>
-          </el-radio-group>
-        </div>
-        <div class="v2-content-review__filters">
-          <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.authorFilterLabel') }}</span>
-          <el-input v-model="authorFilter" class="v2-content-review__author-input" size="small"
-                    :placeholder="t('admin.v2.contentReview.authorFilterPlaceholder')" clearable />
-          <el-button size="small" :disabled="list.busy.value" @click="applyAuthorFilter">
-            {{ t('admin.v2.common.confirm') }}
-          </el-button>
-          <el-button v-if="appliedAuthorFilter !== ''" size="small" link type="primary" @click="clearAuthorFilter">
-            {{ t('admin.v2.common.clear') }}
-          </el-button>
+        <!-- 2026-12-20 运营反馈：审核台需要按具体日期/关键词/置顶/类型/机审/作者筛选；
+             这些维度全部由服务端下推 SQL（管理端不再只筛当前已加载的几行），翻页与改每页仍生效。 -->
+        <div class="v2-content-review__filter-panel">
+          <div class="v2-content-review__filters" data-test="date-filter-row">
+            <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.dateFilterLabel') }}</span>
+            <el-radio-group v-model="datePreset" size="small" @change="onDatePresetChange">
+              <el-radio-button value="all">{{ t('admin.v2.contentReview.dateAll') }}</el-radio-button>
+              <el-radio-button value="today">{{ t('admin.v2.contentReview.dateToday') }}</el-radio-button>
+              <el-radio-button value="yesterday">{{ t('admin.v2.contentReview.dateYesterday') }}</el-radio-button>
+              <el-radio-button value="last7">{{ t('admin.v2.contentReview.dateLast7') }}</el-radio-button>
+              <el-radio-button value="last30">{{ t('admin.v2.contentReview.dateLast30') }}</el-radio-button>
+              <el-radio-button value="custom">{{ t('admin.v2.contentReview.dateCustom') }}</el-radio-button>
+            </el-radio-group>
+            <el-date-picker
+              v-model="dateRange"
+              class="v2-content-review__date-picker"
+              type="daterange"
+              size="small"
+              value-format="YYYY-MM-DD"
+              :start-placeholder="t('admin.v2.contentReview.dateStartPlaceholder')"
+              :end-placeholder="t('admin.v2.contentReview.dateEndPlaceholder')"
+              :clearable="true"
+              @change="onDateRangeChange"
+            />
+          </div>
+          <div class="v2-content-review__filters" data-test="keyword-filter-row">
+            <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.keywordFilterLabel') }}</span>
+            <el-input
+              v-model="keywordFilter"
+              class="v2-content-review__keyword-input"
+              size="small"
+              maxlength="64"
+              clearable
+              :placeholder="t('admin.v2.contentReview.keywordFilterPlaceholder')"
+              @keyup.enter="applyKeywordFilter"
+            />
+            <el-button size="small" :disabled="list.busy.value" @click="applyKeywordFilter">
+              {{ t('admin.v2.common.confirm') }}
+            </el-button>
+            <el-button v-if="appliedKeywordFilter !== ''" size="small" link type="primary" @click="clearKeywordFilter">
+              {{ t('admin.v2.common.clear') }}
+            </el-button>
+          </div>
+          <div class="v2-content-review__filters" data-test="pinned-filter-row">
+            <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.allPinned') }}</span>
+            <el-radio-group v-model="pinnedFilter" size="small">
+              <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
+              <el-radio-button value="pinned">{{ t('admin.v2.contentReview.pinnedOnly') }}</el-radio-button>
+              <el-radio-button value="unpinned">{{ t('admin.v2.contentReview.unpinnedOnly') }}</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="v2-content-review__filters" data-test="kind-filter-row">
+            <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.kindLabel') }}</span>
+            <el-radio-group v-model="kindFilter" size="small">
+              <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
+              <el-radio-button v-for="value in ADMIN_CONTENT_KIND_DOMAIN" :key="value" :value="value">
+                {{ contentKindText(value) }}
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="v2-content-review__filters" data-test="machine-filter-row">
+            <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.machineLabel') }}</span>
+            <el-radio-group v-model="machineFilter" size="small">
+              <el-radio-button value="">{{ t('admin.v2.common.all') }}</el-radio-button>
+              <el-radio-button value="RISKY">{{ t('admin.v2.contentReview.machineRisky') }}</el-radio-button>
+              <el-radio-button value="ERROR">{{ t('admin.v2.contentReview.machineError') }}</el-radio-button>
+              <el-radio-button value="PASS">{{ t('admin.v2.contentReview.machinePass') }}</el-radio-button>
+              <el-radio-button value="NONE">{{ t('admin.v2.contentReview.machineNone') }}</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="v2-content-review__filters" data-test="author-filter-row">
+            <span class="v2-content-review__filters-label">{{ t('admin.v2.contentReview.authorFilterLabel') }}</span>
+            <el-input v-model="authorFilter" class="v2-content-review__author-input" size="small"
+                      :placeholder="t('admin.v2.contentReview.authorFilterPlaceholder')" clearable
+                      @keyup.enter="applyAuthorFilter" />
+            <el-button size="small" :disabled="list.busy.value" @click="applyAuthorFilter">
+              {{ t('admin.v2.common.confirm') }}
+            </el-button>
+            <el-button v-if="appliedAuthorFilter !== ''" size="small" link type="primary" @click="clearAuthorFilter">
+              {{ t('admin.v2.common.clear') }}
+            </el-button>
+          </div>
+          <div class="v2-content-review__filter-actions">
+            <el-button v-if="hasActiveFilters" size="small" plain @click="resetAllFilters">
+              {{ t('admin.v2.contentReview.resetFilters') }}
+            </el-button>
+          </div>
         </div>
       </template>
 
-      <p v-if="list.localNote.value" class="v2-content-review__note">{{ list.localNote.value }}</p>
+      <p class="v2-content-review__note">{{ t('admin.v2.contentReview.serverFilterNote') }}</p>
       <p class="v2-content-review__note">
         {{ t('admin.v2.contentReview.tenantNote') }}
       </p>
@@ -577,9 +625,12 @@ type ContentAction = Schemas['AdminContentModerationRequest']['action']
 type ContentListFilter = {
   state?: Schemas['AdminContentState']
   pinned?: boolean
-  kind?: string
-  machine?: string
+  kind?: Schemas['AdminContentKind']
+  machine?: 'PASS' | 'RISKY' | 'ERROR' | 'NONE'
   authorId?: string
+  keyword?: string
+  createdFrom?: string
+  createdTo?: string
 }
 
 const { t } = useI18n()
@@ -654,9 +705,8 @@ const stateFilter = ref(stateFromQuery())
  * 筛选口径（2026-11-28 按钮排化）：
  *  - state 走服务端（`GET /api/v2/admin/contents#state` 在 SQL 里），按钮一击直达。
  *    reviewOnly 复选框退役：契约注明 reviewOnly ≡ state=UNDER_REVIEW，两套入口两处口径。
- *  - pinned / kind / machine 三维契约未登记查询参数，沿用置顶筛选的既有三件套：
- *    参数照发（服务端默认忽略未登记查询串）+ 本地谓词 + localLabel 如实说明；
- *    服务端登记后删掉对应本地分支即切回服务端筛选。
+ *  - 2026-12-20 起 pinned / kind / machine / keyword / createdFrom / createdTo 全部由
+ *    服务端下推 SQL（契约 adminListContents 同步登记）；页面不再只筛已加载的几行。
  *  - authorId 走服务端（V69 已下推 SQL），输完显式确认，避免每敲一个字符打一次列表。
  */
 const REVIEW_ACTIONS: readonly ContentAction[] = ['APPROVE', 'REJECT']
@@ -669,7 +719,7 @@ function isReviewAction(action: ContentAction | null): boolean {
 const pinnedFilter = ref<'' | 'pinned' | 'unpinned'>('')
 
 /** 类型筛选：'' = 全部；值域 = 契约 AdminContentKind（与管理端 kind 文案同一张表）。 */
-const kindFilter = ref('')
+const kindFilter = ref<'' | Schemas['AdminContentKind']>('')
 
 /** 机审筛选：'' = 全部 / RISKY / ERROR / PASS / NONE(未扫描)。 */
 const machineFilter = ref<'' | 'RISKY' | 'ERROR' | 'PASS' | 'NONE'>('')
@@ -678,9 +728,71 @@ const machineFilter = ref<'' | 'RISKY' | 'ERROR' | 'PASS' | 'NONE'>('')
 const authorFilter = ref('')
 const appliedAuthorFilter = ref('')
 
+/** 发帖日期筛选（2026-12-20）：快捷预设 + 自定义日期区间；按管理员本地日界换算成 UTC Instant。 */
+const datePreset = ref<'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'custom'>('all')
+const dateRange = ref<[string, string] | null>(null)
+
+/** 标题关键词：输入框是草稿，确认/回车后才进查询。 */
+const keywordFilter = ref('')
+const appliedKeywordFilter = ref('')
+
+function formatLocalDate(value: Date): string {
+  const y = String(value.getFullYear())
+  const m = String(value.getMonth() + 1).padStart(2, '0')
+  const d = String(value.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function localDateRange(value: [string, string] | null): { createdFrom?: string; createdTo?: string } {
+  if (!value || value.length !== 2) return {}
+  const [fromDay, toDay] = value
+  const fromParts = fromDay.split('-').map(Number)
+  const toParts = toDay.split('-').map(Number)
+  if (fromParts.length !== 3 || fromParts.some(Number.isNaN) || toParts.length !== 3 || toParts.some(Number.isNaN)) {
+    return {}
+  }
+  const from = new Date(fromParts[0], fromParts[1] - 1, fromParts[2], 0, 0, 0, 0)
+  // 上界为“结束日期次日 00:00”且查询用 <，不重不漏地包含结束日整天。
+  const to = new Date(toParts[0], toParts[1] - 1, toParts[2] + 1, 0, 0, 0, 0)
+  return { createdFrom: from.toISOString(), createdTo: to.toISOString() }
+}
+
+function presetDateRange(preset: string): [string, string] | null {
+  if (preset === 'all' || preset === 'custom') return null
+  const today = new Date()
+  const from = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  if (preset === 'today') return [formatLocalDate(from), formatLocalDate(from)]
+  if (preset === 'yesterday') {
+    const yesterday = new Date(from)
+    yesterday.setDate(yesterday.getDate() - 1)
+    return [formatLocalDate(yesterday), formatLocalDate(yesterday)]
+  }
+  if (preset === 'last7') {
+    const start = new Date(from)
+    start.setDate(start.getDate() - 6)
+    return [formatLocalDate(start), formatLocalDate(from)]
+  }
+  if (preset === 'last30') {
+    const start = new Date(from)
+    start.setDate(start.getDate() - 29)
+    return [formatLocalDate(start), formatLocalDate(from)]
+  }
+  return null
+}
+
+function onDatePresetChange(value: string | number | boolean): void {
+  const preset = String(value) as 'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'custom'
+  if (preset === 'custom') return
+  datePreset.value = preset
+  dateRange.value = presetDateRange(preset)
+}
+
+function onDateRangeChange(value: [string, string] | null): void {
+  dateRange.value = value && value.length === 2 ? value : null
+  datePreset.value = dateRange.value ? 'custom' : 'all'
+}
+
 const list = useCursorList<ContentRow, ContentListFilter>({
-  // 整传 query（非新鲜对象）：pinned/kind 等额外可选参数随之发出，服务端默认忽略未登记查询串；
-  // 契约补参数后无需改这里，对应的本地谓词删掉即可切回服务端筛选。
   fetchPage: (query) => listAdminContents(query),
   filter: () => ({
     state: (stateFilter.value || undefined) as Schemas['AdminContentState'] | undefined,
@@ -688,15 +800,9 @@ const list = useCursorList<ContentRow, ContentListFilter>({
     kind: kindFilter.value || undefined,
     machine: machineFilter.value || undefined,
     authorId: appliedAuthorFilter.value || undefined,
+    keyword: appliedKeywordFilter.value || undefined,
+    ...localDateRange(dateRange.value),
   }),
-  local: (row, filter) => {
-    if (filter.pinned !== undefined && Boolean(row.pinned) !== filter.pinned) return false
-    if (filter.kind !== undefined && row.kind !== filter.kind) return false
-    if (filter.machine === 'NONE' && row.machineDecision) return false
-    if (filter.machine !== undefined && filter.machine !== 'NONE' && row.machineDecision !== filter.machine) return false
-    return true
-  },
-  localLabel: t('admin.v2.contentReview.localFilterNote'),
 })
 
 function asRow(row: unknown): ContentRow {
@@ -718,6 +824,39 @@ function clearAuthorFilter(): void {
   void list.reload()
 }
 
+function applyKeywordFilter(): void {
+  const trimmed = keywordFilter.value.trim()
+  if (trimmed === appliedKeywordFilter.value) return
+  appliedKeywordFilter.value = trimmed
+  void list.reload()
+}
+
+function clearKeywordFilter(): void {
+  keywordFilter.value = ''
+  if (appliedKeywordFilter.value === '') return
+  appliedKeywordFilter.value = ''
+  void list.reload()
+}
+
+const hasActiveFilters = computed(() =>
+  stateFilter.value !== '' || pinnedFilter.value !== '' || kindFilter.value !== ''
+  || machineFilter.value !== '' || appliedAuthorFilter.value !== ''
+  || appliedKeywordFilter.value !== '' || dateRange.value !== null)
+
+function resetAllFilters(): void {
+  stateFilter.value = ''
+  pinnedFilter.value = ''
+  kindFilter.value = ''
+  machineFilter.value = ''
+  authorFilter.value = ''
+  appliedAuthorFilter.value = ''
+  keywordFilter.value = ''
+  appliedKeywordFilter.value = ''
+  datePreset.value = 'all'
+  dateRange.value = null
+  void list.reload()
+}
+
 /** 36 位内容 UUID 缩到 13 字符，全值挂 title；识别靠短值，取证/复制进详情。 */
 function shortId(value?: string | null): string {
   if (!value) return '—'
@@ -734,7 +873,7 @@ function authorMeta(row: ContentRow): string {
  * 改筛选条件就重取：服务端筛选生效后，"沿用已加载的那几行再本地过一遍"是另一种假象——
  * 下一页的游标是在旧条件下排出来的，拿它配新条件会跳行或重复。
  */
-watch([stateFilter, pinnedFilter, kindFilter, machineFilter], () => void list.reload())
+watch([stateFilter, pinnedFilter, kindFilter, machineFilter, dateRange], () => void list.reload())
 
 // ---------- 批量处置（POST /admin/content/batch-action） ----------
 // 表格多选 + 批量删除/恢复/置顶/取消置顶；提交打到 admin.ts 的 batchModerateContents。
@@ -1524,6 +1663,16 @@ defineExpose({
   pinnedFilter,
   kindFilter,
   machineFilter,
+  datePreset,
+  dateRange,
+  keywordFilter,
+  appliedKeywordFilter,
+  onDatePresetChange,
+  onDateRangeChange,
+  applyKeywordFilter,
+  clearKeywordFilter,
+  resetAllFilters,
+  hasActiveFilters,
   CONTENT_STATE_DOMAIN,
   dialogVisible,
   activeRow,
@@ -1928,5 +2077,55 @@ onMounted(async () => {
 }
 .v2-content-review__alert {
   margin-bottom: 12px;
+}
+
+/* 2026-12-20 运营反馈：审核台在宽屏被全局 1600px 容器限制、筛选也没有分区。
+   仅本页放开外层内容容器宽度（保留侧栏与主区 padding），并给筛选项做一块清晰面板。 */
+:global(.layout-content-wrapper:has(.v2-content-review--wide)) {
+  max-width: none;
+}
+.v2-content-review--wide {
+  width: 100%;
+}
+.v2-content-review__filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 4px 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--feige-border, var(--el-border-color-lighter));
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.v2-content-review__filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.v2-content-review__filters-label {
+  flex: 0 0 72px;
+  min-width: 72px;
+  color: var(--feige-text-secondary);
+  font-size: 13px;
+}
+.v2-content-review__date-picker {
+  width: 270px;
+}
+.v2-content-review__keyword-input {
+  width: 300px;
+}
+.v2-content-review__filter-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+@media (max-width: 900px) {
+  .v2-content-review__filters-label {
+    flex-basis: 100%;
+  }
+  .v2-content-review__date-picker,
+  .v2-content-review__keyword-input {
+    width: 100%;
+  }
 }
 </style>
