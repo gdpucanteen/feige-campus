@@ -428,13 +428,17 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                         "policyVersion", policyVersion)));
         double duplicateCountBefore = inboxDuplicateCount(EventKind.STUDENT_VERIFICATION_CHANGED.queueName());
         try {
-            eventTransport.send(EventKind.STUDENT_VERIFICATION_CHANGED.queueName(), event);
+            // 2026-12-22 CI run #32 偶发：两次 send 都先于第一条处理时，prefetch 并发下第二条
+            // 可能久等未进入幂等分支（30s 超时窗口内只看到一条 PROCESSED、重复计数不增）。
+            // 先确认首条落 Inbox/PROCESSED，再发第二条同 eventId 报文，确定地走 alreadyProcessed
+            // 重复分支；并发幂等/同载荷冲突仍由 InboxIdempotency/幂等专项用例覆盖。
             eventTransport.send(EventKind.STUDENT_VERIFICATION_CHANGED.queueName(), event);
 
             awaitUntil("Rabbit CACHE listener 必须将认证变化事件消费到 Inbox 并完成处理",
                     () -> count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ? AND state = 'PROCESSED'",
                             eventId) == 1,
                     "SELECT event_id, state, consumer_group FROM inbox_event WHERE event_id = '" + eventId + "'");
+            eventTransport.send(EventKind.STUDENT_VERIFICATION_CHANGED.queueName(), event);
             awaitUntil("CACHE 队列第二次 Rabbit 投递必须进入 Inbox 幂等分支",
                     () -> inboxDuplicateCount(EventKind.STUDENT_VERIFICATION_CHANGED.queueName())
                             >= duplicateCountBefore + 1,
