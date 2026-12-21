@@ -152,10 +152,14 @@ public final class DeadLetterEntry {
         if (reason == null || reason.isBlank()) {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "放弃死信必须写明原因");
         }
+        if (state != State.OPEN) {
+            throw new V2Exception(ErrorCode.CONFLICT, "死信不处于 OPEN，当前 " + state);
+        }
         if (durableEvent) {
             throw new V2Exception(ErrorCode.LEDGER_IMBALANCE, "资金或交易事件不得放弃，只能补偿");
         }
         this.state = State.ABANDONED;
+        this.replayedAt = Objects.requireNonNull(now, "now");
         this.version++;
         return this;
     }

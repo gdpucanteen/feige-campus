@@ -94,6 +94,7 @@ class DeadLetterReplayIT {
     private static JacksonEventCodec codec;
     private static RabbitEventPublisher publisher;
     private static DeadLetterReplayService replayService;
+    private static JooqDeadLetterRepository deadLetterRepository;
     private static JdbcTemplate jdbc;
     private static Set<String> poisonEventIds;
 
@@ -124,6 +125,7 @@ class DeadLetterReplayIT {
         var dsl = DSL.using(dataSource, SQLDialect.MYSQL);
         var inbox = new JooqInboxRepository(dsl, java.time.Clock.systemUTC());
         var deadLetters = new JooqDeadLetterRepository(dsl);
+        deadLetterRepository = deadLetters;
         codec = new JacksonEventCodec(new AesGcmCipher(CIPHER_KEY));
         consumer = new RabbitEventConsumer(codec);
         poisonEventIds = ConcurrentHashMap.newKeySet();
@@ -192,6 +194,10 @@ class DeadLetterReplayIT {
                 "SELECT COUNT(*) FROM dead_letter_event WHERE event_id = ? AND state = 'OPEN'",
                 Integer.class, eventId);
         assertThat(deadRows).as("死信表必须有 OPEN 台账行").isEqualTo(1);
+        // 读路径必须把 BINARY(16) 主键还原为可再次喂给 replay/update 的原始业务键，
+        // 不能把 nameUUIDFromBytes 映射后的 UUID 当 id 返回（否则调用方 replay 报死信不存在）。
+        assertThat(deadLetterRepository.findOpen(50))
+                .anySatisfy(entry -> assertThat(entry.id()).isEqualTo(deadLetterId));
         // 原件必须在 DLQ（W5-4 之前 DEAD 走 ack，重放无米下锅）
         var dlqProbe = basicGet(DLQ, 2_000);
         assertThat(dlqProbe).as("DEAD 必须把原件留在 DLQ").isNotNull();

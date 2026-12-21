@@ -87,6 +87,19 @@ class JooqDeadLetterRepositoryTest {
                 .hasMessageContaining("version");
     }
 
+    @Test
+    @DisplayName("放弃/回退时 replayed_by 为空也必须出现在 UPDATE 中（显式清空旧授权人，不能残留）")
+    void updateClearsStaleReplayerForAbandonedOrRevertedEntry() {
+        DeadLetterEntry abandoned = new DeadLetterEntry("evt-2@pending#dlq", "INBOX", "evt-2",
+                "search.indexUpsert", "search", new byte[0], "RETRY_EXHAUSTED", "boom", 3, T0, false,
+                DeadLetterEntry.State.OPEN, 1L).abandon("索引可重建", T0.plusSeconds(5));
+        assertThat(repository.update(abandoned, 1L)).isTrue();
+        String casSql = statements.get(statements.size() - 1).toLowerCase(Locale.ROOT);
+        assertThat(casSql).contains("`replayed_by` = ?", "`replayed_at` = ?", "`state` = ?");
+        assertThat(abandoned.replayedAt()).isEqualTo(T0.plusSeconds(5));
+        assertThat(abandoned.replayedBy()).isNull();
+    }
+
     private static String wherePart(String sql) {
         String normalised = sql.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
         int where = normalised.lastIndexOf(" where ");

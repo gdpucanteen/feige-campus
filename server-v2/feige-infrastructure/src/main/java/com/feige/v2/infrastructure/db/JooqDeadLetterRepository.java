@@ -102,6 +102,11 @@ public final class JooqDeadLetterRepository implements DeadLetterRepository {
                 .set(REPLAYED_AT, entry.replayedAt() == null ? null : utc(entry.replayedAt()));
         if (entry.replayedBy() != null) {
             update = update.set(REPLAYED_BY, actorBytes(entry.replayedBy()));
+        } else {
+            // 读取/回退（NOT_IN_DLQ）/放弃时 replayedBy 为空；必须显式清空旧授权人，
+            // 否则上一次 requestReplay 写入的 replayed_by 会残留到 OPEN/ABANDONED 行，
+            // 让审计看起来像"已由某人授权重放"（2026-12-22 本地 abandon 复核实测）。
+            update = update.setNull(REPLAYED_BY);
         }
         return update.where(ID.eq(rowId(entry.id()))
                         .and(STATE.eq(stateForVersion(expectedVersion).name())))
@@ -110,7 +115,7 @@ public final class JooqDeadLetterRepository implements DeadLetterRepository {
 
     private static DeadLetterEntry toEntry(Record row) {
         return new DeadLetterEntry(
-                UuidBytes.toString(row.get(ID)),
+                originalId(row),
                 row.get(SOURCE_TABLE),
                 row.get(EVENT_ID),
                 row.get(EVENT_TYPE),
@@ -125,6 +130,25 @@ public final class JooqDeadLetterRepository implements DeadLetterRepository {
                 versionForState(DeadLetterEntry.State.valueOf(row.get(STATE))),
                 actorAsString(row.get(REPLAYED_BY)),
                 instant(row.get(REPLAYED_AT)));
+    }
+
+    /**
+     * 死信表主键是 {@code nameUUIDFromBytes(原始业务键)} 的 BINARY(16)，读出时不能直接当业务键用：
+     * {@link #find(String)} / {@link #update(DeadLetterEntry, long)} 都按原始业务键重新计算 rowId。
+     * 按写入约定还原原始串：INBOX = eventId + "@" + consumerGroup；OUTBOX = eventId + "#dlq"。
+     * 旧行/未知来源缺字段时回退到存储 UUID 字符串，保持只读兼容。
+     */
+    private static String originalId(Record row) {
+        String sourceTable = row.get(SOURCE_TABLE);
+        String eventId = row.get(EVENT_ID);
+        String consumerGroup = row.get(CONSUMER_GROUP);
+        if ("INBOX".equals(sourceTable) && eventId != null && consumerGroup != null) {
+            return eventId + "@" + consumerGroup;
+        }
+        if ("OUTBOX".equals(sourceTable) && eventId != null) {
+            return eventId + "#dlq";
+        }
+        return UuidBytes.toString(row.get(ID));
     }
 
     /**

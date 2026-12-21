@@ -210,5 +210,10 @@ class DurableJobAndReplayTest {
         assertThatThrownBy(() -> ignorable.abandon(" ", clock.now())).isInstanceOf(V2Exception.class);
         ignorable.abandon("索引可重建", clock.now());
         assertThat(ignorable.state()).isEqualTo(DeadLetterEntry.State.ABANDONED);
+        assertThat(ignorable.replayedAt()).as("abandon 的 now 参数必须落到审计时刻").isEqualTo(clock.now());
+        assertThat(ignorable.replayedBy()).isNull();
+        assertThatThrownBy(() -> ignorable.abandon("二次放弃", clock.now()))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("OPEN");
     }
 }
