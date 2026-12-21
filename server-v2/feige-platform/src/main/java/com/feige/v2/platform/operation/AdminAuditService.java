@@ -389,7 +389,10 @@ public final class AdminAuditService {
         /** 管理员撤销积分兑换（V135；同事务还库存并退积分，只有待核销的单可撤） */
         REWARD_CANCEL(false),
         /** 管理员保存平台客服联系方式（V137；换/清客服二维码、改公告——C 端引导面全平台可见） */
-        CONTACT_CONFIG_UPDATE(false);
+    CONTACT_CONFIG_UPDATE(false),
+
+    /** 全局通知渠道配置变更（订阅/服务号模板 ID、跳转路由、外部通道开关）。 */
+    NOTIFICATION_CHANNELS_UPDATE(false);
 
         private final boolean requiresApproval;
 

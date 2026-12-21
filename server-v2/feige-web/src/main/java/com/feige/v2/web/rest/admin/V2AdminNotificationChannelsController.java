@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.platform.port.NotificationChannelConfigPort;
+import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.web.error.TraceIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
@@ -35,9 +37,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2AdminNotificationChannelsController {
 
     private final NotificationChannelConfigPort config;
+    private final AdminAuditService adminAudit;
 
-    public V2AdminNotificationChannelsController(NotificationChannelConfigPort config) {
+    public V2AdminNotificationChannelsController(NotificationChannelConfigPort config,
+                                                 AdminAuditService adminAudit) {
         this.config = Objects.requireNonNull(config, "config");
+        this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
     }
 
     /** 列表：所有 kind 的渠道配置（模板 ID 原样返回，供管理端回显）。 */
@@ -62,6 +67,7 @@ public class V2AdminNotificationChannelsController {
         if (kind == null || kind.isBlank() || kind.length() > 64) {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("通知渠道配置 kind 缺失或超过 64 字符");
         }
+        NotificationChannelConfigPort.ConfigView before = config.findByKind(kind).orElse(null);
         config.upsert(kind,
                 body.subscribeTemplateId(),
                 body.officialTemplateId(),
@@ -71,6 +77,13 @@ public class V2AdminNotificationChannelsController {
                 admin.actorId().value());
         NotificationChannelConfigPort.ConfigView saved = config.findByKind(kind)
                 .orElseThrow(() -> new IllegalStateException("保存后读回失败 kind=" + kind));
+        // 全局配置影响所有学校，必须落 operation_audit；旧实现只在注释里声称"双轨"，
+        // 实际没有任何审计写入（2026-12-22 检查发现）。只记 kind/开关摘要，不记任何秘密材料。
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.NOTIFICATION_CHANNELS_UPDATE,
+                "notification_channel_config", null,
+                "通知渠道配置变更（模板/路由/通道开关）", null,
+                before == null ? null : summary(before), summary(saved),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("saved", rowToJson(saved));
         out.put("updatedBy", admin.actorId().value());
@@ -92,6 +105,14 @@ public class V2AdminNotificationChannelsController {
         row.put("updatedBy", view.updatedBy());
         row.put("updatedAt", view.updatedAt() == null ? null : view.updatedAt().toString());
         return row;
+    }
+
+    private static String summary(NotificationChannelConfigPort.ConfigView view) {
+        return "kind=" + view.kind()
+                + " subscribe=" + view.flags().subscribe()
+                + " official=" + view.flags().official()
+                + " inApp=" + view.flags().inApp()
+                + " route=" + (view.routeTemplate() == null ? "" : view.routeTemplate());
     }
 
     /** 写请求体：模板 ID 可空（空 = 未配置/清空）。 */
